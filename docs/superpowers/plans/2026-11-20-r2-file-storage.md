@@ -46,7 +46,13 @@
 
 **Signed links:**
 - They last 300 s (`X-Amz-Expires=300`) and carry `Cache-Control: private, no-store` on the redirect.
-- A signed PUT signs `content-type` and `content-disposition` (`allHeaders: true`), and also `content-length` once Task 1's live check shows R2 enforces it.
+- A signed PUT signs `content-type`, `content-disposition` and **`content-length` by default** (`allHeaders: true`). That is ruled 2026-11-20 after the Task 1 review (I1).
+  - SigV4 binds every signed header, so a body of another size cannot use the link. Each reuse of a link within its 300 s is therefore capped at the declared size.
+  - `R2_SIGN_LENGTH=0` turns it off, only if the owner's live check shows R2 refuses correctly-sized signed uploads.
+- **Reads are bounded and pinned.**
+  - `getBlob(key, { maxBytes, etag })` refuses when the response's `content-length` exceeds `maxBytes`, before reading the body (`BlobTooLarge`, status 413, code `file_too_large`).
+  - It sends `If-Match: "<etag>"` when given, so bytes swapped after they were checked come back as 412 (`BlobChanged`, status 409, code `file_changed`).
+  - The store records each object's ETag (`blob_etag`, Task 2) and passes it with `maxBytes = maxAttachmentBytes()` on every read. Previews are read with `maxBytes: 200_000`.
 
 **Stored type:**
 - An object is stored with its own type only when it matches the download route's `INLINE_SAFE` (`server/routes/files.js:134`). Everything else is stored as `application/octet-stream` with `content-disposition: attachment`.
@@ -207,6 +213,8 @@ export const __testing = { useEndpoint(url) {}, useClock(fn) {}, reset() {} };
 ```sql
 -- 54: file bytes in object storage (owner, 2026-11-20; docs/superpowers/specs/2026-11-20-r2-file-storage-design.md).
 ALTER TABLE attachments         ADD COLUMN IF NOT EXISTS blob_key TEXT;
+ALTER TABLE attachments         ADD COLUMN IF NOT EXISTS blob_etag TEXT;   -- what every read pins with If-Match
+ALTER TABLE attachment_versions ADD COLUMN IF NOT EXISTS blob_etag TEXT;
 ALTER TABLE attachments         ALTER COLUMN data DROP NOT NULL;
 ALTER TABLE attachments         ADD COLUMN IF NOT EXISTS pending_until TIMESTAMPTZ;
 ALTER TABLE attachment_versions ADD COLUMN IF NOT EXISTS blob_key TEXT;
@@ -307,7 +315,7 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
     - with `r2`, `putBlob(newBlobKey(...), Buffer.from(data, 'base64'), storedTypeOf(mime) + filename)` comes **before** the insert;
     - if the insert throws, `removeBlobs([key])` is best effort and the error is rethrown.
   - **A rewrite:** in one transaction, insert the version row with the old key, then update the attachment to the new key. The new bytes are put before the transaction.
-  - **Reads:** select `blob_key` alongside `data`. When `blob_key` is set, fill `data` from `getBlob(key).toString('base64')`. Batch getters go through a 4-wide pool.
+  - **Reads:** select `blob_key` and `blob_etag` alongside `data`. When `blob_key` is set, fill `data` from `(await getBlob(key, { maxBytes: maxAttachmentBytes(), etag: blob_etag })).toString('base64')`. `BlobChanged` and `BlobTooLarge` surface as that file being unreadable (the storage sentence); they never crash a batch. Batch getters go through a 4-wide pool. **Writes record `blob_etag`** from `putBlob`'s `{ etag }`.
   - **Pending rows:** every existing getter, list, sum and shelf query adds `AND pending_until IS NULL`, except `bytesOfUser`, which includes pending rows by their declared `bytes`.
   - **`pruneUnreachableFiles`** also deletes rows whose `pending_until < NOW()`.
   - **`storageReport`** (used by `scripts/storage.js` and admin) adds `inDatabaseBytes` and `inObjectStoreBytes`, plus counts.
@@ -366,7 +374,7 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
   3. `key = newBlobKey(row.user_id, row.attachment_id ?? row.id)`;
   4. `putBlob`;
   5. `headBlob`, comparing size and ETag with the md5 of `bytes`;
-  6. `UPDATE … SET blob_key = $key, data = NULL WHERE id = $id AND blob_key IS NULL AND md5(data) = $md5`.
+  6. `UPDATE … SET blob_key = $key, blob_etag = $etag, data = NULL WHERE id = $id AND blob_key IS NULL AND md5(data) = $md5`.
 
   When no row is updated, `skipped++` and `removeBlobs([key])`. When verification fails, `failed++` and `removeBlobs([key])`.
   - **Then previews,** for `attachments.thumb` and `project_files.thumb`, by the same steps: decode the data URL (`/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/`), key `newBlobKey(userId, id) + '-thumb'`, then `UPDATE … SET thumb_key = $key, thumb = NULL WHERE id = $id AND thumb_key IS NULL AND md5(thumb) = $md5`.
@@ -434,9 +442,9 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
     The response carries `Cache-Control: no-store`.
   - **`done`:**
     1. `getPendingUpload`;
-    2. `headBlob`;
-    3. check the size against the declared size and the limit;
-    4. `getBlob` once;
+    2. `headBlob`. A `null` can also mean a misnamed bucket, which `headBlob` can't tell apart from a missing object. Answer the missing case with the upload sentence and log it; never the storage sentence.
+    3. check the size against the declared size and the limit. Compare the type with `storedTypeOf(mime).type`, not the declared mime, because `headBlob().type` returns the stored type;
+    4. `getBlob(key, { maxBytes: maxAttachmentBytes(), etag })` once, with the ETag from step 2, and record that ETag as `blob_etag`;
     5. run today's `saveUpload` classification and extraction on those bytes **without** writing them again (factor the classification out of `saveUpload` in `server/attachments.js` into `describeUpload({ name, mime, bytes, buffer })` and use it from both);
     6. `finishPendingUpload`.
 
