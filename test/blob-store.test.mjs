@@ -103,7 +103,7 @@ const chat = async (userId, extra = {}) => {
   return id;
 };
 const upload = (userId, name, text, extra = {}) => files.saveUpload(userId, { name, mime: 'text/plain', data: b64(text), ...extra });
-const made_ = (userId, name, text, extra = {}) => files.saveGenerated(userId, { name, mime: 'text/markdown', data: b64(text), source: text, ...extra });
+const generated = (userId, name, text, extra = {}) => files.saveGenerated(userId, { name, mime: 'text/markdown', data: b64(text), source: text, ...extra });
 const rewrite = (userId, id, text) => store.replaceAttachment(userId, id, { data: b64(text), bytes: Buffer.byteLength(text), source: text });
 
 await user('u-owner', 'admin');
@@ -169,7 +169,7 @@ try {
       const where = await chat(alice);
       const up = await upload(alice, 'report.txt', text);
       await store.attachToChat(alice, where, [up.id]);
-      const doc = await made_(alice, 'draft.md', text, { chatId: where });
+      const doc = await generated(alice, 'draft.md', text, { chatId: where });
       await store.setAttachmentShare(alice, doc.id, `tok-${backend}-${crypto.randomUUID()}`);
       const token = await store.getAttachmentShare(alice, doc.id);
       await pause(30);
@@ -206,7 +206,7 @@ try {
   await part('a rewrite with object storage', async () => {
     useR2();
     await clearTrash();
-    const doc = await made_(alice, 'plan.md', 'first');
+    const doc = await generated(alice, 'plan.md', 'first');
     const before = await rowOf(doc.id);
     await rewrite(alice, doc.id, 'second');
     const after = await rowOf(doc.id);
@@ -222,7 +222,7 @@ try {
     useR2();
     // One generated file (routes/files.js), with LibreOffice's drawing of it.
     {
-      const doc = await made_(alice, 'gone.md', 'to delete');
+      const doc = await generated(alice, 'gone.md', 'to delete');
       await rewrite(alice, doc.id, 'to delete, again');
       const drawn = await store.createAttachment(alice, { id: newId('render'), name: 'gone.pdf', mime: 'application/pdf', kind: 'document', bytes: 3, data: b64('pdf'), origin: 'rendered', derivedFrom: doc.id });
       const keys = [...(await keysOf(doc.id)), ...(await keysOf(drawn.id))];
@@ -233,7 +233,7 @@ try {
       const where = await chat(alice);
       const up = await upload(alice, 'sent.txt', 'sent', { thumb: THUMB });
       await store.attachToChat(alice, where, [up.id]);
-      const doc = await made_(alice, 'made.md', 'made', { chatId: where });
+      const doc = await generated(alice, 'made.md', 'made', { chatId: where });
       await rewrite(alice, doc.id, 'made, twice');
       const keys = [...(await keysOf(up.id)), ...(await keysOf(doc.id))];
       await queues('purgeChats: the files, their previews and versions', keys, () => store.purgeChats(alice, [where]));
@@ -241,7 +241,7 @@ try {
     // DELETE /api/chats/:id (routes/chats.js) calls deleteChat.
     {
       const where = await chat(alice);
-      const doc = await made_(alice, 'chat.md', 'in a chat', { chatId: where });
+      const doc = await generated(alice, 'chat.md', 'in a chat', { chatId: where });
       await queues('deleting a chat the way its route does (deleteChat)', await keysOf(doc.id), () => store.deleteChat(alice, where));
     }
     // The daily sweep's pruner: an unsent upload, a file of a conversation gone, an old drawing.
@@ -249,14 +249,14 @@ try {
       const unsent = await upload(alice, 'unsent.txt', 'never sent');
       await sql.query(`UPDATE attachments SET created_at = NOW() - INTERVAL '2 days' WHERE id = $1`, [unsent.id]);
       await queues('pruneUnreachableFiles: an unsent upload', await keysOf(unsent.id), () => store.pruneUnreachableFiles());
-      const orphan = await made_(alice, 'orphan.md', 'its chat is gone', { chatId: 'no-such-chat' });
+      const orphan = await generated(alice, 'orphan.md', 'its chat is gone', { chatId: 'no-such-chat' });
       await queues('pruneUnreachableFiles: a file of a conversation that is gone', await keysOf(orphan.id), () => store.pruneUnreachableFiles());
       const drawn = await store.createAttachment(alice, { id: newId('render'), name: 'old.pdf', mime: 'application/pdf', kind: 'document', bytes: 3, data: b64('pdf'), origin: 'rendered', derivedFrom: 'no-such-file' });
       await queues('pruneUnreachableFiles: a drawing of a file that is gone', await keysOf(drawn.id), () => store.pruneUnreachableFiles());
     }
     // The version pruner keeps twenty drafts.
     {
-      const doc = await made_(alice, 'long.md', 'draft 0');
+      const doc = await generated(alice, 'long.md', 'draft 0');
       for (let i = 1; i <= 20; i += 1) await rewrite(alice, doc.id, `draft ${i}`);
       const [first] = await versionsOf(doc.id);
       check('  (twenty rewrites keep twenty versions)', (await versionsOf(doc.id)).length === 20 && first?.revision === 1);
@@ -282,10 +282,10 @@ try {
     // Incognito conversations a day on, and a retention period.
     {
       const where = await chat(alice, { incognito: true });
-      const doc = await made_(alice, 'secret.md', 'incognito', { chatId: where });
+      const doc = await generated(alice, 'secret.md', 'incognito', { chatId: where });
       await queues('sweepIncognito', await keysOf(doc.id), () => store.sweepIncognito(0));
       const old = await chat(alice);
-      const kept = await made_(alice, 'old.md', 'old', { chatId: old });
+      const kept = await generated(alice, 'old.md', 'old', { chatId: old });
       await sql.query(`UPDATE chats SET updated_at = NOW() - INTERVAL '10 days' WHERE id = $1`, [old]);
       await queues('deleteChatsOlderThan (a retention period)', await keysOf(kept.id), () => store.deleteChatsOlderThan(alice, 5));
     }
@@ -307,7 +307,7 @@ try {
       const where = await chat(gone);
       const up = await upload(gone, 'a.txt', 'a', { thumb: THUMB });
       await store.attachToChat(gone, where, [up.id]);
-      const doc = await made_(gone, 'b.md', 'b', { chatId: where });
+      const doc = await generated(gone, 'b.md', 'b', { chatId: where });
       await rewrite(gone, doc.id, 'b2');
       const project = (await store.createProject(gone, { id: newId('proj'), name: 'P' })).id;
       const source = await projects.addSource(gone, project, { name: 'c.txt', mime: 'text/plain', data: b64('c words'), thumb: THUMB });
@@ -328,7 +328,7 @@ try {
     await clearTrash();
     const victims = [];
     for (let i = 0; i < 3; i += 1) {
-      const doc = await made_(bob, `t${i}.md`, `trash ${i}`);
+      const doc = await generated(bob, `t${i}.md`, `trash ${i}`);
       victims.push((await rowOf(doc.id)).blob_key);
       await store.deleteGeneratedFile(bob, doc.id);
     }
@@ -340,7 +340,7 @@ try {
 
     const again = [];
     for (let i = 0; i < 3; i += 1) {
-      const doc = await made_(bob, `f${i}.md`, `fail ${i}`);
+      const doc = await generated(bob, `f${i}.md`, `fail ${i}`);
       again.push((await rowOf(doc.id)).blob_key);
       await store.deleteGeneratedFile(bob, doc.id);
     }
@@ -353,7 +353,7 @@ try {
     check('  the next run takes it', next?.removed === 1 && (await trashed()).size === 0 && !fake.objects.has(left[0]), JSON.stringify(next));
 
     // Keys a row still holds, queued by hand: the file's, its preview's, a version's, a shelf preview's.
-    const doc = await made_(bob, 'held.md', 'held');
+    const doc = await generated(bob, 'held.md', 'held');
     await rewrite(bob, doc.id, 'held, again');
     const up = await upload(bob, 'held.txt', 'held too', { thumb: THUMB });
     const project = (await store.createProject(bob, { id: newId('proj'), name: 'Held' })).id;
@@ -400,7 +400,7 @@ try {
   await part('the sweep empties the trash', async () => {
     useR2();
     await clearTrash();
-    const doc = await made_(bob, 'swept.md', 'swept');
+    const doc = await generated(bob, 'swept.md', 'swept');
     const key = (await rowOf(doc.id)).blob_key;
     await store.deleteGeneratedFile(bob, doc.id);
     const real = store.emptyBlobTrash;
@@ -554,14 +554,14 @@ try {
     check('an upload of 25 MB is kept', full === null, String(full?.message));
     const over = await caught(files.saveUpload(sizer, { name: 'over.bin', mime: 'application/octet-stream', data: Buffer.alloc(25 * MB + 1).toString('base64') }));
     check('  and one of 25 MB + 1 byte is refused', over instanceof Error && /The limit is 25\.0MB per file\./.test(over.message), String(over?.message));
-    const doc = await made_(sizer, 'grows.md', 'small');
+    const doc = await generated(sizer, 'grows.md', 'small');
     check('a rewrite past 5 MB is kept too', (await caught(store.replaceAttachment(sizer, doc.id, { data: Buffer.alloc(6 * MB).toString('base64'), bytes: 6 * MB }))) === null);
     useDb();
     check('maxAttachmentBytes: 5 MB in the database', pg.maxAttachmentBytes() === 5 * MB && pg.MAX_ATTACHMENT_BYTES === 5 * MB && files.LIMITS.maxBytes === 5 * MB);
     const five = await caught(files.saveUpload(sizer, { name: 'five.bin', mime: 'application/octet-stream', data: Buffer.alloc(5 * MB).toString('base64') }));
     const six = await caught(files.saveUpload(sizer, { name: 'six.bin', mime: 'application/octet-stream', data: Buffer.alloc(5 * MB + 1).toString('base64') }));
     check('  5 MB is kept and 5 MB + 1 byte refused', five === null && six instanceof Error && /The limit is 5\.0MB per file\./.test(six.message), `${five?.message} / ${six?.message}`);
-    const local = await made_(sizer, 'grows.md', 'small');
+    const local = await generated(sizer, 'grows.md', 'small');
     check('  and so is a rewrite past it', (await caught(store.replaceAttachment(sizer, local.id, { data: Buffer.alloc(6 * MB).toString('base64'), bytes: 6 * MB }))) instanceof Error);
     useR2();
   });
