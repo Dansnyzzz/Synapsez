@@ -291,6 +291,54 @@ section('db:copy merges an old account into the one with the same email');
   await target.close();
 }
 
+/**
+ * A row whose file is kept in object storage carries only its key (schema 54), and db:copy copies
+ * the key with the row: the new deployment can read the file only from the same bucket.
+ */
+section('db:copy carries files kept in object storage only to a deployment that shares the bucket');
+{
+  const { copyDatabase } = await import('../scripts/copy-database.js');
+  const { PGlite } = await import('@electric-sql/pglite');
+  const { createPgStore } = await import('../server/store/pg.js');
+  const driverOf = (db) => ({ query: async (text, params = []) => (await db.query(text, params)).rows });
+  const KEY = 'u/u-files/a-kept/00000000-0000-4000-8000-000000000000';
+  const source = new PGlite();
+  const old = createPgStore(driverOf(source));
+  await old.init();
+  await old.createUser({ id: 'u-files', email: 'files@example.com', passwordHash: 'x', role: 'user' });
+  await old.createAttachment('u-files', { id: 'a-kept', name: 'kept.txt', mime: 'text/plain', kind: 'text', bytes: 4, data: 'a2VwdA==' });
+  // As the move leaves it: a key and the ETag reads are pinned to, and no bytes in the row.
+  await source.query(`UPDATE attachments SET blob_key = $1, blob_etag = 'e1', data = NULL WHERE id = 'a-kept'`, [KEY]);
+  const copyInto = async (from, options) => {
+    const target = new PGlite();
+    const said = [];
+    const refused = await copyDatabase(driverOf(from), driverOf(target), { say: (line) => said.push(line), ...options }).then(() => '', (e) => e.message);
+    const users = (await target.query('SELECT COUNT(*)::int AS n FROM users')).rows[0].n;
+    const row = (await target.query('SELECT blob_key, data FROM attachments WHERE id = $1', ['a-kept'])).rows[0];
+    await target.close();
+    return { refused, users, row, said };
+  };
+  const other = await copyInto(source, { fromBucket: 'ephapse-files', toBucket: 'another-bucket' });
+  check('a target set to another bucket is refused, saying both deployments must share it', /ephapse-files/.test(other.refused) && /another-bucket/.test(other.refused) && /must share/.test(other.refused), other.refused);
+  check('  before a single row is copied', other.users === 0, String(other.users));
+  const unsaid = await copyInto(source, { toBucket: 'another-bucket' });
+  check('  and so is one when the old deployment\'s bucket is not said, asking for it', /--from-bucket/.test(unsaid.refused) && /must share/.test(unsaid.refused) && unsaid.users === 0, unsaid.refused);
+  const shared = await copyInto(source, { fromBucket: 'ephapse-files', toBucket: 'ephapse-files' });
+  check('the same bucket on both: copied, the key with the row', shared.refused === '' && shared.row?.blob_key === KEY && shared.row?.data === null, shared.refused || JSON.stringify(shared.row));
+  const unset = await copyInto(source, { fromBucket: 'ephapse-files', toBucket: '' });
+  check('with no bucket set here, it copies and says the new deployment needs the same bucket', unset.refused === '' && unset.row?.blob_key === KEY && unset.said.some((l) => /same bucket/.test(l)), unset.said.join(' | '));
+
+  const plain = new PGlite();
+  const local = createPgStore(driverOf(plain));
+  await local.init();
+  await local.createUser({ id: 'u-files', email: 'files@example.com', passwordHash: 'x', role: 'user' });
+  await local.createAttachment('u-files', { id: 'a-kept', name: 'kept.txt', mime: 'text/plain', kind: 'text', bytes: 4, data: 'a2VwdA==' });
+  const inRows = await copyInto(plain, { toBucket: 'another-bucket' });
+  check('files whose bytes are in their rows go anywhere', inRows.refused === '' && inRows.row?.data === 'a2VwdA==' && !inRows.said.some((l) => /bucket/.test(l)), inRows.refused || inRows.said.join(' | '));
+  await plain.close();
+  await source.close();
+}
+
 section('service keys (schema 52)');
 {
   const { PGlite } = await import('@electric-sql/pglite');

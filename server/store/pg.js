@@ -3231,6 +3231,14 @@ export function createPgStore(connectionString) {
            (SELECT COUNT(*) FROM blob_trash)::int AS trash,
            pg_database_size(current_database())::bigint AS database_bytes`,
       );
+      // What each table weighs on disk, indexes and moved-out values included, so the report shows
+      // where the database's size is and whether compacting the file tables gave it back (Task 3).
+      const tables = await q(
+        `SELECT c.relname AS name, pg_total_relation_size(c.oid)::bigint AS bytes
+           FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
+          WHERE s.nspname = 'public' AND c.relkind IN ('r', 'p')
+       ORDER BY bytes DESC, name`,
+      );
       const n = (v) => Number(v || 0);
       return {
         detached: { count: n(row.detached), bytes: n(row.detached_bytes) },
@@ -3239,6 +3247,7 @@ export function createPgStore(connectionString) {
         files: { count: n(row.files), bytes: n(row.files_bytes) },
         versionsBytes: n(row.versions_bytes),
         databaseBytes: n(row.database_bytes),
+        tables: tables.map((t) => ({ name: String(t.name), bytes: n(t.bytes) })),
         // Where the bytes are (schema 54), by each file's own size: still in the database (rows and
         // versions, a file kept on the cloud computer not among them), and in object storage.
         inDatabaseBytes: n(row.held_bytes),
@@ -3359,6 +3368,11 @@ export function createPgStore(connectionString) {
       const rows = await q('SELECT COUNT(*)::int AS n FROM attachments WHERE user_id = $1 AND pending_until >= NOW()', [userId]);
       return Number(rows[0]?.n) || 0;
     },
+    // Keys for the trash from below the store: the move of files already in the database
+    // (server/blobs/move.js) queues a copy storage would not delete just then, or one whose row
+    // may or may not have gone in. Best effort, as for the store's own writes; a key a row holds
+    // is spared by emptyBlobTrash.
+    queueTrash,
     // Delete the objects the trash holds (a row's trigger queued them), oldest first, within
     // `budgetMs`. A key some row still holds is taken off the queue without being deleted, however
     // it got there. The rest go to storage a few at a time, and only what storage confirmed leaves

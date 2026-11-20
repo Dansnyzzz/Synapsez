@@ -144,6 +144,7 @@ import { refreshRate } from './billing/fx.js';
 import { billingTick } from './billing/daily.js';
 import { mountBillingRoutes } from './routes/billing.js';
 import { flushOutbox } from './outbox.js';
+import { moveToObjectStorage, compactFileTables } from './blobs/move.js';
 import { mountConnectorRoutes } from './routes/connectors.js';
 import { translateErrors, translateEvent, languageOf, translateMessage } from './i18n/index.js';
 import { approximateLocation } from './whereabouts.js';
@@ -615,7 +616,7 @@ export function createApp() {
     }),
   );
 
-  /** Everything a heartbeat does: sweep, then due tasks, then due workflows. */
+  /** Everything a heartbeat does: sweep, then due tasks, then due workflows, and last the files still to move. */
   async function runHeartbeat() {
     // Also the deployment's only chance to take the bins out: the local
     // scheduler sweeps on its minute tick, and a deployment has no minute
@@ -662,7 +663,15 @@ export function createApp() {
     const groups = await resumeGroupRounds({ budgetMs: remaining() }).catch(() => []);
     // What is waiting to go out — a Telegram reply that failed a moment ago (spec C.3).
     const outbox = await flushOutbox({ limit: 40 }).catch(() => null);
-    return { ran, workflows, resumed, groups, outbox, billing };
+    // Files still held in the database go to object storage, 200 MB or two minutes a heartbeat at
+    // most, and last, so tasks and workflows keep their time (plan 2026-11-20-r2-file-storage, Task 3).
+    // Once none is left, the file tables give their room back, once (server/blobs/move.js).
+    const moved = await moveToObjectStorage({ budgetBytes: 200_000_000, budgetMs: Math.min(120_000, remaining()) }).catch((err) => {
+      log.warn('moving files failed', { error: String(err?.message || err).slice(0, 160) });
+      return null;
+    });
+    if (moved?.left === 0) await compactFileTables().catch(() => {});
+    return { ran, workflows, resumed, groups, outbox, billing, moved };
   }
 
   /**

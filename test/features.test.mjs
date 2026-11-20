@@ -948,6 +948,14 @@ section('deleting stored files across every account is asked for first (CODE-044
     check('--apply with no terminal to ask in deletes nothing', asked.status === 0 && /Nothing was deleted/.test(asked.stdout) && (await left()) === 1, `${asked.status} ${asked.stdout.slice(-200)} ${asked.stderr.slice(-200)}`);
     const meant = run('--apply', '--yes');
     check('  --yes is the deliberate way past the question', meant.status === 0 && /Deleted 1 file\(s\)/.test(meant.stdout) && (await left()) === 0, `${meant.status} ${meant.stdout.slice(-200)} ${meant.stderr.slice(-200)}`);
+    // Moving files to object storage (plan 2026-11-20-r2-file-storage, Task 3), with none set: empty,
+    // so nothing from .env can point the run at a real store.
+    const noStorage = { ...env, R2_ACCOUNT_ID: '', R2_ACCESS_KEY_ID: '', R2_SECRET_ACCESS_KEY: '', R2_BUCKET: '' };
+    const runBare = (...args) => spawnSync(process.execPath, [script, ...args], { env: noStorage, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000 });
+    const nowhere = runBare('--move');
+    check('--move with no object storage set names the settings it needs and exits 1', nowhere.status === 1 && /R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET, and none of them is set\. Nothing was moved\./.test(nowhere.stdout), `${nowhere.status} ${nowhere.stdout.slice(-300)} ${nowhere.stderr.slice(-200)}`);
+    const packed = runBare('--compact');
+    check('  --compact still compacts the file tables, with the sizes before and after', packed.status === 0 && /Before compacting/.test(packed.stdout) && /After compacting/.test(packed.stdout) && /The file tables went from/.test(packed.stdout) && /Largest tables/.test(packed.stdout), `${packed.status} ${packed.stdout.slice(-300)} ${packed.stderr.slice(-200)}`);
   }
   fs.rmSync(dir, { recursive: true, force: true });
 }

@@ -15,6 +15,11 @@
  * again under the id they join — which needs the deployment's ENCRYPTION_KEY in the
  * environment; without it they are copied as they are, and said.
  *
+ * A file kept in object storage (schema 54) is copied as its key, which only the bucket it was
+ * written to answers: both deployments must share the bucket. With R2_BUCKET set here to another
+ * one, or to any when the old deployment's is not said with `--from-bucket <name>`, the copy
+ * stops before a row is written.
+ *
  * Needs both databases reachable: a Neon project whose compute hours have run
  * out answers 402 until its next billing period, or until it is upgraded.
  *
@@ -78,6 +83,16 @@ function mergeRefusal(emails) {
   );
 }
 
+// Why the copy stopped at files kept in object storage (schema 54). Their rows carry only a key,
+// which means something only in the bucket it was written to, so the new deployment must read
+// the same bucket as the old one.
+function bucketRefusal(count, from, to) {
+  const first = `${count} file(s) and preview(s) of the old database are kept in object storage, and their rows carry only the key, so both deployments must share the bucket.`;
+  return from
+    ? `${first} The old deployment's bucket is "${from}" and R2_BUCKET here is "${to}". Set R2_BUCKET to "${from}" for the new deployment (or copy the objects across first), then run again — nothing has been copied yet.`
+    : `${first} R2_BUCKET here is "${to}". Say which bucket the old deployment uses with --from-bucket <name>, then run again — nothing has been copied yet.`;
+}
+
 /** A value as a parameter: JSON columns go as JSON text, since an array would otherwise be sent as a Postgres array. */
 const asParam = (value, type) => (value != null && (type === 'json' || type === 'jsonb') ? JSON.stringify(value) : value);
 
@@ -90,11 +105,12 @@ const sizeOf = (row) => {
 /**
  * @param {{ query: Function }} from  a driver: `query(text, params)` → rows
  * @param {{ query: Function }} to
- * @param {{ say?: (line: string) => void, merge?: Iterable<string> }} [options]
+ * @param {{ say?: (line: string) => void, merge?: Iterable<string>, fromBucket?: string | null, toBucket?: string | null }} [options]
  *   `merge`: the emails whose old account may join the target's account of the same email
+ *   `fromBucket`: the old deployment's R2_BUCKET (`--from-bucket`); `toBucket`: the new one's, R2_BUCKET here
  * @returns {Promise<Record<string, number>>} rows copied per table
  */
-export async function copyDatabase(from, to, { say = console.log, merge = [] } = {}) {
+export async function copyDatabase(from, to, { say = console.log, merge = [], fromBucket = null, toBucket = process.env.R2_BUCKET } = {}) {
   await createPgStore(to).init();
   const vouched = new Set([...merge].map(emailKey));
 
@@ -134,6 +150,26 @@ export async function copyDatabase(from, to, { say = console.log, merge = [] } =
   const targetColumns = await columnsOf(to);
   /** @type {Record<string, number>} */
   const copied = {};
+
+  // Files kept in object storage (schema 54) are copied as their keys, which only the same bucket
+  // answers: a target set to another bucket is refused before a row is written, and one whose
+  // bucket is not set here is told which it needs. A source from before schema 54 has none.
+  const holdsKeys = (table, column) => sourceColumns.get(table)?.has(column);
+  const counted = [
+    holdsKeys('attachments', 'blob_key') && '(SELECT COUNT(*) FROM attachments WHERE blob_key IS NOT NULL)',
+    holdsKeys('attachment_versions', 'blob_key') && '(SELECT COUNT(*) FROM attachment_versions WHERE blob_key IS NOT NULL)',
+    holdsKeys('attachments', 'thumb_key') && '(SELECT COUNT(*) FROM attachments WHERE thumb_key IS NOT NULL)',
+    holdsKeys('project_files', 'thumb_key') && '(SELECT COUNT(*) FROM project_files WHERE thumb_key IS NOT NULL)',
+  ].filter(Boolean);
+  const keyed = counted.length ? Number((await from.query(`SELECT ${counted.join(' + ')} AS n`))[0]?.n) || 0 : 0;
+  if (keyed) {
+    const oldBucket = String(fromBucket ?? '').trim();
+    const newBucket = String(toBucket ?? '').trim();
+    if (newBucket && oldBucket !== newBucket) throw new Error(bucketRefusal(keyed, oldBucket, newBucket));
+    if (!newBucket) {
+      say(`  ${keyed} file(s) and preview(s) are kept in object storage${oldBucket ? ` (bucket "${oldBucket}")` : ''}: the new deployment reads them only from the same bucket, so give it that R2_BUCKET.`);
+    }
+  }
 
   /*
    * An account already on the target under the same email — somebody signed up
@@ -359,7 +395,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   const fromUrl = argument('from') || process.env.COPY_FROM_URL;
   const toUrl = argument('to') || process.env.COPY_TO_URL;
   if (!fromUrl || !toUrl) {
-    console.error('Usage: npm run db:copy -- --from "<old database URL>" --to "<new database URL>" [--check] [--merge a@x,b@y]');
+    console.error('Usage: npm run db:copy -- --from "<old database URL>" --to "<new database URL>" [--check] [--merge a@x,b@y] [--from-bucket <the old deployment\'s R2_BUCKET>]');
     process.exit(2);
   }
   if (fromUrl === toUrl) {
@@ -392,7 +428,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
   console.log(`\n  Copying ${new URL(fromUrl).host} → ${new URL(toUrl).host}\n`);
   try {
     const merge = String(argument('merge') || '').split(',').map(emailKey).filter(Boolean);
-    const copied = await copyDatabase(from, to, { merge });
+    const copied = await copyDatabase(from, to, { merge, fromBucket: argument('from-bucket') || null });
     const total = Object.values(copied).reduce((a, b) => a + b, 0);
     console.log(`\n  Done: ${total} rows in ${Object.keys(copied).length} tables.\n`);
   } catch (err) {

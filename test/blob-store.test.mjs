@@ -77,6 +77,17 @@ const useR2 = () => {
 const useDb = () => {
   for (const name of SETTINGS) delete process.env[name];
 };
+// The move (Task 3) has a database and a stand-in of its own, so every count there is what it
+// seeded and nothing the parts before it left behind.
+const db2 = await PGlite.create();
+const sql2 = { query: async (text, params = []) => (await db2.query(text, params)).rows };
+const store2 = pg.createPgStore(sql2);
+await store2.init();
+const fake2 = await startFakeR2({ bucket: ENV.R2_BUCKET, accessKeyId: ENV.R2_ACCESS_KEY_ID, secretAccessKey: ENV.R2_SECRET_ACCESS_KEY });
+const useMoveStorage = () => {
+  useR2();
+  blobs.__testing.useEndpoint(fake2.url);
+};
 
 const MB = 1024 * 1024;
 const md5 = (bytes) => crypto.createHash('md5').update(bytes).digest('hex');
@@ -753,6 +764,357 @@ try {
     check('  (and object storage was used: rows with keys)', n > 10, String(n));
   });
 
+  // ── Task 3: the files already in the database move to object storage ─────────────────────────
+  // Seeded with the database backend on a database of their own (db2), then moved to a stand-in of
+  // their own (fake2). Five files and three earlier versions of the same size, oldest first, then
+  // four previews: two of files, two on a project's shelf.
+  let move = null;
+  const SIZE = 200_000;
+  const seeded = new Map(); // id → { table, user, data }, and a version's { attachment, revision }
+  const previews = new Map(); // id → { table, thumb }
+  const sizes = {}; // when → { attachments, attachment_versions, project_files }
+  const tableSizes = async () =>
+    Object.fromEntries(
+      (await sql2.query(`SELECT t AS name, pg_total_relation_size(to_regclass(t))::bigint AS bytes FROM unnest($1::text[]) AS t`, [['attachments', 'attachment_versions', 'project_files']])).map((r) => [r.name, Number(r.bytes)]),
+    );
+  const total = (s) => Object.values(s || {}).reduce((a, b) => a + b, 0);
+  const row2 = async (table, id) => (await sql2.query(`SELECT * FROM ${table} WHERE id = $1`, [id]))[0];
+  const trash2 = async () => new Set((await sql2.query('SELECT key FROM blob_trash')).map((r) => r.key));
+  // The seeded files still in the database, their bytes as seeded.
+  const intact = async () => {
+    const out = [];
+    for (const [id, { table, data }] of seeded) {
+      const row = await row2(table, id);
+      if (row?.data === data && row?.blob_key === null) out.push(id);
+    }
+    return out;
+  };
+  // Another picture, a real PNG to anything that reads its first bytes, so it reads back as itself.
+  const OTHER_THUMB = `data:image/png;base64,${Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('another picture')]).toString('base64')}`;
+  const spyVacuum = () => {
+    const seen = [];
+    const real = store2.rawQuery;
+    store2.rawQuery = (text, params) => {
+      if (/^\s*VACUUM/i.test(text)) seen.push(text.trim());
+      return real.call(store2, text, params);
+    };
+    return { seen, restore: () => (store2.rawQuery = real) };
+  };
+  const quietWarnings = async (body) => {
+    const lines = [];
+    const realWarn = console.warn;
+    console.warn = (...args) => lines.push(args.map(String).join(' '));
+    try {
+      return { value: await body(), lines };
+    } finally {
+      console.warn = realWarn;
+    }
+  };
+
+  await part('moving: the files seeded in the database', async () => {
+    move = await import('../server/blobs/move.js');
+    useDb();
+    await store2.createUser({ id: 'm-ann', email: 'm-ann@example.com', passwordHash: 'x', name: 'Ann', role: 'user' });
+    await store2.createUser({ id: 'm-ben', email: 'm-ben@example.com', passwordHash: 'x', name: 'Ben', role: 'user' });
+    const bytes = () => crypto.randomBytes(SIZE).toString('base64');
+    for (let i = 0; i < 3; i += 1) {
+      const id = `mv-up-${i}`;
+      const user = i === 2 ? 'm-ben' : 'm-ann';
+      const data = bytes();
+      await store2.createAttachment(user, { id, name: `up-${i}.bin`, mime: 'application/octet-stream', kind: 'binary', bytes: SIZE, data, thumb: i < 2 ? THUMB : null });
+      seeded.set(id, { table: 'attachments', user, data });
+      if (i < 2) previews.set(id, { table: 'attachments', thumb: THUMB });
+      await pause(3);
+    }
+    // Two made files, rewritten three times between them: three versions, each holding what it replaced.
+    for (const [id, rewrites] of [['mv-gen-0', 2], ['mv-gen-1', 1]]) {
+      let data = bytes();
+      await store2.createAttachment('m-ann', { id, name: `${id}.md`, mime: 'text/markdown', kind: 'text', bytes: SIZE, data, origin: 'generated', source: 'words' });
+      for (let r = 1; r <= rewrites; r += 1) {
+        await pause(3);
+        seeded.set(`${id}-v${r}`, { table: 'attachment_versions', user: 'm-ann', data, attachment: id, revision: r });
+        data = bytes();
+        await store2.replaceAttachment('m-ann', id, { data, bytes: SIZE, source: `words ${r}` });
+      }
+      seeded.set(id, { table: 'attachments', user: 'm-ann', data });
+      await pause(3);
+    }
+    // A file kept on the cloud computer has no bytes here and is not one to move.
+    await store2.createAttachment('m-ann', { id: 'mv-machine', name: 'disk.iso', mime: 'application/octet-stream', kind: 'binary', bytes: 10, data: '', origin: 'machine', source: 'uploads/disk.iso' });
+    await store2.createProject('m-ann', { id: 'mv-proj', name: 'Moving' });
+    for (const id of ['mv-pf-0', 'mv-pf-1']) {
+      await store2.addProjectFile('m-ann', 'mv-proj', { id, name: `${id}.txt`, mime: 'text/plain', kind: 'text', bytes: 5, text: 'words', thumb: THUMB });
+      previews.set(id, { table: 'project_files', thumb: THUMB });
+    }
+    const rows = await Promise.all([...seeded].map(([id, { table }]) => row2(table, id)));
+    check('5 files and 3 versions, each with its bytes in the row and no key', seeded.size === 8 && rows.every((r, i) => r?.data === [...seeded.values()][i].data && r?.blob_key === null), `${seeded.size} seeded`);
+    check('  and 4 previews held inline', (await Promise.all([...previews].map(([id, { table }]) => row2(table, id)))).every((r) => r?.thumb === THUMB && r?.thumb_key === null));
+    sizes.seeded = await tableSizes();
+
+    const putsBefore = fake2.puts;
+    const idle = await move.moveToObjectStorage({ store: store2 });
+    check('with the database backend it moves nothing and says how many wait', idle.moved === 0 && idle.movedBytes === 0 && idle.skipped === 0 && idle.failed === 0 && idle.left === 12 && fake2.puts === putsBefore, JSON.stringify(idle));
+  });
+
+  await part('moving: a copy that fails or does not verify never clears a row', async () => {
+    useMoveStorage();
+    fake2.failNext('PUT', 503);
+    const down = await move.moveToObjectStorage({ store: store2, budgetBytes: 1 });
+    check('a write that fails: that file failed, nothing moved', down.failed === 1 && down.moved === 0 && down.left === 12, JSON.stringify(down));
+    check('  and no row lost its bytes', (await intact()).length === 8, `${(await intact()).length} of 8 intact`);
+
+    let wrong = null;
+    fake2.onPut(({ key }) => {
+      fake2.onPut();
+      wrong = key;
+      fake2.corruptEtag(key);
+    });
+    const bad = await move.moveToObjectStorage({ store: store2, budgetBytes: 1 });
+    check('a copy whose ETag is wrong: failed, and the row keeps its bytes', bad.failed === 1 && bad.moved === 0 && (await intact()).length === 8, JSON.stringify(bad));
+    check('  and the copy is not left behind', !!wrong && !fake2.objects.has(wrong), String(wrong));
+
+    await sql2.query('DELETE FROM blob_trash');
+    fake2.onPut(({ key }) => {
+      fake2.onPut();
+      wrong = key;
+      fake2.corruptEtag(key);
+    });
+    fake2.failNext('DELETE', 503);
+    const kept = await move.moveToObjectStorage({ store: store2, budgetBytes: 1 });
+    check('  one storage will not delete just then is queued for deletion', kept.failed === 1 && (await trash2()).has(wrong) && fake2.objects.has(wrong), `${JSON.stringify(kept)} queued ${(await trash2()).has(wrong)}`);
+  });
+
+  await part('moving: a file rewritten while it is copied is skipped, its new bytes intact', async () => {
+    useMoveStorage();
+    const changed = crypto.randomBytes(SIZE).toString('base64');
+    let copied = null;
+    fake2.onPut(async ({ key }) => {
+      fake2.onPut();
+      copied = key;
+      await sql2.query('UPDATE attachments SET data = $2 WHERE id = $1', [key.split('/')[2], changed]);
+    });
+    const run = await move.moveToObjectStorage({ store: store2, budgetBytes: 1 });
+    const id = String(copied).split('/')[2];
+    const row = await row2('attachments', id);
+    check('skipped, and the row holds what was written meanwhile', run.skipped === 1 && run.moved === 0 && row?.data === changed && row?.blob_key === null, `${JSON.stringify(run)} ${id}`);
+    check('  and the copy of the bytes it had is removed', !!copied && !fake2.objects.has(copied));
+    if (seeded.has(id)) seeded.get(id).data = changed;
+  });
+
+  await part('moving: the budgets', async () => {
+    useMoveStorage();
+    const puts = fake2.puts;
+    const byBytes = await move.moveToObjectStorage({ store: store2, budgetBytes: SIZE + 1 });
+    check('budgetBytes: it stops after the first file over the line', byBytes.moved === 2 && byBytes.movedBytes === 2 * SIZE && fake2.puts - puts === 2 && byBytes.left === 10, JSON.stringify(byBytes));
+    fake2.onPut(() => pause(150));
+    const startedAt = Date.now();
+    let progress = 0;
+    const byClock = await move.moveToObjectStorage({ store: store2, budgetMs: 200, onProgress: () => (progress += 1) });
+    const took = Date.now() - startedAt;
+    fake2.onPut();
+    check('budgetMs: it stops on the clock', byClock.moved >= 1 && byClock.moved <= 3 && byClock.left === 10 - byClock.moved && took < 1500, `${JSON.stringify(byClock)} in ${took} ms`);
+    check('  and says how far it got as it goes', progress >= 1, String(progress));
+  });
+
+  await part('moving: a second run finishes the rest; previews follow the same rules', async () => {
+    useMoveStorage();
+    // The first preview's copy does not verify; the second is changed while it is copied.
+    let pictures = 0;
+    let badPicture = null;
+    let changedId = null;
+    fake2.onPut(async ({ key }) => {
+      if (!key.endsWith('-thumb')) return;
+      pictures += 1;
+      if (pictures === 1) {
+        badPicture = key;
+        fake2.corruptEtag(key);
+      }
+      if (pictures === 2) {
+        changedId = key.split('/')[2];
+        await sql2.query('UPDATE attachments SET thumb = $2 WHERE id = $1', [changedId, OTHER_THUMB]);
+        await sql2.query('UPDATE project_files SET thumb = $2 WHERE id = $1', [changedId, OTHER_THUMB]);
+      }
+    });
+    const filesLeft = (await intact()).length;
+    const rest = await move.moveToObjectStorage({ store: store2 });
+    fake2.onPut();
+    const unmoved = [];
+    for (const [id, { table }] of seeded) {
+      const row = await row2(table, id);
+      if (!FILE_KEY.test(row?.blob_key || '') || row?.data !== null) unmoved.push(id);
+    }
+    check('every file is moved: a key, and no bytes in the row', unmoved.length === 0, unmoved.join(', '));
+    const badId = String(badPicture).split('/')[2];
+    const badRow = await row2(previews.get(badId)?.table || 'attachments', badId);
+    check('a preview whose copy does not verify keeps its picture', badRow?.thumb === THUMB && badRow?.thumb_key === null && !fake2.objects.has(badPicture), `${badId} ${badRow?.thumb_key}`);
+    const changedRow = await row2(previews.get(changedId)?.table || 'attachments', changedId);
+    check('  one changed while it was copied is skipped, the change intact', changedRow?.thumb === OTHER_THUMB && changedRow?.thumb_key === null, String(changedId));
+    check('  counted so: the files that were left and two previews moved, one failed, one skipped', filesLeft > 0 && rest.moved === filesLeft + 2 && rest.failed === 1 && rest.skipped === 1 && rest.left === 2, `${filesLeft} files left; ${JSON.stringify(rest)}`);
+    if (previews.has(changedId)) previews.get(changedId).thumb = OTHER_THUMB;
+    sizes.moved = await tableSizes();
+
+    const last = await move.moveToObjectStorage({ store: store2 });
+    check('and the next run moves those two', last.moved === 2 && last.left === 0 && last.failed === 0, JSON.stringify(last));
+  });
+
+  await part('moving: what the stand-in holds is what the rows held', async () => {
+    useMoveStorage();
+    const emptied = await store2.emptyBlobTrash({ budgetMs: 20_000 });
+    check('(the copy whose delete failed goes with the next trash run)', emptied.removed >= 1 && (await trash2()).size === 0, JSON.stringify(emptied));
+    const keys = [...fake2.objects.keys()];
+    check('the stand-in has 8 files and 4 previews', keys.filter((k) => FILE_KEY.test(k)).length === 8 && keys.filter((k) => THUMB_KEY.test(k)).length === 4, `${keys.length} objects`);
+    const wrong = [];
+    for (const [id, { table, data }] of seeded) {
+      const row = await row2(table, id);
+      const object = fake2.objects.get(row?.blob_key);
+      const body = Buffer.from(data, 'base64');
+      if (!object || !object.body.equals(body) || row.blob_etag !== md5(body)) wrong.push(id);
+    }
+    check('  each file\'s bytes equal the original, its ETag recorded', wrong.length === 0, wrong.join(', '));
+    const upload = fake2.objects.get((await row2('attachments', 'mv-up-0'))?.blob_key);
+    check('  stored as its stored type: a download', upload?.type === 'application/octet-stream' && /^attachment/.test(upload?.disposition || ''), `${upload?.type} ${upload?.disposition}`);
+    const pictures = [];
+    for (const [id, { table, thumb }] of previews) {
+      const row = await row2(table, id);
+      const object = fake2.objects.get(row?.thumb_key);
+      const want = Buffer.from(thumb.split(',')[1], 'base64');
+      if (row?.thumb !== null || !THUMB_KEY.test(row?.thumb_key || '') || !row.thumb_key.startsWith(`u/m-ann/${id}/`) || !object?.body.equals(want) || object.type !== 'image/png' || !/^inline/.test(object.disposition || '')) pictures.push(id);
+    }
+    check('every preview moved to its key, its picture decoded from the data URL, stored inline', pictures.length === 0, pictures.join(', '));
+    const machine = await row2('attachments', 'mv-machine');
+    check('a file kept on the cloud computer is left as it is', machine?.blob_key === null && machine?.data === '');
+    const reads = [];
+    for (const [id, { table, user, data, attachment, revision }] of seeded) {
+      const got = table === 'attachments' ? await store2.getAttachment(user, id) : await store2.getAttachmentVersion(user, attachment, revision);
+      if (got?.data !== data) reads.push(id);
+    }
+    check('each file reads back through the store as it was', reads.length === 0, reads.join(', '));
+    check('  and so does a preview', (await store2.getAttachmentThumb('m-ann', 'mv-up-0')) === previews.get('mv-up-0').thumb && (await store2.getAttachmentThumb('m-ann', 'mv-up-1')) === previews.get('mv-up-1').thumb);
+  });
+
+  await part('compaction, once nothing is left to move', async () => {
+    useMoveStorage();
+    const spy = spyVacuum();
+    try {
+      const ran = await move.compactFileTables({ store: store2 });
+      sizes.compacted = await tableSizes();
+      check('it runs VACUUM (FULL, ANALYZE) on the three file tables, once each', ran.ran === true && spy.seen.length === 3 && ['attachments', 'attachment_versions', 'project_files'].every((t) => spy.seen.includes(`VACUUM (FULL, ANALYZE) ${t}`)), `${JSON.stringify(ran)} ${spy.seen.join(' | ')}`);
+      const at = await store2.getSetting('storage:compacted_at');
+      check('  and records storage:compacted_at', typeof at === 'string' && Number.isFinite(Date.parse(at)), String(at));
+      const shrunk = Object.keys(sizes.seeded || {}).filter((t) => t !== 'project_files').every((t) => sizes.compacted[t] < sizes.seeded[t] / 4);
+      check('  the tables are a fraction of what they were with the bytes in them', shrunk && ran.before > ran.after && total(sizes.compacted) < total(sizes.seeded), JSON.stringify(sizes));
+      const reads = [];
+      for (const [id, { table, user, data, attachment, revision }] of seeded) {
+        const got = table === 'attachments' ? await store2.getAttachment(user, id) : await store2.getAttachmentVersion(user, attachment, revision);
+        if (got?.data !== data) reads.push(id);
+      }
+      check('  and every row reads back the same afterwards', reads.length === 0 && (await store2.listProjectFiles('m-ann', 'mv-proj')).length === 2 && (await store2.getAttachmentThumb('m-ann', 'mv-up-0')) === previews.get('mv-up-0').thumb, reads.join(', '));
+
+      const again = await move.compactFileTables({ store: store2 });
+      check('a second call is a no-op', again.ran === false && spy.seen.length === 3 && (await store2.getSetting('storage:compacted_at')) === at, JSON.stringify(again));
+
+      // A file held in the database again: on the database backend, or while storage could not be reached.
+      useDb();
+      await store2.createAttachment('m-ben', { id: 'mv-late', name: 'late.txt', mime: 'text/plain', kind: 'text', bytes: 4, data: b64('late') });
+      useMoveStorage();
+      const waits = await move.compactFileTables({ store: store2 });
+      check('not while a file waits to move', waits.ran === false && spy.seen.length === 3, JSON.stringify(waits));
+      await pause(5);
+      const moved = await move.moveToObjectStorage({ store: store2 });
+      const rerun = await move.compactFileTables({ store: store2 });
+      check('  and once it has moved, it may run again', moved.moved === 1 && moved.left === 0 && rerun.ran === true && spy.seen.length === 6, `${JSON.stringify(moved)} ${JSON.stringify(rerun)}`);
+    } finally {
+      spy.restore();
+    }
+  });
+
+  await part('compaction that fails is logged, never thrown, and tried again the next day', async () => {
+    useDb();
+    await store2.createAttachment('m-ben', { id: 'mv-later', name: 'later.txt', mime: 'text/plain', kind: 'text', bytes: 5, data: b64('later') });
+    useMoveStorage();
+    await pause(5);
+    check('(it moved)', (await move.moveToObjectStorage({ store: store2 })).left === 0);
+    const real = store2.rawQuery;
+    let tries = 0;
+    store2.rawQuery = (text, params) => {
+      if (/^\s*VACUUM/i.test(text)) {
+        tries += 1;
+        return Promise.reject(new Error('canceling statement due to statement timeout'));
+      }
+      return real.call(store2, text, params);
+    };
+    try {
+      const failed = await quietWarnings(() => move.compactFileTables({ store: store2 }));
+      check('a failure: not run, not thrown, logged', failed.value?.ran === false && tries === 1 && failed.lines.some((l) => /compact/i.test(l) && /statement timeout/.test(l)), `${JSON.stringify(failed.value)} | ${failed.lines.join(' | ')}`);
+      const soon = await move.compactFileTables({ store: store2 });
+      check('  not tried again the same day', soon.ran === false && tries === 1, JSON.stringify(soon));
+      await store2.setSetting('storage:compact_tried_at', new Date(Date.now() - 2 * 86_400_000).toISOString());
+      store2.rawQuery = real;
+      const nextDay = await move.compactFileTables({ store: store2 });
+      check('  and a day on it runs', nextDay.ran === true, JSON.stringify(nextDay));
+    } finally {
+      store2.rawQuery = real;
+    }
+
+    // A connection whose every statement is inside a transaction cannot run VACUUM at all.
+    store2.rawQuery = (text, params) => (/^\s*VACUUM/i.test(text) ? db2.transaction(async (tx) => (await tx.query(text, params)).rows) : real.call(store2, text, params));
+    try {
+      const at = await store2.getSetting('storage:compacted_at');
+      const refused = await quietWarnings(() => move.compactFileTables({ store: store2, force: true }));
+      check('a database connection that cannot run VACUUM: skipped with a log line, never thrown', refused.value?.ran === false && refused.lines.some((l) => /cannot compact/i.test(l)), `${JSON.stringify(refused.value)} | ${refused.lines.join(' | ')}`);
+      check('  and not recorded as done', (await store2.getSetting('storage:compacted_at')) === at);
+    } finally {
+      store2.rawQuery = real;
+    }
+    const forced = await move.compactFileTables({ store: store2, force: true });
+    check('force runs it whatever the setting says', forced.ran === true, JSON.stringify(forced));
+  });
+
+  await part('the size report says how big the database and each table are', async () => {
+    const report = await store2.storageReport();
+    const [{ n: tableCount }] = await sql2.query(`SELECT COUNT(*)::int AS n FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE s.nspname = 'public' AND c.relkind IN ('r', 'p')`);
+    check('databaseBytes', Number.isSafeInteger(report.databaseBytes) && report.databaseBytes > 0, String(report.databaseBytes));
+    const tables = Array.isArray(report.tables) ? report.tables : [];
+    check('tables: every table in the public schema, as { name, bytes }', tables.length === tableCount && tables.every((t) => Object.keys(t).sort().join() === 'bytes,name' && typeof t.name === 'string' && Number.isSafeInteger(t.bytes)), `${tables.length} of ${tableCount}`);
+    check('  largest first', tables.every((t, i) => i === 0 || tables[i - 1].bytes >= t.bytes));
+    check('  the file tables among them, at their measured size', ['attachments', 'attachment_versions', 'project_files'].every((name) => tables.some((t) => t.name === name)) && tables.find((t) => t.name === 'attachments')?.bytes === (await tableSizes()).attachments);
+    check('  beside inDatabaseBytes and inObjectStoreBytes', report.inDatabaseBytes === 0 && report.inObjectStoreBytes >= 8 * SIZE, `${report.inDatabaseBytes} / ${report.inObjectStoreBytes}`);
+    const fmt = (s) => Object.entries(s || {}).map(([t, b]) => `${t} ${b}`).join(', ');
+    console.log(`    table sizes (bytes, pg_total_relation_size) — seeded: ${fmt(sizes.seeded)}; moved: ${fmt(sizes.moved)}; compacted: ${fmt(sizes.compacted)}`);
+  });
+
+  await part('the heartbeat moves what is left, as its last step', async () => {
+    useR2();
+    const held = async () =>
+      Number(
+        (
+          await sql.query(
+            `SELECT (SELECT COUNT(*) FROM attachments WHERE blob_key IS NULL AND data IS NOT NULL AND origin <> 'machine' AND pending_until IS NULL)
+                  + (SELECT COUNT(*) FROM attachment_versions WHERE blob_key IS NULL AND data IS NOT NULL)
+                  + (SELECT COUNT(*) FROM attachments WHERE thumb IS NOT NULL AND thumb_key IS NULL)
+                  + (SELECT COUNT(*) FROM project_files WHERE thumb IS NOT NULL AND thumb_key IS NULL) AS n`,
+          )
+        )[0].n,
+      );
+    const before = await held();
+    check('(files the parts above kept in the database)', before > 5, String(before));
+    process.env.CRON_SECRET = 'blob-store-cron-secret';
+    const { createApp } = await import('../server/app.js');
+    const server = createApp().listen(0);
+    await new Promise((resolve) => server.once('listening', resolve));
+    try {
+      const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+      const res = await fetch(`http://127.0.0.1:${port}/api/cron/run-tasks`, { headers: { Authorization: 'Bearer blob-store-cron-secret' } });
+      const body = await res.json().catch(() => ({}));
+      check('the heartbeat answers with what it moved', res.status === 200 && body.moved?.moved > 0 && body.moved?.left === 0 && body.moved?.failed === 0, `${res.status} ${JSON.stringify(body.moved)}`);
+      check('  and nothing is left in the database', (await held()) === 0, String(await held()));
+      check('  and then the file tables are compacted', typeof (await store.getSetting('storage:compacted_at')) === 'string');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+      delete process.env.CRON_SECRET;
+    }
+  });
+
   await part('the confidentiality and translation rules hold for the new sentences', async () => {
     const source = fs.readFileSync(fileURLToPath(new URL('../server/store/pg.js', import.meta.url)), 'utf8');
     const thrown = [...source.matchAll(/new Error\(\s*'([^']+)'/g)].map((m) => m[1]).filter((text) => /storage|pending|upload/i.test(text));
@@ -764,7 +1126,9 @@ try {
 } finally {
   blobs.__testing.reset();
   await fake.close();
+  await fake2.close();
   await db.close();
+  await db2.close();
 }
 
 if (failures) {
