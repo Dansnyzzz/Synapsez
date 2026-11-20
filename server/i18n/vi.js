@@ -1780,6 +1780,10 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   /* ── kho tệp (server/blobs/) ── */
   'File storage cannot be reached right now. Try again in a moment.': 'Không truy cập được kho tệp lúc này. Hãy thử lại sau ít phút.',
   'This file is no longer in file storage.': 'Tệp này không còn trong kho tệp.',
+  'This file is too large to read.': 'Tệp này quá lớn để đọc.',
+  'This file changed after it was checked, so it was not read.': 'Tệp này đã thay đổi sau khi được kiểm tra, nên không được đọc.',
+  'A size limit must be a whole number of bytes.': 'Giới hạn kích thước phải là một số byte nguyên.',
+  'That is not a usable ETag for a stored file.': 'Đây không phải là một ETag dùng được cho tệp đã lưu.',
   'Signed links need object storage.': 'Liên kết có chữ ký cần có kho lưu trữ đối tượng.',
   'File bytes are kept in the database on this deployment, not in object storage.':
     'Trên bản triển khai này, dữ liệu tệp được giữ trong cơ sở dữ liệu, không phải trong kho lưu trữ đối tượng.',

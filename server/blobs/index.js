@@ -3,7 +3,7 @@ import { log } from '../util/trace.js';
 import * as db from './db.js';
 import * as r2 from './r2.js';
 
-export { BlobMissing, BlobUnavailable } from './r2.js';
+export { BlobMissing, BlobTooLarge, BlobChanged, BlobUnavailable } from './r2.js';
 
 // Where a file's bytes live (owner, 2026-11-20; docs/superpowers/specs/2026-11-20-r2-file-storage-design.md,
 // plan docs/superpowers/plans/2026-11-20-r2-file-storage.md). The only module that knows.
@@ -24,6 +24,7 @@ const ACCOUNT_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 // Test seams (`__testing` below); a deployment never sets them.
 let endpointOverride = null;
 let clock = () => Date.now();
+let deadlineOverride = null;
 // The incomplete setting last warned about, so a deployment says so once per instance, not once per file.
 let warnedAbout = '';
 
@@ -51,6 +52,7 @@ function storageSettings() {
     accessKeyId: setting('R2_ACCESS_KEY_ID'),
     secretAccessKey: setting('R2_SECRET_ACCESS_KEY'),
     now: clock,
+    deadlineMs: deadlineOverride,
   };
 }
 
@@ -80,7 +82,13 @@ function usableSegment(part) {
   );
 }
 
-const usableKey = (key) => typeof key === 'string' && key.length <= 1024 && key.split('/').every(usableSegment);
+// The only shapes a key may have: a file's (newBlobKey, its preview with `-thumb`) and the live
+// check's. Anything else is refused before it becomes a path, so no caller can sign or read
+// `u/<someone>` or an object outside the app's own prefixes.
+const KEY_SHAPES = [/^u\/[^/]+\/[^/]+\/[0-9a-f-]{36}(?:-thumb)?$/, /^r2-check\/[0-9a-f-]{36}$/];
+
+const usableKey = (key) =>
+  typeof key === 'string' && key.length <= 1024 && KEY_SHAPES.some((shape) => shape.test(key)) && key.split('/').every(usableSegment);
 
 function checkedKey(key) {
   if (!usableKey(key)) throw new Error('That is not a usable file storage key.');
@@ -151,12 +159,24 @@ export async function putBlob(key, bytes, { type, disposition, name } = {}) {
   return r2.putBlob(c, checkedKey(key), bytes, writtenHeaders({ type, disposition, name }));
 }
 
-export async function getBlob(key) {
+// The object's bytes, bounded and pinned (plan, Global Constraints, "Reads are bounded and pinned"):
+//   - `maxBytes`: over it, BlobTooLarge, decided on the answer's Content-Length before the body is read;
+//   - `etag`: sent as If-Match, so bytes swapped after they were checked are BlobChanged, never read.
+/** @param {string} key @param {{ maxBytes?: number, etag?: string }} [options] */
+export async function getBlob(key, { maxBytes, etag } = {}) {
   const c = storageSettings();
   if (!c) return db.getBlob();
-  return r2.getBlob(c, checkedKey(key));
+  const limit = maxBytes ?? undefined;
+  if (limit !== undefined && !(Number.isSafeInteger(limit) && limit >= 0)) throw new TypeError('A size limit must be a whole number of bytes.');
+  const tag = etag ? r2.unquote(etag) : '';
+  // An ETag is hex, with `-<parts>` for an object uploaded in parts; anything else would be a header to inject.
+  if (tag && !/^[0-9A-Za-z-]{1,128}$/.test(tag)) throw new Error('That is not a usable ETag for a stored file.');
+  return r2.getBlob(c, checkedKey(key), { maxBytes: limit, etag: tag || undefined });
 }
 
+// `{ bytes, type, etag }`, or null when there is no such object. Null also covers a misnamed
+// bucket: HEAD answers with no body, so its NoSuchBucket cannot be told from a missing object. A
+// caller that must tell them apart reads with getBlob, which can.
 export async function headBlob(key) {
   const c = storageSettings();
   if (!c) return db.headBlob();
@@ -174,20 +194,22 @@ export async function removeBlobs(keys) {
   return { removed: done.removed, failed: [...done.failed, ...unique.filter((key) => !usableKey(key))] };
 }
 
-// A link the browser PUTs the file to, and the headers it must send with it. Both headers are
-// signed, so another type or disposition is refused with 403.
+// A link the browser PUTs the file to, and the headers it must send with it. The type and the
+// disposition are signed, so another of either is refused with 403.
 //
-// The size is signed only with R2_SIGN_LENGTH=1, which the owner sets once scripts/r2-check.mjs shows
-// the store enforces a signed size. Until then the pending-upload limits are the guard. A browser
-// sets Content-Length itself from the body and may not set it by hand, so it is signed but not
-// among the headers handed back.
+// The declared size is signed too, by default (ruled 2026-11-20 after the Task 1 review). SigV4 binds
+// every signed header, so a body of any other size cannot use the link, and each reuse of it within
+// its 300 s carries at most the declared size. A browser sets Content-Length itself from the body
+// and may not set it by hand, so it is signed but not among the headers handed back; a File of the
+// declared size matches. R2_SIGN_LENGTH=0 leaves the size out, only for a store that the live check
+// (scripts/r2-check.mjs) shows refusing correctly-sized signed uploads.
 /** @param {string} key @param {{ type?: string, disposition?: string, bytes?: number, name?: string }} [options] */
 export async function signPut(key, { type, disposition, bytes, name } = {}) {
   const c = storageSettings();
   if (!c) return db.signPut();
   const headers = writtenHeaders({ type, disposition, name });
   let signed = headers;
-  if (setting('R2_SIGN_LENGTH') === '1') {
+  if (setting('R2_SIGN_LENGTH') !== '0') {
     if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error('A signed upload needs its size in bytes.');
     signed = { ...headers, 'content-length': String(bytes) };
   }
@@ -220,9 +242,14 @@ export const __testing = {
   useClock(fn) {
     clock = typeof fn === 'function' ? fn : () => Date.now();
   },
+  // A shorter deadline per call than the real 20 s, so a hung call can be tested; no argument puts it back.
+  useDeadline(ms) {
+    deadlineOverride = Number.isFinite(ms) && ms > 0 ? ms : null;
+  },
   reset() {
     endpointOverride = null;
     clock = () => Date.now();
+    deadlineOverride = null;
     warnedAbout = '';
   },
 };

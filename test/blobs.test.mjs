@@ -21,6 +21,7 @@ const check = (label, pass, detail = '') => {
 
 const blobs = await import('../server/blobs/index.js');
 const { startFakeR2 } = await import('./helpers/fakeR2.mjs');
+const { AwsClient } = await import('aws4fetch');
 
 const WORDING = 'File storage cannot be reached right now. Try again in a moment.';
 const VENDOR = /\bR2\b|cloudflare|bucket/i;
@@ -60,6 +61,9 @@ const fake = await startFakeR2({
   secretAccessKey: SECRET,
   cors: [{ AllowedOrigins: [APP, SITE], AllowedMethods: ['GET', 'PUT', 'HEAD'], AllowedHeaders: ['content-type', 'content-disposition'], ExposeHeaders: ['ETag'], MaxAgeSeconds: 3600 }],
 });
+// Every request the stand-in has seen, so a check can show that nothing was sent.
+const traffic = () => ({ puts: fake.puts, gets: fake.gets, heads: fake.heads, deletes: fake.deletes });
+const quiet = (before) => JSON.stringify(traffic()) === JSON.stringify(before);
 
 try {
   section('which backend, from the four settings');
@@ -128,7 +132,9 @@ try {
     check('  and headBlob then finds nothing', (await blobs.headBlob(key)) === null);
     const again = await blobs.removeBlobs([blobs.newBlobKey('u-1', 'never-written'), key]);
     check('a key that is not there counts as removed', again.removed.length === 2 && again.failed.length === 0, JSON.stringify(again));
-    check('removing nothing asks nothing', JSON.stringify(await blobs.removeBlobs([])) === JSON.stringify({ removed: [], failed: [] }));
+    const idle = traffic();
+    const nothing = await blobs.removeBlobs([]);
+    check('removing nothing asks nothing', JSON.stringify(nothing) === JSON.stringify({ removed: [], failed: [] }) && quiet(idle), JSON.stringify(traffic()));
 
     const html = blobs.newBlobKey('u-1', 'att-html');
     await blobs.putBlob(html, Buffer.from('<script>alert(1)</script>'), { type: 'text/html', disposition: 'inline', name: 'page.html' });
@@ -136,10 +142,69 @@ try {
     check('a type a browser would run is never stored as itself, whatever the caller passed', page?.type === 'application/octet-stream' && /^attachment;/.test(page?.disposition || ''), `${page?.type} ${page?.disposition}`);
     await blobs.removeBlobs([html]);
 
+    const beforeBytes = traffic();
     const notBytes = await caught(blobs.putBlob(blobs.newBlobKey('u-1', 'x'), /** @type {any} */ ('text'), blobs.storedTypeOf('text/plain')));
-    check('bytes that are not a Buffer are refused before anything is sent', notBytes instanceof TypeError, String(notBytes?.message));
+    check('bytes that are not a Buffer are refused before anything is sent', notBytes instanceof TypeError && quiet(beforeBytes), `${notBytes?.message} ${JSON.stringify(traffic())}`);
+    const beforePath = traffic();
     const badKey = await caught(blobs.getBlob('u/../other/x'));
-    check('a key with a `..` segment never becomes a path', badKey instanceof Error && !(badKey instanceof blobs.BlobUnavailable), String(badKey?.message));
+    check('a key with a `..` segment never becomes a path', badKey instanceof Error && !(badKey instanceof blobs.BlobUnavailable) && quiet(beforePath), `${badKey?.message} ${JSON.stringify(traffic())}`);
+    // M6: only the app's own key shapes, so no caller can sign or read another account's prefix.
+    const beforeShapes = traffic();
+    const victim = await caught(blobs.signGet('u/victim'));
+    const elsewhere = await caught(blobs.signGet('anything/else'));
+    const shortWrite = await caught(blobs.getBlob('u/u-1/att-1/not-a-uuid'));
+    check('signGet of `u/victim` is refused', victim?.message === 'That is not a usable file storage key.', String(victim?.message));
+    check('signGet of `anything/else` is refused', elsewhere?.message === 'That is not a usable file storage key.', String(elsewhere?.message));
+    check('a file key whose write id is not a UUID is refused', shortWrite?.message === 'That is not a usable file storage key.' && quiet(beforeShapes), String(shortWrite?.message));
+    check('a preview key (`-thumb`) and a live-check key are usable', (await blobs.headBlob(`${blobs.newBlobKey('u-1', 'att-1')}-thumb`)) === null && (await blobs.headBlob(`r2-check/${crypto.randomUUID()}`)) === null);
+  }
+
+  section('reads, bounded and pinned to the bytes that were checked');
+  {
+    const key = blobs.newBlobKey('u-1', 'att-bounded');
+    const first = crypto.randomBytes(4000);
+    const { etag } = await blobs.putBlob(key, first, blobs.storedTypeOf('application/pdf'));
+    check('within maxBytes and pinned to its ETag: the bytes', (await blobs.getBlob(key, { maxBytes: 4000, etag })).equals(first));
+    check('  an ETag given in quotes is the same pin', (await blobs.getBlob(key, { maxBytes: 4000, etag: `"${etag}"` })).equals(first));
+    const over = await caught(blobs.getBlob(key, { maxBytes: 3999 }));
+    check('one byte over maxBytes: BlobTooLarge (413, file_too_large)', over instanceof blobs.BlobTooLarge && over.status === 413 && over.code === 'file_too_large', `${over?.name} ${over?.status} ${over?.code}`);
+    check('  said plainly, naming no service', over?.message === 'This file is too large to read.' && !VENDOR.test(String(over?.message)));
+
+    // Big enough that no socket buffer holds it all, so a body that was streamed would show.
+    const big = blobs.newBlobKey('u-1', 'att-big');
+    const huge = crypto.randomBytes(24 * 1024 * 1024);
+    await blobs.putBlob(big, huge, blobs.storedTypeOf('application/pdf'));
+    const sentBefore = fake.sentBytes;
+    const cutBefore = fake.cutOff;
+    const getsBefore = fake.gets;
+    const tooBig = await caught(blobs.getBlob(big, { maxBytes: 1024 }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const sent = fake.sentBytes - sentBefore;
+    check('24 MiB against a 1 KiB limit: BlobTooLarge', tooBig instanceof blobs.BlobTooLarge, String(tooBig?.name));
+    check('  from one GET, cut off before its body ended', fake.gets - getsBefore === 1 && fake.cutOff - cutBefore === 1, `gets +${fake.gets - getsBefore}, cut off +${fake.cutOff - cutBefore}`);
+    check('  with most of the body never sent', sent < huge.length / 4, `${sent} of ${huge.length} bytes sent`);
+    await blobs.removeBlobs([big]);
+
+    const second = crypto.randomBytes(4000);
+    fake.objects.set(key, { body: second, type: 'application/pdf', disposition: 'inline', etag: md5(second) });
+    const swapped = await caught(blobs.getBlob(key, { etag }));
+    check('bytes swapped under the key, read with the old ETag: BlobChanged (409, file_changed)', swapped instanceof blobs.BlobChanged && swapped.status === 409 && swapped.code === 'file_changed', `${swapped?.name} ${swapped?.status} ${swapped?.code}`);
+    check('  said plainly, naming no service', swapped?.message === 'This file changed after it was checked, so it was not read.' && !VENDOR.test(String(swapped?.message)));
+    check('  and with the new ETag: the new bytes', (await blobs.getBlob(key, { etag: md5(second) })).equals(second));
+    check('a limit that is not a whole number is refused', (await caught(blobs.getBlob(key, { maxBytes: 1.5 }))) instanceof TypeError);
+    check('an ETag that could carry a header is refused', (await caught(blobs.getBlob(key, { etag: 'abc\r\nX-Evil: 1' })))?.message === 'That is not a usable ETag for a stored file.');
+
+    // The stand-in's hooks for the mover (Task 3).
+    const seen = [];
+    fake.onPut(({ key: written, etag: sum }) => seen.push([written, sum]));
+    const hooked = blobs.newBlobKey('u-1', 'att-hooked');
+    const answer = await blobs.putBlob(hooked, Buffer.from('hook'), blobs.storedTypeOf('text/plain'));
+    fake.onPut();
+    check('onPut sees the key and ETag before the PUT is answered', seen.length === 1 && seen[0][0] === hooked && seen[0][1] === answer.etag, JSON.stringify(seen));
+    fake.corruptEtag(hooked);
+    const corrupted = await blobs.headBlob(hooked);
+    check('corruptEtag makes the stored ETag disagree with the bytes', corrupted?.etag !== md5(Buffer.from('hook')) && corrupted?.bytes === 4, JSON.stringify(corrupted));
+    await blobs.removeBlobs([key, hooked]);
   }
 
   section('failures, said in words a person can act on');
@@ -197,6 +262,56 @@ try {
     const network = await caught(blobs.getBlob(key));
     blobs.__testing.useEndpoint(fake.url);
     check('nothing listening: BlobUnavailable, the same sentence', network instanceof blobs.BlobUnavailable && network.message === WORDING, String(network?.message));
+
+    blobs.__testing.useDeadline(300);
+    fake.hangNext('GET');
+    const startedAt = Date.now();
+    let hung;
+    const hungLog = await logged(async () => {
+      hung = await caught(blobs.getBlob(key));
+    });
+    const waited = Date.now() - startedAt;
+    blobs.__testing.useDeadline();
+    check('a GET that is never answered: BlobUnavailable once the deadline passes', hung instanceof blobs.BlobUnavailable && hung.message === WORDING && waited >= 250 && waited < 5000, `${hung?.name} after ${waited} ms`);
+    check('  logged as a timeout', /status=timeout/.test(hungLog.join(' ')), hungLog.join(' | '));
+    await blobs.removeBlobs([key]);
+  }
+
+  section('the stand-in is as strict as its header says');
+  {
+    const key = blobs.newBlobKey('u-1', 'att-strict');
+    await blobs.putBlob(key, Buffer.from('strict'), blobs.storedTypeOf('text/plain'));
+    const objectAt = `${fake.url}/${ENV.R2_BUCKET}/${key}`;
+    const clientFor = (scope) => new AwsClient({ accessKeyId: ENV.R2_ACCESS_KEY_ID, secretAccessKey: SECRET, service: 's3', region: 'auto', retries: 0, ...scope });
+    const codeOf = async (res) => `${res.status} ${/<Code>(\w+)<\/Code>/.exec(await res.text())?.[1] ?? ''}`;
+
+    check('the app\'s own scope (s3, auto) is accepted', (await clientFor({}).fetch(objectAt)).status === 200);
+    check('another region, signed correctly for it: 400', (await codeOf(await clientFor({ region: 'us-east-1' }).fetch(objectAt))) === '400 AuthorizationHeaderMalformed');
+    check('another service, signed correctly for it: 400', (await codeOf(await clientFor({ service: 'execute-api' }).fetch(objectAt))) === '400 AuthorizationHeaderMalformed');
+
+    const link = new URL(await blobs.signGet(key, {}));
+    const yesterday = new URL(link);
+    yesterday.searchParams.set('X-Amz-Credential', link.searchParams.get('X-Amz-Credential').replace(/\/(\d{8})\//, '/19990101/'));
+    check('a credential dated otherwise than X-Amz-Date: 400, before the signature is looked at', (await codeOf(await fetch(yesterday))) === '400 AuthorizationQueryParametersError');
+    const week = new URL(`${objectAt}?X-Amz-Expires=604801`);
+    const tooLong = await clientFor({}).sign(week.toString(), { method: 'GET', aws: { signQuery: true, allHeaders: true } });
+    check('a link that would last longer than 604800 s: 400', (await codeOf(await fetch(tooLong.url))) === '400 AuthorizationQueryParametersError');
+    const sevenDays = await clientFor({}).sign(`${objectAt}?X-Amz-Expires=604800`, { method: 'GET', aws: { signQuery: true, allHeaders: true } });
+    check('  and one of exactly 604800 s is accepted', (await fetch(sevenDays.url)).status === 200);
+
+    blobs.__testing.useClock(() => Date.now() - 16 * 60_000);
+    let skewed;
+    const skewLog = await logged(async () => {
+      skewed = await caught(blobs.headBlob(key));
+    });
+    blobs.__testing.useClock(() => Date.now() - 14 * 60_000);
+    const near = await caught(blobs.headBlob(key));
+    blobs.__testing.useClock();
+    check('a header-signed request 16 min off the stand-in\'s clock: refused', skewed instanceof blobs.BlobUnavailable && /status=403/.test(skewLog.join(' ')), skewLog.join(' | '));
+    check('  and one 14 min off is accepted', near === null, String(near?.name));
+    const skewCode = await codeOf(await clientFor({}).fetch(objectAt, { aws: { datetime: new Date(Date.now() + 16 * 60_000).toISOString().replace(/[:-]|\.\d{3}/g, '') } }));
+    check('  answered 403 RequestTimeTooSkewed', skewCode === '403 RequestTimeTooSkewed', skewCode);
+    await blobs.removeBlobs([key]);
   }
 
   section('signPut: a link the browser sends the file to');
@@ -208,7 +323,8 @@ try {
     check('  and is on the store, not the app', new URL(url).origin === fake.url);
     check('the headers to send: the stored type and disposition', headers['content-type'] === 'application/pdf' && /^inline; filename="B_o c_o\.pdf"; filename\*=UTF-8''B%C3%A1o%20c%C3%A1o\.pdf$/.test(headers['content-disposition']), JSON.stringify(headers));
     const signedHeaders = new URL(url).searchParams.get('X-Amz-SignedHeaders');
-    check('  both signed, and the size not signed by default', signedHeaders === 'content-disposition;content-type;host', String(signedHeaders));
+    check('  both signed, and the declared size with them by default', signedHeaders === 'content-disposition;content-length;content-type;host', String(signedHeaders));
+    check('  the size is not among the headers to send: a browser sets it from the body', !('content-length' in headers), JSON.stringify(headers));
 
     const put = await fetch(url, { method: 'PUT', headers: { ...headers, Origin: APP }, body });
     check('a browser-style PUT with those headers is stored', put.status === 200 && fake.objects.get(key)?.body.equals(body), `${put.status}`);
@@ -221,7 +337,11 @@ try {
 
     fake.useClock(() => Date.now() + 290_000);
     const late = await fetch(url, { method: 'PUT', headers, body });
-    check('at 290 s the link still works', late.status === 200, `${late.status}`);
+    check('at 290 s the link still works for the declared size', late.status === 200, `${late.status}`);
+    const reused = await fetch(url, { method: 'PUT', headers, body: Buffer.concat([body, Buffer.alloc(1)]) });
+    check('  but a reuse with one byte more is refused: 403', reused.status === 403, `${reused.status}`);
+    const shorter = await fetch(url, { method: 'PUT', headers, body: body.subarray(1) });
+    check('  and so is one byte less', shorter.status === 403, `${shorter.status}`);
     fake.useClock(() => Date.now() + 301_000);
     const lapsed = await fetch(url, { method: 'PUT', headers: { ...headers, Origin: APP }, body });
     check('at 301 s: 403', lapsed.status === 403 && /ExpiredRequest/.test(await lapsed.text()), `${lapsed.status}`);
@@ -234,15 +354,21 @@ try {
     const stale = await fetch(old.url, { method: 'PUT', headers: old.headers, body });
     check('a link signed 301 s ago by the app\'s clock: 403', stale.status === 403, `${stale.status}`);
 
-    process.env.R2_SIGN_LENGTH = '1';
-    const sized = await blobs.signPut(key, { ...blobs.storedTypeOf('application/pdf'), bytes: body.length, name: 'a.pdf' });
     const noSize = await caught(blobs.signPut(key, { ...blobs.storedTypeOf('application/pdf'), name: 'a.pdf' }));
+    check('a link without a declared size is not made', noSize?.message === 'A signed upload needs its size in bytes.', String(noSize?.message));
+    process.env.R2_SIGN_LENGTH = '1';
+    const one = await blobs.signPut(key, { ...blobs.storedTypeOf('application/pdf'), bytes: body.length, name: 'a.pdf' });
+    process.env.R2_SIGN_LENGTH = '0';
+    const unsized = await blobs.signPut(key, { ...blobs.storedTypeOf('application/pdf'), name: 'a.pdf' });
     delete process.env.R2_SIGN_LENGTH;
-    check('with R2_SIGN_LENGTH=1 the size is signed too', new URL(sized.url).searchParams.get('X-Amz-SignedHeaders') === 'content-disposition;content-length;content-type;host');
-    check('  but is not among the headers to send, which a browser sets itself', !('content-length' in sized.headers), JSON.stringify(sized.headers));
-    check('  a body of that size is stored', (await fetch(sized.url, { method: 'PUT', headers: sized.headers, body })).status === 200);
-    check('  a longer body is refused: 403', (await fetch(sized.url, { method: 'PUT', headers: sized.headers, body: Buffer.concat([body, Buffer.alloc(10)]) })).status === 403);
-    check('  and a link without a size is not made', noSize instanceof Error, String(noSize?.message));
+    check('R2_SIGN_LENGTH=1, the old opt-in, changes nothing: the size is signed', new URL(one.url).searchParams.get('X-Amz-SignedHeaders') === 'content-disposition;content-length;content-type;host');
+    check('R2_SIGN_LENGTH=0 leaves the size out', new URL(unsized.url).searchParams.get('X-Amz-SignedHeaders') === 'content-disposition;content-type;host');
+    check('  and then a body of any size is stored', (await fetch(unsized.url, { method: 'PUT', headers: unsized.headers, body: Buffer.concat([body, Buffer.alloc(10)]) })).status === 200);
+
+    const html = await blobs.signPut(key, { type: 'text/html', disposition: 'inline', bytes: 10, name: 'page.html' });
+    check('a link for text/html is signed for application/octet-stream, as an attachment', html.headers['content-type'] === 'application/octet-stream' && /^attachment; /.test(html.headers['content-disposition']), JSON.stringify(html.headers));
+    const asHtml = await fetch(html.url, { method: 'PUT', headers: { ...html.headers, 'content-type': 'text/html' }, body: Buffer.alloc(10) });
+    check('  and sending it as text/html anyway is refused: 403', asHtml.status === 403, `${asHtml.status}`);
 
     const ask = (origin) =>
       fetch(url, { method: 'OPTIONS', headers: { Origin: origin, 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': 'content-type,content-disposition' } });
@@ -272,6 +398,16 @@ try {
     const disposition = saved.headers.get('content-disposition') || '';
     check('download: true answers as an attachment', saved.status === 200 && disposition.startsWith('attachment'), disposition);
     check('  under its RFC 6266 name', disposition.includes("filename*=UTF-8''Bi%E1%BB%83u%20%C4%91%E1%BB%93.png") && disposition.includes('filename="Bi_u __.png"'), disposition);
+
+    // M1: a space in a signed query value goes out as %20, never `+`, which S3 reads as a plus sign.
+    const spaced = await blobs.signGet(key, { download: true, name: 'Annual report 2026 (final).png' });
+    const query = spaced.split('?')[1] || '';
+    check('a name with spaces is signed into the link as %20, with no `+`', !query.includes('+') && query.includes('%20'), query.slice(0, 140));
+    const spacedAnswer = await fetch(spaced);
+    const spacedDisposition = spacedAnswer.headers.get('content-disposition') || '';
+    check('  and comes back as written', spacedAnswer.status === 200 && spacedDisposition === `attachment; filename="Annual report 2026 (final).png"; filename*=UTF-8''Annual%20report%202026%20%28final%29.png`, `${spacedAnswer.status} ${spacedDisposition}`);
+    const plusForm = `${spaced.split('?')[0]}?${query.replace(/%20/g, '+')}`;
+    check('  the stand-in reads the `+` form the same way', (await fetch(plusForm)).status === 200);
 
     const broken = await caught(blobs.signGet(key, { download: true, name: 'half\uD800.png' }));
     check('a name with a lone surrogate still makes a link', broken === null, String(broken?.message));
@@ -317,9 +453,9 @@ try {
   {
     const script = fileURLToPath(new URL('../scripts/r2-check.mjs', import.meta.url));
     // Asynchronous: the stand-in answers from this process, so a blocking spawn would wait on itself.
-    const run = (env) =>
+    const run = (env, endpoint = fake.url) =>
       new Promise((resolve) => {
-        const child = spawn(process.execPath, [script, '--endpoint', fake.url], { env: { ...process.env, ...env, LOG_FORMAT: 'text' } });
+        const child = spawn(process.execPath, [script, '--endpoint', endpoint], { env: { ...process.env, ...env, LOG_FORMAT: 'text' } });
         let stdout = '';
         let stderr = '';
         child.stdout.on('data', (chunk) => (stdout += chunk));
@@ -335,8 +471,9 @@ try {
     console.log(good.stdout.replace(/^/gm, '      │ '));
     const out = `${good.stdout}${good.stderr}`;
     check('every step passes, and it exits 0', good.status === 0 && !/^FAIL/m.test(out), `exit ${good.status}`);
-    const absent = [1, 2, 3, 4, 5, 6, 7, 8].filter((n) => !new RegExp(`^PASS {2}${n}\\.`, 'm').test(out));
-    check('  eight numbered steps', absent.length === 0, absent.length ? `no PASS for ${absent.join(', ')}` : '');
+    const absent = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((n) => !new RegExp(`^PASS {2}${n}\\.`, 'm').test(out));
+    check('  nine numbered steps', absent.length === 0, absent.length ? `no PASS for ${absent.join(', ')}` : '');
+    check('  one of them a read pinned to another ETag, refused with 412', /^PASS {2}4\. a read pinned to another ETag is refused \(412\)$/m.test(out));
     check('  it measures the signed size', /^R2 enforces the signed size: yes$/m.test(out));
     check('  and the response overrides', /^R2 honours response overrides: yes$/m.test(out));
     check('  prints no secret', !out.includes(SECRET));
@@ -345,6 +482,14 @@ try {
     const badOut = `${bad.stdout}${bad.stderr}`;
     check('a wrong secret: FAIL lines, and it exits 1', bad.status === 1 && /^FAIL/m.test(badOut), `${bad.status} ${badOut.trim().split('\n').slice(0, 2).join(' | ')}`);
     check('  still printing no secret', !badOut.includes('not-the-secret'));
+    check('  and never advising R2_SIGN_LENGTH=0, which would not help', !/Set R2_SIGN_LENGTH=0/.test(badOut) && /fault is elsewhere/.test(badOut));
+
+    const strict = await startFakeR2({ bucket: ENV.R2_BUCKET, accessKeyId: ENV.R2_ACCESS_KEY_ID, secretAccessKey: SECRET, refuseSignedSize: true, cors: [{ AllowedOrigins: [SITE], AllowedMethods: ['PUT'], AllowedHeaders: ['content-type', 'content-disposition'] }] });
+    const sizeless = await run(ENV, strict.url);
+    await strict.close();
+    const sizelessOut = sizeless.stdout;
+    check('a store that refuses a signed size: step 6 fails and exits 1', sizeless.status === 1 && /^FAIL {2}6\. a signed upload of exactly its signed size is accepted/m.test(sizelessOut), sizelessOut.split('\n').filter((l) => / 6\./.test(l)).join(' | '));
+    check('  and advises R2_SIGN_LENGTH=0, having seen the same upload go through unsized', /Set R2_SIGN_LENGTH=0/.test(sizelessOut), sizelessOut.split('\n').filter((l) => /R2_SIGN_LENGTH/.test(l)).join(' | '));
     const unset = await run({ R2_ACCOUNT_ID: '', R2_ACCESS_KEY_ID: '', R2_SECRET_ACCESS_KEY: '', R2_BUCKET: '' });
     check('no settings: it names the four and exits 1', unset.status === 1 && SETTINGS.every((name) => unset.stdout.includes(name)), unset.stdout.trim());
   }

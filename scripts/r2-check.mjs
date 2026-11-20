@@ -3,15 +3,22 @@
 // the bucket is set up (docs/r2.md). It runs the app's own calls (server/blobs/) against the real
 // bucket, one step at a time, and prints PASS or FAIL for each:
 //
-//   1. put a 1 KB object            5. a signed upload longer than its signed size
-//   2. head it (size and ETag)      6. a signed download that asks for other response headers
-//   3. get it                       7. a CORS preflight from https://www.ephapse.net
-//   4. a signed upload, with the signed type and with another type
-//   8. delete everything it made
+//   1. put a 1 KB object
+//   2. head it (size and ETag)
+//   3. get it, bounded to its size and pinned to its ETag
+//   4. a read pinned to another ETag (must be 412) and a read bounded below its size
+//   5. a signed upload, with the signed type and with another type
+//   6. a signed upload of exactly its signed size (accepted) and one longer (must be refused)
+//   7. a signed download that asks for other response headers
+//   8. a CORS preflight from https://www.ephapse.net
+//   9. delete everything it made
 //
-// Steps 5 and 6 measure two things the design depends on, and print them:
-//   "R2 enforces the signed size: yes/no"  (yes: R2_SIGN_LENGTH=1 may be set)
+// Steps 6 and 7 measure two things the design depends on, and print them:
+//   "R2 enforces the signed size: yes/no"
 //   "R2 honours response overrides: yes/no"
+// Upload links sign the file's size by default. Step 6 always measures that default, whatever
+// R2_SIGN_LENGTH says. If R2 refuses an upload of exactly its signed size, it says to set
+// R2_SIGN_LENGTH=0; once that is set, step 6 keeps failing, because the size guard is then off.
 //
 //   node scripts/r2-check.mjs                     the bucket the four R2_* settings name (.env or the environment)
 //   node scripts/r2-check.mjs --endpoint <url>    a dry run against the test stand-in (test/helpers/fakeR2.mjs)
@@ -105,57 +112,88 @@ await step(2, 'head it: size and ETag', async () => {
   report(2, 'head it: size and ETag', pass, pass ? '' : head ? `size ${head.bytes}, ETag ${head.etag === md5(bytes) ? 'matches' : 'differs'}` : 'not found');
 });
 
-await step(3, 'get it', async () => {
-  const back = await blobs.getBlob(key);
-  report(3, 'get it', back.equals(bytes), back.equals(bytes) ? '' : `${back.length} bytes that differ`);
+await step(3, 'get it, bounded and pinned', async () => {
+  const back = await blobs.getBlob(key, { maxBytes: bytes.length, etag: md5(bytes) });
+  report(3, 'get it, bounded to its size and pinned to its ETag', back.equals(bytes), back.equals(bytes) ? '' : `${back.length} bytes that differ`);
 });
 
-await step(4, 'a signed upload with the signed type', async () => {
+await step(4, 'a read pinned to another ETag is refused (412)', async () => {
+  const pinned = await blobs.getBlob(key, { etag: md5(Buffer.from('not these bytes')) }).then(
+    () => 'it was read anyway: R2 ignored If-Match',
+    (err) => (err instanceof blobs.BlobChanged ? null : String(err?.message || err)),
+  );
+  report(4, 'a read pinned to another ETag is refused (412)', pinned === null, pinned ?? '');
+  const bounded = await blobs.getBlob(key, { maxBytes: bytes.length - 1 }).then(
+    () => 'it was read anyway',
+    (err) => (err instanceof blobs.BlobTooLarge ? null : String(err?.message || err)),
+  );
+  report(4, 'a read bounded below its size is refused', bounded === null, bounded ?? '');
+});
+
+await step(5, 'a signed upload with the signed type', async () => {
   const link = await blobs.signPut(newKey(), { type: 'application/pdf', disposition: 'inline', bytes: bytes.length, name: 'r2-check.pdf' });
   const right = await fetch(link.url, timed({ method: 'PUT', headers: link.headers, body: bytes }));
-  report(4, 'a signed upload with the signed type', right.ok, `HTTP ${right.status}`);
+  report(5, 'a signed upload with the signed type', right.ok, `HTTP ${right.status}`);
   const wrong = await fetch(link.url, timed({ method: 'PUT', headers: { ...link.headers, 'content-type': 'text/plain' }, body: bytes }));
-  report(4, 'a signed upload with another type is refused', wrong.status === 403, `HTTP ${wrong.status}`);
+  report(5, 'a signed upload with another type is refused', wrong.status === 403, `HTTP ${wrong.status}`);
 });
 
-await step(5, 'a signed size', async () => {
+await step(6, 'a signed size', async () => {
+  // The default, whatever this deployment's R2_SIGN_LENGTH says: the size is signed.
   const before = process.env.R2_SIGN_LENGTH;
-  process.env.R2_SIGN_LENGTH = '1';
+  delete process.env.R2_SIGN_LENGTH;
   let exact;
   let longer;
   try {
     exact = await blobs.signPut(newKey(), { type: 'application/pdf', disposition: 'inline', bytes: bytes.length, name: 'r2-check.pdf' });
     longer = await blobs.signPut(newKey(), { type: 'application/pdf', disposition: 'inline', bytes: bytes.length, name: 'r2-check.pdf' });
   } finally {
+    if (before !== undefined) process.env.R2_SIGN_LENGTH = before;
+  }
+  // A link that signs the size has to work for a body of that size, or signing it breaks every upload.
+  const fits = await fetch(exact.url, timed({ method: 'PUT', headers: exact.headers, body: bytes }));
+  report(6, 'a signed upload of exactly its signed size is accepted', fits.ok, `HTTP ${fits.status}`);
+  const over = await fetch(longer.url, timed({ method: 'PUT', headers: longer.headers, body: Buffer.concat([bytes, bytes]) }));
+  report(6, 'a signed upload longer than its signed size is refused', over.status === 403, `HTTP ${over.status}`);
+  console.log(`R2 enforces the signed size: ${fits.ok ? (over.status === 403 ? 'yes' : 'no') : 'not measured'}`);
+  if (fits.ok) {
+    console.log(
+      over.status === 403
+        ? '      Leave R2_SIGN_LENGTH unset: each upload link is held to the size it was made for.'
+        : '      R2 does not hold a link to its signed size. Leave R2_SIGN_LENGTH unset; the checks when an upload finishes are the size guard.',
+    );
+    return;
+  }
+  // Refused at the right size. Only the size is to blame if the same upload without it goes through.
+  process.env.R2_SIGN_LENGTH = '0';
+  let unsized;
+  try {
+    unsized = await blobs.signPut(newKey(), { type: 'application/pdf', disposition: 'inline', bytes: bytes.length, name: 'r2-check.pdf' });
+  } finally {
     if (before === undefined) delete process.env.R2_SIGN_LENGTH;
     else process.env.R2_SIGN_LENGTH = before;
   }
-  // A link that signs the size has to work for a body of that size, or signing it would break every upload.
-  const fits = await fetch(exact.url, timed({ method: 'PUT', headers: exact.headers, body: bytes }));
-  report(5, 'a signed upload of exactly its signed size', fits.ok, `HTTP ${fits.status}`);
-  const over = await fetch(longer.url, timed({ method: 'PUT', headers: longer.headers, body: Buffer.concat([bytes, bytes]) }));
-  report(5, 'a signed upload longer than its signed size was answered', over.status === 403 || over.ok, `HTTP ${over.status}`);
-  const enforced = fits.ok && over.status === 403;
-  console.log(`R2 enforces the signed size: ${enforced ? 'yes' : 'no'}`);
+  const without = await fetch(unsized.url, timed({ method: 'PUT', headers: unsized.headers, body: bytes }));
   console.log(
-    enforced
-      ? '      R2_SIGN_LENGTH=1 may be set, so an upload link carries the file\'s size.'
-      : '      Leave R2_SIGN_LENGTH unset; the checks when an upload finishes are the guard.',
+    without.ok
+      ? '      R2 refuses an upload of exactly its signed size but takes it unsized. Set R2_SIGN_LENGTH=0 so uploads work; the checks when an upload finishes are then the only size guard.'
+      : `      Signed uploads are refused with or without the size (HTTP ${without.status}), so the fault is elsewhere: see the steps above. Leave R2_SIGN_LENGTH unset.`,
   );
 });
 
-await step(6, 'a signed download with response overrides', async () => {
-  const url = await blobs.signGet(key, { download: true, name: 'r2-check-override.txt', type: 'text/plain' });
+await step(7, 'a signed download with response overrides', async () => {
+  const url = await blobs.signGet(key, { download: true, name: 'r2-check override.txt', type: 'text/plain' });
   const res = await fetch(url, timed({}));
   const body = Buffer.from(await res.arrayBuffer());
-  report(6, 'a signed download returns the bytes', res.ok && body.equals(bytes), `HTTP ${res.status}`);
+  report(7, 'a signed download returns the bytes', res.ok && body.equals(bytes), `HTTP ${res.status}`);
   const disposition = res.headers.get('content-disposition') || '';
-  const honoured = disposition.startsWith('attachment') && disposition.includes('r2-check-override') && res.headers.get('content-type') === 'application/octet-stream';
+  // The name has a space, so this also shows the space survived the signed query as %20.
+  const honoured = disposition.startsWith('attachment') && disposition.includes('filename="r2-check override.txt"') && res.headers.get('content-type') === 'application/octet-stream';
   // Measured only on an answer that carried the object; a refusal says nothing about overrides.
   console.log(`R2 honours response overrides: ${res.ok ? (honoured ? 'yes' : 'no') : 'not measured'}`);
 });
 
-await step(7, 'a CORS preflight from the site', async () => {
+await step(8, 'a CORS preflight from the site', async () => {
   const objectUrl = `${blobs.objectStoreOrigin()}/${encodeURIComponent(process.env.R2_BUCKET.trim())}/${key}`;
   const res = await fetch(
     objectUrl,
@@ -169,14 +207,14 @@ await step(7, 'a CORS preflight from the site', async () => {
     ...(/\bPUT\b/.test(methods) ? [] : ['PUT']),
     ...(['content-type', 'content-disposition'].every((h) => allowed.includes(h) || allowed.includes('*')) ? [] : ['content-type, content-disposition']),
   ];
-  report(7, 'a CORS preflight from the site', res.ok && !gaps.length, res.ok && !gaps.length ? `HTTP ${res.status}` : `HTTP ${res.status}${gaps.length ? `; not allowed: ${gaps.join('; ')}` : ''}`);
+  report(8, 'a CORS preflight from the site', res.ok && !gaps.length, res.ok && !gaps.length ? `HTTP ${res.status}` : `HTTP ${res.status}${gaps.length ? `; not allowed: ${gaps.join('; ')}` : ''}`);
 });
 
-await step(8, 'delete what it made', async () => {
+await step(9, 'delete what it made', async () => {
   const { failed: left } = await blobs.removeBlobs(made);
   const still = [];
   for (const each of made) if ((await blobs.headBlob(each)) !== null) still.push(each);
-  report(8, 'delete what it made', !left.length && !still.length, left.length || still.length ? `${Math.max(left.length, still.length)} left under r2-check/` : '');
+  report(9, 'delete what it made', !left.length && !still.length, left.length || still.length ? `${Math.max(left.length, still.length)} left under r2-check/` : '');
 });
 
 console.log(failed ? `\n${failed} check(s) failed.` : '\nAll checks passed.');

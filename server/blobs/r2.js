@@ -7,22 +7,29 @@ import { log } from '../util/trace.js';
 // aws4fetch. This file is the transport and nothing else. server/blobs/index.js has already chosen
 // the backend, checked the key and settled the stored type, so what reaches here is sent as it is.
 //
-// Every failure becomes one of two errors, because a caller can act on only two things: the object
-// is not there (BlobMissing), or storage could not be asked (BlobUnavailable), whether it refused, was
-// down, timed out or was never reached. A person reads one sentence for all of the second kind, and
-// it names no service (1.33.4); the status and the store's own code go to the log instead.
+// A failure becomes one of four errors, because those are the four things a caller can act on:
+//   - BlobMissing:     the object is not there;
+//   - BlobTooLarge:    it is bigger than the reader allowed, so it was not read;
+//   - BlobChanged:     it is not the bytes the reader pinned with their ETag (412), so it was not read;
+//   - BlobUnavailable: storage could not be asked, whether it refused, was down, timed out or was
+//                      never reached.
+// Each says a plain sentence that names no service (1.33.4). The status and the store's own code go
+// to the log instead.
 
 // A deadline for each call (plan, Global Constraints: a 20 s deadline for each object).
 const DEADLINE_MS = 20_000;
 // How long a signed link lasts (plan, Global Constraints).
 const LINK_SECONDS = 300;
-// Deletes in flight at once.
+// Deletes in flight at once. A delete is free on R2 and a few hundred bytes each way, so eight at a
+// time empties a sweep's 2,000 keys well inside its 20 s budget without opening hundreds of sockets.
 const REMOVE_AT_ONCE = 8;
 
 // What a person reads. Each is written as a `message:` so scripts/server-messages.js finds it for
 // its Vietnamese (server/i18n/vi.js).
 const WORDS = {
   missing: { message: 'This file is no longer in file storage.' },
+  tooLarge: { message: 'This file is too large to read.' },
+  changed: { message: 'This file changed after it was checked, so it was not read.' },
   unreachable: { message: 'File storage cannot be reached right now. Try again in a moment.' },
 };
 
@@ -32,6 +39,24 @@ export class BlobMissing extends Error {
     this.name = 'BlobMissing';
     this.status = 404;
     this.code = 'file_missing';
+  }
+}
+
+export class BlobTooLarge extends Error {
+  constructor(message = WORDS.tooLarge.message) {
+    super(message);
+    this.name = 'BlobTooLarge';
+    this.status = 413;
+    this.code = 'file_too_large';
+  }
+}
+
+export class BlobChanged extends Error {
+  constructor(message = WORDS.changed.message) {
+    super(message);
+    this.name = 'BlobChanged';
+    this.status = 409;
+    this.code = 'file_changed';
   }
 }
 
@@ -45,7 +70,7 @@ export class BlobUnavailable extends Error {
 }
 
 // The file id's first 8 characters: the most of a key a log line may carry, and never the account.
-export function keyHint(key) {
+function keyHint(key) {
   const parts = String(key).split('/');
   return parts.length === 4 && parts[0] === 'u' ? parts[2].slice(0, 8) : '';
 }
@@ -61,7 +86,7 @@ const amzDate = (c) => new Date(c.now()).toISOString().replace(/[:-]|\.\d{3}/g, 
 // Each segment encoded on its own, so a key's characters stay its own.
 const objectUrl = (c, key) => new URL(`${c.endpoint}/${encodeURIComponent(c.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
 
-const unquote = (etag) => String(etag || '').replace(/^W\//, '').replace(/^"|"$/g, '');
+export const unquote = (etag) => String(etag || '').replace(/^W\//, '').replace(/^"|"$/g, '');
 
 // The store refuses with a small XML body. Its <Code> is what tells a stale clock (ExpiredRequest)
 // from a wrong secret (SignatureDoesNotMatch) from a bucket that is not there (NoSuchBucket).
@@ -73,56 +98,106 @@ async function codeOf(res) {
   }
 }
 
-function trouble(op, key, status, code = '') {
+// A refusal, an outage or a lost connection, for the log only. The caller decides whether it throws.
+function noteFailure(op, key, status, code = '') {
   log.warn('object storage call failed', { op, status, ...(code ? { code } : {}), keyHint: keyHint(key) });
-  return new BlobUnavailable();
 }
 
-// A failure before any answer: the deadline, or the network.
-const unanswered = (op, key, err) => trouble(op, key, err?.name === 'TimeoutError' ? 'timeout' : 'network');
+// What was said when no answer came: the deadline, or the network.
+const unansweredStatus = (err) => (err?.name === 'TimeoutError' ? 'timeout' : 'network');
 
 async function send(c, op, key, init = {}) {
   try {
     return await clientOf(c).fetch(objectUrl(c, key).toString(), {
       ...init,
       method: op,
-      signal: AbortSignal.timeout(DEADLINE_MS),
+      signal: AbortSignal.timeout(c.deadlineMs || DEADLINE_MS),
       aws: { datetime: amzDate(c) },
     });
   } catch (err) {
-    throw unanswered(op, key, err);
+    noteFailure(op, key, unansweredStatus(err));
+    throw new BlobUnavailable();
   }
 }
 
 export async function putBlob(c, key, bytes, headers) {
   const res = await send(c, 'PUT', key, { body: bytes, headers });
-  if (!res.ok) throw trouble('PUT', key, res.status, await codeOf(res));
+  if (!res.ok) {
+    noteFailure('PUT', key, res.status, await codeOf(res));
+    throw new BlobUnavailable();
+  }
   await res.body?.cancel();
   return { etag: unquote(res.headers.get('etag')) };
 }
 
-export async function getBlob(c, key) {
-  const res = await send(c, 'GET', key);
+// The body, or null when it is over `maxBytes`. Refused on the declared Content-Length before a
+// byte is read; and counted while it is read, for an answer that declares none. Either way the
+// stream is cancelled, so the rest is never fetched.
+async function boundedBody(res, maxBytes) {
+  if (maxBytes === undefined) return Buffer.from(await res.arrayBuffer());
+  const declared = Number(res.headers.get('content-length'));
+  if (res.headers.has('content-length') && declared > maxBytes) {
+    await res.body?.cancel();
+    return null;
+  }
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const parts = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts, total);
+}
+
+// `maxBytes` bounds what is read; `etag` pins the read to the bytes that were checked (If-Match).
+/** @param {any} c @param {string} key @param {{ maxBytes?: number, etag?: string }} [options] */
+export async function getBlob(c, key, { maxBytes, etag } = {}) {
+  const res = await send(c, 'GET', key, etag ? { headers: { 'if-match': `"${etag}"` } } : {});
   if (!res.ok) {
     const code = await codeOf(res);
+    if (res.status === 412) {
+      log.warn('object storage object is not the one pinned', { op: 'GET', status: 412, keyHint: keyHint(key) });
+      throw new BlobChanged();
+    }
     // A bucket that is not there is storage set up wrong, not one file gone.
     if (res.status === 404 && code !== 'NoSuchBucket') {
       log.warn('object storage has no such object', { op: 'GET', status: 404, keyHint: keyHint(key) });
       throw new BlobMissing();
     }
-    throw trouble('GET', key, res.status, code);
+    noteFailure('GET', key, res.status, code);
+    throw new BlobUnavailable();
   }
+  let bytes;
   try {
-    return Buffer.from(await res.arrayBuffer());
+    bytes = await boundedBody(res, maxBytes);
   } catch (err) {
-    throw unanswered('GET', key, err);
+    noteFailure('GET', key, unansweredStatus(err));
+    throw new BlobUnavailable();
   }
+  if (bytes === null) {
+    log.warn('object storage object is over the size read', { op: 'GET', maxBytes, keyHint: keyHint(key) });
+    throw new BlobTooLarge();
+  }
+  return bytes;
 }
 
+// Null when there is no such object. HEAD answers with no body, so a 404 for a misnamed bucket
+// (NoSuchBucket) looks the same and is null too; getBlob can tell them apart, and does.
 export async function headBlob(c, key) {
   const res = await send(c, 'HEAD', key);
   if (res.status === 404) return null;
-  if (!res.ok) throw trouble('HEAD', key, res.status);
+  if (!res.ok) {
+    noteFailure('HEAD', key, res.status);
+    throw new BlobUnavailable();
+  }
   return {
     bytes: Number(res.headers.get('content-length')),
     type: res.headers.get('content-type') || '',
@@ -130,8 +205,9 @@ export async function headBlob(c, key) {
   };
 }
 
-// One DELETE per key (free on R2), a few at a time. A key already gone counts as removed; anything
-// else that is not a success is reported failed, so whoever queued the key still holds it.
+// One DELETE per key (free on R2), a few at a time. A key already gone counts as removed. Anything
+// else that is not a success is logged and reported failed, never thrown, so whoever queued the key
+// still holds it and the rest of the batch goes on.
 export async function removeBlobs(c, keys) {
   const outcomes = await mapWithLimit(keys, REMOVE_AT_ONCE, async (key) => {
     let res;
@@ -146,7 +222,7 @@ export async function removeBlobs(c, keys) {
     }
     const code = await codeOf(res);
     if (res.status === 404 && code === 'NoSuchKey') return true;
-    trouble('DELETE', key, res.status, code);
+    noteFailure('DELETE', key, res.status, code);
     return false;
   });
   return {
@@ -155,9 +231,14 @@ export async function removeBlobs(c, keys) {
   };
 }
 
-// A link signed in its query string. X-Amz-Expires goes on the URL first: aws4fetch writes 86400
-// (a day) for S3 when the URL has none of its own. `allHeaders` makes it sign every header given,
-// content-type and content-length among them, which it otherwise leaves out.
+// A link signed in its query string.
+//   - X-Amz-Expires goes on the URL first: aws4fetch writes 86400 (a day) for S3 when the URL has
+//     none of its own.
+//   - `allHeaders` makes it sign every header given, content-type and content-length among them,
+//     which it otherwise leaves out.
+//   - URLSearchParams writes a space as `+`, which S3 reads as a plus sign. The signature was made
+//     over `%20`, so the query is rewritten to say that. A real plus is written `%2B`, so every
+//     `+` left is a space.
 async function signLink(c, key, method, { headers = {}, query = {} } = {}) {
   const url = objectUrl(c, key);
   url.searchParams.set('X-Amz-Expires', String(LINK_SECONDS));
@@ -167,7 +248,9 @@ async function signLink(c, key, method, { headers = {}, query = {} } = {}) {
     headers,
     aws: { signQuery: true, allHeaders: true, datetime: amzDate(c) },
   });
-  return request.url;
+  const signed = new URL(request.url);
+  signed.search = signed.search.replace(/\+/g, '%20');
+  return signed.toString();
 }
 
 export const signPut = (c, key, headers) => signLink(c, key, 'PUT', { headers });

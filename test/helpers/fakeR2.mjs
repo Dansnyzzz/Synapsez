@@ -1,22 +1,38 @@
 // A stand-in for the object store (plan 2026-11-20-r2-file-storage, Task 1): a local HTTP server that
-// speaks the few S3 calls Ephapse makes, and is strict where the real one is strict, so a suite run
-// against it is refused what production would refuse.
+// speaks the few S3 calls Ephapse makes, and refuses what the app's own requests could get wrong.
 //
-//   - SigV4 is checked on every request, header-signed and query-signed alike, by signing the request
-//     again with aws4fetch's AwsV4Signer and the same credentials. A wrong key, a changed signed header
-//     or another Content-Type answers 403 SignatureDoesNotMatch.
-//   - A query-signed link lapses X-Amz-Expires seconds after its X-Amz-Date, on a clock the test can
-//     move (`useClock`). Lapsed answers 403 ExpiredRequest with no CORS headers, as R2 does.
-//   - PUT stores and answers `ETag: "<md5 hex>"`; GET honours response-content-type and
-//     response-content-disposition; HEAD carries content-length, content-type and etag; DELETE answers
-//     204, even for a key that is not there.
+// What it checks, on every request:
+//   - SigV4, header-signed and query-signed alike, by signing the request again with aws4fetch's
+//     AwsV4Signer and the same credentials. A wrong key, a changed signed header or another
+//     Content-Type answers 403 SignatureDoesNotMatch.
+//   - The credential's scope: service `s3`, region `auto`, and a date that is X-Amz-Date's date.
+//     (R2 itself also accepts `us-east-1` and an empty region as aliases of `auto`; the app always
+//     says `auto`, so this holds it to that.) A wrong scope answers 400, as S3 does.
+//   - X-Amz-Expires between 1 and 604800 seconds (400), and a query-signed link's lapse: 403
+//     ExpiredRequest after X-Amz-Expires seconds, with no CORS headers, as R2 answers.
+//   - A header-signed request more than 15 minutes from the stand-in's clock: 403 RequestTimeTooSkewed.
+//   - A signed X-Amz-Content-Sha256 that is a hash has to be the body's.
+// Query values are read with URLSearchParams, so a space may come as `%20` or `+`.
+//
+// Operations:
+//   - PUT stores the object and answers `ETag: "<md5 hex>"`;
+//   - GET honours response-content-type and response-content-disposition, streams its body in
+//     64 KiB pieces, and stops when the reader goes away;
+//   - GET and HEAD honour If-Match (412 PreconditionFailed when it differs);
+//   - HEAD carries content-length, content-type and etag;
+//   - DELETE answers 204, even for a key that is not there;
 //   - OPTIONS is a CORS preflight, answered from the rules it was started with, in the shape a bucket's
 //     CORS policy takes: { AllowedOrigins, AllowedMethods, AllowedHeaders, ExposeHeaders, MaxAgeSeconds }.
-//   - Counters (`puts`, `gets`, `heads`, `deletes`) count every request of that kind that arrives,
-//     refused or not; `failNext(op, status)` makes the next one of that kind fail, for an outage.
 //
-// What it does not do: list, multipart, DeleteObjects, or the 15-minute clock-skew check on
-// header-signed requests.
+// Started with `refuseSignedSize`, it refuses every upload link that signs Content-Length, as a
+// store that cannot honour a signed size would.
+//
+// For tests: the counters `puts`, `gets`, `heads` and `deletes` (every request of that kind that
+// arrives, refused or not), `sentBytes` (GET body bytes handed to the socket) and `cutOff` (GETs whose
+// reader left before the body ended). Also `failNext(op, status)` for an outage, `hangNext(op)` for a
+// request that is never answered, `onPut(fn)`, and `corruptEtag(key)`.
+//
+// What it does not do: list, multipart, DeleteObjects, or conditional writes.
 //
 //   const fake = await startFakeR2({ cors: [rule] });
 //   fake.url, fake.objects (key → { body, type, disposition, etag }), await fake.close()
@@ -26,6 +42,9 @@ import crypto from 'node:crypto';
 import { AwsV4Signer } from 'aws4fetch';
 
 const md5 = (bytes) => crypto.createHash('md5').update(bytes).digest('hex');
+const SKEW_MS = 15 * 60_000;
+const LONGEST_LINK_SECONDS = 604_800;
+const PIECE = 64 * 1024;
 
 function same(a, b) {
   const left = Buffer.from(String(a ?? ''));
@@ -45,18 +64,35 @@ function readBody(req) {
   });
 }
 
+// Waits until the socket wants more, or the reader has gone.
+const drained = (res) =>
+  new Promise((resolve) => {
+    const done = () => {
+      res.off('drain', done);
+      res.off('close', done);
+      resolve(undefined);
+    };
+    res.on('drain', done);
+    res.on('close', done);
+  });
+
 export async function startFakeR2({
   bucket = 'test-bucket',
   accessKeyId = 'test-access-key',
   secretAccessKey = 'test-secret-key',
   cors = [],
   now = () => Date.now(),
+  // A store that refuses any upload link signing Content-Length, the case scripts/r2-check.mjs
+  // must tell from a wrong secret before it advises R2_SIGN_LENGTH=0.
+  refuseSignedSize = false,
 } = {}) {
   const objects = new Map();
-  const counts = { PUT: 0, GET: 0, HEAD: 0, DELETE: 0 };
+  const counts = { PUT: 0, GET: 0, HEAD: 0, DELETE: 0, sentBytes: 0, cutOff: 0 };
   const outages = [];
+  const hangs = [];
   const rules = Array.isArray(cors) ? cors : [cors];
   let clock = now;
+  let putHook = null;
 
   const listed = (list, value, fold = (v) => v) => (list || []).some((item) => item === '*' || fold(item) === fold(value));
   const ruleFor = (origin, method, asked = []) =>
@@ -113,20 +149,35 @@ export async function startFakeR2({
   const signedValues = (req, names) =>
     Object.fromEntries(names.filter((name) => name !== 'host').map((name) => [name, String(req.headers[name] ?? '')]));
 
-  // Null when the request is genuine and current, otherwise the S3 error code to answer with.
+  // `<key>/<yyyymmdd>/<region>/<service>/aws4_request` checked against the request's own date.
+  // Null when it is in scope, otherwise why not.
+  function outOfScope(credential, datetime) {
+    const [key, day, region, service, terminal] = String(credential || '').split('/');
+    if (!key || terminal !== 'aws4_request') return 'malformed credential';
+    if (service !== 's3') return 'service';
+    if (region !== 'auto') return 'region';
+    if (day !== String(datetime).slice(0, 8)) return 'credential date';
+    return null;
+  }
+
+  // Null when the request is genuine and current, otherwise [status, S3 error code].
   async function verify(req, url, body) {
     const query = url.searchParams;
     if (query.has('X-Amz-Signature')) {
-      const [key, , region, service] = String(query.get('X-Amz-Credential') || '').split('/');
-      const names = String(query.get('X-Amz-SignedHeaders') || '').split(';').filter(Boolean);
+      const credential = String(query.get('X-Amz-Credential') || '');
       const datetime = String(query.get('X-Amz-Date') || '');
+      if (outOfScope(credential, datetime)) return [400, 'AuthorizationQueryParametersError'];
+      const seconds = Number(query.get('X-Amz-Expires'));
+      if (!Number.isInteger(seconds) || seconds < 1 || seconds > LONGEST_LINK_SECONDS) return [400, 'AuthorizationQueryParametersError'];
+      const [key, , region, service] = credential.split('/');
+      const names = String(query.get('X-Amz-SignedHeaders') || '').split(';').filter(Boolean);
       const unsigned = new URL(url);
       unsigned.searchParams.delete('X-Amz-Signature');
       const signer = new AwsV4Signer({
         method: req.method,
         url: unsigned.toString(),
         headers: signedValues(req, names),
-        accessKeyId: key || '-',
+        accessKeyId: key,
         secretAccessKey,
         service,
         region,
@@ -139,34 +190,58 @@ export async function startFakeR2({
         query.get('X-Amz-Algorithm') === 'AWS4-HMAC-SHA256' &&
         signer.signedHeaders === names.join(';') &&
         same(await signer.signature(), query.get('X-Amz-Signature'));
-      if (!genuine) return 'SignatureDoesNotMatch';
+      if (!genuine) return [403, 'SignatureDoesNotMatch'];
       const signedAt = fromAmzDate(datetime);
-      const seconds = Number(query.get('X-Amz-Expires'));
-      if (!Number.isFinite(signedAt) || !Number.isFinite(seconds) || clock() > signedAt + seconds * 1000) return 'ExpiredRequest';
+      if (!Number.isFinite(signedAt) || clock() > signedAt + seconds * 1000) return [403, 'ExpiredRequest'];
+      if (refuseSignedSize && req.method === 'PUT' && names.includes('content-length')) return [403, 'SignatureDoesNotMatch'];
       return null;
     }
 
     const header = /^AWS4-HMAC-SHA256 Credential=([^,\s]+),\s*SignedHeaders=([^,\s]+),\s*Signature=([0-9a-f]+)$/.exec(String(req.headers.authorization || ''));
-    if (!header) return 'AccessDenied';
+    if (!header) return [403, 'AccessDenied'];
+    const datetime = String(req.headers['x-amz-date'] || '');
+    if (outOfScope(header[1], datetime)) return [400, 'AuthorizationHeaderMalformed'];
     const [key, , region, service] = header[1].split('/');
     const names = header[2].split(';');
     const signer = new AwsV4Signer({
       method: req.method,
       url: url.toString(),
       headers: signedValues(req, names),
-      accessKeyId: key || '-',
+      accessKeyId: key,
       secretAccessKey,
       service,
       region,
-      datetime: String(req.headers['x-amz-date'] || ''),
+      datetime,
       allHeaders: true,
     });
     const genuine = key === accessKeyId && signer.signedHeaders === header[2] && same(await signer.signature(), header[3]);
-    if (!genuine) return 'SignatureDoesNotMatch';
+    if (!genuine) return [403, 'SignatureDoesNotMatch'];
+    const signedAt = fromAmzDate(datetime);
+    if (!Number.isFinite(signedAt) || Math.abs(clock() - signedAt) > SKEW_MS) return [403, 'RequestTimeTooSkewed'];
     // A body hash that was signed has to be the body's.
     const claimed = String(req.headers['x-amz-content-sha256'] || '');
-    if (/^[0-9a-f]{64}$/.test(claimed) && claimed !== crypto.createHash('sha256').update(body).digest('hex')) return 'XAmzContentSHA256Mismatch';
+    if (/^[0-9a-f]{64}$/.test(claimed) && claimed !== crypto.createHash('sha256').update(body).digest('hex')) return [400, 'XAmzContentSHA256Mismatch'];
     return null;
+  }
+
+  // If-Match: `*`, or a list of quoted (or bare) ETags, any of which may match.
+  const matches = (header, etag) =>
+    String(header)
+      .split(',')
+      .map((tag) => tag.trim().replace(/^W\//, '').replace(/^"|"$/g, ''))
+      .some((tag) => tag === '*' || tag === etag);
+
+  async function stream(res, body) {
+    res.on('close', () => {
+      if (!res.writableFinished) counts.cutOff += 1;
+    });
+    for (let at = 0; at < body.length; at += PIECE) {
+      if (res.destroyed) return;
+      const piece = body.subarray(at, at + PIECE);
+      counts.sentBytes += piece.length;
+      if (!res.write(piece)) await drained(res);
+    }
+    if (!res.destroyed) res.end();
   }
 
   async function handle(req, res) {
@@ -176,13 +251,18 @@ export async function startFakeR2({
     const op = req.method;
     if (op in counts) counts[op] += 1;
 
+    const hang = hangs.indexOf(op);
+    if (hang >= 0) {
+      hangs.splice(hang, 1);
+      return; // never answered; the client's deadline, or close(), ends it
+    }
     const outage = outages.findIndex((o) => o.op === op);
     if (outage >= 0) {
       const { status } = outages.splice(outage, 1)[0];
       return refuse(res, req, status, status === 503 ? 'ServiceUnavailable' : 'InternalError');
     }
     const wrong = await verify(req, url, body);
-    if (wrong) return refuse(res, req, 403, wrong, { withCors: wrong !== 'ExpiredRequest' });
+    if (wrong) return refuse(res, req, wrong[0], wrong[1], { withCors: wrong[1] !== 'ExpiredRequest' });
 
     const [, inBucket = '', ...rest] = url.pathname.split('/');
     if (decodeURIComponent(inBucket) !== bucket) return refuse(res, req, 404, 'NoSuchBucket');
@@ -190,19 +270,21 @@ export async function startFakeR2({
     allowOrigin(res, req);
 
     if (op === 'PUT') {
-      const etag = md5(body);
-      objects.set(key, {
+      const object = {
         body,
         type: String(req.headers['content-type'] || 'application/octet-stream'),
         disposition: req.headers['content-disposition'] ? String(req.headers['content-disposition']) : null,
-        etag,
-      });
-      res.writeHead(200, { ETag: `"${etag}"` });
+        etag: md5(body),
+      };
+      objects.set(key, object);
+      if (putHook) await putHook({ key, ...object });
+      res.writeHead(200, { ETag: `"${objects.get(key)?.etag ?? object.etag}"` });
       return res.end();
     }
     const object = objects.get(key);
     if (op === 'GET' || op === 'HEAD') {
       if (!object) return refuse(res, req, 404, 'NoSuchKey');
+      if (req.headers['if-match'] && !matches(req.headers['if-match'], object.etag)) return refuse(res, req, 412, 'PreconditionFailed');
       const disposition = (op === 'GET' && url.searchParams.get('response-content-disposition')) || object.disposition;
       res.writeHead(200, {
         'Content-Type': (op === 'GET' && url.searchParams.get('response-content-type')) || object.type,
@@ -210,7 +292,8 @@ export async function startFakeR2({
         ETag: `"${object.etag}"`,
         ...(disposition ? { 'Content-Disposition': disposition } : {}),
       });
-      return res.end(op === 'GET' ? object.body : undefined);
+      if (op === 'HEAD') return res.end();
+      return stream(res, object.body);
     }
     if (op === 'DELETE') {
       objects.delete(key);
@@ -247,11 +330,32 @@ export async function startFakeR2({
     get deletes() {
       return counts.DELETE;
     },
+    get sentBytes() {
+      return counts.sentBytes;
+    },
+    get cutOff() {
+      return counts.cutOff;
+    },
     // The next request of this kind ('PUT', 'GET', 'HEAD' or 'DELETE') answers this status.
     failNext(op, status = 503) {
       outages.push({ op: String(op).toUpperCase(), status });
     },
-    // The time links are judged against, in milliseconds; no argument puts the real clock back.
+    // The next request of this kind is read and never answered.
+    hangNext(op) {
+      hangs.push(String(op).toUpperCase());
+    },
+    // Called with { key, body, type, disposition, etag } after a PUT is stored and before it is
+    // answered; awaited. The answer's ETag is the object's after the hook. No argument removes it.
+    onPut(fn) {
+      putHook = typeof fn === 'function' ? fn : null;
+    },
+    // The object's ETag no longer matches its bytes, as a store that corrupted it would answer.
+    corruptEtag(key) {
+      const object = objects.get(key);
+      if (!object) throw new Error(`The stand-in has no object at ${key}.`);
+      object.etag = md5(Buffer.concat([object.body, Buffer.from('\0corrupted')]));
+    },
+    // The time links and request dates are judged against, in milliseconds; no argument puts the real clock back.
     useClock(fn) {
       clock = typeof fn === 'function' ? fn : now;
     },
