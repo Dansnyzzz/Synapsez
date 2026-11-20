@@ -313,7 +313,15 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
 - [ ] **Step 4: Implement the store.**
   - **Writes** (`createAttachment`, `replaceAttachment`, version inserts, `chatShare`'s copy at `routes/chatShare.js:587`, which goes through `createAttachment`):
     - with `r2`, `putBlob(newBlobKey(...), Buffer.from(data, 'base64'), storedTypeOf(mime) + filename)` comes **before** the insert;
-    - if the insert throws, `removeBlobs([key])` is best effort and the error is rethrown.
+    - if the insert throws, the key is **queued in `blob_trash`**, not removed at once. Ruled 2026-11-21 (Task 2 review I-1): a lost reply after a commit must not delete an object its row holds, and `emptyBlobTrash` already spares any key a row holds.
+    - A definite failure, where no row was written (`!rows[0]`), may still remove at once. The error is rethrown.
+  - **Rulings, 2026-11-21 (Task 2 review):**
+    - **Single getters** throw each storage error with its own plain sentence and status: unavailable 503, changed 409, too large 413, missing 404. This is accepted in place of the one storage sentence.
+    - **A batch read** (`getAttachments`) keeps an unreadable file in the result with no `data` and `unreadable: <sentence>`. `toParts` writes `[<name> — could not be read just now: <sentence>]`, never "no longer included in full". Errors that are not storage errors are logged, not swallowed.
+    - **`storageBytesByUser`** (billing) leaves out pending rows. `bytesOfUser` (room) keeps counting them.
+    - **`finishPendingUpload`** refuses to finish without a usable ETag.
+    - **`emptyBlobTrash`** moves a key whose delete failed to the back of the queue (`queued_at = NOW()`), so a key that can never be deleted cannot stall the run.
+    - **Accepted risk:** a function killed between `putBlob` and the INSERT leaves an object no row or trash entry names. It costs a little storage and loses no data. A bucket reconcile is a follow-up, not this release.
   - **A rewrite:** in one transaction, insert the version row with the old key, then update the attachment to the new key. The new bytes are put before the transaction.
   - **Reads:** select `blob_key` and `blob_etag` alongside `data`. When `blob_key` is set, fill `data` from `(await getBlob(key, { maxBytes: maxAttachmentBytes(), etag: blob_etag })).toString('base64')`. `BlobChanged` and `BlobTooLarge` surface as that file being unreadable (the storage sentence); they never crash a batch. Batch getters go through a 4-wide pool. **Writes record `blob_etag`** from `putBlob`'s `{ etag }`.
   - **Pending rows:** every existing getter, list, sum and shelf query adds `AND pending_until IS NULL`, except `bytesOfUser`, which includes pending rows by their declared `bytes`.
@@ -393,6 +401,8 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
 - [ ] **Step 6: Commit by path:** `feat(storage): files already in the database move to object storage, checked, a batch a day`.
 
 ### Task 4: Uploads through signed links (server and browser)
+
+> **Ruling 2026-11-21 (Task 2 review, concern 9): what a model is sent inline stays at today's ceiling.** Storage allows 25 MB per file, but `loadForTranscript` and `toParts` send a file's bytes inline to a model only up to **5 MB per file and 20 MB per turn**. A larger file, or one past the turn's budget, is given as its extracted text when it has some, with a note that the assistant can open it with its file tools. That keeps instance memory and provider request sizes where they are today. Add tests to `test/attachments.test.mjs`.
 
 **Files:**
 - Modify:
