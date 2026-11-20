@@ -1776,4 +1776,14 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     'Ephapse không dàn trang được sơ đồ này, do lỗi của chính Ephapse chứ không phải ở nội dung bạn gửi. Hãy vẽ nó bằng `svg`.',
   'This diagram comes to {0}KB drawn, over the {1}KB a picture in the conversation may be: shorten the lines in its boxes, or split it into two drawings.':
     'Sơ đồ này khi vẽ ra nặng {0}KB, vượt quá {1}KB cho phép với một hình trong cuộc trò chuyện: hãy rút gọn các dòng trong hộp, hoặc tách thành hai hình.',
+
+  /* ── kho tệp (server/blobs/) ── */
+  'File storage cannot be reached right now. Try again in a moment.': 'Không truy cập được kho tệp lúc này. Hãy thử lại sau ít phút.',
+  'This file is no longer in file storage.': 'Tệp này không còn trong kho tệp.',
+  'Signed links need object storage.': 'Liên kết có chữ ký cần có kho lưu trữ đối tượng.',
+  'File bytes are kept in the database on this deployment, not in object storage.':
+    'Trên bản triển khai này, dữ liệu tệp được giữ trong cơ sở dữ liệu, không phải trong kho lưu trữ đối tượng.',
+  'That is not a usable file storage key.': 'Đây không phải là một khoá kho tệp dùng được.',
+  'File bytes must be a Buffer.': 'Dữ liệu tệp phải là một Buffer.',
+  'A signed upload needs its size in bytes.': 'Liên kết tải lên có chữ ký cần biết kích thước tệp, tính bằng byte.',
 };
