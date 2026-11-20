@@ -29,6 +29,11 @@
 - **Files already in the database move automatically** in the daily run, **plus a command** that moves them all.
 - **The largest file kept in a conversation is 25 MB** (`25 * 1024 * 1024` bytes). Bigger files still go only to the cloud computer.
 
+**Which data goes where (owner, 2026-11-20).** "tôi muốn luôn các data files của supabase tự động chuyển qua hết R2 để hợp nhất luôn … cũng như tối ưu lại storage supabase … supabase với R2 thì cái data nào tốt cho cái nào thì cho provider đó giữ (tùy bạn) miễn sao tối ưu the best storage project". The allocation:
+- **R2:** file bytes (`attachments.data`, `attachment_versions.data`) and preview pictures (`attachments.thumb`, `project_files.thumb`).
+- **Postgres:** everything queried, searched or rewritten every few seconds: rows and metadata, `project_files.text`, `vision_text`, `doc_chunks`, `skills.files`, `screens.frame`, `user_settings`.
+- **After the move**, compact the file tables once (`VACUUM (FULL, ANALYZE)` on `attachments`, `attachment_versions`, `project_files`) and report table sizes.
+
 **Settings:** `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`.
 - With all four set, the backend is `r2`. Otherwise it is `db`.
 - Some but not all set: log one warning that names the missing variables, never a value, then use `db`.
@@ -234,7 +239,32 @@ CREATE TRIGGER attachments_blob_trash AFTER DELETE OR UPDATE OF blob_key ON atta
 DROP TRIGGER IF EXISTS attachment_versions_blob_trash ON attachment_versions;
 CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key ON attachment_versions
   FOR EACH ROW EXECUTE FUNCTION queue_blob_trash();
+
+-- Preview pictures live in R2 too (owner, 2026-11-20: each kind of data where it fits best).
+ALTER TABLE attachments   ADD COLUMN IF NOT EXISTS thumb_key TEXT;
+ALTER TABLE project_files ADD COLUMN IF NOT EXISTS thumb_key TEXT;
+CREATE OR REPLACE FUNCTION queue_thumb_trash() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.thumb_key IS NOT NULL THEN
+      INSERT INTO blob_trash (key) VALUES (OLD.thumb_key) ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF OLD.thumb_key IS NOT NULL AND OLD.thumb_key IS DISTINCT FROM NEW.thumb_key THEN
+    INSERT INTO blob_trash (key) VALUES (OLD.thumb_key) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS attachments_thumb_trash ON attachments;
+CREATE TRIGGER attachments_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON attachments
+  FOR EACH ROW EXECUTE FUNCTION queue_thumb_trash();
+DROP TRIGGER IF EXISTS project_files_thumb_trash ON project_files;
+CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON project_files
+  FOR EACH ROW EXECUTE FUNCTION queue_thumb_trash();
 ```
+  - **Preview keys** are `newBlobKey(userId, id) + '-thumb'`, where `id` is the attachment's or project file's id.
+  - **The trash run's "still referenced" check** also looks at `attachments.thumb_key` and `project_files.thumb_key`.
   Check that `server/store/pglite.js` runs it: PGlite includes plpgsql. Then check that the schema-status script and `test/schema.test.mjs` still pass.
 - [ ] **Step 2: Write `test/blob-store.test.mjs`, failing.**
   - It runs on PGlite with the `r2` backend pointed at the stand-in, and again with `db` for parity.
@@ -266,6 +296,11 @@ CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key
     - `dropPendingUploads` removes only expired ones, and their keys go to the trash.
   - **`BlobUnavailable`** from the stand-in on `getAttachment` propagates as an error carrying the wording sentence, not a crash.
   - **Size:** `saveUpload` of 25 MB passes and 25 MB + 1 is refused with `r2`; with `db` the limit stays 5 MB.
+  - **Preview pictures, with `r2`:**
+    - a new upload's and a new project source's `thumb` is stored at `thumb_key`, and `thumb` is null;
+    - `getAttachmentThumb` returns the same picture from either backend;
+    - deleting the row, or replacing its preview, queues the old `thumb_key`;
+    - the project shelf listing returns `thumbUrl` (`/api/projects/<pid>/files/<fid>/thumb`) for an R2-held preview and an inline `thumb` for a database-held one.
 - [ ] **Step 3: Run it.** It fails.
 - [ ] **Step 4: Implement the store.**
   - **Writes** (`createAttachment`, `replaceAttachment`, version inserts, `chatShare`'s copy at `routes/chatShare.js:587`, which goes through `createAttachment`):
@@ -277,6 +312,9 @@ CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key
   - **`pruneUnreachableFiles`** also deletes rows whose `pending_until < NOW()`.
   - **`storageReport`** (used by `scripts/storage.js` and admin) adds `inDatabaseBytes` and `inObjectStoreBytes`, plus counts.
   - **`MAX_ATTACHMENT_BYTES`:** keep the 5 MB constant for `db`. Add `maxAttachmentBytes()` returning `25 * 1024 * 1024` when `blobBackend() === 'r2'`. Use it everywhere the limit is checked today (`server/attachments.js:169`, `:207`, `:260`, and `LIMITS`).
+  - **Preview pictures,** when `r2`: decode the cleaned data URL (`cleanThumb`), then `putBlob(key, bytes, { type: <png|jpeg|webp>, disposition: 'inline' })`, and store `thumb_key` with `thumb` null.
+    - Readers: `getAttachmentThumb` and the project shelf. The shelf returns `thumbUrl` for keyed previews.
+    - `listProjectFiles` (`pg.js` around line 3669) must no longer select inline thumbs for keyed rows.
   - **`emptyBlobTrash`:**
     1. select up to 2,000 keys oldest first;
     2. drop from the trash, without deleting, those still referenced by a row;
@@ -303,7 +341,9 @@ CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key
 
 **Interfaces:**
 - **Consumes:** Task 2's columns and store.
-- **Produces:** `moveToObjectStorage({ budgetBytes = Infinity, budgetMs = Infinity, onProgress } = {})` → `{ moved, movedBytes, skipped, failed, left }`. With backend `db` it returns at once with `{ moved: 0, …, left: <count> }`.
+- **Produces:**
+  - `moveToObjectStorage({ budgetBytes = Infinity, budgetMs = Infinity, onProgress } = {})` → `{ moved, movedBytes, skipped, failed, left }`, previews included. With backend `db` it returns at once with `{ moved: 0, …, left: <count> }`.
+  - `compactFileTables({ force = false } = {})` → `{ ran: boolean, before: number, after: number }`.
 
 - [ ] **Step 1: Write the failing section in `test/blob-store.test.mjs`.** Seed 5 attachments and 3 versions with `data` on the `db` backend, then switch to `r2` and run the move. Check that:
   - all 8 rows now have `blob_key` and null `data`, the stand-in has 8 objects, and their bytes equal the originals;
@@ -311,6 +351,14 @@ CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key
   - **a rewrite during the move:** change one row's `data` between the put and the update (a hook on the stand-in's PUT), and it is `skipped` with `data` intact;
   - **budgets:** `budgetBytes` stops after the first file over the line, `budgetMs` stops on the clock, and a second run finishes the rest;
   - **never cleared without a copy:** with `failNext('PUT', 503)`, no row loses `data`.
+  - **Previews:** 4 seeded `thumb` data URLs (2 attachments, 2 project files) move to `thumb_key` with `thumb` null. The bytes, decoded from the data URL, equal the object, and the same verify and skip rules apply (`md5(thumb)`).
+  - **Compaction:**
+    - when nothing is left to move, `compactFileTables()` runs `VACUUM (FULL, ANALYZE)` on `attachments`, `attachment_versions` and `project_files` once, and records `storage:compacted_at`;
+    - a second call is a no-op;
+    - after a new database-held file appears, which only happens on `db` or while R2 is unreachable, it may run again.
+
+    On PGlite, assert that it ran (the setting) and that every row reads back the same afterwards.
+  - **Size report:** `storageReport()` returns `databaseBytes` and a `tables` array of `{ name, bytes }`, largest first, alongside `inDatabaseBytes` and `inObjectStoreBytes`.
 - [ ] **Step 2: Run it.** It fails.
 - [ ] **Step 3: Implement `move.js`.** For each table, `attachments` then `attachment_versions`, oldest first, batches of 20:
   1. `md5 = createHash('md5').update(row.data).digest('hex')` over the base64 text, which is what Postgres `md5(data)` hashes;
@@ -321,9 +369,17 @@ CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key
   6. `UPDATE … SET blob_key = $key, data = NULL WHERE id = $id AND blob_key IS NULL AND md5(data) = $md5`.
 
   When no row is updated, `skipped++` and `removeBlobs([key])`. When verification fails, `failed++` and `removeBlobs([key])`.
+  - **Then previews,** for `attachments.thumb` and `project_files.thumb`, by the same steps: decode the data URL (`/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/`), key `newBlobKey(userId, id) + '-thumb'`, then `UPDATE … SET thumb_key = $key, thumb = NULL WHERE id = $id AND thumb_key IS NULL AND md5(thumb) = $md5`.
+  - **`compactFileTables()`** (also exported from `move.js`). It runs only when `moveToObjectStorage` reports `left === 0` and `storage:compacted_at` is unset or older than the newest database-held write.
+    - It runs `VACUUM (FULL, ANALYZE)` per table, outside any transaction: the pg pool runs one statement per call, which is fine.
+    - It logs each table's size before and after.
+    - Then it sets `storage:compacted_at`.
+    - A failure is logged and retried the next day; it never throws into the heartbeat.
+  - **`storageReport`** (`pg.js`) adds `databaseBytes: pg_database_size(current_database())` and `tables`, which lists `pg_total_relation_size` for every table in the public schema, largest first. The admin storage report and `scripts/storage.js` print them.
 - [ ] **Step 4: Wire it in.**
-  - **`runHeartbeat`** (`server/app.js` around line 619), after the last existing step: `await moveToObjectStorage({ budgetBytes: 200_000_000, budgetMs: Math.min(120_000, remaining()) }).catch((err) => log.warn('moving files failed', { error: String(err?.message || err).slice(0, 160) }))`.
+  - **`runHeartbeat`** (`server/app.js` around line 619), after the last existing step: `const moved = await moveToObjectStorage({ budgetBytes: 200_000_000, budgetMs: Math.min(120_000, remaining()) }).catch((err) => { log.warn('moving files failed', { error: String(err?.message || err).slice(0, 160) }); return null; })`. Then, when `moved?.left === 0`, `await compactFileTables().catch(() => {})`.
   - **`scripts/storage.js --move`** runs it with no budget and prints `moved N files (X MB), Y left` every batch. Ctrl-C is safe. With backend `db` it says the four settings are missing and exits 1.
+  - **`--compact`** runs `compactFileTables()` after the move whatever the setting says, and prints the size report before and after.
   - **`scripts/copy-database.js`:** if the source has rows with `blob_key` and the target's environment has `R2_BUCKET` set to a different bucket than the source's, refuse with a sentence that says both deployments must share the bucket.
 - [ ] **Step 5: Run the tests.** `node test/blob-store.test.mjs`, `node test/http.test.mjs` (the heartbeat route), `npm run lint` and typecheck.
 - [ ] **Step 6: Commit by path:** `feat(storage): files already in the database move to object storage, checked, a batch a day`.
@@ -435,6 +491,10 @@ CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key
     - with `r2`, `img-src`, `media-src`, `connect-src` and `frame-src` each include `objectStoreOrigin()`, and nothing else changed;
     - with `db`, the policy equals today's text exactly.
   - **The artifact run route** (`/attachments/:id/run`) still serves generated HTML from the server: read through the store, never redirected.
+  - **Previews:**
+    - `GET /api/attachments/:id/thumb` for an R2-held preview → 200 from the server, with the picture's type and `Cache-Control: private, max-age=31536000, immutable`, read from R2. No redirect.
+    - The new `GET /api/projects/:projectId/files/:fileId/thumb` behaves the same, for the owner only, and gives 404 for another account's project.
+    - A database-held preview behaves as today.
 - [ ] **Step 2: Run them.** They fail.
 - [ ] **Step 3: Implement.**
   - **In the download route**, after the access check and the machine branch:
@@ -442,6 +502,8 @@ CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key
     - otherwise keep today's path, reading `data` through the store.
   - **Generated files** keep their no-cache semantics, which hold because the redirect is no-store and each rewrite has a new key.
   - **`server/securityHeaders.js`:** build the policy with the origin appended only when `objectStoreOrigin()` is non-null. Keep today's exported constant for `db`, and export a function for the live value.
+  - **The preview routes** read through `getAttachmentThumb` and a new `getProjectFileThumb(userId, projectId, fileId)`, which returns `{ type, bytes }`.
+  - **The project shelf in the browser** (find where `public/js` draws `project_files` thumbs) uses `thumbUrl` when the listing gives one, and the inline `thumb` otherwise.
 - [ ] **Step 4: The browser test** (`test/ui-files.test.mjs`): replace the `// Task 5` marker. Check that:
   - the download returns the same bytes;
   - a PNG in a message renders through the redirect, with no console CSP error;
@@ -509,4 +571,4 @@ CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key
   - per-key DELETE instead of `DeleteObjects` (Task 2);
   - the route paths under `/api/attachments/…` (Task 4);
   - `content-length` signed only after the live check (Task 1).
-- **Names used across tasks:** `blobBackend`, `putBlob`, `getBlob`, `headBlob`, `removeBlobs`, `signPut`, `signGet`, `newBlobKey`, `storedTypeOf`, `isRiskyType`, `objectStoreOrigin`, `maxAttachmentBytes`, `emptyBlobTrash`, `moveToObjectStorage`, `createPendingUpload`, `getPendingUpload`, `finishPendingUpload`, `dropPendingUploads`, `countPendingUploads`, `blobKeyOf`, `describeUpload`.
+- **Names used across tasks:** `blobBackend`, `putBlob`, `getBlob`, `headBlob`, `removeBlobs`, `signPut`, `signGet`, `newBlobKey`, `storedTypeOf`, `isRiskyType`, `objectStoreOrigin`, `maxAttachmentBytes`, `emptyBlobTrash`, `moveToObjectStorage`, `createPendingUpload`, `getPendingUpload`, `finishPendingUpload`, `dropPendingUploads`, `countPendingUploads`, `blobKeyOf`, `describeUpload`, `compactFileTables`, `getProjectFileThumb`.

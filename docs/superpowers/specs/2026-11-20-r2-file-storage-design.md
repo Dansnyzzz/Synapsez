@@ -28,18 +28,22 @@ On 2026-11-17 the owner kept Vercel and Supabase Postgres and chose to move file
 | Files already in the database | **Moved automatically** by the daily maintenance run, **plus a command** that moves them all at once. |
 | Largest file kept in a conversation | **25 MB** (from 5 MB). Bigger files still go only to the cloud computer, as today. |
 | Part 1 of the design (architecture and the two paths) | Approved. |
+| Which data goes where (added 2026-11-20) | Owner: "tôi muốn luôn các data files của supabase tự động chuyển qua hết R2 để hợp nhất luôn … cũng như tối ưu lại storage supabase … supabase với R2 thì cái data nào tốt cho cái nào thì cho provider đó giữ (tùy bạn) miễn sao tối ưu the best storage project". So every file's data moves to R2 automatically, each kind of data lives where it fits best (the allocation below), and Supabase is compacted after the move. |
 
 ## What moves and what stays
 
+The rule (owner, 2026-11-20) is that each kind of data lives where it fits best. **Binary data that people download or look at goes to R2**: it is the bulk of the bytes, R2 storage is about 11× cheaper, and reading it back costs nothing. **What is queried, searched, joined or rewritten every few seconds stays in Postgres.**
+
 - **Moves to R2:**
   - the bytes in `attachments.data` (every origin: upload, generated, rendered, step);
-  - the bytes in `attachment_versions.data`.
-- **Stays in Postgres:**
-  - every row and its metadata: name, type, size, owner, conversation, origin, source Markdown, extracted text, vision text;
-  - thumbnails (`attachments.thumb`, `project_files.thumb`): a few KB each, and the shelf always wants them;
-  - skill files (`skills.files`), which are small text;
-  - the live screen frame (`screens.frame`), which is overwritten every few seconds;
-  - artifact storage values (`user_settings`).
+  - the bytes in `attachment_versions.data`;
+  - **preview pictures** (`attachments.thumb`, `project_files.thumb`). They are up to about 150 KB each (`MAX_THUMB_CHARS` 200,000), and the project shelf listing sends them inline today, so every shelf load pulls them out of the database and spends Supabase's egress. From R2 they are served by the app itself, with a year-long browser cache (see Download).
+- **Stays in Postgres, and why:**
+  - every row and its metadata: name, type, size, owner, conversation, origin, source Markdown. These are queried and joined.
+  - extracted text, vision text and search chunks (`project_files.text`, `attachments.vision_text`, `doc_chunks`). They are searched and put into prompts.
+  - skill files (`skills.files`): at most 10 × 20 KB of text, read whole with the skill they belong to.
+  - the live screen frame (`screens.frame`): one row per account, overwritten every few seconds. In R2 every frame would be a paid write and would use up the free million a month.
+  - artifact storage values (`user_settings`), which are small key–value pairs.
 - **Unchanged:** a file too big to keep (over 25 MB) goes to the account's cloud computer and keeps its row with no bytes (`saveMachineFile`).
 
 ## Architecture
@@ -94,6 +98,7 @@ CREATE TABLE IF NOT EXISTS blob_trash (
 );
 ```
 
+- **Preview pictures** get their own columns: `thumb_key` on `attachments` and `project_files`. A preview lives in `thumb`, as a data URL, or at `thumb_key`, never both. A second trigger function queues a deleted or replaced `thumb_key` the same way.
 - **Invariant:**
   - a row's bytes are in exactly one place: `blob_key` set and `data` null, or `blob_key` null and `data` set;
   - the one exception is a pending upload: `blob_key` set, `pending_until` set, and the object possibly not there yet.
@@ -138,6 +143,8 @@ The browser keeps today's path for a server running the `db` backend. `boot.atta
   - These are `text/html`, `image/svg+xml`, XML, JavaScript, and anything else the existing route already treats as active content.
   - The server reads them from R2 and serves them itself, under today's `default-src 'none'` policy, because a signed R2 response cannot carry that policy. They are small text.
 - **Share links and shared chats** use the same route, so they get the same behaviour.
+- **Preview pictures** (`/api/attachments/:id/thumb`, plus a new `/api/projects/:projectId/files/:fileId/thumb`) are **not** redirected. The server reads the small object from R2 and serves it with today's `Cache-Control: private, max-age=31536000, immutable`, so the browser fetches each one once. A signed redirect couldn't be cached that long.
+  - The project shelf listing sends that address instead of an inline data URL; one held in the database still goes inline until it is moved.
 - **CSP** adds only `https://<account>.r2.cloudflarestorage.com`, and only where it is needed: `img-src`, `media-src`, `connect-src` (for the upload PUT), and `frame-src` for the PDF viewer.
 
 ## Moving the files already in the database
@@ -151,6 +158,14 @@ The browser keeps today's path for a server running the `db` backend. `boot.atta
 - **The daily run** calls it with a budget of 200 MB and 120 s.
 - **`node scripts/storage.js --move`** calls it with no budget, prints progress, and can be stopped and restarted at any point.
 - **Reporting.** `scripts/storage.js` and the admin storage report show bytes still in the database versus in R2.
+
+## Supabase after the move
+
+- **Compaction.** Clearing `data` and `thumb` does not make the database smaller by itself. Postgres keeps the freed space inside the table files, and Supabase's free plan measures that size. So the space has to be given back:
+  - **When to compact:** once the move finds nothing left to move, the daily run compacts the file tables **once**: `VACUUM (FULL, ANALYZE)` on `attachments`, `attachment_versions` and `project_files`. It records the date in `settings` (`storage:compacted_at`) and doesn't repeat it unless new database-held bytes appear.
+  - **The lock:** `VACUUM FULL` rewrites a table and locks it while it does. With the bytes gone the tables are small, so it takes seconds, during the nightly run.
+  - **By hand:** `node scripts/storage.js --move --compact` does the same on demand.
+- **Size report.** `storageReport` adds the database's size (`pg_database_size`) and each table's (`pg_total_relation_size`), largest first, together with the bytes in R2 and the bytes still in the database. `scripts/storage.js` and the admin storage report show it, so the owner can see what fills Supabase.
 
 ## Room, billing and the deployment total
 
@@ -232,7 +247,7 @@ Until step 5, Ephapse keeps using the database exactly as today.
 - A public or custom-domain bucket. Signed links work only on R2's S3 address, which is fine here.
 - Sending R2 links to model providers instead of bytes.
 - Infrequent Access storage.
-- Thumbnails and the screen frame stay in Postgres.
+- The screen frame, skill files, extracted text and search chunks stay in Postgres, for the reasons given under "What moves and what stays".
 - `db:copy` (`scripts/copy-database.js`) copies `blob_key` with the rows, so two deployments copying data must share the bucket. It says so and refuses when the target has R2 set to a different bucket.
 
 ## Facts checked (2026-11-20)
