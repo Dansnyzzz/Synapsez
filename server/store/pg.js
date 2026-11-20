@@ -4,8 +4,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { neon } from '@neondatabase/serverless';
 import { vnDay } from '../billing/period.js';
-import { BlobMissing, blobBackend, getBlob, newBlobKey, putBlob, removeBlobs, storedTypeOf } from '../blobs/index.js';
+import {
+  BlobChanged,
+  BlobMissing,
+  BlobTooLarge,
+  BlobUnavailable,
+  blobBackend,
+  getBlob,
+  newBlobKey,
+  putBlob,
+  recordableEtag,
+  removeBlobs,
+  storedTypeOf,
+} from '../blobs/index.js';
 import { mapWithLimit } from '../util/parallel.js';
+import { log } from '../util/trace.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -343,6 +356,8 @@ const PENDING_MINUTES = 15;
 // The columns that say where a row's bytes are. The store reads them and never hands them on: a key
 // carries the account's id, and a caller that wants one asks blobKeyOf.
 const STORAGE_COLUMNS = ['blob_key', 'blob_etag', 'thumb_key', 'pending_until'];
+// What storage itself says when a file cannot be read: each a plain sentence for the person.
+const STORAGE_ERRORS = [BlobUnavailable, BlobChanged, BlobTooLarge, BlobMissing];
 // A preview as a data URL: the three picture types cleanThumb lets through.
 const THUMB_URL = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/;
 // A preview's type from its first bytes, for one read back from storage, which hands back bytes only.
@@ -562,7 +577,10 @@ export function createPgStore(connectionString) {
     const list = keys.filter(Boolean);
     if (list.length) await q('INSERT INTO blob_trash (key) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING', [list]).catch(() => {});
   };
-  // Removed now if storage will, queued for the sweep otherwise.
+  // Removed now if storage will, queued for the sweep otherwise. Only where no row can hold the keys
+  // (a write that answered with no row). A write that threw is not that: the reply may have been lost
+  // after the database committed, and the row would then point at an object removed under it. Those
+  // keys are queued instead (queueTrash), and the trash run spares any key a row holds (review, I-1).
   const forgetBlobs = async (keys) => {
     const list = keys.filter(Boolean);
     if (!list.length) return;
@@ -606,21 +624,38 @@ export function createPgStore(connectionString) {
   // A row as a getter hands it back: `data` as base64 wherever the bytes are, and nothing of where.
   // A read that fails throws the store's own error (BlobUnavailable, BlobChanged, BlobTooLarge,
   // BlobMissing), each a plain sentence with a status, so the file is unreadable rather than wrong.
-  async function withBytes(row) {
-    if (!row) return null;
+  const withoutStorage = (row) => {
     const out = { ...row };
     for (const column of STORAGE_COLUMNS) delete out[column];
+    return out;
+  };
+  async function withBytes(row) {
+    if (!row) return null;
+    const out = withoutStorage(row);
     if (row.blob_key) {
       const bytes = await getBlob(row.blob_key, { maxBytes: maxAttachmentBytes(), etag: row.blob_etag ?? undefined });
       out.data = bytes.toString('base64');
     }
     return out;
   }
-  // Several, four reads at a time. One that cannot be read is left out, as a file that is not there
-  // is, rather than failing the others; server/blobs/ has logged why.
+  // Several, four reads at a time. One that cannot be read stays in the batch with no `data` and
+  // `unreadable`, the sentence why (Task 2 review, I-2): the turn says so in its place, rather than
+  // leave it out as though it had been sent long ago. Storage's own errors have been logged by
+  // server/blobs/; anything else is logged here, by the file id's first 8 characters and the
+  // error's name only, and the person reads the storage sentence.
   async function withBytesEach(rows) {
-    const read = await mapWithLimit(rows, READS_AT_ONCE, (row) => withBytes(row).catch(() => null));
-    return read.filter(Boolean);
+    return mapWithLimit(rows, READS_AT_ONCE, async (row) => {
+      try {
+        return await withBytes(row);
+      } catch (err) {
+        const known = STORAGE_ERRORS.some((kind) => err instanceof kind);
+        if (!known) log.warn('a stored file could not be read', { idHint: String(row.id).slice(0, 8), error: String(err?.name || 'Error') });
+        const out = withoutStorage(row);
+        delete out.data;
+        out.unreadable = known ? err.message : new BlobUnavailable().message;
+        return out;
+      }
+    });
   }
   // A preview as the routes serve it, a data URL, wherever it is kept; null when there is none.
   async function thumbOf(row) {
@@ -2554,7 +2589,8 @@ export function createPgStore(connectionString) {
         );
         return rows[0];
       } catch (err) {
-        await forgetBlobs([placed.blobKey, preview.thumbKey]);
+        // Queued, not removed: the row may have gone in before the reply was lost (see forgetBlobs).
+        await queueTrash([placed.blobKey, preview.thumbKey]);
         throw err;
       }
     },
@@ -2732,7 +2768,8 @@ export function createPgStore(connectionString) {
      * whatever the batch holds and Postgres can reuse the plan.
      */
     // With the bytes in object storage (schema 54) the rows are small and the bytes come from there,
-    // four at a time; a file that cannot be read is left out of the batch, never the reason it fails.
+    // four at a time; a file that cannot be read stays in the batch marked `unreadable`, never the
+    // reason it fails.
     async getAttachments(userId, ids) {
       if (!ids?.length) return [];
       const BATCH = 2;
@@ -3052,7 +3089,9 @@ export function createPgStore(connectionString) {
           [id, userId, placed.data, bytes, source ?? null, name ?? null, mime ?? null, `${id}-v${revision}`, revision, placed.blobKey, placed.blobEtag],
         );
       } catch (err) {
-        await forgetBlobs([placed.blobKey]);
+        // Queued, not removed: a rewrite that committed before its reply was lost holds this key,
+        // and removing it would lose the newest edit (see forgetBlobs).
+        await queueTrash([placed.blobKey]);
         throw err;
       }
       // Gone between the read above and the write: the new bytes have no row to hold them.
@@ -3288,7 +3327,10 @@ export function createPgStore(connectionString) {
     },
     // The upload arrived and was checked: it becomes a file like any other, its preview kept where
     // previews are, and its reads pinned to the ETag the check saw. Null when it is not in flight.
+    // Never without that ETag (review, M-2): a file whose reads cannot be pinned is not finished.
     async finishPendingUpload(userId, id, { bytes, thumb = null, kind = null, etag = null }) {
+      const tag = recordableEtag(etag);
+      if (!tag) throw new Error('An upload cannot be finished without the ETag of the file that arrived.');
       const preview = await placeThumb(userId, id, thumb);
       let rows;
       try {
@@ -3298,10 +3340,10 @@ export function createPgStore(connectionString) {
                   blob_etag = $7, created_at = NOW()
             WHERE id = $1 AND user_id = $2 AND pending_until >= NOW()
         RETURNING id, name, mime, kind, bytes, origin, created_at`,
-          [id, userId, bytes, kind, preview.thumb, preview.thumbKey, etag || null],
+          [id, userId, bytes, kind, preview.thumb, preview.thumbKey, tag],
         );
       } catch (err) {
-        await forgetBlobs([preview.thumbKey]);
+        await queueTrash([preview.thumbKey]);
         throw err;
       }
       if (!rows[0]) await forgetBlobs([preview.thumbKey]);
@@ -3324,13 +3366,17 @@ export function createPgStore(connectionString) {
     // a batched DeleteObjects: no XML or Content-MD5 to get wrong, and only confirmed keys leave.
     // `removed` is what went; `kept` is what this run took up and left queued. With files kept in the
     // database nothing is asked of storage, and the queue waits for it.
-    async emptyBlobTrash({ budgetMs = 20_000 } = {}) {
+    // A key whose delete failed goes to the back of the queue (review, M-4), so keys that can never
+    // be deleted cannot fill every run's batch and stall the rest behind them. `limit` is how many
+    // keys one run takes up, at most 2,000.
+    async emptyBlobTrash({ budgetMs = 20_000, limit = TRASH_BATCH } = {}) {
       if (blobBackend() !== 'r2') {
         const waiting = await q('SELECT COUNT(*)::int AS n FROM blob_trash');
         return { removed: 0, kept: Number(waiting[0]?.n) || 0 };
       }
       const startedAt = Date.now();
-      const batch = (await q('SELECT key FROM blob_trash ORDER BY queued_at, key LIMIT $1', [TRASH_BATCH])).map((r) => r.key);
+      const take = Math.min(Math.max(Math.trunc(Number(limit)) || TRASH_BATCH, 1), TRASH_BATCH);
+      const batch = (await q('SELECT key FROM blob_trash ORDER BY queued_at, key LIMIT $1', [take])).map((r) => r.key);
       if (!batch.length) return { removed: 0, kept: 0 };
       const held = await q(
         `DELETE FROM blob_trash t
@@ -3345,12 +3391,15 @@ export function createPgStore(connectionString) {
       const spared = new Set(held.map((r) => r.key));
       const loose = batch.filter((key) => !spared.has(key));
       let removed = 0;
+      const failed = [];
       for (let at = 0; at < loose.length; at += TRASH_REMOVE_PER_CALL) {
         if (Date.now() - startedAt >= budgetMs) break;
         const done = await removeBlobs(loose.slice(at, at + TRASH_REMOVE_PER_CALL));
         if (done.removed.length) await q('DELETE FROM blob_trash WHERE key = ANY($1::text[])', [done.removed]);
         removed += done.removed.length;
+        failed.push(...done.failed);
       }
+      if (failed.length) await q('UPDATE blob_trash SET queued_at = NOW() WHERE key = ANY($1::text[])', [failed]);
       return { removed, kept: loose.length - removed };
     },
 
@@ -4037,7 +4086,7 @@ export function createPgStore(connectionString) {
           ],
         );
       } catch (err) {
-        await forgetBlobs([preview.thumbKey]);
+        await queueTrash([preview.thumbKey]);
         throw err;
       }
       // `AND user_id` because this one had no ownership test at all — not in the
@@ -6449,13 +6498,15 @@ export function createPgStore(connectionString) {
      * here), plus the kept earlier copies. A Map of user id to bytes; an account with no
      * files is 0.
      */
+    // What is billed is what is kept (review, M-1): a direct upload still in flight (schema 54) is
+    // left out here, though bytesOfUser counts it against the account's room.
     async storageBytesByUser(userIds) {
       const ids = [...new Set((userIds || []).map(String))];
       const sizes = new Map(ids.map((id) => [id, 0]));
       if (!ids.length) return sizes;
       const rows = await q(
         `SELECT u.id,
-                (SELECT COALESCE(SUM(a.bytes), 0) FROM attachments a WHERE a.user_id = u.id AND a.origin <> 'machine')
+                (SELECT COALESCE(SUM(a.bytes), 0) FROM attachments a WHERE a.user_id = u.id AND a.origin <> 'machine' AND a.pending_until IS NULL)
               + (SELECT COALESCE(SUM(v.bytes), 0) FROM attachment_versions v WHERE v.user_id = u.id) AS n
            FROM unnest($1::text[]) AS u(id)`,
         [ids],

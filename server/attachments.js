@@ -608,11 +608,19 @@ export async function loadForTranscript(userId, messages, { extractText = false,
    */
   if (cache) {
     const missing = live.filter((id) => !cache.has(id));
-    if (missing.length) for (const row of await store.getAttachments(userId, missing)) cache.set(row.id, row);
+    // A file storage could not give just now (`unreadable`, Task 2 review I-2) is said so this step
+    // and asked for again the next: never kept in the turn's cache, and never read or grounded,
+    // which would remember a failure that is only an outage.
+    const notNow = new Map();
+    if (missing.length) for (const row of await store.getAttachments(userId, missing)) (row.unreadable ? notNow : cache).set(row.id, row);
     const loaded = new Map();
     for (const id of live) {
-      const row = cache.get(id);
+      const row = cache.get(id) ?? notNow.get(id);
       if (!row) continue;
+      if (row.unreadable) {
+        loaded.set(id, row);
+        continue;
+      }
       if (row.text === undefined && (row.kind === 'office' || (extractText && row.kind === 'document'))) {
         row.text = await readDocument(row);
       }
@@ -642,6 +650,11 @@ export async function loadForTranscript(userId, messages, { extractText = false,
   for (const id of live) {
     const row = byId.get(id);
     if (!row) continue;
+    // Unreadable just now: shown as such, never parsed (see the cached path above).
+    if (row.unreadable) {
+      loaded.set(id, row);
+      continue;
+    }
     // Still sequential, and deliberately: this is CPU-bound parsing of a whole
     // document, and running eight of those at once on a small instance trades a
     // latency win for a memory spike.
@@ -767,6 +780,13 @@ export function toParts(message, loaded, { vision = true, documents = true, seen
   const parts = [];
 
   for (const file of message.attachments || []) {
+    // A file storage could not give just now (Task 2 review, I-2): said so where it was sent, never
+    // "no longer included", and not marked as shown, so a later mention of it says the same.
+    const unreadable = loaded.get(file.id)?.unreadable;
+    if (unreadable) {
+      parts.push({ type: 'text', text: `[${file.name} — could not be read just now: ${unreadable}]` });
+      continue;
+    }
     // The same file attached again is not sent again: once in full, where it
     // first appears — which also keeps the earlier turns, and the prompt cache
     // over them, unchanged.

@@ -179,6 +179,13 @@ export async function getBlob(key, { maxBytes, etag } = {}) {
   return r2.getBlob(c, at, { maxBytes, etag: tag || undefined });
 }
 
+// An ETag as the store records it, unquoted; null when it is not one a later read could be pinned to
+// (Task 2 review, M-2: a pending upload is never finished without one).
+export function recordableEtag(value) {
+  const tag = r2.unquote(value);
+  return r2.usableEtag(tag) ? tag : null;
+}
+
 // `{ bytes, type, etag }`, or null when there is no such object. Null also covers a misnamed
 // bucket: HEAD answers with no body, so its NoSuchBucket cannot be told from a missing object. A
 // caller that must tell them apart reads with getBlob, which can.

@@ -334,6 +334,9 @@ export async function ocrPages(pages, { ocr = ocrImage, signal } = {}) {
 export async function lendEyes({ userId, chatId = null, loaded, vision, documents, signal, onLooking = () => {}, look = see }) {
   if (vision && documents) return;
   for (const row of loaded.values()) {
+    // A file storage could not give just now has no bytes to look at, and what a model made of
+    // nothing would be stored on the file (attachments.js, `unreadable`).
+    if (row.unreadable) continue;
     const blindImage = row.kind === 'image' && !vision;
     const scan = row.kind === 'document' && !documents && !row.text?.text;
     if (!blindImage && !scan) continue;

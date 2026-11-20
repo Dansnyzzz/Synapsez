@@ -45,7 +45,19 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const { PGlite } = await import('@electric-sql/pglite');
 const { initStore } = await import('../server/store/index.js');
 const db = await PGlite.create();
-const sql = { query: async (text, params = []) => (await db.query(text, params)).rows };
+// A reply lost after the database did the work (Task 2 review, I-1): the next statement whose text
+// matches `loseReplyTo` runs and commits, then throws as a dropped connection would.
+let loseReplyTo = null;
+const sql = {
+  query: async (text, params = []) => {
+    const rows = (await db.query(text, params)).rows;
+    if (loseReplyTo?.test(text)) {
+      loseReplyTo = null;
+      throw new Error('Connection terminated unexpectedly');
+    }
+    return rows;
+  },
+};
 const store = await initStore({ driver: sql });
 const pg = await import('../server/store/pg.js');
 const blobs = await import('../server/blobs/index.js');
@@ -387,6 +399,22 @@ try {
     const rest = await store.emptyBlobTrash({ budgetMs: 20_000 });
     check('  which the next run takes', rest?.removed === 13 && (await trashed()).size === 0 && many.every((key) => !fake.objects.has(key)), JSON.stringify(rest));
 
+    // Task 2 review, M-4: a key that can never be deleted goes to the back of the queue, so it
+    // cannot stall the keys behind it. One a run takes up (`limit: 1`) makes the order matter: the
+    // stuck key is the oldest, and with nothing moving it every run would take it and only it.
+    const stuck = 'never-a-usable-key';
+    const behind = blobs.newBlobKey(bob, 'behind');
+    await blobs.putBlob(behind, Buffer.from('behind'), blobs.storedTypeOf('text/plain'));
+    await sql.query(`INSERT INTO blob_trash (key, queued_at) VALUES ($1, NOW() - INTERVAL '1 hour'), ($2, NOW() - INTERVAL '1 minute')`, [stuck, behind]);
+    const first = await store.emptyBlobTrash({ budgetMs: 20_000, limit: 1 });
+    const [{ moved }] = await sql.query(`SELECT queued_at > NOW() - INTERVAL '10 seconds' AS moved FROM blob_trash WHERE key = $1`, [stuck]);
+    check('a key whose delete failed goes to the back of the queue', first?.removed === 0 && first?.kept === 1 && moved === true, `${JSON.stringify(first)} moved ${moved}`);
+    const second = await store.emptyBlobTrash({ budgetMs: 20_000, limit: 1 });
+    check('  so the next run reaches the key behind it', second?.removed === 1 && !fake.objects.has(behind) && !(await trashed()).has(behind), JSON.stringify(second));
+    const third = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('  and the stuck one stays queued, tried again each run', third?.removed === 0 && third?.kept === 1 && (await trashed()).has(stuck), JSON.stringify(third));
+    await clearTrash();
+
     useDb();
     const parked = blobs.newBlobKey(bob, 'parked');
     await sql.query('INSERT INTO blob_trash (key) VALUES ($1)', [parked]);
@@ -424,11 +452,15 @@ try {
     await clearTrash();
     const where = await chat(bob);
     const roomBefore = await store.bytesOfUser(bob);
+    const billedBefore = (await store.storageBytesByUser([bob])).get(bob);
     const id = crypto.randomUUID();
     const key = blobs.newBlobKey(bob, id);
     const pending = await store.createPendingUpload(bob, { id, name: 'big.pdf', mime: 'application/pdf', kind: 'document', bytes: 12 * MB, chatId: where, blobKey: key });
     check('createPendingUpload makes a row', !!pending && (await rowOf(id))?.pending_until !== null && (await rowOf(id))?.data === null && (await rowOf(id))?.blob_key === key);
     check('it counts in bytesOfUser, by its declared size', (await store.bytesOfUser(bob)) - roomBefore === 12 * MB, `${(await store.bytesOfUser(bob)) - roomBefore}`);
+    // Task 2 review, M-1: billing weighs what is kept, so a file still on its way is not billed.
+    const billed = (await store.storageBytesByUser([bob])).get(bob);
+    check('  but not in storageBytesByUser, which billing uses', billed === billedBefore && billed === (await store.bytesOfUser(bob)) - 12 * MB, `${billedBefore} → ${billed}`);
     check('countPendingUploads', (await store.countPendingUploads(bob)) === 1);
     const got = await store.getPendingUpload(bob, id);
     check('getPendingUpload gives it, with its key', got?.blobKey === key && got?.bytes === 12 * MB && got?.mime === 'application/pdf', JSON.stringify(got));
@@ -465,7 +497,13 @@ try {
     // Finishing one: the browser has put the bytes at the key.
     const body = Buffer.from('%PDF-1.4 a finished upload');
     const { etag } = await blobs.putBlob(key, body, blobs.storedTypeOf('application/pdf'));
-    const finished = await store.finishPendingUpload(bob, id, { bytes: body.length, thumb: THUMB, kind: 'document', etag });
+    // Task 2 review, M-2: never finished without the ETag its reads will be pinned to.
+    const putsBeforeRefusal = fake.puts;
+    const noTag = await caught(store.finishPendingUpload(bob, id, { bytes: body.length, thumb: THUMB, kind: 'document' }));
+    const emptyTag = await caught(store.finishPendingUpload(bob, id, { bytes: body.length, thumb: THUMB, kind: 'document', etag: '""' }));
+    check('finishPendingUpload with no ETag, or an empty one, is refused with a plain sentence', noTag?.constructor === Error && emptyTag?.constructor === Error && noTag.message === 'An upload cannot be finished without the ETag of the file that arrived.' && emptyTag.message === noTag.message, `${noTag?.message} / ${emptyTag?.message}`);
+    check('  before any preview is put, and the upload stays in flight', fake.puts === putsBeforeRefusal && (await rowOf(id))?.pending_until !== null && (await store.countPendingUploads(bob)) === 2);
+    const finished = await store.finishPendingUpload(bob, id, { bytes: body.length, thumb: THUMB, kind: 'document', etag: `"${etag}"` });
     const done = await rowOf(id);
     check('finishPendingUpload clears pending_until and records the size and ETag', !!finished && done?.pending_until === null && done?.bytes === body.length && done?.blob_etag === etag, JSON.stringify({ p: done?.pending_until, b: done?.bytes, e: done?.blob_etag }));
     check('  keeps its preview in storage', THUMB_KEY.test(done?.thumb_key || '') && done?.thumb === null);
@@ -508,11 +546,33 @@ try {
     fake.corruptEtag((await rowOf(two.id)).blob_key);
     const changed = await caught(store.getAttachment(bob, two.id));
     check('bytes that are not the ones recorded: unreadable, said plainly', changed instanceof blobs.BlobChanged && changed.status === 409 && !VENDOR.test(changed.message), `${changed?.name}: ${changed?.message}`);
+    // Task 2 review, I-2: an unreadable file stays in the batch, marked, so the turn can say so.
     const batch = await store.getAttachments(bob, [one.id, two.id, three.id]);
-    check('a batch with one unreadable file gives the others', batch.length === 2 && batch.every((r) => r.data) && !batch.some((r) => r.id === two.id), batch.map((r) => r.id).join(', '));
+    const marked = batch.find((r) => r.id === two.id);
+    check('a batch with one unreadable file gives the others their bytes', batch.length === 3 && batch.filter((r) => r.id !== two.id).every((r) => r.data && !r.unreadable), batch.map((r) => `${r.id.slice(0, 4)}:${r.data ? 'data' : r.unreadable}`).join(', '));
+    check('  and keeps that one, with no bytes and the sentence why', !!marked && !('data' in marked) && marked.unreadable === 'This file changed after it was checked, so it was not read.' && marked.name === 'b.txt', JSON.stringify(marked));
+    check('  and no storage key', !!marked && !Object.keys(marked).some((k) => /blob|thumb_key|pending/.test(k)), Object.keys(marked || {}).join(', '));
     fake.failNext('GET', 503);
     const outage = await store.getAttachments(bob, [one.id, three.id]);
-    check('  and so does one with a read that fails', outage.length === 1, outage.map((r) => r.id).join(', '));
+    const down2 = outage.filter((r) => r.unreadable);
+    check('  a read that fails is kept the same way, with the storage sentence', outage.length === 2 && down2.length === 1 && down2[0].unreadable === WORDING, JSON.stringify(down2));
+
+    // An error that is not storage's own (here: object storage switched off while a file is kept
+    // there) is logged by the id's first 8 characters and its name, and said with the storage sentence.
+    const lines = [];
+    const realWarn = console.warn;
+    console.warn = (...args) => lines.push(args.map(String).join(' '));
+    let unset;
+    try {
+      for (const name of ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET']) delete process.env[name];
+      unset = await store.getAttachments(bob, [three.id]);
+    } finally {
+      console.warn = realWarn;
+      useR2();
+    }
+    const line = lines.join(' | ');
+    check('an error that is not storage\'s own is never swallowed: the file is marked', unset?.length === 1 && unset[0].unreadable === WORDING, JSON.stringify(unset));
+    check('  and logged with the id\'s first 8 characters and the error\'s name only', line.includes(three.id.slice(0, 8)) && !line.includes(three.id.slice(0, 9)) && /error=Error/.test(line) && !/database on this deployment/.test(line), line);
 
     // The stand-in keeps the recorded ETag, so the pin still matches and only the size can refuse it.
     const tooBig = await store.createAttachment(bob, { id: newId('big'), name: 'big.bin', mime: 'application/octet-stream', kind: 'binary', bytes: 10, data: b64('0123456789') });
@@ -538,11 +598,66 @@ try {
     check('no row anywhere has an empty ETag', Number((await sql.query(`SELECT (SELECT COUNT(*) FROM attachments WHERE blob_etag = '') + (SELECT COUNT(*) FROM attachment_versions WHERE blob_etag = '') AS n`))[0].n) === 0);
 
     const taken = await upload(bob, 'taken.txt', 'an id already in use');
-    const objectsBefore = fake.objects.size;
+    await clearTrash();
+    const objectsBefore = new Set(fake.objects.keys());
     const clash = await caught(store.createAttachment(bob, { id: taken.id, name: 'again.txt', mime: 'text/plain', kind: 'text', bytes: 5, data: b64('again') }));
     check('an insert that fails is rethrown', clash instanceof Error && !(clash instanceof blobs.BlobUnavailable), String(clash?.message).slice(0, 80));
-    check('  and the object it put is removed', fake.objects.size === objectsBefore && (await store.getAttachment(bob, taken.id))?.data === b64('an id already in use'), `${fake.objects.size} vs ${objectsBefore}`);
+    // Task 2 review, I-1: a write that threw may have committed, so its object is queued, not removed.
+    const put = [...fake.objects.keys()].filter((key) => !objectsBefore.has(key));
+    check('  the object it put is queued for deletion, not removed then and there', put.length === 1 && (await trashed()).has(put[0]), `${put.length} new, queued: ${(await trashed()).has(put[0])}`);
+    const emptied = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('  and, held by no row, goes with the next trash run', emptied?.removed === 1 && !fake.objects.has(put[0]) && (await store.getAttachment(bob, taken.id))?.data === b64('an id already in use'), JSON.stringify(emptied));
     await clearTrash();
+  });
+
+  // Task 2 review, I-1: the reply to a write can be lost after the database committed it. The call
+  // throws, the row holds the new key, and that object must survive every trash run after.
+  await part('a write whose reply is lost after it committed keeps its object', async () => {
+    useR2();
+    await clearTrash();
+    const survives = async (label, key, read) => {
+      const queued = (await trashed()).has(key);
+      const run = await store.emptyBlobTrash({ budgetMs: 20_000 });
+      check(label, queued && fake.objects.has(key) && !(await trashed()).has(key) && run?.removed === 0, `queued ${queued}, there ${fake.objects.has(key)}, ${JSON.stringify(run)}`);
+      check('  and it still reads', await read());
+    };
+
+    const id = crypto.randomUUID();
+    loseReplyTo = /^\s*INSERT INTO attachments /;
+    const lost = await caught(store.createAttachment(bob, { id, name: 'lost.txt', mime: 'text/plain', kind: 'text', bytes: 4, data: b64('kept'), thumb: THUMB }));
+    const row = await rowOf(id);
+    check('createAttachment: the call throws, and the row went in', lost?.message === 'Connection terminated unexpectedly' && FILE_KEY.test(row?.blob_key || '') && THUMB_KEY.test(row?.thumb_key || ''), String(lost?.message));
+    await survives('  its object and preview are queued, spared by the trash run, and still there', row.blob_key, async () => (await store.getAttachment(bob, id))?.data === b64('kept'));
+    check('  (the preview too)', fake.objects.has(row.thumb_key) && (await store.getAttachmentThumb(bob, id)) === THUMB);
+
+    const doc = await generated(bob, 'edit.md', 'before');
+    await clearTrash();
+    loseReplyTo = /^\s*WITH filed AS/;
+    const edit = await caught(rewrite(bob, doc.id, 'the newest edit'));
+    const edited = await rowOf(doc.id);
+    check('replaceAttachment: the call throws, and the rewrite went in', edit?.message === 'Connection terminated unexpectedly' && (await versionsOf(doc.id)).length === 1, String(edit?.message));
+    await survives('  the newest edit\'s object is queued, spared, and still there', edited.blob_key, async () => (await store.getAttachment(bob, doc.id))?.data === b64('the newest edit'));
+
+    const pending = crypto.randomUUID();
+    const pendingKey = blobs.newBlobKey(bob, pending);
+    await store.createPendingUpload(bob, { id: pending, name: 'p.pdf', mime: 'application/pdf', kind: 'document', bytes: 4, chatId: null, blobKey: pendingKey });
+    const { etag } = await blobs.putBlob(pendingKey, Buffer.from('%PDF'), blobs.storedTypeOf('application/pdf'));
+    await clearTrash();
+    loseReplyTo = /^\s*UPDATE attachments\s+SET pending_until = NULL/;
+    const finish = await caught(store.finishPendingUpload(bob, pending, { bytes: 4, thumb: THUMB, kind: 'document', etag }));
+    const finished = await rowOf(pending);
+    check('finishPendingUpload: the call throws, and the row is finished', finish?.message === 'Connection terminated unexpectedly' && finished?.pending_until === null && THUMB_KEY.test(finished?.thumb_key || ''), String(finish?.message));
+    await survives('  its preview is queued, spared, and still there', finished.thumb_key, async () => (await store.getAttachmentThumb(bob, pending)) === THUMB);
+
+    const project = (await store.createProject(bob, { id: newId('proj'), name: 'Lost' })).id;
+    const fileId = crypto.randomUUID();
+    await clearTrash();
+    loseReplyTo = /^\s*INSERT INTO project_files /;
+    const shelf = await caught(store.addProjectFile(bob, project, { id: fileId, name: 'p.txt', mime: 'text/plain', kind: 'text', bytes: 5, text: 'words', thumb: THUMB }));
+    const [shelfRow] = await sql.query('SELECT thumb_key FROM project_files WHERE id = $1', [fileId]);
+    check('addProjectFile: the call throws, and the source went in', shelf?.message === 'Connection terminated unexpectedly' && THUMB_KEY.test(shelfRow?.thumb_key || ''), String(shelf?.message));
+    await survives('  its preview is queued, spared, and still there', shelfRow.thumb_key, async () => fake.objects.get(shelfRow.thumb_key)?.body.toString('base64') === PNG);
+    loseReplyTo = null;
   });
 
   await part('the size limit follows the backend', async () => {

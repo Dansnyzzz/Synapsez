@@ -1049,6 +1049,60 @@ section('a picture a step read is kept with its name and a thumbnail');
   check('an id offered in place of bytes is not taken on trust', (await keepStepShot(owner.id, { id: 'someone-elses' })) === null);
 }
 
+// Plan 2026-11-20-r2-file-storage, Task 2 review I-2. Last, because it points the app at a stand-in
+// object store for a while and puts it back.
+section('a file storage cannot give just now is said so, and read again the next step');
+{
+  const { loadForTranscript, toParts, saveUpload } = await import('../server/attachments.js');
+  const { lendEyes } = await import('../server/vision.js');
+  const blobs = await import('../server/blobs/index.js');
+  const { startFakeR2 } = await import('./helpers/fakeR2.mjs');
+  const SENTENCE = 'File storage cannot be reached right now. Try again in a moment.';
+  const note = (name) => `[${name} — could not be read just now: ${SENTENCE}]`;
+
+  const twice = { attachments: [{ id: 'gone', name: 'report.pdf', kind: 'document' }, { id: 'gone', name: 'report.pdf', kind: 'document' }] };
+  const marked = new Map([['gone', { id: 'gone', name: 'report.pdf', kind: 'document', unreadable: SENTENCE }]]);
+  const parts = toParts(twice, marked, { seen: new Set() });
+  check('toParts says the file could not be read just now, and why', parts[0]?.text === note('report.pdf'), parts[0]?.text);
+  check('  never that it was sent earlier and is no longer included', !parts.some((p) => /no longer included|shown there in full/.test(p.text || '')), JSON.stringify(parts));
+  check('  and says the same where the file is mentioned again', parts.length === 2 && parts[1].text === parts[0].text);
+
+  let looked = 0;
+  const unseen = new Map([['pic', { id: 'pic', kind: 'image', name: 'p.png', unreadable: SENTENCE }]]);
+  await lendEyes({ userId: 'nobody', loaded: unseen, vision: false, documents: false, look: async () => ((looked += 1), 'seen') });
+  check('no model is asked to look at a file with no bytes', looked === 0 && !unseen.get('pic').vision_text && !unseen.get('pic').visionFailed);
+
+  const SETTINGS = { R2_ACCOUNT_ID: 'testaccount', R2_ACCESS_KEY_ID: 'test-access-key', R2_SECRET_ACCESS_KEY: 'test-secret-key', R2_BUCKET: 'test-bucket' };
+  const fake = await startFakeR2({ bucket: SETTINGS.R2_BUCKET, accessKeyId: SETTINGS.R2_ACCESS_KEY_ID, secretAccessKey: SETTINGS.R2_SECRET_ACCESS_KEY });
+  Object.assign(process.env, SETTINGS);
+  blobs.__testing.useEndpoint(fake.url);
+  try {
+    const owner = await store.createUser({ id: 'u-outage', email: 'outage@example.com', name: 'Outage', passwordHash: 'x', role: 'user' });
+    const file = await saveUpload(owner.id, { name: 'notes.txt', mime: 'text/plain', data: Buffer.from('words from storage').toString('base64') });
+    const sent = [{ id: 'm-outage', role: 'user', text: 'read this', attachments: [{ id: file.id, name: 'notes.txt', kind: 'text' }] }];
+    const turn = new Map();
+
+    fake.failNext('GET', 503);
+    const stepOne = await loadForTranscript(owner.id, sent, { cache: turn });
+    check('in an outage the file is in the step, marked with the sentence', stepOne.get(file.id)?.unreadable === SENTENCE && !stepOne.get(file.id)?.data, JSON.stringify(stepOne.get(file.id)));
+    check('  the model is told so', toParts(sent[0], stepOne)[0]?.text === note('notes.txt'), toParts(sent[0], stepOne)[0]?.text);
+    check('  and the turn keeps nothing of it', !turn.has(file.id));
+
+    const stepTwo = await loadForTranscript(owner.id, sent, { cache: turn });
+    const read = toParts(sent[0], stepTwo)[0]?.text || '';
+    check('a later step reads it once storage is back', read.includes('words from storage') && !read.includes('could not be read'), read.slice(0, 80));
+    check('  and the turn keeps it from then on', turn.get(file.id)?.data === Buffer.from('words from storage').toString('base64'));
+
+    fake.failNext('GET', 503);
+    const uncached = await loadForTranscript(owner.id, sent);
+    check('without a turn\'s cache the outage is said the same way', uncached.get(file.id)?.unreadable === SENTENCE && toParts(sent[0], uncached)[0]?.text === note('notes.txt'));
+  } finally {
+    for (const name of Object.keys(SETTINGS)) delete process.env[name];
+    blobs.__testing.reset();
+    await fake.close();
+  }
+}
+
 server.close();
 await new Promise((r) => server.once('close', r));
 removeTemp(process.env.DATA_DIR);

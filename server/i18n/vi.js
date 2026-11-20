@@ -1785,6 +1785,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'A size limit must be a whole number of bytes.': 'Giới hạn kích thước phải là một số byte nguyên.',
   'A read from file storage needs a size limit.': 'Một lần đọc từ kho tệp cần có giới hạn kích thước.',
   'That upload does not belong to this account.': 'Tệp tải lên này không thuộc về tài khoản này.',
+  'An upload cannot be finished without the ETag of the file that arrived.': 'Không thể hoàn tất tệp tải lên khi thiếu ETag của tệp đã nhận được.',
   'That is not a usable ETag for a stored file.': 'Đây không phải là một ETag dùng được cho tệp đã lưu.',
   'Signed links need object storage.': 'Liên kết có chữ ký cần có kho lưu trữ đối tượng.',
   'File bytes are kept in the database on this deployment, not in object storage.':
