@@ -1783,6 +1783,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'This file is too large to read.': 'Tệp này quá lớn để đọc.',
   'This file changed after it was checked, so it was not read.': 'Tệp này đã thay đổi sau khi được kiểm tra, nên không được đọc.',
   'A size limit must be a whole number of bytes.': 'Giới hạn kích thước phải là một số byte nguyên.',
+  'A read from file storage needs a size limit.': 'Một lần đọc từ kho tệp cần có giới hạn kích thước.',
   'That is not a usable ETag for a stored file.': 'Đây không phải là một ETag dùng được cho tệp đã lưu.',
   'Signed links need object storage.': 'Liên kết có chữ ký cần có kho lưu trữ đối tượng.',
   'File bytes are kept in the database on this deployment, not in object storage.':

@@ -160,18 +160,23 @@ export async function putBlob(key, bytes, { type, disposition, name } = {}) {
 }
 
 // The object's bytes, bounded and pinned (plan, Global Constraints, "Reads are bounded and pinned"):
-//   - `maxBytes`: over it, BlobTooLarge, decided on the answer's Content-Length before the body is read;
+//   - `maxBytes`, required: over it, BlobTooLarge, decided on the answer's Content-Length before the
+//     body is read, and counted while it is read for an answer whose length says nothing true;
 //   - `etag`: sent as If-Match, so bytes swapped after they were checked are BlobChanged, never read.
-/** @param {string} key @param {{ maxBytes?: number, etag?: string }} [options] */
+// A read with no limit is a call site that forgot one, so it fails loudly (Task 1 review, m1) rather
+// than read whatever the store sends. An ETag given but empty once unquoted (`""`) is refused for the
+// same reason (m2): it would have read the object unpinned.
+/** @param {string} key @param {{ maxBytes?: number | null, etag?: string | null }} [options] */
 export async function getBlob(key, { maxBytes, etag } = {}) {
   const c = storageSettings();
   if (!c) return db.getBlob();
-  const limit = maxBytes ?? undefined;
-  if (limit !== undefined && !(Number.isSafeInteger(limit) && limit >= 0)) throw new TypeError('A size limit must be a whole number of bytes.');
-  const tag = etag ? r2.unquote(etag) : '';
-  // An ETag is hex, with `-<parts>` for an object uploaded in parts; anything else would be a header to inject.
-  if (tag && !/^[0-9A-Za-z-]{1,128}$/.test(tag)) throw new Error('That is not a usable ETag for a stored file.');
-  return r2.getBlob(c, checkedKey(key), { maxBytes: limit, etag: tag || undefined });
+  const at = checkedKey(key);
+  if (maxBytes === undefined || maxBytes === null) throw new Error('A read from file storage needs a size limit.');
+  if (!(Number.isSafeInteger(maxBytes) && maxBytes >= 0)) throw new TypeError('A size limit must be a whole number of bytes.');
+  const pinned = etag !== undefined && etag !== null;
+  const tag = pinned ? r2.unquote(etag) : '';
+  if (pinned && !r2.usableEtag(tag)) throw new Error('That is not a usable ETag for a stored file.');
+  return r2.getBlob(c, at, { maxBytes, etag: tag || undefined });
 }
 
 // `{ bytes, type, etag }`, or null when there is no such object. Null also covers a misnamed

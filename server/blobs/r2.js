@@ -21,7 +21,10 @@ const DEADLINE_MS = 20_000;
 // How long a signed link lasts (plan, Global Constraints).
 const LINK_SECONDS = 300;
 // Deletes in flight at once. A delete is free on R2 and a few hundred bytes each way, so eight at a
-// time empties a sweep's 2,000 keys well inside its 20 s budget without opening hundreds of sockets.
+// time should get through a sweep's 2,000 keys without opening hundreds of sockets. How long that
+// takes against R2 has not been measured: what holds the sweep to its 20 s is the caller's budget
+// (`budgetMs` in the store's emptyBlobTrash, which hands over a few keys at a time and stops when it
+// runs out), not this number.
 const REMOVE_AT_ONCE = 8;
 
 // What a person reads. Each is written as a `message:` so scripts/server-messages.js finds it for
@@ -88,6 +91,11 @@ const objectUrl = (c, key) => new URL(`${c.endpoint}/${encodeURIComponent(c.buck
 
 export const unquote = (etag) => String(etag || '').replace(/^W\//, '').replace(/^"|"$/g, '');
 
+// An ETag, unquoted: hex, with `-<parts>` for an object uploaded in parts. Anything else, the empty
+// string included, is not one: as a pin it would read unpinned or carry a header to inject, and as a
+// write's answer it is nothing a later read could be pinned to.
+export const usableEtag = (tag) => /^[0-9A-Za-z-]{1,128}$/.test(String(tag ?? ''));
+
 // The store refuses with a small XML body. Its <Code> is what tells a stale clock (ExpiredRequest)
 // from a wrong secret (SignatureDoesNotMatch) from a bucket that is not there (NoSuchBucket).
 async function codeOf(res) {
@@ -120,6 +128,9 @@ async function send(c, op, key, init = {}) {
   }
 }
 
+// The object's ETag, which the store records and pins every later read to. An answer without a
+// usable one is a write that cannot be checked, so it is a failure like any other (Task 1 review, m2):
+// whoever wrote it never records the key, and its own clean-up removes what may have landed.
 export async function putBlob(c, key, bytes, headers) {
   const res = await send(c, 'PUT', key, { body: bytes, headers });
   if (!res.ok) {
@@ -127,14 +138,19 @@ export async function putBlob(c, key, bytes, headers) {
     throw new BlobUnavailable();
   }
   await res.body?.cancel();
-  return { etag: unquote(res.headers.get('etag')) };
+  const etag = unquote(res.headers.get('etag'));
+  if (!usableEtag(etag)) {
+    log.warn('object storage answered a write with no usable ETag', { op: 'PUT', status: res.status, keyHint: keyHint(key) });
+    throw new BlobUnavailable();
+  }
+  return { etag };
 }
 
-// The body, or null when it is over `maxBytes`. Refused on the declared Content-Length before a
-// byte is read; and counted while it is read, for an answer that declares none. Either way the
-// stream is cancelled, so the rest is never fetched.
+// The body, or null when it is over `maxBytes`, which every read gives (index.js refuses one that
+// does not). Refused on the declared Content-Length before a byte is read; and counted while it is
+// read, for an answer that declares none or declares the compressed size of a body that comes out
+// larger. Either way the stream is cancelled, so the rest is never fetched.
 async function boundedBody(res, maxBytes) {
-  if (maxBytes === undefined) return Buffer.from(await res.arrayBuffer());
   const declared = Number(res.headers.get('content-length'));
   if (res.headers.has('content-length') && declared > maxBytes) {
     await res.body?.cancel();
@@ -236,9 +252,9 @@ export async function removeBlobs(c, keys) {
 //     none of its own.
 //   - `allHeaders` makes it sign every header given, content-type and content-length among them,
 //     which it otherwise leaves out.
-//   - URLSearchParams writes a space as `+`, which S3 reads as a plus sign. The signature was made
-//     over `%20`, so the query is rewritten to say that. A real plus is written `%2B`, so every
-//     `+` left is a space.
+//   - URLSearchParams writes a space as `+`, which S3 may read as a plus sign. The signature was
+//     made over `%20`, so the query is rewritten to say that. A real plus is written `%2B`, so
+//     every `+` left is a space.
 async function signLink(c, key, method, { headers = {}, query = {} } = {}) {
   const url = objectUrl(c, key);
   url.searchParams.set('X-Amz-Expires', String(LINK_SECONDS));

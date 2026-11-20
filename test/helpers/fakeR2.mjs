@@ -30,7 +30,12 @@
 // For tests: the counters `puts`, `gets`, `heads` and `deletes` (every request of that kind that
 // arrives, refused or not), `sentBytes` (GET body bytes handed to the socket) and `cutOff` (GETs whose
 // reader left before the body ended). Also `failNext(op, status)` for an outage, `hangNext(op)` for a
-// request that is never answered, `onPut(fn)`, and `corruptEtag(key)`.
+// request that is never answered, `omitEtagNext()` for a PUT answered with no ETag, `onPut(fn)`,
+// `corruptEtag(key)`, and `useBodyMode(mode)` for how a GET's body is sent:
+//   - `'chunked'`: with no Content-Length, so a reader has nothing to judge the size by beforehand;
+//   - `'gzip'`:    compressed, with Content-Length the compressed size, which a reader that
+//                  decompresses may not trust as the size of what it gets;
+//   - none:        as it is, with its own Content-Length (the default).
 //
 // What it does not do: list, multipart, DeleteObjects, or conditional writes.
 //
@@ -39,6 +44,7 @@
 
 import http from 'node:http';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { AwsV4Signer } from 'aws4fetch';
 
 const md5 = (bytes) => crypto.createHash('md5').update(bytes).digest('hex');
@@ -93,6 +99,8 @@ export async function startFakeR2({
   const rules = Array.isArray(cors) ? cors : [cors];
   let clock = now;
   let putHook = null;
+  let etagOmissions = 0;
+  let bodyMode = null;
 
   const listed = (list, value, fold = (v) => v) => (list || []).some((item) => item === '*' || fold(item) === fold(value));
   const ruleFor = (origin, method, asked = []) =>
@@ -278,6 +286,11 @@ export async function startFakeR2({
       };
       objects.set(key, object);
       if (putHook) await putHook({ key, ...object });
+      if (etagOmissions > 0) {
+        etagOmissions -= 1;
+        res.writeHead(200);
+        return res.end();
+      }
       res.writeHead(200, { ETag: `"${objects.get(key)?.etag ?? object.etag}"` });
       return res.end();
     }
@@ -286,14 +299,18 @@ export async function startFakeR2({
       if (!object) return refuse(res, req, 404, 'NoSuchKey');
       if (req.headers['if-match'] && !matches(req.headers['if-match'], object.etag)) return refuse(res, req, 412, 'PreconditionFailed');
       const disposition = (op === 'GET' && url.searchParams.get('response-content-disposition')) || object.disposition;
+      // The body as this GET sends it (useBodyMode): compressed, or with no length said beforehand.
+      const packed = op === 'GET' && bodyMode === 'gzip' ? zlib.gzipSync(object.body) : null;
+      const sent = packed || object.body;
       res.writeHead(200, {
         'Content-Type': (op === 'GET' && url.searchParams.get('response-content-type')) || object.type,
-        'Content-Length': String(object.body.length),
+        ...(op === 'GET' && bodyMode === 'chunked' ? {} : { 'Content-Length': String(sent.length) }),
+        ...(packed ? { 'Content-Encoding': 'gzip' } : {}),
         ETag: `"${object.etag}"`,
         ...(disposition ? { 'Content-Disposition': disposition } : {}),
       });
       if (op === 'HEAD') return res.end();
-      return stream(res, object.body);
+      return stream(res, sent);
     }
     if (op === 'DELETE') {
       objects.delete(key);
@@ -343,6 +360,14 @@ export async function startFakeR2({
     // The next request of this kind is read and never answered.
     hangNext(op) {
       hangs.push(String(op).toUpperCase());
+    },
+    // The next PUT is stored and answered 200 with no ETag header at all.
+    omitEtagNext() {
+      etagOmissions += 1;
+    },
+    // How every GET's body is sent from now on: 'chunked', 'gzip', or no argument for as it is.
+    useBodyMode(mode) {
+      bodyMode = mode === 'chunked' || mode === 'gzip' ? mode : null;
     },
     // Called with { key, body, type, disposition, etag } after a PUT is stored and before it is
     // answered; awaited. The answer's ETag is the object's after the hook. No argument removes it.

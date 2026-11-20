@@ -118,7 +118,7 @@ await step(3, 'get it, bounded and pinned', async () => {
 });
 
 await step(4, 'a read pinned to another ETag is refused (412)', async () => {
-  const pinned = await blobs.getBlob(key, { etag: md5(Buffer.from('not these bytes')) }).then(
+  const pinned = await blobs.getBlob(key, { maxBytes: bytes.length, etag: md5(Buffer.from('not these bytes')) }).then(
     () => 'it was read anyway: R2 ignored If-Match',
     (err) => (err instanceof blobs.BlobChanged ? null : String(err?.message || err)),
   );

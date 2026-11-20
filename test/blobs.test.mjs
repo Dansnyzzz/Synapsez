@@ -125,7 +125,7 @@ try {
     check('  stored with its own type, inline, under its RFC 6266 name', stored?.type === 'image/png' && /^inline; filename="[^"]+"; filename\*=UTF-8''%E1%BA%A2nh%20ch%E1%BB%A5p\.png$/.test(stored?.disposition || ''), `${stored?.type} ${stored?.disposition}`);
     const head = await blobs.headBlob(key);
     check('headBlob: the size, type and ETag', head?.bytes === bytes.length && head?.type === 'image/png' && head?.etag === md5(bytes), JSON.stringify(head));
-    const back = await blobs.getBlob(key);
+    const back = await blobs.getBlob(key, { maxBytes: bytes.length });
     check('getBlob: the same bytes', Buffer.isBuffer(back) && back.equals(bytes));
     const gone = await blobs.removeBlobs([key]);
     check('removeBlobs removes it', gone.removed.length === 1 && gone.removed[0] === key && gone.failed.length === 0 && !fake.objects.has(key), JSON.stringify(gone));
@@ -187,12 +187,12 @@ try {
 
     const second = crypto.randomBytes(4000);
     fake.objects.set(key, { body: second, type: 'application/pdf', disposition: 'inline', etag: md5(second) });
-    const swapped = await caught(blobs.getBlob(key, { etag }));
+    const swapped = await caught(blobs.getBlob(key, { maxBytes: 4000, etag }));
     check('bytes swapped under the key, read with the old ETag: BlobChanged (409, file_changed)', swapped instanceof blobs.BlobChanged && swapped.status === 409 && swapped.code === 'file_changed', `${swapped?.name} ${swapped?.status} ${swapped?.code}`);
     check('  said plainly, naming no service', swapped?.message === 'This file changed after it was checked, so it was not read.' && !VENDOR.test(String(swapped?.message)));
-    check('  and with the new ETag: the new bytes', (await blobs.getBlob(key, { etag: md5(second) })).equals(second));
+    check('  and with the new ETag: the new bytes', (await blobs.getBlob(key, { maxBytes: 4000, etag: md5(second) })).equals(second));
     check('a limit that is not a whole number is refused', (await caught(blobs.getBlob(key, { maxBytes: 1.5 }))) instanceof TypeError);
-    check('an ETag that could carry a header is refused', (await caught(blobs.getBlob(key, { etag: 'abc\r\nX-Evil: 1' })))?.message === 'That is not a usable ETag for a stored file.');
+    check('an ETag that could carry a header is refused', (await caught(blobs.getBlob(key, { maxBytes: 4000, etag: 'abc\r\nX-Evil: 1' })))?.message === 'That is not a usable ETag for a stored file.');
 
     // The stand-in's hooks for the mover (Task 3).
     const seen = [];
@@ -207,17 +207,84 @@ try {
     await blobs.removeBlobs([key, hooked]);
   }
 
+  // Task 1 review, m1 and m3: a read with no limit is a call site that forgot, and the limit holds
+  // however the body comes, counted while it is read when its Content-Length says nothing true.
+  section('every read has a limit, and it holds however the body comes');
+  {
+    const key = blobs.newBlobKey('u-1', 'att-limit');
+    const body = crypto.randomBytes(200 * 1024);
+    const { etag } = await blobs.putBlob(key, body, blobs.storedTypeOf('application/pdf'));
+    const idle = traffic();
+    const unbounded = await caught(blobs.getBlob(key));
+    check(
+      'a read with no maxBytes is refused with a plain Error, before anything is sent',
+      unbounded?.constructor === Error && unbounded.message === 'A read from file storage needs a size limit.' && quiet(idle),
+      `${unbounded?.name}: ${unbounded?.message} ${JSON.stringify(traffic())}`,
+    );
+    check('  and so is one with maxBytes: null', (await caught(blobs.getBlob(key, { maxBytes: null, etag })))?.message === 'A read from file storage needs a size limit.' && quiet(idle));
+
+    // m2: an ETag that unquotes to nothing would have read the object unpinned.
+    const quoted = await caught(blobs.getBlob(key, { maxBytes: body.length, etag: '""' }));
+    check('an ETag given as `""`, empty once unquoted, is refused rather than read unpinned', quoted?.message === 'That is not a usable ETag for a stored file.' && quiet(idle), `${quoted?.message} ${JSON.stringify(traffic())}`);
+    check('  and so is an empty one', (await caught(blobs.getBlob(key, { maxBytes: body.length, etag: '' })))?.message === 'That is not a usable ETag for a stored file.' && quiet(idle));
+
+    fake.useBodyMode('chunked');
+    const streamed = await fetch(await blobs.signGet(key, {}));
+    const length = streamed.headers.get('content-length');
+    await streamed.body?.cancel();
+    check('the stand-in can send a body with no Content-Length', streamed.status === 200 && length === null, `${streamed.status} content-length ${length}`);
+    const chunked = await caught(blobs.getBlob(key, { maxBytes: body.length - 1, etag }));
+    check('  one byte over the limit, counted while it is read: BlobTooLarge', chunked instanceof blobs.BlobTooLarge, String(chunked?.name));
+    check('  and at the limit, the bytes', (await blobs.getBlob(key, { maxBytes: body.length, etag })).equals(body));
+
+    const zeros = blobs.newBlobKey('u-1', 'att-gzip');
+    const plain = Buffer.alloc(200 * 1024);
+    const zeroTag = (await blobs.putBlob(zeros, plain, blobs.storedTypeOf('application/pdf'))).etag;
+    fake.useBodyMode('gzip');
+    const packed = await fetch(await blobs.signGet(zeros, {}));
+    const said = Number(packed.headers.get('content-length'));
+    await packed.body?.cancel();
+    check('the stand-in can send a compressed body whose Content-Length is the compressed size', packed.headers.get('content-encoding') === 'gzip' && said > 0 && said < 10_000, `${packed.headers.get('content-encoding')} ${said}`);
+    const gzipped = await caught(blobs.getBlob(zeros, { maxBytes: 100 * 1024, etag: zeroTag }));
+    check('  which says it is under the limit and comes out over it: BlobTooLarge', gzipped instanceof blobs.BlobTooLarge, String(gzipped?.name));
+    check('  and within the limit, the bytes as they were', (await blobs.getBlob(zeros, { maxBytes: plain.length, etag: zeroTag })).equals(plain));
+    fake.useBodyMode();
+    await blobs.removeBlobs([key, zeros]);
+  }
+
+  // Task 1 review, m2: the ETag a write answers is what every later read is pinned to, so a write
+  // with none is a write that failed.
+  section('a write counts only with the ETag the store answered');
+  {
+    const key = blobs.newBlobKey('u-1', 'abcdef99-no-etag');
+    fake.omitEtagNext();
+    let none;
+    const lines = await logged(async () => {
+      none = await caught(blobs.putBlob(key, Buffer.from('x'), blobs.storedTypeOf('text/plain')));
+    });
+    const line = lines.join(' | ');
+    check('a PUT answered with no ETag: BlobUnavailable, the same sentence', none instanceof blobs.BlobUnavailable && none.message === WORDING, `${none?.name}: ${none?.message}`);
+    check('  logged as such, with the file id\'s first 8 characters', /PUT/.test(line) && /ETag/.test(line) && /abcdef99/.test(line), line);
+    fake.onPut(({ key: written }) => {
+      fake.objects.get(written).etag = '';
+    });
+    const empty = await caught(blobs.putBlob(key, Buffer.from('x'), blobs.storedTypeOf('text/plain')));
+    fake.onPut();
+    check('a PUT answered with ETag `""`: BlobUnavailable too', empty instanceof blobs.BlobUnavailable, String(empty?.name));
+    await blobs.removeBlobs([key]);
+  }
+
   section('failures, said in words a person can act on');
   {
     const key = blobs.newBlobKey('user-secret-id', 'abcdef1234567890');
-    const missing = await caught(blobs.getBlob(key));
+    const missing = await caught(blobs.getBlob(key, { maxBytes: 1024 }));
     check('getBlob of a key that is not there: BlobMissing', missing instanceof blobs.BlobMissing && missing.status === 404, String(missing?.message));
 
     await blobs.putBlob(key, Buffer.from('hello'), blobs.storedTypeOf('text/plain'));
     fake.failNext('GET', 503);
     let outage;
     const lines = await logged(async () => {
-      outage = await caught(blobs.getBlob(key));
+      outage = await caught(blobs.getBlob(key, { maxBytes: 1024 }));
     });
     check('an outage (503): BlobUnavailable', outage instanceof blobs.BlobUnavailable && outage.status === 503, String(outage?.message));
     check('  with the sentence a person reads', outage?.message === WORDING, String(outage?.message));
@@ -251,7 +318,7 @@ try {
     check('  with neither secret in the log', !wrong.join(' ').includes('a-wrong-secret') && !wrong.join(' ').includes(SECRET));
 
     process.env.R2_BUCKET = 'another-bucket';
-    const noBucket = await caught(blobs.getBlob(key));
+    const noBucket = await caught(blobs.getBlob(key, { maxBytes: 1024 }));
     process.env.R2_BUCKET = ENV.R2_BUCKET;
     check('a bucket that is not there is storage failing, not the file missing', noBucket instanceof blobs.BlobUnavailable, String(noBucket?.name));
 
@@ -259,7 +326,7 @@ try {
     const deadAddress = closed.url;
     await closed.close();
     blobs.__testing.useEndpoint(deadAddress);
-    const network = await caught(blobs.getBlob(key));
+    const network = await caught(blobs.getBlob(key, { maxBytes: 1024 }));
     blobs.__testing.useEndpoint(fake.url);
     check('nothing listening: BlobUnavailable, the same sentence', network instanceof blobs.BlobUnavailable && network.message === WORDING, String(network?.message));
 
@@ -268,7 +335,7 @@ try {
     const startedAt = Date.now();
     let hung;
     const hungLog = await logged(async () => {
-      hung = await caught(blobs.getBlob(key));
+      hung = await caught(blobs.getBlob(key, { maxBytes: 1024 }));
     });
     const waited = Date.now() - startedAt;
     blobs.__testing.useDeadline();
