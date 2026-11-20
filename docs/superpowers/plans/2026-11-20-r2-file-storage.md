@@ -180,7 +180,7 @@ export const __testing = { useEndpoint(url) {}, useClock(fn) {}, reset() {} };
   8. delete.
 
   It exits 1 on any FAIL. It prints no secret, and the key prefix is `r2-check/`.
-- [ ] **Step 6: Content-Length.** Default to signing `content-length` only when `R2_SIGN_LENGTH=1`. Leave it off until the owner's live check says yes. The pending-upload limits in Task 4 are the guard either way.
+- [x] **Step 6: Content-Length** (ruled 2026-11-20, fix round 1). Sign `content-length` by default; `R2_SIGN_LENGTH=0` turns it off. `r2-check` step 6 measures it whatever the setting says. The pending-upload limits in Task 4 are a second guard.
 - [ ] **Step 7: Run the tests.**
   - `node test/blobs.test.mjs` passes.
   - `node test/server-i18n.test.mjs`, `node test/i18n.test.mjs` and `npm run lint` pass.
@@ -547,7 +547,7 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
   - **The policy:** plain, in both languages.
   - **`docs/r2.md`:** for the owner, in the style of `docs/google.md`.
     - Mark the payment-method step as checked on the live dashboard when this was written, or say plainly that it was not.
-    - Explain what `r2-check` prints, and what to do when "R2 enforces the signed size: yes" (set `R2_SIGN_LENGTH=1`).
+    - Explain what `r2-check` prints. "R2 enforces the signed size: yes" means leave `R2_SIGN_LENGTH` unset. Only if a correctly sized signed upload is refused does the guide say to set `R2_SIGN_LENGTH=0`, and that step 6 then keeps reporting the guard as off. The check has 9 steps.
   - **The changelog,** for people:
     - files up to 25 MB can be sent (from 5 MB);
     - files are kept in separate file storage, so the app stays fast;
