@@ -71,6 +71,12 @@ const EXPECTED = [
   ['workflow_runs', 'cursor'],
   ['devices', 'workspace'],
   ['shared_models', 'max_output'],
+  // Schema 54: every file read and write asks where the bytes are.
+  ['attachments', 'blob_key'],
+  ['attachments', 'pending_until'],
+  ['attachment_versions', 'blob_key'],
+  ['project_files', 'thumb_key'],
+  ['blob_trash', 'key'],
 ];
 
 const store = await initStore();

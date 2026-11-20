@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
-import { MAX_ATTACHMENT_BYTES } from './store/pg.js';
+import { maxAttachmentBytes } from './store/pg.js';
 import { extractPdfText, TEXT_MS } from './pdf.js';
 import { officeFormat, readOffice, readOfficeAsync } from './office/index.js';
 import { openZip } from './office/zip.js';
@@ -40,7 +40,8 @@ import { assertRoomFor } from './storageQuota.js';
 
 // One definition, in the store, because that is the door every write passes
 // through — the two rewrite paths reached it without ever seeing this file.
-const MAX_BYTES = MAX_ATTACHMENT_BYTES;
+// Asked each time (`maxAttachmentBytes()`): 25 MB where files are kept in object
+// storage, 5 MB while they stay in the database (owner, 2026-11-20).
 const MAX_PER_MESSAGE = 6;
 
 /** Text formats worth inlining. Anything else is refused by name, not ignored. */
@@ -166,8 +167,9 @@ export async function saveUpload(userId, { name, mime, data, thumb = null, origi
   const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
   const bytes = Math.floor((base64.length * 3) / 4) - padding;
 
-  if (bytes > MAX_BYTES) {
-    throw new Error(`${filename} is ${humanSize(bytes)}. The limit is ${humanSize(MAX_BYTES)} per file.`);
+  const limit = maxAttachmentBytes();
+  if (bytes > limit) {
+    throw new Error(`${filename} is ${humanSize(bytes)}. The limit is ${humanSize(limit)} per file.`);
   }
 
   const kind = classify(filename, mime);
@@ -204,8 +206,9 @@ export async function saveGenerated(userId, { name, mime, kind = null, data, sou
   const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
   const bytes = Math.floor((base64.length * 3) / 4) - padding;
 
-  if (bytes > MAX_BYTES) {
-    throw new Error(`That document came to ${humanSize(bytes)}, over the ${humanSize(MAX_BYTES)} limit.`);
+  const limit = maxAttachmentBytes();
+  if (bytes > limit) {
+    throw new Error(`That document came to ${humanSize(bytes)}, over the ${humanSize(limit)} limit.`);
   }
 
   // What the assistant writes counts like an upload. A picture a step drew (`origin: 'step'`) is a
@@ -257,7 +260,8 @@ export async function replaceWithRoom(userId, id, change) {
  */
 export async function saveChangedFile(userId, file, buffer, { chatId = null, name = null, source = null } = {}) {
   const store = getStore();
-  if (buffer.length > MAX_BYTES) throw new Error(`That file would come to ${humanSize(buffer.length)}, over the ${humanSize(MAX_BYTES)} limit.`);
+  const limit = maxAttachmentBytes();
+  if (buffer.length > limit) throw new Error(`That file would come to ${humanSize(buffer.length)}, over the ${humanSize(limit)} limit.`);
   let target = file;
   // A copy of a Drive file is what it was copied from, as far as anything holding Google's
   // rules is concerned: it may not go where the original may not (googleData.js).
@@ -1075,7 +1079,14 @@ export function liveRevision(past) {
 /** The most one file may be on its way straight to the machine: a fifth of the disk an account has. */
 export const MAX_DIRECT_BYTES = 2 * 1024 * 1024 * 1024;
 
-export const LIMITS = { maxBytes: MAX_BYTES, maxPerMessage: MAX_PER_MESSAGE };
+// `maxBytes` is read when it is asked for, so the boot payload and every check say the limit of
+// where this deployment keeps files now.
+export const LIMITS = {
+  get maxBytes() {
+    return maxAttachmentBytes();
+  },
+  maxPerMessage: MAX_PER_MESSAGE,
+};
 
 /** A file's name as a path on the machine can hold it: one piece, nothing that climbs out. */
 export function machineFileName(name) {

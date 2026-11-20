@@ -918,6 +918,9 @@ export async function sweep() {
     // Every path that binds a file to a conversation creates the conversation
     // first, so a label pointing at nothing can only mean it was deleted.
     store.pruneUnreachableFiles(),
+    // The objects of files deleted anywhere, queued by the database's own trigger (schema 54): on a
+    // deployment this is the only thing that deletes them, so it runs with the rest, within 20 s.
+    store.emptyBlobTrash({ budgetMs: 20_000 }),
     // What was sent straight to a machine, a month on: the promise in the privacy notice.
     expireMachineUploads(store),
     store.pruneFinishedJobs(),

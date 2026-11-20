@@ -4,6 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { neon } from '@neondatabase/serverless';
 import { vnDay } from '../billing/period.js';
+import { BlobMissing, blobBackend, getBlob, newBlobKey, putBlob, removeBlobs, storedTypeOf } from '../blobs/index.js';
+import { mapWithLimit } from '../util/parallel.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -270,8 +272,11 @@ export function splitStatements(sql) {
  *  51  skills.previous — the words before the assistant last changed a skill, to restore
  *  52  service_keys — several keys per deployment service (keyPool.js)
  *  53  billing — balances, orders, transfers, subscriptions, promo codes, receipts, e-invoices (spec B1)
+ *  54  attachments / attachment_versions .blob_key / .blob_etag, attachments.pending_until, .thumb_key
+ *      on attachments and project_files, blob_trash and its triggers — file bytes and previews in
+ *      object storage (server/blobs/), and no deletion that leaves an object behind
  */
-export const SCHEMA_VERSION = 53;
+export const SCHEMA_VERSION = 54;
 
 /** How long a forgotten bot memory entry waits for Undo before it is deleted for good. */
 export const FORGOTTEN_KEEP_MS = 10 * 60_000;
@@ -314,6 +319,39 @@ const KEEP_VERSIONS = 20;
  * this rather than keeping a second number.
  */
 export const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+
+// The largest a single stored file may be where this deployment keeps it (owner, 2026-11-20): 25 MB
+// in object storage, MAX_ATTACHMENT_BYTES above while files stay in the database. A function, not a
+// number, because the backend is read on every call (server/blobs/index.js), and every check of the
+// limit (attachments.js, LIMITS for the browser, replaceAttachment, each read) goes through it.
+const OBJECT_STORE_MAX_BYTES = 25 * 1024 * 1024;
+export function maxAttachmentBytes() {
+  return blobBackend() === 'r2' ? OBJECT_STORE_MAX_BYTES : MAX_ATTACHMENT_BYTES;
+}
+
+// File bytes in object storage (schema 54; plan 2026-11-20-r2-file-storage, Global Constraints):
+//   - a batch read fetches at most four objects at once;
+//   - a preview is read with a 200,000-byte limit, the most a preview may be (cleanThumb);
+//   - the trash is emptied up to 2,000 keys a run, eight per call to storage, so the run's budget is
+//     checked between calls rather than after the whole lot.
+const READS_AT_ONCE = 4;
+const PREVIEW_MAX_BYTES = 200_000;
+const TRASH_BATCH = 2_000;
+const TRASH_REMOVE_PER_CALL = 8;
+// How long a direct upload may be in flight before its row and object go (plan: 15 minutes).
+const PENDING_MINUTES = 15;
+// The columns that say where a row's bytes are. The store reads them and never hands them on: a key
+// carries the account's id, and a caller that wants one asks blobKeyOf.
+const STORAGE_COLUMNS = ['blob_key', 'blob_etag', 'thumb_key', 'pending_until'];
+// A preview as a data URL: the three picture types cleanThumb lets through.
+const THUMB_URL = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/;
+// A preview's type from its first bytes, for one read back from storage, which hands back bytes only.
+function pictureType(bytes) {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes.toString('latin1', 1, 4) === 'PNG') return 'image/png';
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 12 && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
 
 /**
  * U+0000, which Postgres will not store.
@@ -514,6 +552,109 @@ export function createPgStore(connectionString) {
     // Every query passes here, so no text column can be handed a NUL byte.
     return sql.query(text, params.map(withoutNul));
   };
+
+  // ── where a file's bytes are (schema 54; server/blobs/) ─────────────
+  // Objects a write may have left with no row to hold them: a put whose answer never came, or a row
+  // that did not go in. Queued in the trash, which the sweep empties, so nothing is left behind even
+  // when storage cannot be asked just now. Best effort: the error that brought the caller here is
+  // the one it hears.
+  const queueTrash = async (keys) => {
+    const list = keys.filter(Boolean);
+    if (list.length) await q('INSERT INTO blob_trash (key) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING', [list]).catch(() => {});
+  };
+  // Removed now if storage will, queued for the sweep otherwise.
+  const forgetBlobs = async (keys) => {
+    const list = keys.filter(Boolean);
+    if (!list.length) return;
+    const { failed } = await removeBlobs(list).catch(() => ({ failed: list }));
+    await queueTrash(failed);
+  };
+  // A new row's bytes, where this deployment keeps them: put in object storage before the row is
+  // written, so a row never points at nothing; or kept in the row, as before. A file kept on the
+  // cloud computer (`origin: 'machine'`) has no bytes here at all and stays a row with empty `data`.
+  // `etag` is what every later read is pinned to; putBlob refuses an answer without one, so a row
+  // never records an empty one.
+  async function placeBytes(userId, id, { data, mime, name, origin = null }) {
+    const base64 = String(data ?? '');
+    if (blobBackend() !== 'r2' || origin === 'machine') return { data: base64, blobKey: null, blobEtag: null };
+    const key = newBlobKey(userId, id);
+    try {
+      const { etag } = await putBlob(key, Buffer.from(base64, 'base64'), { ...storedTypeOf(mime), name });
+      return { data: null, blobKey: key, blobEtag: etag || null };
+    } catch (err) {
+      await queueTrash([key]);
+      throw err;
+    }
+  }
+  // A preview, where this deployment keeps them (owner, 2026-11-20): a data URL in the row, or its
+  // picture at the file's key with `-thumb`. A preview is a nicety, so one that cannot be kept is
+  // dropped, never the reason a file is refused.
+  async function placeThumb(userId, id, thumb) {
+    if (!thumb) return { thumb: null, thumbKey: null };
+    if (blobBackend() !== 'r2') return { thumb, thumbKey: null };
+    const picture = THUMB_URL.exec(String(thumb));
+    if (!picture) return { thumb: null, thumbKey: null };
+    const key = `${newBlobKey(userId, id)}-thumb`;
+    try {
+      await putBlob(key, Buffer.from(picture[2], 'base64'), { type: picture[1], disposition: 'inline' });
+      return { thumb: null, thumbKey: key };
+    } catch {
+      await queueTrash([key]);
+      return { thumb: null, thumbKey: null };
+    }
+  }
+  // A row as a getter hands it back: `data` as base64 wherever the bytes are, and nothing of where.
+  // A read that fails throws the store's own error (BlobUnavailable, BlobChanged, BlobTooLarge,
+  // BlobMissing), each a plain sentence with a status, so the file is unreadable rather than wrong.
+  async function withBytes(row) {
+    if (!row) return null;
+    const out = { ...row };
+    for (const column of STORAGE_COLUMNS) delete out[column];
+    if (row.blob_key) {
+      const bytes = await getBlob(row.blob_key, { maxBytes: maxAttachmentBytes(), etag: row.blob_etag ?? undefined });
+      out.data = bytes.toString('base64');
+    }
+    return out;
+  }
+  // Several, four reads at a time. One that cannot be read is left out, as a file that is not there
+  // is, rather than failing the others; server/blobs/ has logged why.
+  async function withBytesEach(rows) {
+    const read = await mapWithLimit(rows, READS_AT_ONCE, (row) => withBytes(row).catch(() => null));
+    return read.filter(Boolean);
+  }
+  // A preview as the routes serve it, a data URL, wherever it is kept; null when there is none.
+  async function thumbOf(row) {
+    if (!row) return null;
+    if (!row.thumb_key) return row.thumb ?? null;
+    let bytes;
+    try {
+      bytes = await getBlob(row.thumb_key, { maxBytes: PREVIEW_MAX_BYTES });
+    } catch (err) {
+      if (err instanceof BlobMissing) return null;
+      throw err;
+    }
+    const type = pictureType(bytes);
+    return type ? `data:${type};base64,${bytes.toString('base64')}` : null;
+  }
+  // A shelf row as the page gets it: a preview held in storage is an address to fetch it from (the
+  // route comes with the signed downloads), one still in the database comes inline, and never the key.
+  const shelfRow = (projectId) => (row) => {
+    if (!row) return row;
+    const { thumb_key: key, ...rest } = row;
+    if (!key) return rest;
+    return { ...rest, thumb: null, thumbUrl: `/api/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(row.id)}/thumb` };
+  };
+  // A direct upload while it is in flight, as the upload routes use it.
+  const pendingOf = (row) => ({
+    id: row.id,
+    name: row.name,
+    mime: row.mime,
+    kind: row.kind,
+    bytes: Number(row.bytes),
+    chatId: row.chat_id ?? null,
+    blobKey: row.blob_key,
+    pendingUntil: row.pending_until,
+  });
 
   return {
     kind: 'postgres',
@@ -2381,27 +2522,41 @@ export function createPgStore(connectionString) {
     },
 
     // ── attachments ─────────────────────────────────────────────────
+    // Every new file comes through here (uploads, made files, drawings, step pictures, a shared
+    // conversation's copies). Its bytes and preview are put first, so the row never points at
+    // nothing, and taken back if the row does not go in.
     async createAttachment(userId, file) {
-      const rows = await q(
-        `INSERT INTO attachments (id, user_id, name, mime, kind, bytes, data, origin, source, chat_id, thumb, derived_from)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-      RETURNING id, name, mime, kind, bytes, origin, created_at`,
-        [
-          file.id,
-          userId,
-          file.name,
-          file.mime,
-          file.kind,
-          file.bytes,
-          file.data,
-          file.origin || 'upload',
-          file.source ?? null,
-          file.chatId ?? null,
-          file.thumb ?? null,
-          file.derivedFrom ?? null,
-        ],
-      );
-      return rows[0];
+      const origin = file.origin || 'upload';
+      const placed = await placeBytes(userId, file.id, { data: file.data, mime: file.mime, name: file.name, origin });
+      const preview = await placeThumb(userId, file.id, file.thumb ?? null);
+      try {
+        const rows = await q(
+          `INSERT INTO attachments (id, user_id, name, mime, kind, bytes, data, origin, source, chat_id, thumb, derived_from, blob_key, blob_etag, thumb_key)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+        RETURNING id, name, mime, kind, bytes, origin, created_at`,
+          [
+            file.id,
+            userId,
+            file.name,
+            file.mime,
+            file.kind,
+            file.bytes,
+            placed.data,
+            origin,
+            file.source ?? null,
+            file.chatId ?? null,
+            preview.thumb,
+            file.derivedFrom ?? null,
+            placed.blobKey,
+            placed.blobEtag,
+            preview.thumbKey,
+          ],
+        );
+        return rows[0];
+      } catch (err) {
+        await forgetBlobs([placed.blobKey, preview.thumbKey]);
+        throw err;
+      }
     },
     /**
      * What an account's files weigh in the database: every file and every kept earlier copy,
@@ -2409,6 +2564,8 @@ export function createPgStore(connectionString) {
      * (`origin = 'machine'`) is a row with no bytes here, so it is not counted against disk
      * that it does not use.
      */
+    // Wherever the bytes are kept (schema 54), and a direct upload still in flight counts by the
+    // size it declared, so links cannot be asked for past the account's room.
     async bytesOfUser(userId) {
       const rows = await q(
         `SELECT (SELECT COALESCE(SUM(bytes), 0) FROM attachments WHERE user_id = $1 AND origin <> 'machine')
@@ -2426,7 +2583,7 @@ export function createPgStore(connectionString) {
       return q(
         `SELECT a.id, a.name, a.mime, a.bytes
            FROM attachments a
-          WHERE a.user_id = $1 AND a.chat_id = $2 AND a.origin = 'generated'
+          WHERE a.user_id = $1 AND a.chat_id = $2 AND a.origin = 'generated' AND a.pending_until IS NULL
             AND (a.created_at >= $3::timestamptz
                  OR EXISTS (SELECT 1 FROM attachment_versions v WHERE v.attachment_id = a.id AND v.created_at >= $3::timestamptz))
           ORDER BY a.created_at, a.id
@@ -2436,30 +2593,39 @@ export function createPgStore(connectionString) {
     },
     /** The small picture of one attachment, or null — never the file itself. */
     async getAttachmentThumb(userId, id) {
-      const rows = await q('SELECT thumb FROM attachments WHERE user_id = $1 AND id = $2', [userId, id]);
-      return rows[0]?.thumb ?? null;
+      const rows = await q('SELECT thumb, thumb_key FROM attachments WHERE user_id = $1 AND id = $2 AND pending_until IS NULL', [userId, id]);
+      return thumbOf(rows[0]);
     },
     // Which of these files the person picked from their Google Drive — never published (PRV-026).
     async driveAttachmentIds(userId, ids) {
-      const rows = await q(`SELECT id FROM attachments WHERE user_id = $1 AND id = ANY($2::text[]) AND origin = 'google_drive'`, [userId, ids.map(String)]);
+      const rows = await q(`SELECT id FROM attachments WHERE user_id = $1 AND id = ANY($2::text[]) AND origin = 'google_drive' AND pending_until IS NULL`, [userId, ids.map(String)]);
       return rows.map((row) => row.id);
     },
     /** Metadata only — the bytes are the expensive part and rarely the point. */
     async listAttachments(userId, ids) {
       if (!ids?.length) return [];
+      // Not a direct upload still in flight: its id is not a file to send yet (schema 54).
       return q(
         `SELECT id, name, mime, kind, bytes, origin FROM attachments
-          WHERE user_id = $1 AND id = ANY($2::text[])`,
+          WHERE user_id = $1 AND id = ANY($2::text[]) AND pending_until IS NULL`,
         [userId, ids],
       );
     },
     async getAttachment(userId, id) {
       const rows = await q(
-        `SELECT id, name, mime, kind, bytes, data, origin, source, chat_id, derived_from, created_at
-           FROM attachments WHERE id = $1 AND user_id = $2`,
+        `SELECT id, name, mime, kind, bytes, data, blob_key, blob_etag, origin, source, chat_id, derived_from, created_at
+           FROM attachments WHERE id = $1 AND user_id = $2 AND pending_until IS NULL`,
         [id, userId],
       );
-      return rows[0] ?? null;
+      return withBytes(rows[0]);
+    },
+    // Where a file's bytes are, for a route that hands out a signed link rather than the bytes
+    // (schema 54): `blobKey` is null for a file still held in the database. Null when this account
+    // has no such file, or it is a direct upload still in flight.
+    async blobKeyOf(userId, id) {
+      const rows = await q('SELECT blob_key, mime, name, origin FROM attachments WHERE id = $1 AND user_id = $2 AND pending_until IS NULL', [id, userId]);
+      const row = rows[0];
+      return row ? { blobKey: row.blob_key ?? null, mime: row.mime, name: row.name, origin: row.origin } : null;
     },
     /**
      * A file as it stood at `at` — for a conversation shared as a snapshot
@@ -2486,24 +2652,25 @@ export function createPgStore(connectionString) {
       // a copy written in the last millisecond before sharing; it cannot admit
       // one written after.
       const found = await q(
-        `SELECT id, name, mime, kind, bytes, data, origin, source, chat_id, created_at,
+        `SELECT id, name, mime, kind, bytes, data, blob_key, blob_etag, origin, source, chat_id, created_at,
                 created_at <= $3::timestamptz AS settled
-           FROM attachments WHERE id = $1 AND user_id = $2`,
+           FROM attachments WHERE id = $1 AND user_id = $2 AND pending_until IS NULL`,
         [id, userId, at],
       );
       const current = found[0] ?? null;
       if (!current) return null;
       const { settled, ...file } = current;
-      if (settled) return file;
+      if (settled) return withBytes(file);
+      // The version's own key and ETag replace the file's, so its bytes are read, not the file's.
       const rows = await q(
-        `SELECT name, mime, kind, bytes, data, source, created_at
+        `SELECT name, mime, kind, bytes, data, blob_key, blob_etag, source, created_at
            FROM attachment_versions
           WHERE user_id = $1 AND attachment_id = $2 AND created_at <= $3::timestamptz - interval '1 millisecond'
           ORDER BY created_at DESC, revision DESC
           LIMIT 1`,
         [userId, id, at],
       );
-      return rows[0] ? { ...file, ...rows[0] } : null;
+      return rows[0] ? withBytes({ ...file, ...rows[0] }) : null;
     },
     /**
      * Give a file the assistant made a public link, or take it back (`token`
@@ -2514,7 +2681,7 @@ export function createPgStore(connectionString) {
     async setAttachmentShare(userId, id, token) {
       const rows = await q(
         `UPDATE attachments SET share_token = $3
-          WHERE id = $1 AND user_id = $2 AND origin = 'generated'
+          WHERE id = $1 AND user_id = $2 AND origin = 'generated' AND pending_until IS NULL
           RETURNING share_token`,
         [id, userId, token],
       );
@@ -2533,11 +2700,11 @@ export function createPgStore(connectionString) {
     async getSharedAttachment(token) {
       if (!token) return null;
       const rows = await q(
-        `SELECT id, name, mime, kind, bytes, data, origin, created_at
-           FROM attachments WHERE share_token = $1 AND origin = 'generated'`,
+        `SELECT id, name, mime, kind, bytes, data, blob_key, blob_etag, origin, created_at
+           FROM attachments WHERE share_token = $1 AND origin = 'generated' AND pending_until IS NULL`,
         [token],
       );
-      return rows[0] ?? null;
+      return withBytes(rows[0]);
     },
     /**
      * Several at once, for the transcript loader.
@@ -2564,19 +2731,21 @@ export function createPgStore(connectionString) {
      * rather than an expanded `IN (...)`, so the query string is the same
      * whatever the batch holds and Postgres can reuse the plan.
      */
+    // With the bytes in object storage (schema 54) the rows are small and the bytes come from there,
+    // four at a time; a file that cannot be read is left out of the batch, never the reason it fails.
     async getAttachments(userId, ids) {
       if (!ids?.length) return [];
       const BATCH = 2;
       const out = [];
       for (let i = 0; i < ids.length; i += BATCH) {
         const rows = await q(
-          `SELECT id, name, mime, kind, bytes, data, origin, source, chat_id, created_at, vision_text
-             FROM attachments WHERE user_id = $1 AND id = ANY($2::text[])`,
+          `SELECT id, name, mime, kind, bytes, data, blob_key, blob_etag, origin, source, chat_id, created_at, vision_text
+             FROM attachments WHERE user_id = $1 AND id = ANY($2::text[]) AND pending_until IS NULL`,
           [userId, ids.slice(i, i + BATCH)],
         );
         out.push(...rows);
       }
-      return out;
+      return withBytesEach(out);
     },
     /**
      * Keep what a vision model read in a file, for the models that cannot see.
@@ -2584,7 +2753,7 @@ export function createPgStore(connectionString) {
      */
     async setAttachmentVisionText(userId, id, text) {
       const rows = await q(
-        'UPDATE attachments SET vision_text = $3 WHERE id = $1 AND user_id = $2 RETURNING id',
+        'UPDATE attachments SET vision_text = $3 WHERE id = $1 AND user_id = $2 AND pending_until IS NULL RETURNING id',
         [id, userId, text == null ? null : String(text).slice(0, 40_000)],
       );
       return rows.length > 0;
@@ -2599,6 +2768,7 @@ export function createPgStore(connectionString) {
       return q(
         `SELECT id, name, mime, kind, bytes, origin, created_at FROM attachments
           WHERE user_id = $1 AND chat_id = $2 AND (origin = 'generated' OR (origin = 'google_drive' AND derived_from IS NOT NULL))
+            AND pending_until IS NULL
        ORDER BY created_at DESC`,
         [userId, chatId],
       );
@@ -2633,12 +2803,14 @@ export function createPgStore(connectionString) {
         //
         // A file handed over from the cloud computer has no source, only bytes, so
         // for those text rows the opening comes from the start of the bytes instead.
+        // (Only while the bytes are in the row: one in object storage shows no opening,
+        // rather than every card reading a whole file to show a few lines of it.)
         `SELECT a.id, a.name, a.mime, a.kind, a.bytes, a.origin, a.chat_id, a.created_at,
                 c.title AS chat_title, left(a.source, 400) AS peek,
                 CASE WHEN a.source IS NULL AND a.kind = 'text' THEN left(a.data, 800) END AS data_head
            FROM attachments a
       LEFT JOIN chats c ON c.id = a.chat_id
-          WHERE a.user_id = $1 AND a.origin = 'generated'
+          WHERE a.user_id = $1 AND a.origin = 'generated' AND a.pending_until IS NULL
        ORDER BY a.created_at DESC
           LIMIT $2`,
         [userId, Math.min(Math.max(Number(limit) || 200, 1), 500)],
@@ -2700,6 +2872,7 @@ export function createPgStore(connectionString) {
       const origins = upload ? ['upload', 'google_drive'] : ['generated'];
       // A big file sent straight to the machine is the person's too; its row says where it is.
       const where = `a.user_id = $1 AND (a.origin = ANY($2::text[]) ${upload ? "OR (a.origin = 'machine' AND a.source LIKE 'uploads/%')" : ''})
+        AND a.pending_until IS NULL
         AND NOT COALESCE(c.incognito, FALSE)
         AND ${shared ? isShared : `NOT COALESCE(${isShared}, FALSE)`}
         AND ($3::text IS NULL OR a.name ILIKE $3 ESCAPE '\\')`;
@@ -2759,10 +2932,10 @@ export function createPgStore(connectionString) {
            (SELECT COUNT(*)::int FROM chats c
              WHERE c.user_id = $1 AND NOT COALESCE(c.incognito, FALSE) AND c.share_token IS NOT NULL) AS chats,
            (SELECT COUNT(*)::int FROM attachments a LEFT JOIN chats c ON c.id = a.chat_id AND c.user_id = a.user_id
-             WHERE a.user_id = $1 AND a.origin = 'generated' AND a.share_token IS NOT NULL
+             WHERE a.user_id = $1 AND a.origin = 'generated' AND a.share_token IS NOT NULL AND a.pending_until IS NULL
                AND NOT COALESCE(c.incognito, FALSE)) AS artifacts,
            (SELECT COUNT(*)::int FROM attachments a JOIN chats c ON c.id = a.chat_id AND c.user_id = a.user_id
-             WHERE a.user_id = $1 AND a.origin = 'upload' AND NOT COALESCE(c.incognito, FALSE)
+             WHERE a.user_id = $1 AND a.origin = 'upload' AND a.pending_until IS NULL AND NOT COALESCE(c.incognito, FALSE)
                AND c.share_token IS NOT NULL AND c.shared_at IS NOT NULL AND a.created_at <= c.shared_at) AS uploads,
            (SELECT COUNT(*)::int FROM feedback f JOIN chats c ON c.id = f.chat_id AND c.user_id = f.user_id
              WHERE f.user_id = $1 AND f.transcript IS NOT NULL) AS feedback`,
@@ -2796,19 +2969,19 @@ export function createPgStore(connectionString) {
     },
     /** The copy of somebody's file that holds the changes made to it, if any has been made. */
     async findDerivedFile(userId, id) {
-      const rows = await q("SELECT * FROM attachments WHERE user_id = $1 AND derived_from = $2 AND origin <> 'rendered' ORDER BY created_at DESC LIMIT 1", [userId, id]);
-      return rows[0] || null;
+      const rows = await q("SELECT * FROM attachments WHERE user_id = $1 AND derived_from = $2 AND origin <> 'rendered' AND pending_until IS NULL ORDER BY created_at DESC LIMIT 1", [userId, id]);
+      return withBytes(rows[0]);
     },
     /** LibreOffice's drawing of exactly these bytes of a file, if one has been made. */
     async findRenderedFile(userId, id, stamp) {
-      const rows = await q(`SELECT id, name, bytes FROM attachments WHERE user_id = $1 AND derived_from = $2 AND origin = 'rendered' AND source = $3 LIMIT 1`, [userId, id, stamp]);
+      const rows = await q(`SELECT id, name, bytes FROM attachments WHERE user_id = $1 AND derived_from = $2 AND origin = 'rendered' AND source = $3 AND pending_until IS NULL LIMIT 1`, [userId, id, stamp]);
       return rows[0] || null;
     },
     /** The Office files somebody has sent in this conversation, newest first. */
     async recentOfficeUploads(userId, chatId, limit = 3) {
       return q(
         `SELECT id, name, kind, created_at FROM attachments
-          WHERE user_id = $1 AND chat_id = $2 AND origin = 'upload' AND kind = 'office'
+          WHERE user_id = $1 AND chat_id = $2 AND origin = 'upload' AND kind = 'office' AND pending_until IS NULL
           ORDER BY created_at DESC LIMIT $3`,
         [userId, chatId, limit],
       );
@@ -2824,16 +2997,17 @@ export function createPgStore(connectionString) {
      * harmless; the other order can lose a document.
      */
     async replaceAttachment(userId, id, { data, bytes, source, name, mime }) {
-      const current = (await q('SELECT * FROM attachments WHERE id = $1 AND user_id = $2', [id, userId]))[0];
+      const current = (await q('SELECT * FROM attachments WHERE id = $1 AND user_id = $2 AND pending_until IS NULL', [id, userId]))[0];
       // A copy of a Drive file keeps that origin (attachments.js `saveChangedFile`) and is changed the same way.
       if (!current || (current.origin !== 'generated' && !(current.origin === 'google_drive' && current.derived_from))) return null;
 
       // Enforced here because all four rewrite paths reach this and only the
-      // upload path checked. See MAX_ATTACHMENT_BYTES.
-      if (Number(bytes) > MAX_ATTACHMENT_BYTES) {
+      // upload path checked. See MAX_ATTACHMENT_BYTES (and maxAttachmentBytes, schema 54).
+      const limit = maxAttachmentBytes();
+      if (Number(bytes) > limit) {
         throw new Error(
           `That document came to ${Math.round(Number(bytes) / 1024 / 1024)}MB, over the ` +
-            `${Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)}MB limit for a single file.`,
+            `${Math.round(limit / 1024 / 1024)}MB limit for a single file.`,
         );
       }
 
@@ -2853,21 +3027,36 @@ export function createPgStore(connectionString) {
       // into a JS Date is cut to the millisecond, and a version stamped a little
       // earlier than it was written could be taken for the copy a conversation
       // was shared with.
-      await q(
-        `INSERT INTO attachment_versions (id, attachment_id, user_id, revision, name, mime, kind, bytes, data, source, created_at)
-         SELECT $1, id, user_id, $4, name, mime, kind, bytes, data, source, created_at
-           FROM attachments WHERE id = $2 AND user_id = $3`,
-        [`${id}-v${seen[0].n + 1}`, id, userId, seen[0].n + 1],
-      );
-
-      const rows = await q(
-        `UPDATE attachments
-            SET data = $3, bytes = $4, source = $5,
-                name = COALESCE($6, name), mime = COALESCE($7, mime), created_at = NOW()
-          WHERE id = $1 AND user_id = $2 AND (origin = 'generated' OR (origin = 'google_drive' AND derived_from IS NOT NULL))
-      RETURNING id, name, mime, kind, bytes, origin, created_at`,
-        [id, userId, data, bytes, source ?? null, name ?? null, mime ?? null],
-      );
+      //
+      // Since schema 54, the new bytes go to storage first, at a key of their own, and then one
+      // statement files the outgoing copy (with its key, which the version row now holds) and
+      // writes the new one: both or neither, so the old key is never left held by nothing and the
+      // trigger has nothing to queue. A key is never written over, so nothing is copied in storage.
+      const revision = seen[0].n + 1;
+      const placed = await placeBytes(userId, id, { data, mime: mime ?? current.mime, name: name ?? current.name, origin: current.origin });
+      let rows;
+      try {
+        rows = await q(
+          `WITH filed AS (
+             INSERT INTO attachment_versions (id, attachment_id, user_id, revision, name, mime, kind, bytes, data, blob_key, blob_etag, source, created_at)
+             SELECT $8, id, user_id, $9, name, mime, kind, bytes, data, blob_key, blob_etag, source, created_at
+               FROM attachments
+              WHERE id = $1 AND user_id = $2 AND (origin = 'generated' OR (origin = 'google_drive' AND derived_from IS NOT NULL))
+           RETURNING attachment_id
+           )
+           UPDATE attachments
+              SET data = $3, blob_key = $10, blob_etag = $11, bytes = $4, source = $5,
+                  name = COALESCE($6, name), mime = COALESCE($7, mime), created_at = NOW()
+            WHERE id = $1 AND user_id = $2 AND id IN (SELECT attachment_id FROM filed)
+        RETURNING id, name, mime, kind, bytes, origin, created_at`,
+          [id, userId, placed.data, bytes, source ?? null, name ?? null, mime ?? null, `${id}-v${revision}`, revision, placed.blobKey, placed.blobEtag],
+        );
+      } catch (err) {
+        await forgetBlobs([placed.blobKey]);
+        throw err;
+      }
+      // Gone between the read above and the write: the new bytes have no row to hold them.
+      if (!rows[0]) await forgetBlobs([placed.blobKey]);
 
       /**
        * Keep the last twenty drafts, not all of them.
@@ -2881,10 +3070,11 @@ export function createPgStore(connectionString) {
        * Twenty is generous for "go back to the one before the change I regret",
        * which is what the feature is for.
        */
+      // The drafts pruned here queue their objects by trigger (schema 54).
       await q(
         `DELETE FROM attachment_versions
           WHERE attachment_id = $1 AND user_id = $2 AND revision <= $3`,
-        [id, userId, seen[0].n + 1 - KEEP_VERSIONS],
+        [id, userId, revision - KEEP_VERSIONS],
       );
 
       return rows[0] ?? null;
@@ -2908,12 +3098,13 @@ export function createPgStore(connectionString) {
           WHERE user_id = $1 AND attachment_id = $2 AND revision = $3`,
         [userId, attachmentId, Number(revision)],
       );
-      return rows[0] ?? null;
+      return withBytes(rows[0]);
     },
     /** Bind loose uploads to the conversation they were sent in. */
     async attachToChat(userId, chatId, ids) {
       if (!ids?.length) return;
-      await q('UPDATE attachments SET chat_id = $3 WHERE user_id = $1 AND id = ANY($2::text[])', [
+      // Never a direct upload still in flight: it becomes a file only when it is finished.
+      await q('UPDATE attachments SET chat_id = $3 WHERE user_id = $1 AND id = ANY($2::text[]) AND pending_until IS NULL', [
         userId,
         ids,
         chatId,
@@ -2982,9 +3173,23 @@ export function createPgStore(connectionString) {
                AND a.created_at < NOW() - INTERVAL '24 hours'
                AND NOT EXISTS (SELECT 1 FROM project_files p WHERE p.attachment_id = a.id))::bigint AS unsent_bytes,
            (SELECT COUNT(*) FROM project_files WHERE attachment_id IS NULL)::int AS lost,
-           (SELECT COUNT(*) FROM attachments)::int AS files,
-           (SELECT COALESCE(SUM(bytes), 0) FROM attachments)::bigint AS files_bytes,
+           (SELECT COUNT(*) FROM attachments WHERE pending_until IS NULL)::int AS files,
+           (SELECT COALESCE(SUM(bytes), 0) FROM attachments WHERE pending_until IS NULL)::bigint AS files_bytes,
            (SELECT COALESCE(SUM(bytes), 0) FROM attachment_versions)::bigint AS versions_bytes,
+           (SELECT COUNT(*) FROM attachments WHERE blob_key IS NULL AND data IS NOT NULL AND origin <> 'machine')::int
+         + (SELECT COUNT(*) FROM attachment_versions WHERE blob_key IS NULL AND data IS NOT NULL)::int AS held_count,
+           (SELECT COALESCE(SUM(bytes), 0) FROM attachments WHERE blob_key IS NULL AND data IS NOT NULL AND origin <> 'machine')::bigint
+         + (SELECT COALESCE(SUM(bytes), 0) FROM attachment_versions WHERE blob_key IS NULL AND data IS NOT NULL)::bigint AS held_bytes,
+           (SELECT COUNT(*) FROM attachments WHERE blob_key IS NOT NULL AND pending_until IS NULL)::int
+         + (SELECT COUNT(*) FROM attachment_versions WHERE blob_key IS NOT NULL)::int AS stored_count,
+           (SELECT COALESCE(SUM(bytes), 0) FROM attachments WHERE blob_key IS NOT NULL AND pending_until IS NULL)::bigint
+         + (SELECT COALESCE(SUM(bytes), 0) FROM attachment_versions WHERE blob_key IS NOT NULL)::bigint AS stored_bytes,
+           (SELECT COUNT(*) FROM attachments WHERE thumb IS NOT NULL)::int
+         + (SELECT COUNT(*) FROM project_files WHERE thumb IS NOT NULL)::int AS previews_held,
+           (SELECT COUNT(*) FROM attachments WHERE thumb_key IS NOT NULL)::int
+         + (SELECT COUNT(*) FROM project_files WHERE thumb_key IS NOT NULL)::int AS previews_stored,
+           (SELECT COUNT(*) FROM attachments WHERE pending_until IS NOT NULL)::int AS pending,
+           (SELECT COUNT(*) FROM blob_trash)::int AS trash,
            pg_database_size(current_database())::bigint AS database_bytes`,
       );
       const n = (v) => Number(v || 0);
@@ -2995,6 +3200,15 @@ export function createPgStore(connectionString) {
         files: { count: n(row.files), bytes: n(row.files_bytes) },
         versionsBytes: n(row.versions_bytes),
         databaseBytes: n(row.database_bytes),
+        // Where the bytes are (schema 54), by each file's own size: still in the database (rows and
+        // versions, a file kept on the cloud computer not among them), and in object storage.
+        inDatabaseBytes: n(row.held_bytes),
+        inDatabaseCount: n(row.held_count),
+        inObjectStoreBytes: n(row.stored_bytes),
+        inObjectStoreCount: n(row.stored_count),
+        previews: { inDatabase: n(row.previews_held), inObjectStore: n(row.previews_stored) },
+        pendingUploads: n(row.pending),
+        trashQueued: n(row.trash),
       };
     },
     /** Where this account's files too large for the conversation are kept on its machine, newest first. */
@@ -3039,7 +3253,105 @@ export function createPgStore(connectionString) {
             AND NOT EXISTS (SELECT 1 FROM project_files p WHERE p.attachment_id = a.id)
       RETURNING a.id`,
       );
-      return { detached: detached.length, unsent: unsent.length };
+      // A direct upload never finished in its 15 minutes (schema 54); the trigger queues its object.
+      const expired = await q(`DELETE FROM attachments WHERE pending_until < NOW() RETURNING id`);
+      return { detached: detached.length, unsent: unsent.length, expired: expired.length };
+    },
+
+    // ── direct uploads in flight, and the objects nothing holds (schema 54) ──
+    // A row for a file the browser is about to send straight to storage: its key, the size it
+    // declared, and 15 minutes to arrive. It is in no getter, list or shelf until it is finished,
+    // and counts against the account's room from now (bytesOfUser).
+    async createPendingUpload(userId, { id, name, mime, kind, bytes, chatId = null, blobKey }) {
+      // Only a key made for this account and this file (newBlobKey), so no row can point at
+      // another account's object.
+      const prefix = `u/${userId}/${id}/`;
+      if (typeof blobKey !== 'string' || !blobKey.startsWith(prefix) || !/^[0-9a-f-]{36}$/.test(blobKey.slice(prefix.length))) {
+        throw new Error('That upload does not belong to this account.');
+      }
+      const rows = await q(
+        `INSERT INTO attachments (id, user_id, name, mime, kind, bytes, data, origin, chat_id, blob_key, pending_until)
+         VALUES ($1, $2, $3, $4, $5, $6, NULL, 'upload', $7, $8, NOW() + ($9 || ' minutes')::interval)
+      RETURNING id, name, mime, kind, bytes, chat_id, blob_key, pending_until`,
+        [id, userId, name, mime, kind, bytes, chatId, blobKey, String(PENDING_MINUTES)],
+      );
+      return pendingOf(rows[0]);
+    },
+    // One of this account's uploads in flight, while its 15 minutes last; null otherwise.
+    async getPendingUpload(userId, id) {
+      const rows = await q(
+        `SELECT id, name, mime, kind, bytes, chat_id, blob_key, pending_until FROM attachments
+          WHERE id = $1 AND user_id = $2 AND pending_until >= NOW()`,
+        [id, userId],
+      );
+      return rows[0] ? pendingOf(rows[0]) : null;
+    },
+    // The upload arrived and was checked: it becomes a file like any other, its preview kept where
+    // previews are, and its reads pinned to the ETag the check saw. Null when it is not in flight.
+    async finishPendingUpload(userId, id, { bytes, thumb = null, kind = null, etag = null }) {
+      const preview = await placeThumb(userId, id, thumb);
+      let rows;
+      try {
+        rows = await q(
+          `UPDATE attachments
+              SET pending_until = NULL, bytes = $3, kind = COALESCE($4, kind), thumb = $5, thumb_key = $6,
+                  blob_etag = $7, created_at = NOW()
+            WHERE id = $1 AND user_id = $2 AND pending_until >= NOW()
+        RETURNING id, name, mime, kind, bytes, origin, created_at`,
+          [id, userId, bytes, kind, preview.thumb, preview.thumbKey, etag || null],
+        );
+      } catch (err) {
+        await forgetBlobs([preview.thumbKey]);
+        throw err;
+      }
+      if (!rows[0]) await forgetBlobs([preview.thumbKey]);
+      return rows[0] ?? null;
+    },
+    // This account's uploads whose 15 minutes are up, asked for before its next link; how many.
+    async dropPendingUploads(userId) {
+      const rows = await q('DELETE FROM attachments WHERE user_id = $1 AND pending_until < NOW() RETURNING id', [userId]);
+      return rows.length;
+    },
+    // This account's uploads in flight now.
+    async countPendingUploads(userId) {
+      const rows = await q('SELECT COUNT(*)::int AS n FROM attachments WHERE user_id = $1 AND pending_until >= NOW()', [userId]);
+      return Number(rows[0]?.n) || 0;
+    },
+    // Delete the objects the trash holds (a row's trigger queued them), oldest first, within
+    // `budgetMs`. A key some row still holds is taken off the queue without being deleted, however
+    // it got there. The rest go to storage a few at a time, and only what storage confirmed leaves
+    // the queue, so a failure is tried again next run. One DELETE per key, which is free, rather than
+    // a batched DeleteObjects: no XML or Content-MD5 to get wrong, and only confirmed keys leave.
+    // `removed` is what went; `kept` is what this run took up and left queued. With files kept in the
+    // database nothing is asked of storage, and the queue waits for it.
+    async emptyBlobTrash({ budgetMs = 20_000 } = {}) {
+      if (blobBackend() !== 'r2') {
+        const waiting = await q('SELECT COUNT(*)::int AS n FROM blob_trash');
+        return { removed: 0, kept: Number(waiting[0]?.n) || 0 };
+      }
+      const startedAt = Date.now();
+      const batch = (await q('SELECT key FROM blob_trash ORDER BY queued_at, key LIMIT $1', [TRASH_BATCH])).map((r) => r.key);
+      if (!batch.length) return { removed: 0, kept: 0 };
+      const held = await q(
+        `DELETE FROM blob_trash t
+          WHERE t.key = ANY($1::text[])
+            AND (t.key IN (SELECT blob_key FROM attachments WHERE blob_key = ANY($1::text[]))
+              OR t.key IN (SELECT blob_key FROM attachment_versions WHERE blob_key = ANY($1::text[]))
+              OR t.key IN (SELECT thumb_key FROM attachments WHERE thumb_key = ANY($1::text[]))
+              OR t.key IN (SELECT thumb_key FROM project_files WHERE thumb_key = ANY($1::text[])))
+      RETURNING t.key`,
+        [batch],
+      );
+      const spared = new Set(held.map((r) => r.key));
+      const loose = batch.filter((key) => !spared.has(key));
+      let removed = 0;
+      for (let at = 0; at < loose.length; at += TRASH_REMOVE_PER_CALL) {
+        if (Date.now() - startedAt >= budgetMs) break;
+        const done = await removeBlobs(loose.slice(at, at + TRASH_REMOVE_PER_CALL));
+        if (done.removed.length) await q('DELETE FROM blob_trash WHERE key = ANY($1::text[])', [done.removed]);
+        removed += done.removed.length;
+      }
+      return { removed, kept: loose.length - removed };
     },
 
     // ── worker relay ────────────────────────────────────────────────
@@ -3665,12 +3977,15 @@ export function createPgStore(connectionString) {
 
     /** Metadata only. The text is the big column and is rarely what a list wants. */
     async listProjectFiles(userId, projectId) {
-      return q(
-        `SELECT id, name, mime, kind, bytes, pages, chars, attachment_id, thumb, created_at
+      // A preview kept in storage (schema 54) comes as `thumbUrl`, never inline: see shelfRow.
+      const rows = await q(
+        `SELECT id, name, mime, kind, bytes, pages, chars, attachment_id,
+                CASE WHEN thumb_key IS NULL THEN thumb END AS thumb, thumb_key, created_at
            FROM project_files WHERE user_id = $1 AND project_id = $2
           ORDER BY created_at`,
         [userId, projectId],
       );
+      return rows.map(shelfRow(projectId));
     },
     /** With the text, for the turn that is about to be grounded in it. */
     /**
@@ -3697,31 +4012,40 @@ export function createPgStore(connectionString) {
       );
     },
     async addProjectFile(userId, projectId, file) {
-      const rows = await q(
-        `INSERT INTO project_files (id, project_id, user_id, name, mime, kind, bytes, pages, text, chars, attachment_id, thumb)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-      RETURNING id, name, mime, kind, bytes, pages, chars, attachment_id, thumb, created_at`,
-        [
-          file.id,
-          projectId,
-          userId,
-          file.name,
-          file.mime,
-          file.kind ?? null,
-          file.bytes,
-          file.pages ?? null,
-          file.text,
-          file.text.length,
-          file.attachmentId ?? null,
-          file.thumb ?? null,
-        ],
-      );
+      // The preview first, where previews are kept, and taken back if the row does not go in.
+      const preview = await placeThumb(userId, file.id, file.thumb ?? null);
+      let rows;
+      try {
+        rows = await q(
+          `INSERT INTO project_files (id, project_id, user_id, name, mime, kind, bytes, pages, text, chars, attachment_id, thumb, thumb_key)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+        RETURNING id, name, mime, kind, bytes, pages, chars, attachment_id, thumb, thumb_key, created_at`,
+          [
+            file.id,
+            projectId,
+            userId,
+            file.name,
+            file.mime,
+            file.kind ?? null,
+            file.bytes,
+            file.pages ?? null,
+            file.text,
+            file.text.length,
+            file.attachmentId ?? null,
+            preview.thumb,
+            preview.thumbKey,
+          ],
+        );
+      } catch (err) {
+        await forgetBlobs([preview.thumbKey]);
+        throw err;
+      }
       // `AND user_id` because this one had no ownership test at all — not in the
       // statement and not above it. The INSERT before it carries user_id, so a
       // caller reaching addProjectFile with someone else's projectId would file
       // the row under its own account and then touch a project it does not own.
       await q('UPDATE projects SET updated_at = NOW() WHERE id = $1 AND user_id = $2', [projectId, userId]);
-      return rows[0];
+      return shelfRow(projectId)(rows[0]);
     },
     /**
      * Remove a source, and the original it kept.
@@ -3759,7 +4083,7 @@ export function createPgStore(connectionString) {
                 c.title AS chat_title
            FROM attachments a
            JOIN chats c ON c.id = a.chat_id
-          WHERE a.user_id = $1 AND a.origin = 'generated' AND c.project_id = $2
+          WHERE a.user_id = $1 AND a.origin = 'generated' AND a.pending_until IS NULL AND c.project_id = $2
        ORDER BY a.created_at DESC
           LIMIT $3`,
         [userId, projectId, Math.min(Math.max(Number(limit) || 60, 1), 200)],

@@ -1660,6 +1660,77 @@ $$;
 DROP TRIGGER IF EXISTS balances_forfeit ON balances;
 CREATE TRIGGER balances_forfeit AFTER DELETE ON balances FOR EACH ROW EXECUTE FUNCTION forfeit_balance();
 
+-- ── Schema 54: file bytes in object storage ──────────────────────────────────
+-- 54: file bytes in object storage (owner, 2026-11-20; docs/superpowers/specs/2026-11-20-r2-file-storage-design.md).
+-- Why: base64 in Postgres made files the bulk of the database, and the database the thing that fills first.
+-- A row's bytes are in exactly one place: `blob_key` set and `data` null, or `blob_key` null and `data` set
+-- (a pending upload, `pending_until` set, is the one exception). Where they go is server/blobs/'s decision.
+-- Deleting a row queues its key in `blob_trash`, by trigger, so no path that deletes a file, cascades
+-- from an account included, can leave its object behind; the sweep empties the queue (emptyBlobTrash).
+ALTER TABLE attachments         ADD COLUMN IF NOT EXISTS blob_key TEXT;
+ALTER TABLE attachments         ADD COLUMN IF NOT EXISTS blob_etag TEXT;   -- what every read pins with If-Match
+ALTER TABLE attachment_versions ADD COLUMN IF NOT EXISTS blob_etag TEXT;
+ALTER TABLE attachments         ALTER COLUMN data DROP NOT NULL;
+ALTER TABLE attachments         ADD COLUMN IF NOT EXISTS pending_until TIMESTAMPTZ;
+ALTER TABLE attachment_versions ADD COLUMN IF NOT EXISTS blob_key TEXT;
+ALTER TABLE attachment_versions ALTER COLUMN data DROP NOT NULL;
+CREATE INDEX IF NOT EXISTS attachments_unmoved_idx ON attachments (created_at) WHERE blob_key IS NULL AND data IS NOT NULL;
+CREATE INDEX IF NOT EXISTS attachments_pending_idx ON attachments (user_id, pending_until) WHERE pending_until IS NOT NULL;
+-- The triggers below ask, on every rewrite, whether anything else holds a key; without these that is a
+-- scan of both tables each time.
+CREATE INDEX IF NOT EXISTS attachments_blob_key_idx ON attachments (blob_key) WHERE blob_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS attachment_versions_blob_key_idx ON attachment_versions (blob_key) WHERE blob_key IS NOT NULL;
+CREATE TABLE IF NOT EXISTS blob_trash (
+  key       TEXT PRIMARY KEY,
+  queued_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+-- On UPDATE: an UPDATE that drops a key nothing else holds (a rewrite hands the old key to its version row first).
+-- Said here rather than inside the body, where a `--` would outlive the statement splitter (test/schema.test.mjs).
+CREATE OR REPLACE FUNCTION queue_blob_trash() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.blob_key IS NOT NULL THEN
+      INSERT INTO blob_trash (key) VALUES (OLD.blob_key) ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF OLD.blob_key IS NOT NULL AND OLD.blob_key IS DISTINCT FROM NEW.blob_key
+     AND NOT EXISTS (SELECT 1 FROM attachment_versions WHERE blob_key = OLD.blob_key)
+     AND NOT EXISTS (SELECT 1 FROM attachments WHERE blob_key = OLD.blob_key AND id <> OLD.id) THEN
+    INSERT INTO blob_trash (key) VALUES (OLD.blob_key) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS attachments_blob_trash ON attachments;
+CREATE TRIGGER attachments_blob_trash AFTER DELETE OR UPDATE OF blob_key ON attachments
+  FOR EACH ROW EXECUTE FUNCTION queue_blob_trash();
+DROP TRIGGER IF EXISTS attachment_versions_blob_trash ON attachment_versions;
+CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key ON attachment_versions
+  FOR EACH ROW EXECUTE FUNCTION queue_blob_trash();
+
+-- Preview pictures live in R2 too (owner, 2026-11-20: each kind of data where it fits best).
+ALTER TABLE attachments   ADD COLUMN IF NOT EXISTS thumb_key TEXT;
+ALTER TABLE project_files ADD COLUMN IF NOT EXISTS thumb_key TEXT;
+CREATE OR REPLACE FUNCTION queue_thumb_trash() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.thumb_key IS NOT NULL THEN
+      INSERT INTO blob_trash (key) VALUES (OLD.thumb_key) ON CONFLICT DO NOTHING;
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF OLD.thumb_key IS NOT NULL AND OLD.thumb_key IS DISTINCT FROM NEW.thumb_key THEN
+    INSERT INTO blob_trash (key) VALUES (OLD.thumb_key) ON CONFLICT DO NOTHING;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS attachments_thumb_trash ON attachments;
+CREATE TRIGGER attachments_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON attachments
+  FOR EACH ROW EXECUTE FUNCTION queue_thumb_trash();
+DROP TRIGGER IF EXISTS project_files_thumb_trash ON project_files;
+CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON project_files
+  FOR EACH ROW EXECUTE FUNCTION queue_thumb_trash();
+
 -- ── Schema 49 ────────────────────────────────────────────────────────────────
 -- Row-level security on every table here (harness audit, 2026-11-12). On Supabase the
 -- tables in `public` are what its Data API (PostgREST) serves, and anyone holding the

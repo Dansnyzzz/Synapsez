@@ -1,0 +1,660 @@
+// The store with file bytes in object storage (plan 2026-11-20-r2-file-storage, Task 2): schema 54,
+// the attachment methods writing to and reading from server/blobs/, previews kept there too, and a
+// trigger that queues the key of every deleted row, so no deletion path can leave an object behind.
+//
+// PGlite stands in for the database and test/helpers/fakeR2.mjs for the object store. Each part runs
+// with the object-storage backend pointed at the stand-in, and the reads again with the database
+// backend, which must give the same bytes back.
+//
+//   node test/blob-store.test.mjs
+
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+process.env.ENCRYPTION_KEY ||= 'blob-store-test-encryption-key-long-enough-to-be-quiet';
+process.env.SESSION_SECRET ||= 'blob-store-test-session-secret';
+const SETTINGS = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'];
+for (const name of [...SETTINGS, 'R2_SIGN_LENGTH', 'LOG_FORMAT', 'VERCEL', 'DATABASE_URL', 'POSTGRES_URL', 'FREE_STORAGE_BYTES']) delete process.env[name];
+
+let failures = 0;
+const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
+const check = (label, pass, detail = '') => {
+  console.log(`  ${pass ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗ FAIL\x1b[0m'}  ${label}${detail ? ` — ${detail}` : ''}`);
+  if (!pass) failures += 1;
+};
+// One part of the suite: an error thrown inside it is a failure of that part, and the rest still run.
+async function part(name, body) {
+  section(name);
+  try {
+    await body();
+  } catch (err) {
+    check('this part ran to its end', false, String(err?.stack || err).split('\n').slice(0, 3).join(' | '));
+  }
+}
+const caught = async (promise) => {
+  try {
+    await promise;
+    return null;
+  } catch (err) {
+    return err;
+  }
+};
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const { PGlite } = await import('@electric-sql/pglite');
+const { initStore } = await import('../server/store/index.js');
+const db = await PGlite.create();
+const sql = { query: async (text, params = []) => (await db.query(text, params)).rows };
+const store = await initStore({ driver: sql });
+const pg = await import('../server/store/pg.js');
+const blobs = await import('../server/blobs/index.js');
+const files = await import('../server/attachments.js');
+const projects = await import('../server/projects.js');
+const { startFakeR2 } = await import('./helpers/fakeR2.mjs');
+
+const WORDING = 'File storage cannot be reached right now. Try again in a moment.';
+const VENDOR = /\bR2\b|cloudflare|bucket/i;
+const ENV = { R2_ACCOUNT_ID: 'testaccount', R2_ACCESS_KEY_ID: 'test-access-key', R2_SECRET_ACCESS_KEY: 'test-secret-key', R2_BUCKET: 'test-bucket' };
+const fake = await startFakeR2({ bucket: ENV.R2_BUCKET, accessKeyId: ENV.R2_ACCESS_KEY_ID, secretAccessKey: ENV.R2_SECRET_ACCESS_KEY });
+const useR2 = () => {
+  for (const name of SETTINGS) delete process.env[name];
+  Object.assign(process.env, ENV);
+  blobs.__testing.useEndpoint(fake.url);
+};
+const useDb = () => {
+  for (const name of SETTINGS) delete process.env[name];
+};
+
+const MB = 1024 * 1024;
+const md5 = (bytes) => crypto.createHash('md5').update(bytes).digest('hex');
+const b64 = (text) => Buffer.from(text).toString('base64');
+// A real one-pixel PNG, so a preview read back can be told for what it is.
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const THUMB = `data:image/png;base64,${PNG}`;
+const FILE_KEY = /^u\/[^/]+\/[^/]+\/[0-9a-f-]{36}$/;
+const THUMB_KEY = /^u\/[^/]+\/[^/]+\/[0-9a-f-]{36}-thumb$/;
+
+const rowOf = async (id) => (await sql.query('SELECT * FROM attachments WHERE id = $1', [id]))[0];
+const versionsOf = (id) => sql.query('SELECT * FROM attachment_versions WHERE attachment_id = $1 ORDER BY revision', [id]);
+const trashed = async () => new Set((await sql.query('SELECT key FROM blob_trash')).map((r) => r.key));
+const clearTrash = () => sql.query('DELETE FROM blob_trash');
+// Every key a file holds: its bytes, its preview, and its kept versions'.
+async function keysOf(id) {
+  const row = await rowOf(id);
+  const versions = await versionsOf(id);
+  return [row?.blob_key, row?.thumb_key, ...versions.map((v) => v.blob_key)].filter(Boolean);
+}
+// The trash holds every one of `keys` after `remove()`; `keys` is read before it.
+async function queues(label, keys, remove) {
+  await clearTrash();
+  await remove();
+  const queued = await trashed();
+  const missing = keys.filter((key) => !queued.has(key));
+  check(label, keys.length > 0 && missing.length === 0, missing.length ? `${missing.length} of ${keys.length} not queued` : `${keys.length} key(s) queued`);
+}
+
+let made = 0;
+const newId = (prefix) => `${prefix}-${(made += 1)}-${crypto.randomUUID().slice(0, 8)}`;
+const user = async (id, role = 'user') => store.createUser({ id, email: `${id}@example.com`, passwordHash: 'x', name: id, role });
+const chat = async (userId, extra = {}) => {
+  const id = newId('chat');
+  await store.createChat(userId, { id, title: 'A chat', model: null, ...extra });
+  return id;
+};
+const upload = (userId, name, text, extra = {}) => files.saveUpload(userId, { name, mime: 'text/plain', data: b64(text), ...extra });
+const made_ = (userId, name, text, extra = {}) => files.saveGenerated(userId, { name, mime: 'text/markdown', data: b64(text), source: text, ...extra });
+const rewrite = (userId, id, text) => store.replaceAttachment(userId, id, { data: b64(text), bytes: Buffer.byteLength(text), source: text });
+
+await user('u-owner', 'admin');
+const alice = (await user('u-alice')).id;
+const bob = (await user('u-bob')).id;
+
+try {
+  await part('schema 54 is in place', async () => {
+    check('SCHEMA_VERSION is 54', pg.SCHEMA_VERSION === 54, String(pg.SCHEMA_VERSION));
+    const columns = await sql.query(
+      `SELECT table_name, column_name FROM information_schema.columns
+        WHERE table_schema = current_schema() AND column_name IN ('blob_key', 'blob_etag', 'pending_until', 'thumb_key')`,
+    );
+    const has = (table, column) => columns.some((c) => c.table_name === table && c.column_name === column);
+    check('attachments has blob_key, blob_etag, pending_until and thumb_key', ['blob_key', 'blob_etag', 'pending_until', 'thumb_key'].every((c) => has('attachments', c)));
+    check('attachment_versions has blob_key and blob_etag', has('attachment_versions', 'blob_key') && has('attachment_versions', 'blob_etag'));
+    check('project_files has thumb_key', has('project_files', 'thumb_key'));
+    const nullable = await sql.query(
+      `SELECT table_name FROM information_schema.columns WHERE table_schema = current_schema() AND column_name = 'data'
+          AND table_name IN ('attachments', 'attachment_versions') AND is_nullable = 'YES'`,
+    );
+    check('data may be null in both tables', nullable.length === 2, nullable.map((r) => r.table_name).join(', '));
+    const triggers = (await sql.query(`SELECT tgname FROM pg_trigger WHERE NOT tgisinternal`)).map((r) => r.tgname);
+    const wanted = ['attachments_blob_trash', 'attachment_versions_blob_trash', 'attachments_thumb_trash', 'project_files_thumb_trash'];
+    check('the four triggers are there', wanted.every((t) => triggers.includes(t)), triggers.join(', '));
+    check('maxAttachmentBytes is exported', typeof pg.maxAttachmentBytes === 'function');
+  });
+
+  await part('a new upload, with each backend', async () => {
+    useR2();
+    const putsBefore = fake.puts;
+    const up = await upload(alice, 'notes.txt', 'Plain words, kept elsewhere.', { thumb: THUMB });
+    const row = await rowOf(up.id);
+    check('object storage: the row has a key', FILE_KEY.test(row?.blob_key || '') && row.blob_key.startsWith(`u/${alice}/${up.id}/`), String(row?.blob_key));
+    check('  and no bytes of its own', row?.data === null);
+    check('  and the ETag the store answered', row?.blob_etag === md5(Buffer.from('Plain words, kept elsewhere.')), String(row?.blob_etag));
+    const object = fake.objects.get(row?.blob_key);
+    check('  the stand-in has the bytes', object?.body.toString() === 'Plain words, kept elsewhere.');
+    check('  stored as its stored type: text is a download', object?.type === 'application/octet-stream' && /^attachment/.test(object?.disposition || ''), `${object?.type} ${object?.disposition}`);
+    check('  its preview at its own key, and none in the row', THUMB_KEY.test(row?.thumb_key || '') && row.thumb_key.startsWith(`u/${alice}/${up.id}/`) && row?.thumb === null, `${row?.thumb_key} ${String(row?.thumb).slice(0, 30)}`);
+    const shot = fake.objects.get(row?.thumb_key);
+    check('  the preview stored as a picture, inline', shot?.type === 'image/png' && /^inline/.test(shot?.disposition || '') && shot?.body.toString('base64') === PNG, `${shot?.type} ${shot?.disposition}`);
+    check('  two writes, both before the row', fake.puts - putsBefore === 2, `${fake.puts - putsBefore}`);
+
+    const picture = await files.saveUpload(alice, { name: 'pixel.png', mime: 'image/png', data: PNG });
+    const pictureObject = fake.objects.get((await rowOf(picture.id))?.blob_key);
+    check('a picture is stored as itself, inline', pictureObject?.type === 'image/png' && /^inline/.test(pictureObject?.disposition || ''), `${pictureObject?.type}`);
+
+    useDb();
+    const local = await upload(alice, 'notes.txt', 'Plain words, kept elsewhere.', { thumb: THUMB });
+    const localRow = await rowOf(local.id);
+    check('the database: data is set and there is no key', localRow?.data === b64('Plain words, kept elsewhere.') && localRow?.blob_key === null && localRow?.blob_etag === null);
+    check('  and the preview stays in the row', localRow?.thumb === THUMB && localRow?.thumb_key === null);
+    useR2();
+  });
+
+  await part('every getter gives the same bytes from either backend', async () => {
+    const text = 'Báo cáo quý ba: doanh thu tăng 12%.';
+    const results = {};
+    for (const backend of ['r2', 'db']) {
+      if (backend === 'r2') useR2();
+      else useDb();
+      const where = await chat(alice);
+      const up = await upload(alice, 'report.txt', text);
+      await store.attachToChat(alice, where, [up.id]);
+      const doc = await made_(alice, 'draft.md', text, { chatId: where });
+      await store.setAttachmentShare(alice, doc.id, `tok-${backend}-${crypto.randomUUID()}`);
+      const token = await store.getAttachmentShare(alice, doc.id);
+      await pause(30);
+      const [{ t: at }] = await sql.query('SELECT NOW() AS t');
+      await pause(30);
+      await rewrite(alice, doc.id, `${text} (sửa)`);
+      results[backend] = {
+        one: (await store.getAttachment(alice, up.id))?.data,
+        many: (await store.getAttachments(alice, [up.id, doc.id])).map((r) => r.data).sort(),
+        at: (await store.getAttachmentAt(alice, doc.id, at))?.data,
+        shared: (await store.getSharedAttachment(token))?.data,
+        version: (await store.getAttachmentVersion(alice, doc.id, 1))?.data,
+        live: (await store.getAttachment(alice, doc.id))?.data,
+        derived: null,
+      };
+      const changed = await files.saveChangedFile(alice, await store.getAttachment(alice, up.id), Buffer.from('changed words'));
+      results[backend].derived = (await store.findDerivedFile(alice, up.id))?.data;
+      results[backend].copyFirst = (await store.getAttachmentVersion(alice, changed.id, 1))?.data;
+    }
+    useR2();
+    const [r2, local] = [results.r2, results.db];
+    check('getAttachment', r2.one === b64(text) && r2.one === local.one, `${String(r2.one).slice(0, 20)} vs ${String(local.one).slice(0, 20)}`);
+    check('getAttachments', JSON.stringify(r2.many) === JSON.stringify(local.many) && r2.many.includes(b64(text)) && r2.many.includes(b64(`${text} (sửa)`)));
+    check('getAttachmentAt: the copy as it stood then', r2.at === b64(text) && r2.at === local.at, String(r2.at).slice(0, 20));
+    check('getSharedAttachment', r2.shared === b64(`${text} (sửa)`) && r2.shared === local.shared);
+    check('getAttachmentVersion', r2.version === b64(text) && r2.version === local.version);
+    check('the rewritten file itself', r2.live === b64(`${text} (sửa)`) && r2.live === local.live);
+    check('findDerivedFile, which a change to a sent file starts from', r2.derived === b64('changed words') && r2.derived === local.derived, String(r2.derived).slice(0, 20));
+    check('  and the copy\'s first version is what was sent', r2.copyFirst === b64(text) && r2.copyFirst === local.copyFirst);
+    const leaked = Object.keys((await store.getAttachment(alice, (await upload(alice, 'x.txt', 'x')).id)) || {}).filter((k) => /blob|thumb_key|pending/.test(k));
+    check('a getter hands back no storage key', leaked.length === 0, leaked.join(', '));
+  });
+
+  await part('a rewrite with object storage', async () => {
+    useR2();
+    await clearTrash();
+    const doc = await made_(alice, 'plan.md', 'first');
+    const before = await rowOf(doc.id);
+    await rewrite(alice, doc.id, 'second');
+    const after = await rowOf(doc.id);
+    const [version] = await versionsOf(doc.id);
+    check('the version row now holds the old key', version?.blob_key === before.blob_key && version?.blob_etag === before.blob_etag && version?.data === null, `${version?.blob_key} vs ${before.blob_key}`);
+    check('the file has a new key', FILE_KEY.test(after?.blob_key || '') && after.blob_key !== before.blob_key && after.blob_etag === md5(Buffer.from('second')));
+    check('nothing is queued for deletion', (await trashed()).size === 0, [...(await trashed())].join(', '));
+    check('each reads back its own bytes', (await store.getAttachment(alice, doc.id))?.data === b64('second') && (await store.getAttachmentVersion(alice, doc.id, 1))?.data === b64('first'));
+    check('  and the old object is still there', fake.objects.has(before.blob_key));
+  });
+
+  await part('every path that deletes a file queues its keys', async () => {
+    useR2();
+    // One generated file (routes/files.js), with LibreOffice's drawing of it.
+    {
+      const doc = await made_(alice, 'gone.md', 'to delete');
+      await rewrite(alice, doc.id, 'to delete, again');
+      const drawn = await store.createAttachment(alice, { id: newId('render'), name: 'gone.pdf', mime: 'application/pdf', kind: 'document', bytes: 3, data: b64('pdf'), origin: 'rendered', derivedFrom: doc.id });
+      const keys = [...(await keysOf(doc.id)), ...(await keysOf(drawn.id))];
+      await queues('deleteGeneratedFile: the file, its version and its drawing', keys, () => store.deleteGeneratedFile(alice, doc.id));
+    }
+    // purgeChats, the one door every conversation delete goes through.
+    {
+      const where = await chat(alice);
+      const up = await upload(alice, 'sent.txt', 'sent', { thumb: THUMB });
+      await store.attachToChat(alice, where, [up.id]);
+      const doc = await made_(alice, 'made.md', 'made', { chatId: where });
+      await rewrite(alice, doc.id, 'made, twice');
+      const keys = [...(await keysOf(up.id)), ...(await keysOf(doc.id))];
+      await queues('purgeChats: the files, their previews and versions', keys, () => store.purgeChats(alice, [where]));
+    }
+    // DELETE /api/chats/:id (routes/chats.js) calls deleteChat.
+    {
+      const where = await chat(alice);
+      const doc = await made_(alice, 'chat.md', 'in a chat', { chatId: where });
+      await queues('deleting a chat the way its route does (deleteChat)', await keysOf(doc.id), () => store.deleteChat(alice, where));
+    }
+    // The daily sweep's pruner: an unsent upload, a file of a conversation gone, an old drawing.
+    {
+      const unsent = await upload(alice, 'unsent.txt', 'never sent');
+      await sql.query(`UPDATE attachments SET created_at = NOW() - INTERVAL '2 days' WHERE id = $1`, [unsent.id]);
+      await queues('pruneUnreachableFiles: an unsent upload', await keysOf(unsent.id), () => store.pruneUnreachableFiles());
+      const orphan = await made_(alice, 'orphan.md', 'its chat is gone', { chatId: 'no-such-chat' });
+      await queues('pruneUnreachableFiles: a file of a conversation that is gone', await keysOf(orphan.id), () => store.pruneUnreachableFiles());
+      const drawn = await store.createAttachment(alice, { id: newId('render'), name: 'old.pdf', mime: 'application/pdf', kind: 'document', bytes: 3, data: b64('pdf'), origin: 'rendered', derivedFrom: 'no-such-file' });
+      await queues('pruneUnreachableFiles: a drawing of a file that is gone', await keysOf(drawn.id), () => store.pruneUnreachableFiles());
+    }
+    // The version pruner keeps twenty drafts.
+    {
+      const doc = await made_(alice, 'long.md', 'draft 0');
+      for (let i = 1; i <= 20; i += 1) await rewrite(alice, doc.id, `draft ${i}`);
+      const [first] = await versionsOf(doc.id);
+      check('  (twenty rewrites keep twenty versions)', (await versionsOf(doc.id)).length === 20 && first?.revision === 1);
+      await queues('the version pruner: the oldest draft past twenty', [first.blob_key], () => rewrite(alice, doc.id, 'draft 21'));
+      check('  and only that one', (await trashed()).size === 1 && (await versionsOf(doc.id)).length === 20);
+    }
+    // Your data → delete one sent file (routes/yourData.js), and a big one's row (sandbox.js) the same way.
+    {
+      const up = await upload(alice, 'mine.txt', 'mine', { thumb: THUMB });
+      const drawn = await store.createAttachment(alice, { id: newId('render'), name: 'mine.pdf', mime: 'application/pdf', kind: 'document', bytes: 3, data: b64('pdf'), origin: 'rendered', derivedFrom: up.id });
+      await queues('takeUpload: the file, its preview and its drawing', [...(await keysOf(up.id)), ...(await keysOf(drawn.id))], () => store.takeUpload(alice, up.id));
+      const again = await upload(alice, 'mine2.txt', 'mine too');
+      await queues('deleteUpload', await keysOf(again.id), () => store.deleteUpload(alice, again.id));
+    }
+    // The older sweep of unsent uploads and stray step pictures.
+    {
+      const up = await upload(alice, 'stale.txt', 'stale');
+      await sql.query(`UPDATE attachments SET created_at = NOW() - INTERVAL '2 days' WHERE id = $1`, [up.id]);
+      const shot = await files.saveGenerated(alice, { name: 'step-1.jpg', mime: 'image/jpeg', kind: 'image', data: PNG, origin: 'step' });
+      await sql.query(`UPDATE attachments SET created_at = NOW() - INTERVAL '40 days' WHERE id = $1`, [shot.id]);
+      await queues('pruneOrphanAttachments: an unsent upload and a stray step picture', [...(await keysOf(up.id)), ...(await keysOf(shot.id))], () => store.pruneOrphanAttachments(24));
+    }
+    // Incognito conversations a day on, and a retention period.
+    {
+      const where = await chat(alice, { incognito: true });
+      const doc = await made_(alice, 'secret.md', 'incognito', { chatId: where });
+      await queues('sweepIncognito', await keysOf(doc.id), () => store.sweepIncognito(0));
+      const old = await chat(alice);
+      const kept = await made_(alice, 'old.md', 'old', { chatId: old });
+      await sql.query(`UPDATE chats SET updated_at = NOW() - INTERVAL '10 days' WHERE id = $1`, [old]);
+      await queues('deleteChatsOlderThan (a retention period)', await keysOf(kept.id), () => store.deleteChatsOlderThan(alice, 5));
+    }
+    // A project, and one source on its shelf.
+    {
+      const project = (await store.createProject(alice, { id: newId('proj'), name: 'Shelf' })).id;
+      const source = await projects.addSource(alice, project, { name: 'a.txt', mime: 'text/plain', data: b64('quotable words'), thumb: THUMB });
+      const [shelfRow] = await sql.query('SELECT * FROM project_files WHERE id = $1', [source.id]);
+      const keys = [...(await keysOf(shelfRow.attachment_id)), shelfRow.thumb_key].filter(Boolean);
+      check('  (a source keeps its original and its preview in storage)', keys.length === 2 && THUMB_KEY.test(shelfRow.thumb_key || ''), JSON.stringify(keys));
+      await queues('deleteProjectFile: the original and the shelf preview', keys, () => store.deleteProjectFile(alice, source.id));
+      const second = await projects.addSource(alice, project, { name: 'b.txt', mime: 'text/plain', data: b64('more words'), thumb: THUMB });
+      const [secondRow] = await sql.query('SELECT * FROM project_files WHERE id = $1', [second.id]);
+      await queues('deleteProject: its sources\' originals and, by the cascade, their previews', [...(await keysOf(secondRow.attachment_id)), secondRow.thumb_key], () => store.deleteProject(alice, project));
+    }
+    // An account, by the cascade from users.
+    {
+      const gone = (await user('u-leaving')).id;
+      const where = await chat(gone);
+      const up = await upload(gone, 'a.txt', 'a', { thumb: THUMB });
+      await store.attachToChat(gone, where, [up.id]);
+      const doc = await made_(gone, 'b.md', 'b', { chatId: where });
+      await rewrite(gone, doc.id, 'b2');
+      const project = (await store.createProject(gone, { id: newId('proj'), name: 'P' })).id;
+      const source = await projects.addSource(gone, project, { name: 'c.txt', mime: 'text/plain', data: b64('c words'), thumb: THUMB });
+      const [shelfRow] = await sql.query('SELECT * FROM project_files WHERE id = $1', [source.id]);
+      const keys = [...(await keysOf(up.id)), ...(await keysOf(doc.id)), ...(await keysOf(shelfRow.attachment_id)), shelfRow.thumb_key];
+      await queues('deleteUser: every file, version and preview of the account', keys, () => store.deleteUser(gone));
+    }
+    // A preview replaced in place queues the one it replaced.
+    {
+      const up = await upload(alice, 'shot.txt', 'with a preview', { thumb: THUMB });
+      const old = (await rowOf(up.id)).thumb_key;
+      await queues('replacing a preview: the old one', [old], () => sql.query(`UPDATE attachments SET thumb_key = $2 WHERE id = $1`, [up.id, `${blobs.newBlobKey(alice, up.id)}-thumb`]));
+    }
+  });
+
+  await part('emptyBlobTrash removes what nothing holds, and only what storage confirmed', async () => {
+    useR2();
+    await clearTrash();
+    const victims = [];
+    for (let i = 0; i < 3; i += 1) {
+      const doc = await made_(bob, `t${i}.md`, `trash ${i}`);
+      victims.push((await rowOf(doc.id)).blob_key);
+      await store.deleteGeneratedFile(bob, doc.id);
+    }
+    const deletesBefore = fake.deletes;
+    const run = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('it removes the objects', victims.every((key) => !fake.objects.has(key)) && fake.deletes - deletesBefore === 3, `${fake.deletes - deletesBefore} deletes`);
+    check('  clears their rows', (await trashed()).size === 0);
+    check('  and says so', run?.removed === 3 && run?.kept === 0, JSON.stringify(run));
+
+    const again = [];
+    for (let i = 0; i < 3; i += 1) {
+      const doc = await made_(bob, `f${i}.md`, `fail ${i}`);
+      again.push((await rowOf(doc.id)).blob_key);
+      await store.deleteGeneratedFile(bob, doc.id);
+    }
+    fake.failNext('DELETE', 503);
+    const partly = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    const left = [...(await trashed())];
+    check('a delete that fails keeps its key for next time', left.length === 1 && again.includes(left[0]) && fake.objects.has(left[0]), JSON.stringify(left));
+    check('  and the rest go', partly?.removed === 2 && partly?.kept === 1, JSON.stringify(partly));
+    const next = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('  the next run takes it', next?.removed === 1 && (await trashed()).size === 0 && !fake.objects.has(left[0]), JSON.stringify(next));
+
+    // Keys a row still holds, queued by hand: the file's, its preview's, a version's, a shelf preview's.
+    const doc = await made_(bob, 'held.md', 'held');
+    await rewrite(bob, doc.id, 'held, again');
+    const up = await upload(bob, 'held.txt', 'held too', { thumb: THUMB });
+    const project = (await store.createProject(bob, { id: newId('proj'), name: 'Held' })).id;
+    const source = await projects.addSource(bob, project, { name: 'h.txt', mime: 'text/plain', data: b64('held words'), thumb: THUMB });
+    const [shelfRow] = await sql.query('SELECT thumb_key FROM project_files WHERE id = $1', [source.id]);
+    const held = [...(await keysOf(doc.id)), (await rowOf(up.id)).thumb_key, shelfRow.thumb_key];
+    for (const key of held) await sql.query('INSERT INTO blob_trash (key) VALUES ($1) ON CONFLICT DO NOTHING', [key]);
+    const deletesHeld = fake.deletes;
+    const spared = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('a key a row still holds is dropped from the trash', (await trashed()).size === 0, JSON.stringify(spared));
+    check('  without deleting the object', held.every((key) => fake.objects.has(key)) && fake.deletes === deletesHeld, `${fake.deletes - deletesHeld} deletes`);
+    check('  and every file still reads', (await store.getAttachment(bob, doc.id))?.data === b64('held, again') && (await store.getAttachmentVersion(bob, doc.id, 1))?.data === b64('held'));
+
+    // The budget: twenty keys, the first batch slowed past it by one delete that is never answered.
+    const many = [];
+    for (let i = 0; i < 20; i += 1) {
+      const key = blobs.newBlobKey(bob, `budget-${i}`);
+      await blobs.putBlob(key, Buffer.from(`b${i}`), blobs.storedTypeOf('text/plain'));
+      many.push(key);
+      await sql.query('INSERT INTO blob_trash (key) VALUES ($1)', [key]);
+    }
+    blobs.__testing.useDeadline(400);
+    fake.hangNext('DELETE');
+    const deletesBudget = fake.deletes;
+    const startedAt = Date.now();
+    const short = await store.emptyBlobTrash({ budgetMs: 100 });
+    const took = Date.now() - startedAt;
+    blobs.__testing.useDeadline();
+    check('it stops at its budget: one batch of eight, then no more', fake.deletes - deletesBudget === 8 && short?.removed === 7 && short?.kept === 13, `${fake.deletes - deletesBudget} deletes, ${JSON.stringify(short)}, ${took} ms`);
+    check('  leaving the rest queued', (await trashed()).size === 13);
+    const rest = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('  which the next run takes', rest?.removed === 13 && (await trashed()).size === 0 && many.every((key) => !fake.objects.has(key)), JSON.stringify(rest));
+
+    useDb();
+    const parked = blobs.newBlobKey(bob, 'parked');
+    await sql.query('INSERT INTO blob_trash (key) VALUES ($1)', [parked]);
+    const deletesDb = fake.deletes;
+    const idle = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('with the database backend it deletes nothing and keeps the queue', idle?.removed === 0 && idle?.kept === 1 && (await trashed()).has(parked) && fake.deletes === deletesDb, JSON.stringify(idle));
+    useR2();
+    await clearTrash();
+  });
+
+  await part('the sweep empties the trash', async () => {
+    useR2();
+    await clearTrash();
+    const doc = await made_(bob, 'swept.md', 'swept');
+    const key = (await rowOf(doc.id)).blob_key;
+    await store.deleteGeneratedFile(bob, doc.id);
+    const real = store.emptyBlobTrash;
+    const asked = [];
+    store.emptyBlobTrash = (options) => {
+      asked.push(options);
+      return real.call(store, options);
+    };
+    const { sweep } = await import('../server/scheduler.js');
+    try {
+      await sweep();
+    } finally {
+      store.emptyBlobTrash = real;
+    }
+    check('sweep() runs it with a 20 s budget', asked.length === 1 && asked[0]?.budgetMs === 20_000, JSON.stringify(asked));
+    check('  and the object is gone', !fake.objects.has(key) && !(await trashed()).has(key));
+  });
+
+  await part('pending uploads', async () => {
+    useR2();
+    await clearTrash();
+    const where = await chat(bob);
+    const roomBefore = await store.bytesOfUser(bob);
+    const id = crypto.randomUUID();
+    const key = blobs.newBlobKey(bob, id);
+    const pending = await store.createPendingUpload(bob, { id, name: 'big.pdf', mime: 'application/pdf', kind: 'document', bytes: 12 * MB, chatId: where, blobKey: key });
+    check('createPendingUpload makes a row', !!pending && (await rowOf(id))?.pending_until !== null && (await rowOf(id))?.data === null && (await rowOf(id))?.blob_key === key);
+    check('it counts in bytesOfUser, by its declared size', (await store.bytesOfUser(bob)) - roomBefore === 12 * MB, `${(await store.bytesOfUser(bob)) - roomBefore}`);
+    check('countPendingUploads', (await store.countPendingUploads(bob)) === 1);
+    const got = await store.getPendingUpload(bob, id);
+    check('getPendingUpload gives it, with its key', got?.blobKey === key && got?.bytes === 12 * MB && got?.mime === 'application/pdf', JSON.stringify(got));
+    check('  and not to another account', (await store.getPendingUpload(alice, id)) === null);
+
+    const office = crypto.randomUUID();
+    await store.createPendingUpload(bob, { id: office, name: 'deck.pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', kind: 'office', bytes: 1000, chatId: where, blobKey: blobs.newBlobKey(bob, office) });
+    const absent = {
+      getAttachment: (await store.getAttachment(bob, id)) === null,
+      getAttachments: (await store.getAttachments(bob, [id])).length === 0,
+      getAttachmentAt: (await store.getAttachmentAt(bob, id, new Date())) === null,
+      listAttachments: (await store.listAttachments(bob, [id])).length === 0,
+      getAttachmentThumb: (await store.getAttachmentThumb(bob, id)) === null,
+      blobKeyOf: (await store.blobKeyOf(bob, id)) === null,
+      listGeneratedFiles: !(await store.listGeneratedFiles(bob, where)).some((r) => r.id === id),
+      listAllGeneratedFiles: !(await store.listAllGeneratedFiles(bob)).some((r) => r.id === id),
+      listMadeFiles: !(await store.listMadeFiles(bob, where, new Date(0))).some((r) => r.id === id),
+      listDataFiles: !(await store.listDataFiles(bob, { origin: 'upload' })).items.some((r) => r.id === id),
+      recentOfficeUploads: !(await store.recentOfficeUploads(bob, where)).some((r) => r.id === office),
+      driveAttachmentIds: (await store.driveAttachmentIds(bob, [id])).length === 0,
+      verifyOwned: (await caught(files.verifyOwned(bob, [id])))?.message === 'One of those files is no longer available.',
+    };
+    const shown = Object.entries(absent).filter(([, hidden]) => !hidden).map(([name]) => name);
+    check('a pending row appears in no getter, list or shelf', shown.length === 0, shown.join(', ') || Object.keys(absent).join(', '));
+    await store.attachToChat(bob, await chat(bob), [id]);
+    check('  and attachToChat does not bind it', (await rowOf(id))?.chat_id === where);
+    const report = await store.storageReport();
+    check('  nor is it counted among the files the report lists', report.files.count === Number((await sql.query('SELECT COUNT(*)::int AS n FROM attachments WHERE pending_until IS NULL'))[0].n), JSON.stringify(report.files));
+
+    const other = crypto.randomUUID();
+    const wrong = await caught(store.createPendingUpload(bob, { id: other, name: 'x.pdf', mime: 'application/pdf', kind: 'document', bytes: 1, chatId: null, blobKey: blobs.newBlobKey(alice, other) }));
+    check('a key under another account is refused', wrong instanceof Error && !(await rowOf(other)), String(wrong?.message));
+
+    // Finishing one: the browser has put the bytes at the key.
+    const body = Buffer.from('%PDF-1.4 a finished upload');
+    const { etag } = await blobs.putBlob(key, body, blobs.storedTypeOf('application/pdf'));
+    const finished = await store.finishPendingUpload(bob, id, { bytes: body.length, thumb: THUMB, kind: 'document', etag });
+    const done = await rowOf(id);
+    check('finishPendingUpload clears pending_until and records the size and ETag', !!finished && done?.pending_until === null && done?.bytes === body.length && done?.blob_etag === etag, JSON.stringify({ p: done?.pending_until, b: done?.bytes, e: done?.blob_etag }));
+    check('  keeps its preview in storage', THUMB_KEY.test(done?.thumb_key || '') && done?.thumb === null);
+    check('  and the file is now listed and read', (await store.listAttachments(bob, [id])).length === 1 && (await store.getAttachment(bob, id))?.data === body.toString('base64'));
+    check('  once only', (await store.finishPendingUpload(bob, id, { bytes: 1, kind: 'document', etag })) === null && (await rowOf(id))?.bytes === body.length);
+
+    // Expired ones go, and only those.
+    const late = crypto.randomUUID();
+    const lateKey = blobs.newBlobKey(bob, late);
+    await store.createPendingUpload(bob, { id: late, name: 'late.pdf', mime: 'application/pdf', kind: 'document', bytes: 10, chatId: null, blobKey: lateKey });
+    await sql.query(`UPDATE attachments SET pending_until = NOW() - INTERVAL '1 minute' WHERE id = $1`, [late]);
+    check('an expired one is not given back', (await store.getPendingUpload(bob, late)) === null && (await store.finishPendingUpload(bob, late, { bytes: 10, kind: 'document', etag: 'abc' })) === null);
+    await clearTrash();
+    const dropped = await store.dropPendingUploads(bob);
+    check('dropPendingUploads removes only the expired one', dropped === 1 && !(await rowOf(late)) && !!(await rowOf(office)), String(dropped));
+    check('  and its key goes to the trash', (await trashed()).has(lateKey) && (await trashed()).size === 1);
+    check('  leaving the live one counted', (await store.countPendingUploads(bob)) === 1);
+
+    const swept = crypto.randomUUID();
+    const sweptKey = blobs.newBlobKey(bob, swept);
+    await store.createPendingUpload(bob, { id: swept, name: 's.pdf', mime: 'application/pdf', kind: 'document', bytes: 10, chatId: null, blobKey: sweptKey });
+    await sql.query(`UPDATE attachments SET pending_until = NOW() - INTERVAL '1 minute' WHERE id = $1`, [swept]);
+    await queues('pruneUnreachableFiles deletes an expired pending row too', [sweptKey], () => store.pruneUnreachableFiles());
+    check('  and leaves the live one', !!(await rowOf(office)));
+    await store.dropPendingUploads(bob);
+    await sql.query('DELETE FROM attachments WHERE id = $1', [office]);
+  });
+
+  await part('storage that fails is said in words, and never crashes a batch', async () => {
+    useR2();
+    const one = await upload(bob, 'a.txt', 'first of three');
+    const two = await upload(bob, 'b.txt', 'second of three');
+    const three = await upload(bob, 'c.txt', 'third of three');
+    fake.failNext('GET', 503);
+    const down = await caught(store.getAttachment(bob, one.id));
+    check('getAttachment in an outage: an error with the sentence a person reads', down instanceof blobs.BlobUnavailable && down.message === WORDING && down.status === 503, `${down?.name}: ${down?.message}`);
+    check('  which names no service', !VENDOR.test(String(down?.message)));
+    check('  and the next read works', (await store.getAttachment(bob, one.id))?.data === b64('first of three'));
+
+    fake.corruptEtag((await rowOf(two.id)).blob_key);
+    const changed = await caught(store.getAttachment(bob, two.id));
+    check('bytes that are not the ones recorded: unreadable, said plainly', changed instanceof blobs.BlobChanged && changed.status === 409 && !VENDOR.test(changed.message), `${changed?.name}: ${changed?.message}`);
+    const batch = await store.getAttachments(bob, [one.id, two.id, three.id]);
+    check('a batch with one unreadable file gives the others', batch.length === 2 && batch.every((r) => r.data) && !batch.some((r) => r.id === two.id), batch.map((r) => r.id).join(', '));
+    fake.failNext('GET', 503);
+    const outage = await store.getAttachments(bob, [one.id, three.id]);
+    check('  and so does one with a read that fails', outage.length === 1, outage.map((r) => r.id).join(', '));
+
+    // The stand-in keeps the recorded ETag, so the pin still matches and only the size can refuse it.
+    const tooBig = await store.createAttachment(bob, { id: newId('big'), name: 'big.bin', mime: 'application/octet-stream', kind: 'binary', bytes: 10, data: b64('0123456789') });
+    fake.objects.get((await rowOf(tooBig.id)).blob_key).body = Buffer.alloc(30 * MB);
+    const big = await caught(store.getAttachment(bob, tooBig.id));
+    check('an object grown past the limit: unreadable, never read whole', big instanceof blobs.BlobTooLarge, String(big?.name));
+  });
+
+  await part('a write that fails leaves nothing behind', async () => {
+    useR2();
+    await clearTrash();
+    const before = new Set(fake.objects.keys());
+    const rowsBefore = Number((await sql.query('SELECT COUNT(*)::int AS n FROM attachments'))[0].n);
+    fake.failNext('PUT', 503);
+    const down = await caught(upload(bob, 'down.txt', 'storage is down'));
+    check('an upload while storage is down: refused with the sentence', down instanceof blobs.BlobUnavailable && down.message === WORDING, `${down?.name}: ${down?.message}`);
+    check('  no row is written', Number((await sql.query('SELECT COUNT(*)::int AS n FROM attachments'))[0].n) === rowsBefore);
+    fake.omitEtagNext();
+    const blind = await caught(upload(bob, 'blind.txt', 'stored, but no ETag said'));
+    check('an upload whose write answers no ETag: refused, no row', blind instanceof blobs.BlobUnavailable && Number((await sql.query('SELECT COUNT(*)::int AS n FROM attachments'))[0].n) === rowsBefore);
+    const landed = [...fake.objects.keys()].filter((key) => !before.has(key));
+    check('  and what may have landed is queued for deletion', landed.length === 1 && (await trashed()).has(landed[0]), `${landed.length} new, ${(await trashed()).size} queued`);
+    check('no row anywhere has an empty ETag', Number((await sql.query(`SELECT (SELECT COUNT(*) FROM attachments WHERE blob_etag = '') + (SELECT COUNT(*) FROM attachment_versions WHERE blob_etag = '') AS n`))[0].n) === 0);
+
+    const taken = await upload(bob, 'taken.txt', 'an id already in use');
+    const objectsBefore = fake.objects.size;
+    const clash = await caught(store.createAttachment(bob, { id: taken.id, name: 'again.txt', mime: 'text/plain', kind: 'text', bytes: 5, data: b64('again') }));
+    check('an insert that fails is rethrown', clash instanceof Error && !(clash instanceof blobs.BlobUnavailable), String(clash?.message).slice(0, 80));
+    check('  and the object it put is removed', fake.objects.size === objectsBefore && (await store.getAttachment(bob, taken.id))?.data === b64('an id already in use'), `${fake.objects.size} vs ${objectsBefore}`);
+    await clearTrash();
+  });
+
+  await part('the size limit follows the backend', async () => {
+    const sizer = (await user('u-size')).id;
+    useR2();
+    check('maxAttachmentBytes: 25 MB with object storage', pg.maxAttachmentBytes() === 25 * MB, String(pg.maxAttachmentBytes()));
+    check('  and LIMITS says the same to the browser', files.LIMITS.maxBytes === 25 * MB && { ...files.LIMITS }.maxBytes === 25 * MB);
+    const full = await caught(files.saveUpload(sizer, { name: 'full.bin', mime: 'application/octet-stream', data: Buffer.alloc(25 * MB).toString('base64') }));
+    check('an upload of 25 MB is kept', full === null, String(full?.message));
+    const over = await caught(files.saveUpload(sizer, { name: 'over.bin', mime: 'application/octet-stream', data: Buffer.alloc(25 * MB + 1).toString('base64') }));
+    check('  and one of 25 MB + 1 byte is refused', over instanceof Error && /The limit is 25\.0MB per file\./.test(over.message), String(over?.message));
+    const doc = await made_(sizer, 'grows.md', 'small');
+    check('a rewrite past 5 MB is kept too', (await caught(store.replaceAttachment(sizer, doc.id, { data: Buffer.alloc(6 * MB).toString('base64'), bytes: 6 * MB }))) === null);
+    useDb();
+    check('maxAttachmentBytes: 5 MB in the database', pg.maxAttachmentBytes() === 5 * MB && pg.MAX_ATTACHMENT_BYTES === 5 * MB && files.LIMITS.maxBytes === 5 * MB);
+    const five = await caught(files.saveUpload(sizer, { name: 'five.bin', mime: 'application/octet-stream', data: Buffer.alloc(5 * MB).toString('base64') }));
+    const six = await caught(files.saveUpload(sizer, { name: 'six.bin', mime: 'application/octet-stream', data: Buffer.alloc(5 * MB + 1).toString('base64') }));
+    check('  5 MB is kept and 5 MB + 1 byte refused', five === null && six instanceof Error && /The limit is 5\.0MB per file\./.test(six.message), `${five?.message} / ${six?.message}`);
+    const local = await made_(sizer, 'grows.md', 'small');
+    check('  and so is a rewrite past it', (await caught(store.replaceAttachment(sizer, local.id, { data: Buffer.alloc(6 * MB).toString('base64'), bytes: 6 * MB }))) instanceof Error);
+    useR2();
+  });
+
+  await part('previews, with object storage', async () => {
+    useR2();
+    const up = await upload(alice, 'pic.txt', 'with a picture', { thumb: THUMB });
+    useDb();
+    const local = await upload(alice, 'pic.txt', 'with a picture', { thumb: THUMB });
+    const fromDb = await store.getAttachmentThumb(alice, local.id);
+    useR2();
+    const fromR2 = await store.getAttachmentThumb(alice, up.id);
+    check('getAttachmentThumb gives the same picture from either backend', fromR2 === THUMB && fromDb === THUMB, `${String(fromR2).slice(0, 40)} / ${String(fromDb).slice(0, 40)}`);
+    check('  and nothing for another account', (await store.getAttachmentThumb(bob, up.id)) === null);
+
+    const project = (await store.createProject(alice, { id: newId('proj'), name: 'Pictures' })).id;
+    const kept = await projects.addSource(alice, project, { name: 'pixel.png', mime: 'image/png', data: PNG, thumb: THUMB });
+    const [keptRow] = await sql.query('SELECT thumb, thumb_key FROM project_files WHERE id = $1', [kept.id]);
+    check('a new project source keeps its preview in storage, none in the row', THUMB_KEY.test(keptRow?.thumb_key || '') && keptRow?.thumb === null, JSON.stringify(keptRow));
+    check('  stored as a picture', fake.objects.get(keptRow?.thumb_key)?.type === 'image/png');
+    useDb();
+    const inline = await projects.addSource(alice, project, { name: 'notes.txt', mime: 'text/plain', data: b64('words on the shelf'), thumb: THUMB });
+    useR2();
+    const shelf = await store.listProjectFiles(alice, project);
+    const keyed = shelf.find((f) => f.id === kept.id);
+    const held = shelf.find((f) => f.id === inline.id);
+    check('the shelf gives a stored preview as an address', keyed?.thumbUrl === `/api/projects/${project}/files/${kept.id}/thumb` && !keyed?.thumb, JSON.stringify(keyed));
+    check('  and one held in the database inline', held?.thumb === THUMB && !held?.thumbUrl, JSON.stringify({ ...held, thumb: String(held?.thumb).slice(0, 30) }));
+    check('  addProjectFile answers in the same shape', kept?.thumbUrl === keyed?.thumbUrl && !kept?.thumb && inline?.thumb === THUMB, JSON.stringify({ thumbUrl: kept?.thumbUrl, thumb: kept?.thumb }));
+    check('  and no storage key leaves the store', !shelf.some((f) => 'thumb_key' in f));
+  });
+
+  await part('the routes can sign without reading the bytes', async () => {
+    useR2();
+    const up = await files.saveUpload(alice, { name: 'look.png', mime: 'image/png', data: PNG });
+    const gets = fake.gets;
+    const known = await store.blobKeyOf(alice, up.id);
+    check('blobKeyOf: the key, the type, the name and the origin', known?.blobKey === (await rowOf(up.id)).blob_key && known?.mime === 'image/png' && known?.name === 'look.png' && known?.origin === 'upload', JSON.stringify(known));
+    check('  without a read', fake.gets === gets);
+    check('  and nothing for another account', (await store.blobKeyOf(bob, up.id)) === null);
+    useDb();
+    const local = await files.saveUpload(alice, { name: 'here.png', mime: 'image/png', data: PNG });
+    check('a file held in the database has no key', (await store.blobKeyOf(alice, local.id))?.blobKey === null);
+    useR2();
+  });
+
+  await part('the size report says where the bytes are', async () => {
+    const report = await store.storageReport();
+    const [want] = await sql.query(
+      `SELECT
+         (SELECT COALESCE(SUM(bytes), 0) FROM attachments WHERE blob_key IS NOT NULL AND pending_until IS NULL)
+       + (SELECT COALESCE(SUM(bytes), 0) FROM attachment_versions WHERE blob_key IS NOT NULL) AS stored,
+         (SELECT COALESCE(SUM(bytes), 0) FROM attachments WHERE blob_key IS NULL AND data IS NOT NULL AND origin <> 'machine')
+       + (SELECT COALESCE(SUM(bytes), 0) FROM attachment_versions WHERE blob_key IS NULL AND data IS NOT NULL) AS held`,
+    );
+    check('inObjectStoreBytes', report.inObjectStoreBytes === Number(want.stored) && report.inObjectStoreBytes > 0, `${report.inObjectStoreBytes} vs ${want.stored}`);
+    check('inDatabaseBytes', report.inDatabaseBytes === Number(want.held) && report.inDatabaseBytes > 0, `${report.inDatabaseBytes} vs ${want.held}`);
+    check('  with counts', Number.isInteger(report.inObjectStoreCount) && report.inObjectStoreCount > 0 && Number.isInteger(report.inDatabaseCount) && report.inDatabaseCount > 0, JSON.stringify({ o: report.inObjectStoreCount, d: report.inDatabaseCount }));
+  });
+
+  await part('the invariant: a row\'s bytes are in exactly one place', async () => {
+    const wrong = await sql.query(
+      `SELECT 'attachments' AS t, id FROM attachments WHERE pending_until IS NULL AND origin <> 'machine' AND (blob_key IS NULL) = (data IS NULL)
+       UNION ALL
+       SELECT 'attachment_versions', id FROM attachment_versions WHERE (blob_key IS NULL) = (data IS NULL)`,
+    );
+    check('no row has both or neither of blob_key and data, but a pending one', wrong.length === 0, JSON.stringify(wrong.slice(0, 5)));
+    const doubled = await sql.query(
+      `SELECT id FROM attachments WHERE thumb IS NOT NULL AND thumb_key IS NOT NULL
+       UNION ALL SELECT id FROM project_files WHERE thumb IS NOT NULL AND thumb_key IS NOT NULL`,
+    );
+    check('no preview is in both places', doubled.length === 0, JSON.stringify(doubled.slice(0, 5)));
+    const [{ n }] = await sql.query(`SELECT COUNT(*)::int AS n FROM attachments WHERE blob_key IS NOT NULL`);
+    check('  (and object storage was used: rows with keys)', n > 10, String(n));
+  });
+
+  await part('the confidentiality and translation rules hold for the new sentences', async () => {
+    const source = fs.readFileSync(fileURLToPath(new URL('../server/store/pg.js', import.meta.url)), 'utf8');
+    const thrown = [...source.matchAll(/new Error\(\s*'([^']+)'/g)].map((m) => m[1]).filter((text) => /storage|pending|upload/i.test(text));
+    const { vi } = await import('../server/i18n/vi.js');
+    const untranslated = thrown.filter((text) => !vi[text]);
+    check('every new sentence the store throws has its Vietnamese', untranslated.length === 0, untranslated.join(' | '));
+    check('  and none names the service', !thrown.some((text) => VENDOR.test(text)), thrown.join(' | '));
+  });
+} finally {
+  blobs.__testing.reset();
+  await fake.close();
+  await db.close();
+}
+
+if (failures) {
+  console.log(`\n${failures} check(s) failed`);
+  process.exit(1);
+}
+console.log('\nall checks passed');
+process.exit(0);

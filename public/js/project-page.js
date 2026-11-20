@@ -786,6 +786,8 @@ export function createProjectPage({
       .filter(Boolean)
       .join(' · ');
 
+    // thumbUrl: Task 5. A preview kept in object storage comes as `file.thumbUrl`, with `thumb` null
+    // (store.listProjectFiles); its route arrives with the signed downloads, so it is not drawn yet.
     return `
       <div class="card${selected.has(file.id) ? ' is-picked' : ''}" data-file="${escapeHtml(file.id)}">
         <button class="card__open" type="button" data-open="${escapeHtml(file.id)}"
@@ -970,6 +972,7 @@ export function createProjectPage({
     const canGet = !!file.attachment_id;
     const href = canGet ? `/api/attachments/${encodeURIComponent(file.attachment_id)}` : null;
 
+    // thumbUrl: Task 5 (see the card above).
     if (file.thumb) {
       const figure = document.createElement('div');
       figure.className = `sourceview__figure${file.kind === 'document' ? ' is-paper' : ''}`;
@@ -1074,6 +1077,7 @@ export function createProjectPage({
       }
       view.append(head);
 
+      // thumbUrl: Task 5 (see the card above).
       if (file.thumb) {
         const figure = document.createElement('div');
         figure.className = `browse__figure${file.kind === 'document' ? ' is-paper' : ''}`;
