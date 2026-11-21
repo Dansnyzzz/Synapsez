@@ -3,9 +3,12 @@ import { saveToDrive } from '../tools/google.js';
 import { googleGrants } from '../google.js';
 import { languageOf, translateMessage } from '../i18n/index.js';
 import crypto from 'node:crypto';
-import { limit as rateLimit } from '../ratelimit.js';
-import { saveUpload, saveMachineFile, machineFileName, replaceWithRoom, MAX_DIRECT_BYTES } from '../attachments.js';
-import { StorageFull } from '../storageQuota.js';
+import { limit as rateLimit, consume } from '../ratelimit.js';
+import { saveUpload, saveMachineFile, machineFileName, replaceWithRoom, describeUpload, cleanThumb, MAX_DIRECT_BYTES } from '../attachments.js';
+import { StorageFull, assertRoom } from '../storageQuota.js';
+import { BlobChanged, BlobMissing, BlobTooLarge, BlobUnavailable, blobBackend, getBlob, headBlob, newBlobKey, recordableEtag, signPut, storedTypeOf } from '../blobs/index.js';
+import { maxAttachmentBytes } from '../store/pg.js';
+import { log } from '../util/trace.js';
 import { faviconFor, cleanHost } from '../favicon.js';
 import { proxiedImage, mapTile } from '../imageProxy.js';
 import { createDocument, extensionOf, RUNNABLE } from '../office/index.js';
@@ -48,6 +51,133 @@ export function mountFileRoutes(api, { wrap, body }) {
         if (err instanceof StorageFull) return res.status(422).json({ error: clientError(err), code: err.code });
         res.status(400).json({ error: clientError(err) });
       }
+    }),
+  );
+
+  // ── straight to storage, through a signed link (plan 2026-11-20-r2-file-storage, Task 4) ──
+  // A file of up to 25 MB never passes through this host, whose requests stop at 4.5 MB: the browser
+  // asks here for a link, sends the file to storage with it, and says here when it is done. Both are
+  // behind the session (the router), for the account that asked and no other: the key is made from
+  // its id, the row is its own, and `done` reads only a row of its own still in flight.
+  const PENDING_AT_ONCE = 6;
+  const noStore = (res) => res.setHeader('Cache-Control', 'no-store');
+  const needsObjectStore = (res) => res.status(409).json({ error: 'Signed uploads need object storage.' });
+  // A row id in the log: its first eight characters, as the store logs one; never a name.
+  const idHint = (id) => String(id).slice(0, 8);
+
+  api.post(
+    '/attachments/uploads',
+    wrap(async (req, res) => {
+      noStore(res);
+      if (blobBackend() !== 'r2') return needsObjectStore(res);
+      const { name, mime = '' } = req.body || {};
+      if (typeof name !== 'string' || !name.trim() || name.length > 200) {
+        return res.status(400).json({ error: 'A file needs a name of at most 200 characters.' });
+      }
+      if (typeof mime !== 'string' || mime.length > 120) return res.status(400).json({ error: 'A file type is at most 120 characters.' });
+      const bytes = Math.floor(Number(req.body?.bytes));
+      if (!Number.isSafeInteger(bytes) || bytes < 0) return res.status(400).json({ error: 'Say how big the file is.' });
+      const store = getStore();
+      const chatId = req.body?.chatId == null || req.body.chatId === '' ? null : String(req.body.chatId);
+      if (chatId && !(await store.getChat(req.user.id, chatId))) return res.status(404).json({ error: 'Chat not found' });
+
+      // Its uploads whose 15 minutes are up go first, so an abandoned one never holds a place.
+      await store.dropPendingUploads(req.user.id);
+      if ((await store.countPendingUploads(req.user.id)) >= PENDING_AT_ONCE) {
+        return res.status(429).json({ error: `${PENDING_AT_ONCE} files are already on their way. Wait for one of them to finish, then send this one.` });
+      }
+      const limited = await consume(req, 'upload-link', req.user.id);
+      if (limited) {
+        res.set('Retry-After', String(limited.retryAfterSec));
+        return res.status(limited.status).json(limited.body);
+      }
+      let file;
+      try {
+        file = describeUpload({ name, mime, bytes });
+      } catch (err) {
+        return res.status(422).json({ error: clientError(err) });
+      }
+      try {
+        await assertRoom(req.user, file.bytes);
+      } catch (err) {
+        if (err instanceof StorageFull) return res.status(422).json({ error: clientError(err), code: err.code });
+        throw err;
+      }
+      const id = crypto.randomUUID();
+      const blobKey = newBlobKey(req.user.id, id);
+      // In flight for 15 minutes, and counted against the room by the size it declared until then.
+      await store.createPendingUpload(req.user.id, { id, name: file.name, mime: file.mime, kind: file.kind, bytes: file.bytes, chatId, blobKey });
+      let link;
+      try {
+        link = await signPut(blobKey, { ...storedTypeOf(file.mime), bytes: file.bytes, name: file.name });
+      } catch (err) {
+        await store.deleteUpload(req.user.id, id).catch(() => {});
+        throw err;
+      }
+      res.status(201).json({ id, url: link.url, headers: link.headers });
+    }),
+  );
+
+  api.post(
+    '/attachments/uploads/:id/done',
+    wrap(async (req, res) => {
+      noStore(res);
+      if (blobBackend() !== 'r2') return needsObjectStore(res);
+      const store = getStore();
+      const pending = await store.getPendingUpload(req.user.id, String(req.params.id));
+      if (!pending) return res.status(404).json({ error: 'Not found' });
+      const notAsSaid = async (what) => {
+        // The row goes, and its trigger queues the key, so what did arrive is deleted too.
+        await store.deleteUpload(req.user.id, pending.id);
+        log.warn('upload: what arrived is not what was declared', { id: idHint(pending.id), what });
+        return res.status(422).json({ error: `${pending.name} did not arrive as it was described, so it was not kept. Try sending it again.` });
+      };
+      // Storage could not be asked: the row stays in flight, so the same upload can be confirmed again.
+      const storageFailed = (err) => res.status(503).json({ error: clientError(err) });
+
+      let head;
+      try {
+        head = await headBlob(pending.blobKey);
+      } catch (err) {
+        return storageFailed(err);
+      }
+      if (!head) {
+        // Nothing at its key. Null is also what a misnamed bucket answers (blobs/index.js), which
+        // cannot be told from a missing object here, so this is logged and said as an upload that
+        // did not arrive, never as storage being down. The row stays in flight for the rest of its
+        // 15 minutes, and its key is queued, so whatever lands there later is deleted once no row
+        // holds it.
+        log.warn('upload: nothing arrived at its key', { id: idHint(pending.id) });
+        await store.queueTrash([pending.blobKey]);
+        return res.status(422).json({ error: 'That file did not arrive. Try sending it again.' });
+      }
+      // Its stored type, not the declared one: storage keeps what storedTypeOf made of it.
+      if (head.bytes !== pending.bytes || head.bytes > maxAttachmentBytes()) return notAsSaid('size');
+      if (head.type !== storedTypeOf(pending.mime).type) return notAsSaid('type');
+      const etag = recordableEtag(head.etag);
+      if (!etag) {
+        log.warn('upload: storage answered with no usable ETag', { id: idHint(pending.id) });
+        return storageFailed(new BlobUnavailable());
+      }
+
+      // Read once, pinned to what was checked, so bytes swapped after the check are never kept.
+      let buffer;
+      try {
+        buffer = await getBlob(pending.blobKey, { maxBytes: maxAttachmentBytes(), etag });
+      } catch (err) {
+        if (err instanceof BlobChanged || err instanceof BlobTooLarge || err instanceof BlobMissing) return notAsSaid(err.code);
+        return storageFailed(err);
+      }
+      let file;
+      try {
+        file = describeUpload({ name: pending.name, mime: pending.mime, buffer });
+      } catch {
+        return notAsSaid('described');
+      }
+      if (file.bytes !== pending.bytes) return notAsSaid('size');
+      const attachment = await store.finishPendingUpload(req.user.id, pending.id, { bytes: file.bytes, thumb: cleanThumb(req.body?.thumb), kind: file.kind, etag });
+      if (!attachment) return res.status(404).json({ error: 'Not found' });
+      res.status(201).json({ attachment });
     }),
   );
 

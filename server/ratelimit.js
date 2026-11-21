@@ -58,6 +58,10 @@ export const LIMITS = {
   import: { limit: 400, windowMs: 60 * 60_000 },
   // Each of these wakes a machine on the deployment's one key. A person sends a few files an hour.
   'machine-file': { limit: 120, windowMs: 60 * 60_000 },
+  // A link to send one file straight to storage (plan 2026-11-20-r2-file-storage): sixty an hour for
+  // the account, and only the account, because the route is behind a session and one address can be a
+  // whole office.
+  'upload-link': { limit: 60, windowMs: 60 * 60_000, accountOnly: true },
   // Deleting the account checks a password: the same guessing ceiling as signing in.
   'delete-account': { limit: 10, windowMs: 15 * 60_000 },
   // The + menu's Drive picker: a search per pause in typing, and each pick a
@@ -207,8 +211,9 @@ export async function forgive(req, action, extra = '') {
 function bucketsFor(req, action, extra) {
   const rule = LIMITS[action] || { limit: 0 };
   const address = clientKey(req);
-  const buckets = [{ bucket: `${action}:ip:${address}`, limit: rule.limit }];
   const second = String(extra ?? '').trim().toLowerCase().slice(0, 120);
+  if (rule.accountOnly && second) return [{ bucket: `${action}:id:${second}`, limit: rule.limit }];
+  const buckets = [{ bucket: `${action}:ip:${address}`, limit: rule.limit }];
   if (!second) return buckets;
   if (rule.accountLimit) {
     buckets.push({ bucket: `${action}:pair:${second}|${address}`, limit: rule.limit });

@@ -1049,6 +1049,96 @@ section('a picture a step read is kept with its name and a thumbnail');
   check('an id offered in place of bytes is not taken on trust', (await keepStepShot(owner.id, { id: 'someone-elses' })) === null);
 }
 
+// Ruling 2026-11-21 (plan 2026-11-20-r2-file-storage, Task 4): storage keeps a file of up to 25 MB,
+// but a model is sent a file's own bytes only up to 5 MB, and a turn's only up to 20 MB, newest
+// first. Past either, a file goes as the words read out of it, with how to open the rest. The rows
+// here declare their sizes; what is decided, read and sent is what is checked.
+section('a model is sent 5 MB of a file and 20 MB of a turn, whole; the rest as words and a way in');
+{
+  const { loadForTranscript, toParts, INLINE_FILE_BYTES, INLINE_TURN_BYTES } = await import('../server/attachments.js');
+  const { lendEyes } = await import('../server/vision.js');
+  const MB = 1024 * 1024;
+  const owner = await store.createUser({ id: 'u-inline', email: 'inline@example.com', name: 'Inline', passwordHash: 'x', role: 'user' });
+  let made = 0;
+  const file = async (name, mime, kind, bytes, data) => {
+    made += 1;
+    const id = `inline-${made}`;
+    await store.createAttachment(owner.id, { id, name, mime, kind, bytes, data });
+    return { id, name, kind, mime, bytes };
+  };
+  // What the store is asked for, to tell what was read.
+  const asked = { many: [], one: [], listed: [] };
+  const real = { many: store.getAttachments, one: store.getAttachment, listed: store.listAttachments };
+  store.getAttachments = async (userId, ids) => (asked.many.push(...ids), real.many.call(store, userId, ids));
+  store.getAttachment = async (userId, id) => (asked.one.push(id), real.one.call(store, userId, id));
+  store.listAttachments = async (userId, ids) => (asked.listed.push(...ids), real.listed.call(store, userId, ids));
+  const forget = () => {
+    asked.many.length = 0;
+    asked.one.length = 0;
+    asked.listed.length = 0;
+  };
+  try {
+    check('the limits are 5 MB a file and 20 MB a turn', INLINE_FILE_BYTES === 5 * MB && INLINE_TURN_BYTES === 20 * MB);
+
+    const small = await file('small.png', 'image/png', 'image', 1 * MB, PNG);
+    const bigPdf = await file('big.pdf', 'application/pdf', 'document', 6 * MB, tinyPdf('Words of the big PDF'));
+    const wide = await file('wide.png', 'image/png', 'image', 6 * MB, PNG);
+    const sent = { id: 'm-inline', role: 'user', text: 'look', attachments: [small, bigPdf, wide] };
+
+    forget();
+    const loaded = await loadForTranscript(owner.id, [sent]);
+    check('a file of 5 MB or less goes whole', !!loaded.get(small.id)?.data && !loaded.get(small.id)?.withheld);
+    check('  one over 5 MB is kept back, without its bytes', loaded.get(bigPdf.id)?.withheld === 'file' && loaded.get(wide.id)?.withheld === 'file' && !loaded.get(bigPdf.id)?.data && !loaded.get(wide.id)?.data, JSON.stringify([loaded.get(bigPdf.id)?.withheld, loaded.get(wide.id)?.withheld]));
+    check('  sizes are listed first, and only what goes whole is read in the batch', asked.listed.length === 3 && asked.many.join() === small.id, `${asked.listed.join()} / ${asked.many.join()}`);
+    check("  a PDF kept back is read alone for its words; a picture's bytes are never read", asked.one.join() === bigPdf.id, asked.one.join());
+
+    const parts = toParts(sent, loaded, { documents: true });
+    const pdfText = parts.find((p) => p.type === 'text' && p.text.includes('big.pdf'))?.text || '';
+    const wideText = parts.find((p) => p.type === 'text' && p.text.includes('wide.png'))?.text || '';
+    check('the small picture is sent as a picture', parts.filter((p) => p.type === 'image').length === 1 && parts.some((p) => p.type === 'image' && p.name === 'small.png'), JSON.stringify(parts.map((p) => p.type)));
+    check('the big PDF is sent as its words, never as a document', !parts.some((p) => p.type === 'document') && pdfText.includes('Words of the big PDF'), pdfText.slice(0, 200));
+    check('  saying why: it is over the 5 MB a file is sent whole', /it is 6\.0MB, over the 5\.0MB a file is sent to you whole/.test(pdfText), pdfText.slice(0, 200));
+    check('  and how to open the rest with the file tools, by its id', pdfText.includes(`look_at with file_id ${bigPdf.id}`) && /sandbox_run with bring/.test(pdfText), pdfText.slice(0, 300));
+    check('the big picture, which has no words, is named with the way to look at it', /\[The user attached "wide\.png" \(id inline-\d+\), which is not included here because it is 6\.0MB, over the 5\.0MB/.test(wideText) && wideText.includes(`look_at with file_id ${wide.id}`), wideText);
+    check('nothing sent names where files are kept', !/\bR2\b|cloudflare|bucket/i.test(JSON.stringify(parts)));
+
+    let looked = 0;
+    await lendEyes({ userId: owner.id, loaded, vision: false, documents: false, look: async () => ((looked += 1), { text: 'seen', model: 'm' }) });
+    check('a model that cannot see is never lent eyes on a file kept back', !loaded.get(wide.id)?.vision_text && looked === 1, String(looked));
+
+    // The turn's own cache: a later step reads nothing at all.
+    const turn = new Map();
+    await loadForTranscript(owner.id, [sent], { cache: turn });
+    forget();
+    const again = await loadForTranscript(owner.id, [sent], { cache: turn });
+    check('a later step of the turn reads nothing, and keeps the words without the bytes', asked.many.length + asked.one.length + asked.listed.length === 0 && again.get(bigPdf.id)?.text?.text?.includes('Words of the big PDF') && !turn.get(bigPdf.id)?.data, `${asked.many.length} ${asked.one.length} ${asked.listed.length}`);
+
+    // Twenty megabytes a turn, newest first: a file that does not fit what is left makes way for an
+    // older, smaller one.
+    const older = await file('older.txt', 'text/plain', 'text', 1 * MB, b64('words of the older file'));
+    const four = [];
+    for (let i = 1; i <= 5; i += 1) four.push(await file(`t${i}.txt`, 'text/plain', 'text', 4.5 * MB, b64(`words of t${i}`)));
+    const turnMessage = { id: 'm-turn', role: 'user', text: 'all of them', attachments: [older, ...four] };
+    forget();
+    const many = await loadForTranscript(owner.id, [turnMessage]);
+    const how = [older, ...four].map((f) => many.get(f.id)?.withheld || 'whole');
+    check('the newest four of 4.5 MB go whole, the fifth is past the turn, and the older 1 MB file still fits', how.join() === 'whole,turn,whole,whole,whole,whole', how.join());
+    const turnText = toParts(turnMessage, many).map((p) => p.text).join('\n');
+    check('  the one kept back says so, with its words', /--- t1\.txt \(only the words read out of it, because the files of this turn come to more than the 20\.0MB sent whole at once/.test(turnText) && turnText.includes('words of t1') && turnText.includes(`read_generated_file with file_id ${four[0].id}`), turnText.slice(0, 400));
+    check('  what goes whole comes to 20 MB at most', [older, ...four].filter((f) => !many.get(f.id)?.withheld).reduce((sum, f) => sum + f.bytes, 0) <= 20 * MB);
+
+    // A file kept back by its own size takes nothing from the turn's twenty.
+    const mixed = { id: 'm-mixed', role: 'user', text: 'and these', attachments: [small, four[1], four[2]] };
+    const later = { id: 'm-later', role: 'user', text: 'one more', attachments: [bigPdf] };
+    const step = await loadForTranscript(owner.id, [mixed, later]);
+    check('a big file sent later does not count against the turn, being kept back', [small, four[1], four[2]].every((f) => !step.get(f.id)?.withheld) && step.get(bigPdf.id)?.withheld === 'file');
+  } finally {
+    store.getAttachments = real.many;
+    store.getAttachment = real.one;
+    store.listAttachments = real.listed;
+  }
+}
+
 // Plan 2026-11-20-r2-file-storage, Task 2 review I-2. Last, because it points the app at a stand-in
 // object store for a while and puts it back.
 section('a file storage cannot give just now is said so, and read again the next step');

@@ -11,13 +11,13 @@
  * the difference between one owner and every caller reaching in.
  */
 
-import { api } from './api.js';
+import { api, uploadThroughLink } from './api.js';
 import { escapeHtml } from './markdown.js';
 import { announce, toast } from './render.js';
 import { t, currentLanguage } from './i18n.js';
 import { humanSize } from './format.js';
 import { MODEL_READS_CHARS, isLongPaste, pastedExcerpt, pastedFacts, pastedName, showPasted, tidyPaste } from './pasted.js';
-import { preparedWithThumb, shrinkable, MAX_SHRINKABLE_BYTES } from './shrink.js';
+import { preparedWithThumb, shrinkable, fileOf, uploadLimit, MAX_SHRINKABLE_BYTES } from './shrink.js';
 import { thumbnailFor } from './thumbnail.js';
 import { openSketch } from './sketch.js';
 import { newestOnly } from './serial.js';
@@ -29,8 +29,10 @@ const isImage = (type) => /^image\//i.test(type || '');
 /**
  * Past this a file does not go through this app at all: the host stops a request at 4.5 MB,
  * and base64 makes three megabytes into four. It goes to the account's machine directly.
+ * Where files go straight to storage, the deployment's own limit instead (25 MB): see
+ * `uploadLimit` in shrink.js, which this follows.
  */
-const DIRECT_ABOVE = 3 * 1024 * 1024;
+const directAbove = (limits) => uploadLimit(limits);
 
 /** Whether a picked file is sound or video, by its type or, when a browser gives none, its ending. */
 function mediaKind({ mime, name }) {
@@ -380,7 +382,7 @@ export function createAttachments({ state, refreshSendState, renderTopbar, onboa
   /** What can be made smaller still takes that way, up to where a browser can read it at all. */
   const goesDirect = (file) => {
     const limits = state.boot?.attachments;
-    return !!limits?.direct && file.size > DIRECT_ABOVE && (!shrinkable(file) || file.size > MAX_SHRINKABLE_BYTES);
+    return !!limits?.direct && file.size > directAbove(limits) && (!shrinkable(file) || file.size > MAX_SHRINKABLE_BYTES);
   };
 
   /** The file to the machine with its progress on the tile, then its row. Pressing x stops it. */
@@ -430,14 +432,32 @@ export function createAttachments({ state, refreshSendState, renderTopbar, onboa
          */
         // The small picture is drawn alongside the upload and kept with the file,
         // so the sent message shows the same tile without fetching the whole file.
-        const [prepared, drawn] = await preparedWithThumb(file, entry.isImage || entry.isPdf ? thumbnailFor : null);
+        // Where files go straight to storage (`objectStore`), a file up to its limit goes as
+        // it was picked, a PDF as the file and not its text; a big picture is still redrawn.
+        const limits = state.boot?.attachments;
+        const toStorage = !!limits?.objectStore;
+        const [prepared, drawn] = await preparedWithThumb(file, entry.isImage || entry.isPdf ? thumbnailFor : null, { limit: uploadLimit(limits), keep: toStorage });
         if (!current()) return;
         if (drawn.thumb && entry.isPdf && staged.includes(entry)) {
           entry.thumb = drawn.thumb;
           renderStaged();
         }
         ready = prepared;
-        ({ attachment } = await api.uploadAttachment({ ...prepared, thumb: drawn.thumb || undefined }));
+        if (toStorage) {
+          attachment = await uploadThroughLink(
+            { name: prepared.name, mime: prepared.mime, body: prepared.file || fileOf(prepared), thumb: drawn.thumb || null },
+            {
+              onStop: (stop) => (entry.stopUpload = stop),
+              onProgress: (percent) => {
+                if (percent === entry.percent || !current()) return;
+                entry.percent = percent;
+                renderStaged();
+              },
+            },
+          );
+        } else {
+          ({ attachment } = await api.uploadAttachment({ ...prepared, thumb: drawn.thumb || undefined }));
+        }
       }
       if (entry.discarded) {
         api.deleteUpload(attachment.id).catch(() => {});

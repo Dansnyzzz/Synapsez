@@ -1814,6 +1814,199 @@ section('the SePay webhook is checked on the raw bytes');
   if (saved.mode === undefined) delete process.env.BILLING_MODE; else process.env.BILLING_MODE = saved.mode;
 }
 
+// Plan 2026-11-20-r2-file-storage, Task 4: a file goes from the browser straight to storage through a
+// signed link and is then confirmed. The object store is the stand-in (test/helpers/fakeR2.mjs), and
+// the app is pointed at it for this section only.
+section('a file goes straight to storage through a signed link, and is confirmed (Task 4)');
+{
+  const blobs = await import('../server/blobs/index.js');
+  const { startFakeR2 } = await import('./helpers/fakeR2.mjs');
+  const { hashPassword } = await import('../server/crypto.js');
+  const { tinyPdf } = await import('./lib/pdf.mjs');
+  const SETTINGS = { R2_ACCOUNT_ID: 'testaccount', R2_ACCESS_KEY_ID: 'test-access-key', R2_SECRET_ACCESS_KEY: 'test-secret-key', R2_BUCKET: 'test-bucket' };
+  const MB = 1024 * 1024;
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const THUMB = `data:image/png;base64,${PNG}`;
+  const fake = await startFakeR2({ bucket: SETTINGS.R2_BUCKET, accessKeyId: SETTINGS.R2_ACCESS_KEY_ID, secretAccessKey: SETTINGS.R2_SECRET_ACCESS_KEY });
+  const saved = Object.fromEntries([...Object.keys(SETTINGS), 'FREE_STORAGE_BYTES', 'R2_SIGN_LENGTH'].map((k) => [k, process.env[k]]));
+  const useR2 = () => {
+    Object.assign(process.env, SETTINGS);
+    blobs.__testing.useEndpoint(fake.url);
+  };
+  const useDb = () => {
+    for (const k of Object.keys(SETTINGS)) delete process.env[k];
+    blobs.__testing.reset();
+  };
+  // Made in the store and signed in from an address of their own: sign-ups are five an hour from
+  // one address, and the sign-in throttle above spent this one's.
+  let accounts = 0;
+  const account = async (id) => {
+    const email = `${id}@example.com`;
+    const password = `${id}-long-enough-password`;
+    await store.createUser({ id, email, name: id, passwordHash: await hashPassword(password), role: 'user' });
+    const session = jar();
+    accounts += 1;
+    await session.call('POST', '/api/login', { email, password }, { headers: { 'x-real-ip': `10.70.0.${accounts}` } });
+    return { id, session };
+  };
+  const rowOf = async (id) => (await store.rawQuery('SELECT * FROM attachments WHERE id = $1', [String(id)]))[0];
+  const trashed = async (key) => !!key && (await store.rawQuery('SELECT 1 FROM blob_trash WHERE key = $1', [key])).length > 0;
+  const put = (link, body) => fetch(link.url, { method: 'PUT', headers: link.headers, body });
+  const ask = (who, file) => who.session.call('POST', '/api/attachments/uploads', file);
+  const done = (who, id, body = {}) => who.session.call('POST', `/api/attachments/uploads/${encodeURIComponent(id)}/done`, body);
+
+  try {
+    useR2();
+    const pat = await account('u-up-pat');
+    const other = await account('u-up-other');
+
+    const anon = jar();
+    const anonAsk = await anon.call('POST', '/api/attachments/uploads', { name: 'a.pdf', mime: 'application/pdf', bytes: 10 });
+    const anonDone = await anon.call('POST', '/api/attachments/uploads/whatever/done', {});
+    check('signed in only: both routes answer 401 without a session', anonAsk.status === 401 && anonDone.status === 401, `${anonAsk.status} ${anonDone.status}`);
+
+    // ── the link ──
+    const big = await ask(pat, { name: 'report.pdf', mime: 'application/pdf', bytes: 12 * MB });
+    const link = big.json?.url ? new URL(big.json.url) : null;
+    check('a 12 MB PDF is handed a link to the store, good for 300 s', big.status === 201 && link?.origin === fake.url && link.searchParams.get('X-Amz-Expires') === '300', `${big.status} ${JSON.stringify(big.json).slice(0, 160)}`);
+    check('  never kept in a cache', big.headers.get('cache-control') === 'no-store', String(big.headers.get('cache-control')));
+    check('  with the headers it was signed with: its stored type and its name', big.json?.headers?.['content-type'] === 'application/pdf' && /filename="report\.pdf"/.test(big.json?.headers?.['content-disposition'] || ''), JSON.stringify(big.json?.headers));
+    const bigRow = await rowOf(big.json?.id);
+    check('  its row is in flight, at a key of its own, with no bytes', !!bigRow?.pending_until && String(bigRow?.blob_key).startsWith(`u/${pat.id}/${big.json?.id}/`) && bigRow?.data === null && Number(bigRow?.bytes) === 12 * MB, JSON.stringify({ p: bigRow?.pending_until, k: bigRow?.blob_key }));
+    check('  it is listed nowhere and read by no getter', (await store.listAttachments(pat.id, [String(big.json?.id)])).length === 0 && !(await store.getAttachment(pat.id, String(big.json?.id))));
+    check('  and it counts against the room by the size it declared', (await store.bytesOfUser(pat.id)) >= 12 * MB, String(await store.bytesOfUser(pat.id)));
+
+    const over = await ask(pat, { name: 'huge.pdf', mime: 'application/pdf', bytes: 25 * MB + 1 });
+    check('25 MB and one byte is refused, 422, in the size sentence', over.status === 422 && over.json?.error === 'huge.pdf is 25.0MB. The limit is 25.0MB per file.', `${over.status} ${over.json?.error}`);
+    const exactly = await ask(pat, { name: 'edge.pdf', mime: 'application/pdf', bytes: 25 * MB });
+    check('  25 MB itself is allowed', exactly.status === 201, `${exactly.status} ${exactly.json?.error}`);
+    const badName = await ask(pat, { name: 'x'.repeat(201), mime: 'text/plain', bytes: 5 });
+    const badType = await ask(pat, { name: 'a.txt', mime: 'x'.repeat(121), bytes: 5 });
+    const badSize = await ask(pat, { name: 'a.txt', mime: 'text/plain', bytes: 'lots' });
+    check('a name over 200 characters, a type over 120 and a size that is no number are refused, 400', badName.status === 400 && badType.status === 400 && badSize.status === 400, `${badName.status} ${badType.status} ${badSize.status}`);
+    const notMine = await ask(pat, { name: 'a.txt', mime: 'text/plain', bytes: 5, chatId: 'c-not-pats' });
+    check("  and a conversation that is not the account's, 404", notMine.status === 404, String(notMine.status));
+
+    process.env.FREE_STORAGE_BYTES = String(40 * MB);
+    const full = await ask(pat, { name: 'more.pdf', mime: 'application/pdf', bytes: 4 * MB });
+    delete process.env.FREE_STORAGE_BYTES;
+    check('a full account is refused, 422 storage_full', full.status === 422 && full.json?.code === 'storage_full', `${full.status} ${JSON.stringify(full.json)}`);
+
+    // ── done ──
+    const body = Buffer.from(tinyPdf('Straight to storage'), 'base64');
+    const small = await ask(pat, { name: 'small.pdf', mime: 'application/pdf', bytes: body.length });
+    const sent = small.json?.url ? await put(small.json, body) : null;
+    check('the file goes to the store with the link and its headers', sent?.status === 200, String(sent?.status));
+    const wrongSize = small.json?.url ? await put(small.json, Buffer.concat([body, Buffer.from(' ')])) : null;
+    check('  the same link will not carry another size (the size is signed)', wrongSize?.status === 403, String(wrongSize?.status));
+    const confirmed = await done(pat, small.json?.id, { thumb: THUMB });
+    const smallRow = await rowOf(small.json?.id);
+    check('done: 201 with the attachment', confirmed.status === 201 && confirmed.json?.attachment?.id === small.json?.id && confirmed.json?.attachment?.kind === 'document' && confirmed.json?.attachment?.bytes === body.length, `${confirmed.status} ${JSON.stringify(confirmed.json).slice(0, 160)}`);
+    check('  no longer in flight, pinned to the ETag that arrived', !!smallRow && smallRow.pending_until === null && smallRow.blob_etag === fake.objects.get(smallRow.blob_key)?.etag, JSON.stringify({ p: smallRow?.pending_until, e: smallRow?.blob_etag }));
+    check('  listed, and read back as the bytes that were sent', (await store.listAttachments(pat.id, [String(small.json?.id)])).length === 1 && (await store.getAttachment(pat.id, String(small.json?.id)))?.data === body.toString('base64'));
+    check('  with its preview kept', (await store.getAttachmentThumb(pat.id, String(small.json?.id))) === THUMB);
+    check('  and never kept in a cache', confirmed.headers.get('cache-control') === 'no-store');
+    const twice = await done(pat, small.json?.id, {});
+    check('  confirming it again finds nothing in flight, 404', twice.status === 404, String(twice.status));
+
+    const never = await ask(pat, { name: 'never.txt', mime: 'text/plain', bytes: 12 });
+    const missing = await done(pat, never.json?.id);
+    const neverRow = await rowOf(never.json?.id);
+    check('done with nothing sent: 422, in the upload sentence, not the storage one', missing.status === 422 && missing.json?.error === 'That file did not arrive. Try sending it again.', `${missing.status} ${missing.json?.error}`);
+    check('  the row still in flight, and the trash queue holding its key', !!neverRow?.pending_until && (await trashed(neverRow?.blob_key)), JSON.stringify({ p: neverRow?.pending_until, k: neverRow?.blob_key }));
+
+    // A store that does not hold a link to its size (R2_SIGN_LENGTH=0): what arrives is checked anyway.
+    process.env.R2_SIGN_LENGTH = '0';
+    const loose = await ask(pat, { name: 'loose.txt', mime: 'text/plain', bytes: 10 });
+    delete process.env.R2_SIGN_LENGTH;
+    const looseKey = (await rowOf(loose.json?.id))?.blob_key;
+    const looseSent = loose.json?.url ? await put(loose.json, Buffer.from('more than ten bytes of it')) : null;
+    const mismatch = await done(pat, loose.json?.id);
+    check('done with an object of another size: 422', looseSent?.status === 200 && mismatch.status === 422 && /did not arrive as it was described/.test(mismatch.json?.error || ''), `${looseSent?.status} ${mismatch.status} ${mismatch.json?.error}`);
+    check('  the row gone, and what arrived queued for deletion', !!looseKey && !(await rowOf(loose.json?.id)) && (await trashed(looseKey)), String(looseKey));
+
+    const theirs = await ask(pat, { name: 'theirs.txt', mime: 'text/plain', bytes: 4 });
+    if (theirs.json?.url) await put(theirs.json, Buffer.from('mine'));
+    const stolen = await done(other, theirs.json?.id);
+    check("another account confirming this one's upload: 404, and it stays in flight", stolen.status === 404 && !!(await rowOf(theirs.json?.id))?.pending_until, String(stolen.status));
+
+    // ── a message, before and after ──
+    await store.createChat(pat.id, { id: 'c-up-pat', title: 'Uploads', model: null });
+    const withPending = await pat.session.call('POST', '/api/chats/c-up-pat/messages', { text: 'see', attachments: [theirs.json?.id] });
+    const withUnknown = await pat.session.call('POST', '/api/chats/c-up-pat/messages', { text: 'see', attachments: ['no-such-file'] });
+    check('a file still in flight sent with a message is refused, as an unknown one is', !!theirs.json?.id && withPending.status === 400 && withPending.status === withUnknown.status && withPending.json?.error === withUnknown.json?.error, `${withPending.status} ${withPending.json?.error} / ${withUnknown.status}`);
+
+    // ── a project's shelf, by the id of a finished upload ──
+    await store.createProject(pat.id, { id: 'p-up-pat', name: 'Shelf' });
+    const words = Buffer.from(tinyPdf('Words read on the shelf'), 'base64');
+    const shelfLink = await ask(pat, { name: 'shelf.pdf', mime: 'application/pdf', bytes: words.length });
+    if (shelfLink.json?.url) await put(shelfLink.json, words);
+    const early = await pat.session.call('POST', '/api/projects/p-up-pat/files', { attachmentId: shelfLink.json?.id });
+    check('an upload not yet confirmed is refused by the shelf', !!shelfLink.json?.id && early.status === 404 && !!early.json?.error, `${early.status} ${early.json?.error}`);
+    await done(pat, shelfLink.json?.id);
+    const shelved = await pat.session.call('POST', '/api/projects/p-up-pat/files', { attachmentId: shelfLink.json?.id, thumb: THUMB });
+    const source = (await store.readProjectFiles(pat.id, 'p-up-pat')).find((f) => f.attachment_id === shelfLink.json?.id);
+    check('a finished one becomes a source, with the words read out of it', shelved.status === 201 && /Words read on the shelf/.test(source?.text || ''), `${shelved.status} ${shelved.json?.error || ''} ${String(source?.text).slice(0, 80)}`);
+    const copies = (await store.rawQuery('SELECT COUNT(*)::int AS n FROM attachments WHERE user_id = $1 AND name = $2', [pat.id, 'shelf.pdf']))[0].n;
+    check("  kept as the source's original, not written a second time", shelved.json?.file?.attachment_id === shelfLink.json?.id && copies === 1, `${shelved.json?.file?.attachment_id} ${copies}`);
+    const othersShelf = await other.session.call('POST', '/api/projects/p-up-pat/files', { attachmentId: shelfLink.json?.id });
+    check('  and another account cannot shelve it, 404', othersShelf.status === 404, String(othersShelf.status));
+
+    // ── at most six in flight; one past its 15 minutes makes room ──
+    const quinn = await account('u-up-quinn');
+    const six = [];
+    for (let i = 0; i < 6; i += 1) six.push(await ask(quinn, { name: `q${i}.txt`, mime: 'text/plain', bytes: 10 }));
+    const seventh = await ask(quinn, { name: 'q6.txt', mime: 'text/plain', bytes: 10 });
+    check('six uploads in flight at once, and a seventh is refused, 429, in a plain sentence', six.every((r) => r.status === 201) && seventh.status === 429 && seventh.json?.error === '6 files are already on their way. Wait for one of them to finish, then send this one.', `${six.map((r) => r.status).join()} ${seventh.status} ${seventh.json?.error}`);
+    const sixKeys = await Promise.all(six.map(async (r) => (await rowOf(r.json?.id))?.blob_key));
+    // Sixteen minutes on. The database's own clock decides the rows, so theirs are moved back; the
+    // signing clock moves forward, and the stand-in's with it, as storage's would (Task 1-3 reviews).
+    const later = Date.now() + 16 * 60_000;
+    blobs.__testing.useClock(() => later);
+    fake.useClock(() => later);
+    await store.rawQuery("UPDATE attachments SET pending_until = NOW() - INTERVAL '1 minute' WHERE user_id = $1 AND pending_until IS NOT NULL", [quinn.id]);
+    const after = await ask(quinn, { name: 'q7.txt', mime: 'text/plain', bytes: 10 });
+    const left = (await store.rawQuery('SELECT COUNT(*)::int AS n FROM attachments WHERE user_id = $1', [quinn.id]))[0].n;
+    const queued = sixKeys.length === 6 && (await Promise.all(sixKeys.map(trashed))).every(Boolean);
+    check('once their 15 minutes have passed, the next link drops them first and is handed out', after.status === 201 && left === 1 && queued, `${after.status} ${after.json?.error || ''} left ${left} queued ${queued}`);
+    const late = after.json?.url ? await put(after.json, Buffer.from('ten bytes!')) : null;
+    check('  and its link works on the moved clock', late?.status === 200, String(late?.status));
+    blobs.__testing.useClock();
+    fake.useClock();
+
+    // ── sixty links an hour ──
+    const rae = await account('u-up-rae');
+    let refused = 0;
+    for (let i = 0; i < 60; i += 1) if ((await ask(rae, { name: `r${i}.pdf`, mime: 'application/pdf', bytes: 26 * MB })).status === 422) refused += 1;
+    const sixtyFirst = await ask(rae, { name: 'r60.txt', mime: 'text/plain', bytes: 10 });
+    check('the 61st link in an hour is refused, 429', refused === 60 && sixtyFirst.status === 429 && sixtyFirst.json?.code === 'rate_limited' && !!sixtyFirst.headers.get('retry-after'), `${refused} ${sixtyFirst.status} ${JSON.stringify(sixtyFirst.json)}`);
+    const notRae = await ask(other, { name: 'o.txt', mime: 'text/plain', bytes: 10 });
+    check("  and that is the account's own count, not every account's", notRae.status === 201, String(notRae.status));
+
+    // ── where files stay in the database ──
+    useDb();
+    const noLink = await ask(pat, { name: 'a.txt', mime: 'text/plain', bytes: 5 });
+    const noDone = await done(pat, 'whatever');
+    check('with files kept in the database both routes answer 409, and say why', noLink.status === 409 && noDone.status === 409 && noLink.json?.error === 'Signed uploads need object storage.' && noDone.json?.error === 'Signed uploads need object storage.', `${noLink.status} ${noDone.status} ${noLink.json?.error}`);
+    const asToday = await pat.session.call('POST', '/api/attachments', { name: 'today.txt', mime: 'text/plain', data: Buffer.from('as today').toString('base64') });
+    check('  and an upload through the app works as it does today', asToday.status === 201 && asToday.json?.attachment?.kind === 'text', `${asToday.status} ${JSON.stringify(asToday.json).slice(0, 120)}`);
+    const boot = await pat.session.call('GET', '/api/bootstrap');
+    check('  the browser is told: no object store, 5 MB a file', boot.json?.attachments?.objectStore === false && boot.json?.attachments?.maxBytes === 5 * MB, JSON.stringify(boot.json?.attachments));
+    useR2();
+    const bootR2 = await pat.session.call('GET', '/api/bootstrap');
+    check('with object storage the browser is told so, and 25 MB a file', bootR2.json?.attachments?.objectStore === true && bootR2.json?.attachments?.maxBytes === 25 * MB, JSON.stringify(bootR2.json?.attachments));
+  } catch (err) {
+    check('this section ran to its end', false, String(err?.stack || err).split('\n').slice(0, 3).join(' | '));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    blobs.__testing.reset();
+    await fake.close();
+  }
+}
+
 // ── signing out ─────────────────────────────────────────────────────
 section('signing out');
 {

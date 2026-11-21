@@ -1,10 +1,10 @@
-import { api } from './api.js';
+import { api, uploadThroughLink } from './api.js';
 import { t, currentLanguage, localeTag } from './i18n.js';
 import { escapeHtml } from './markdown.js';
 import { openMenu } from './menu.js';
 import { toast } from './render.js';
 import { counted, repeatsAs } from './format.js';
-import { preparedWithThumb } from './shrink.js';
+import { preparedWithThumb, fileOf, uploadLimit } from './shrink.js';
 import { thumbnailFor } from './thumbnail.js';
 import { svgPicture } from './svg-picture.js';
 
@@ -255,6 +255,8 @@ export function createProjectPage({
   draftReady = () => false,
   /** The page has come on screen — the files and skills already picked are drawn above its box. */
   onShow = () => {},
+  // The limits the server sent (`boot.attachments`): whether files go straight to storage, and how big.
+  attachmentLimits = () => /** @type {any} */ (null),
 }) {
   const page = $('project-page');
   const nameEl = $('project-page-name');
@@ -1166,8 +1168,21 @@ export function createProjectPage({
         // big PDF is sent as its text. Without it the host refuses the request
         // at the edge and the shelf reports a JSON parse error. A big file is
         // decoded once at a time (see `preparedWithThumb`).
-        const [ready, { thumb }] = await preparedWithThumb(file, thumbnailFor);
-        await api.addProjectFile(data.project.id, { ...ready, thumb });
+        // Where files go straight to storage, the file goes there first (a PDF up to the limit as
+        // itself, not its text), and the shelf is handed its id: the server reads its words from it.
+        const limits = attachmentLimits();
+        const toStorage = !!limits?.objectStore;
+        const [ready, { thumb }] = await preparedWithThumb(file, thumbnailFor, { limit: uploadLimit(limits), keep: toStorage });
+        if (toStorage) {
+          const sent = await uploadThroughLink({ name: ready.name, mime: ready.mime, body: ready.file || fileOf(ready) });
+          // A file the shelf refused is not kept for nothing.
+          await api.addProjectFile(data.project.id, { attachmentId: sent.id, thumb }).catch((err) => {
+            api.deleteUpload(sent.id).catch(() => {});
+            throw err;
+          });
+        } else {
+          await api.addProjectFile(data.project.id, { ...ready, thumb });
+        }
         added += 1;
       } catch (err) {
         // Named, one at a time. "Some files failed" tells nobody which one to

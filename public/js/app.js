@@ -3134,6 +3134,8 @@ const projectPage = createProjectPage({
   openPlus: (anchor) => openPlusMenu(anchor, plusDeps),
   // Something ready to go besides the words: a file that finished uploading.
   draftReady: () => staged.some((f) => f.id),
+  // Whether a source goes straight to storage, and how big it may be (the composer's limits).
+  attachmentLimits: () => state.boot?.attachments,
   // The page is on screen: what is already picked is drawn above its box.
   onShow: () => {
     botPage.hide();

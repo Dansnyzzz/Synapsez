@@ -502,6 +502,9 @@ export const api = {
   uploadAttachment: (file) => request('POST', '/api/attachments', file),
   startDirectUpload: (file) => request('POST', '/api/attachments/direct', file),
   finishDirectUpload: (file) => request('POST', '/api/attachments/direct/finish', file),
+  // Straight to storage (uploadThroughLink below): a link for `{ name, mime, bytes }`, then `{ thumb }` once it is there.
+  requestUpload: (file) => request('POST', '/api/attachments/uploads', file),
+  finishUpload: (id, body) => request('POST', `/api/attachments/uploads/${encodeURIComponent(id)}/done`, body || {}),
   /** A file as something the viewer can draw: a document, sheets, slides, text. */
   filePreview: (id) => request('GET', `/api/attachments/${id}/preview`),
   renderOffice: (id) => request('POST', `/api/attachments/${id}/render`, {}),
@@ -552,6 +555,38 @@ export const api = {
     request('PATCH', `/api/chats/${chatId}/messages/${messageId}`, { text }),
   compactChat: (id, onEvent) => compactChat(id, onEvent),
 };
+
+// A file sent straight to storage (plan 2026-11-20-r2-file-storage, Task 4), for a deployment whose
+// boot says `attachments.objectStore`: a link asked for here, the file put there with it and the
+// headers it was signed with, and the server told it arrived, which answers with the attachment as
+// an upload through this app would. Up to the deployment's limit (25 MB), never through a request
+// here, so the host's 4.5 MB cap on a request does not apply.
+//   - `onProgress` hears how far the file is, in whole percent;
+//   - `onStop` is handed what stops it, for the tile's ✕;
+//   - a send that fails, or is stopped, is said in the storage sentence. A refusal by the server
+//     (too big, no room, too many at once) is said in its own words.
+// XMLHttpRequest rather than fetch, because only it reports how much of an upload has gone.
+/**
+ * @param {{ name: string, mime?: string, body: Blob, thumb?: string|null, chatId?: string|null }} file
+ * @param {{ onProgress?: (percent: number) => void, onStop?: (stop: () => void) => void }} [hooks]
+ */
+export async function uploadThroughLink({ name, mime = '', body, thumb = null, chatId = null }, { onProgress = () => {}, onStop = () => {} } = {}) {
+  const { id, url, headers } = await api.requestUpload({ name: String(name).slice(0, 200), mime: String(mime || '').slice(0, 120), bytes: body.size, ...(chatId ? { chatId } : {}) });
+  await new Promise((resolve, reject) => {
+    const put = new XMLHttpRequest();
+    const failed = () => reject(new Error(t('upload.storageFailed')));
+    onStop(() => put.abort());
+    put.upload.addEventListener('progress', ({ loaded, total }) => onProgress(Math.floor((loaded / (total || body.size || 1)) * 100)));
+    put.addEventListener('load', () => (put.status >= 200 && put.status < 300 ? resolve(undefined) : failed()));
+    put.addEventListener('error', failed);
+    put.addEventListener('abort', failed);
+    put.open('PUT', url);
+    for (const [header, value] of Object.entries(headers || {})) put.setRequestHeader(header, String(value));
+    put.send(body);
+  });
+  const { attachment } = await api.finishUpload(id, thumb ? { thumb } : {});
+  return attachment;
+}
 
 /**
  * Run the agent and dispatch server-sent events to `handlers`.

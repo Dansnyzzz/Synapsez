@@ -145,6 +145,7 @@ import { billingTick } from './billing/daily.js';
 import { mountBillingRoutes } from './routes/billing.js';
 import { flushOutbox } from './outbox.js';
 import { moveToObjectStorage, compactFileTables } from './blobs/move.js';
+import { blobBackend } from './blobs/index.js';
 import { mountConnectorRoutes } from './routes/connectors.js';
 import { translateErrors, translateEvent, languageOf, translateMessage } from './i18n/index.js';
 import { approximateLocation } from './whereabouts.js';
@@ -1125,7 +1126,8 @@ export function createApp() {
         // So the browser can refuse an oversized file before spending a minute
         // uploading it, and word the refusal the same way the server would.
         // `direct`: what is too big for a request here can go straight to the machine (routes/files.js).
-        attachments: { ...ATTACHMENT_LIMITS, direct: e2bConfigured(), directMaxBytes: MAX_DIRECT_BYTES },
+        // `objectStore`: files go straight to storage through a signed link, up to `maxBytes` (25 MB then).
+        attachments: { ...ATTACHMENT_LIMITS, direct: e2bConfigured(), directMaxBytes: MAX_DIRECT_BYTES, objectStore: blobBackend() === 'r2' },
         runtime: {
           storage: store.kind,
           serverless: isServerless(),

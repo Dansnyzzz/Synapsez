@@ -102,10 +102,24 @@ const MAX_SHELF_CHARS = 4_000_000;
  * the alternative is a file that sits in the list looking like knowledge and is
  * never once consulted.
  */
-export async function addSource(userId, projectId, { name, mime, data, thumb }) {
+export async function addSource(userId, projectId, { name, mime, data, thumb, attachmentId }) {
   const store = getStore();
   const project = await store.getProject(userId, projectId);
   if (!project) throw Object.assign(new Error('No such project.'), { status: 404 });
+
+  // A file the browser has just sent straight to storage (routes/files.js, `/attachments/uploads`),
+  // named by its id: read back once and kept as this source's original, never written a second time.
+  // Only one this account uploaded and has not sent anywhere yet, because deleting the source deletes
+  // its original; an upload still in flight is no file at all (the store's getters leave it out).
+  const uploaded = attachmentId == null || attachmentId === '' ? null : await store.getAttachment(userId, String(attachmentId));
+  if (attachmentId != null && attachmentId !== '' && (!uploaded || uploaded.origin !== 'upload' || uploaded.chat_id)) {
+    throw Object.assign(new Error('That file is not one you have just uploaded, or it has not finished uploading.'), { status: 404 });
+  }
+  if (uploaded) {
+    name = uploaded.name;
+    mime = uploaded.mime;
+    data = uploaded.data;
+  }
 
   const filename = String(name || 'file').slice(0, 200);
   const base64 = String(data || '');
@@ -141,7 +155,7 @@ export async function addSource(userId, projectId, { name, mime, data, thumb }) 
    * passage budget that the quotable sources share.
    */
   if (kind === 'image') {
-    const stored = await saveUpload(userId, { name: filename, mime, data: base64 });
+    const stored = uploaded ?? (await saveUpload(userId, { name: filename, mime, data: base64 }));
     return store.addProjectFile(userId, projectId, {
       id: crypto.randomUUID(),
       name: filename,
@@ -215,10 +229,12 @@ export async function addSource(userId, projectId, { name, mime, data, thumb }) 
    */
   // Except a full account (owner, 2026-11-13): the original is a file it would keep, and the text beside it is not counted
   // anywhere, so refusing only the original would be a way around the limit. Nothing is stored then.
-  const stored = await saveUpload(userId, { name: filename, mime, data: base64 }).catch((err) => {
-    if (err instanceof StorageFull) throw err;
-    return null;
-  });
+  const stored =
+    uploaded ??
+    (await saveUpload(userId, { name: filename, mime, data: base64 }).catch((err) => {
+      if (err instanceof StorageFull) throw err;
+      return null;
+    }));
 
   return store.addProjectFile(userId, projectId, {
     id: crypto.randomUUID(),

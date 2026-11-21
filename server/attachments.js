@@ -143,6 +143,34 @@ export function cleanThumb(thumb) {
   return value.length > MAX_THUMB_CHARS ? null : value;
 }
 
+// What an upload is, decided once for both ways a file arrives (plan 2026-11-20-r2-file-storage,
+// Task 4): sent here as base64 (saveUpload), or put straight into storage through a signed link and
+// confirmed (routes/files.js, `/attachments/uploads`). Its name as it is kept, its type, its kind
+// and its size, or the sentence that refuses it. It writes nothing, so a file already in storage is
+// described by the same rules without its bytes being written a second time. `buffer`, when the
+// bytes are here, is what the size is measured on; otherwise `bytes` is what was declared.
+//
+// saveUpload never read text out of a file and neither does this: a document's words are read
+// when a turn needs them (loadForTranscript) or when it goes on a project's shelf (addSource).
+/** @param {{ name?: string, mime?: string, bytes?: number, buffer?: Uint8Array | null }} file */
+export function describeUpload({ name, mime, bytes, buffer = null }) {
+  const filename = String(name || 'file').slice(0, 200);
+  const size = buffer ? buffer.length : Math.max(0, Math.floor(Number(bytes) || 0));
+  if (!size) throw new Error(`${filename} is empty.`);
+  const limit = maxAttachmentBytes();
+  if (size > limit) {
+    throw new Error(`${filename} is ${humanSize(size)}. The limit is ${humanSize(limit)} per file.`);
+  }
+  const declared = String(mime || '').slice(0, 120) || 'application/octet-stream';
+  return {
+    name: filename,
+    // A browser that could not say what it is: its name usually does.
+    mime: declared === 'application/octet-stream' ? mimeFor(filename) : declared,
+    kind: classify(filename, mime),
+    bytes: size,
+  };
+}
+
 /**
  * Take one upload.
  *
@@ -158,32 +186,22 @@ export function cleanThumb(thumb) {
  *   is what marks a conversation as holding Google data (googleData.js).
  */
 export async function saveUpload(userId, { name, mime, data, thumb = null, origin = 'upload' }) {
-  const filename = String(name || 'file').slice(0, 200);
   const base64 = String(data || '');
-  if (!base64) throw new Error(`${filename} is empty.`);
 
   // Length of the decoded bytes, without decoding: 3 bytes per 4 characters,
   // less the padding.
   const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
-  const bytes = Math.floor((base64.length * 3) / 4) - padding;
-
-  const limit = maxAttachmentBytes();
-  if (bytes > limit) {
-    throw new Error(`${filename} is ${humanSize(bytes)}. The limit is ${humanSize(limit)} per file.`);
-  }
-
-  const kind = classify(filename, mime);
+  const file = describeUpload({ name, mime, bytes: base64 ? Math.floor((base64.length * 3) / 4) - padding : 0 });
 
   // Half a gigabyte for an account with no plan (owner, 2026-11-13): asked before the row, never after.
-  await assertRoomFor(userId, bytes);
+  await assertRoomFor(userId, file.bytes);
 
   return getStore().createAttachment(userId, {
     id: crypto.randomUUID(),
-    name: filename,
-    // A browser that could not say what it is: its name usually does.
-    mime: (String(mime || '').slice(0, 120) || 'application/octet-stream') === 'application/octet-stream' ? mimeFor(filename) : String(mime).slice(0, 120),
-    kind,
-    bytes,
+    name: file.name,
+    mime: file.mime,
+    kind: file.kind,
+    bytes: file.bytes,
     data: base64,
     // Drawn by the browser, which already has the file; checked, not trusted.
     thumb: cleanThumb(thumb),
@@ -485,6 +503,37 @@ export async function pastedOpening(userId, files) {
  */
 const LIVE_ATTACHMENTS = 8;
 
+// What a model is sent of files' own bytes (ruling 2026-11-21, plan 2026-11-20-r2-file-storage,
+// Task 4): up to 5 MB of one file and 20 MB of a turn's, newest first, which is what it was while
+// no file could be over 5 MB. Storage keeps a file of up to 25 MB, so past either limit a file goes
+// as the words read out of it, when it has any, with how to open it (`withheldText`). That keeps
+// what an instance holds for a turn, and what a provider is sent, where they were.
+export const INLINE_FILE_BYTES = 5 * 1024 * 1024;
+export const INLINE_TURN_BYTES = 20 * 1024 * 1024;
+
+// Which of `live` (oldest first) go whole, decided on sizes alone, newest first: `whole`, or the
+// limit that kept it back, `file` or `turn`. A file that does not fit what is left of the turn
+// leaves room for an older, smaller one. One kept on the cloud computer has no bytes here and
+// costs nothing. A file this account does not have is not in the plan.
+/** @param {string[]} live @param {Map<string, { bytes?: number|string, origin?: string }>} about */
+function inlinePlan(live, about) {
+  /** @type {Map<string, 'whole' | 'file' | 'turn'>} */
+  const plan = new Map();
+  let total = 0;
+  for (const id of [...live].reverse()) {
+    const row = about.get(id);
+    if (!row) continue;
+    const size = row.origin === 'machine' ? 0 : Number(row.bytes) || 0;
+    if (size > INLINE_FILE_BYTES) plan.set(id, 'file');
+    else if (total + size > INLINE_TURN_BYTES) plan.set(id, 'turn');
+    else {
+      total += size;
+      plan.set(id, 'whole');
+    }
+  }
+  return plan;
+}
+
 /**
  * Extracted document text, keyed by attachment id.
  *
@@ -606,29 +655,13 @@ export async function loadForTranscript(userId, messages, { extractText = false,
    * database twenty times to send the same bytes. `cache` is the turn's own map
    * (see runAgent); only what it does not already hold is fetched.
    */
-  if (cache) {
-    const missing = live.filter((id) => !cache.has(id));
-    // A file storage could not give just now (`unreadable`, Task 2 review I-2) is said so this step
-    // and asked for again the next: never kept in the turn's cache, and never read or grounded,
-    // which would remember a failure that is only an outage.
-    const notNow = new Map();
-    if (missing.length) for (const row of await store.getAttachments(userId, missing)) (row.unreadable ? notNow : cache).set(row.id, row);
-    const loaded = new Map();
-    for (const id of live) {
-      const row = cache.get(id) ?? notNow.get(id);
-      if (!row) continue;
-      if (row.unreadable) {
-        loaded.set(id, row);
-        continue;
-      }
-      if (row.text === undefined && (row.kind === 'office' || (extractText && row.kind === 'document'))) {
-        row.text = await readDocument(row);
-      }
-      await onGround(row);
-      loaded.set(id, row);
-    }
-    return loaded;
-  }
+  // What each file weighs, before any bytes are read (inlinePlan): the turn's cache knows what it
+  // holds, and the rest are listed without their bytes.
+  const about = new Map();
+  for (const id of live) if (cache?.has(id)) about.set(id, cache.get(id));
+  const unknown = live.filter((id) => !about.has(id));
+  if (unknown.length) for (const row of await store.listAttachments(userId, unknown)) about.set(row.id, row);
+  const plan = inlinePlan(live, about);
 
   /**
    * One query, not eight.
@@ -643,28 +676,94 @@ export async function loadForTranscript(userId, messages, { extractText = false,
    * return rows in the order they were asked for, and the order here is the
    * order the files were sent in.
    */
-  const rows = await store.getAttachments(userId, live);
-  const byId = new Map(rows.map((row) => [row.id, row]));
+  // Only the bytes of the files that go whole, and only those the turn does not already hold.
+  const holdsBytes = (row) => !!row && !row.withheld;
+  const wanted = live.filter((id) => plan.get(id) === 'whole' && !holdsBytes(cache?.get(id)));
+  const fetched = new Map();
+  if (wanted.length) for (const row of await store.getAttachments(userId, wanted)) fetched.set(row.id, row);
 
   const loaded = new Map();
   for (const id of live) {
-    const row = byId.get(id);
+    const how = plan.get(id);
+    if (!how) continue;
+    if (how !== 'whole') {
+      const view = await withheldView(userId, about.get(id), cache?.get(id), how);
+      if (!view) continue;
+      // Kept for the turn with its words and without its bytes; an outage is asked again next step.
+      if (!view.unreadable) cache?.set(id, view);
+      loaded.set(id, view);
+      continue;
+    }
+    const row = holdsBytes(cache?.get(id)) ? cache.get(id) : fetched.get(id);
     if (!row) continue;
-    // Unreadable just now: shown as such, never parsed (see the cached path above).
+    // A file storage could not give just now (`unreadable`, Task 2 review I-2) is said so this step
+    // and asked for again the next: never kept in the turn's cache, and never read or grounded,
+    // which would remember a failure that is only an outage.
     if (row.unreadable) {
       loaded.set(id, row);
       continue;
     }
+    cache?.set(id, row);
     // Still sequential, and deliberately: this is CPU-bound parsing of a whole
     // document, and running eight of those at once on a small instance trades a
     // latency win for a memory spike.
-    if (row.kind === 'office' || (extractText && row.kind === 'document')) {
+    if (row.text === undefined && (row.kind === 'office' || (extractText && row.kind === 'document'))) {
       row.text = await readDocument(row);
     }
     await onGround(row);
     loaded.set(id, row);
   }
   return loaded;
+}
+
+// The kinds a file's words can be read out of, so that a file too big to send whole still says
+// what it says.
+const HAS_WORDS = new Set(['document', 'office', 'text']);
+// The most of a withheld text file's words a model is sent: the same as one sent whole (toParts).
+const TEXT_MAX_CHARS = 100_000;
+
+// A file that is not sent whole this step (inlinePlan), as `toParts` shows it: what it is, which
+// limit kept it back (`withheld`), and its words when it has any, never its bytes. The words are
+// read from what the turn already holds (a row it had whole, or the view it made before), from what
+// this instance read before (readDocument's cache), or else from the file itself, read alone and
+// let go once its words are out, so no more than one such file is held at a time. Null for a file
+// that is no longer there; a file storage cannot give just now is `unreadable`, as in a batch.
+/**
+ * @param {string} userId
+ * @param {any} meta  the row as listed, without its bytes
+ * @param {any} cached  what the turn holds for it, if anything
+ * @param {'file' | 'turn'} reason
+ */
+async function withheldView(userId, meta, cached, reason) {
+  if (cached?.withheld) return cached.withheld === reason ? cached : { ...cached, withheld: reason };
+  const source = cached ?? meta;
+  const view = {
+    id: source.id,
+    name: source.name,
+    mime: source.mime,
+    kind: source.kind,
+    bytes: Number(source.bytes) || 0,
+    origin: source.origin,
+    withheld: reason,
+  };
+  if (!HAS_WORDS.has(view.kind)) return view;
+  let row = cached?.data !== undefined ? cached : null;
+  if (!row && view.kind !== 'text' && documentText.has(view.id)) return { ...view, text: documentText.get(view.id) };
+  if (!row) {
+    try {
+      row = await getStore().getAttachment(userId, view.id);
+    } catch (err) {
+      // A storage error says itself (BlobUnavailable and its kin carry `status`); anything else is not one.
+      if (!err?.status) throw err;
+      return { id: view.id, name: view.name, kind: view.kind, unreadable: String(err.message) };
+    }
+    if (!row) return null;
+  }
+  if (view.kind === 'text') {
+    const words = row.data ? Buffer.from(row.data, 'base64').toString('utf8') : '';
+    return { ...view, text: { text: words.length > TEXT_MAX_CHARS ? `${words.slice(0, TEXT_MAX_CHARS)}\n\n[truncated]` : words, format: 'text' } };
+  }
+  return { ...view, text: row.data ? await readDocument(row) : null };
 }
 
 /**
@@ -802,6 +901,12 @@ export function toParts(message, loaded, { vision = true, documents = true, seen
         type: 'text',
         text: `[${file.name} — ${file.kind}, sent earlier in this conversation and no longer included in full]`,
       });
+      continue;
+    }
+
+    // Too big to send whole, or past what this turn's files may come to (inlinePlan).
+    if (full.withheld) {
+      parts.push({ type: 'text', text: withheldText(full) });
       continue;
     }
 
@@ -987,6 +1092,37 @@ function unreadFileNote(file) {
     'sandbox_run with bring and that id puts it on the cloud computer as incoming/<name>, where ffmpeg, unzip, soffice, Python and the like can open it. ' +
     (file.kind === 'binary' ? '' : 'Or suggest a model marked as reading this kind of file. ') +
     `${listed ? `It holds:\n${listed}` : ''}]`
+  );
+}
+
+// How a file kept back from a turn (inlinePlan) is opened, by its kind: the tools that read it by id.
+const OPEN_WITH = {
+  document: 'look_at with file_id {id} shows its pages (pages picks which), and sandbox_run with bring and that id puts it on the cloud computer.',
+  office: 'read_generated_file with file_id {id} reads it by sheet, range or slide, and look_at with that id shows how it looks.',
+  text: 'read_generated_file with file_id {id} reads it, and sandbox_run with bring and that id puts all of it on the cloud computer.',
+  image: 'look_at with file_id {id} shows what is in it.',
+  other: 'sandbox_run with bring and the id {id} puts it on the cloud computer as incoming/<name>, where ffmpeg, unzip, soffice, Python and the like can open it.',
+};
+
+// What a model reads in place of a file that was not sent whole (inlinePlan): which limit kept it
+// back, its words when it has any, and the tools that open the rest. Never "cannot read it": the
+// file is there, and those tools reach it by its id.
+/** @param {{ id: string, name: string, kind: string, bytes?: number, withheld: string, text?: any }} file */
+function withheldText(file) {
+  const size = humanSize(Number(file.bytes) || 0);
+  const why =
+    file.withheld === 'file'
+      ? `it is ${size}, over the ${humanSize(INLINE_FILE_BYTES)} a file is sent to you whole`
+      : `the files of this turn come to more than the ${humanSize(INLINE_TURN_BYTES)} sent whole at once`;
+  const open = (OPEN_WITH[file.kind] || OPEN_WITH.other).replace('{id}', file.id);
+  const words = String(file.text?.text || '');
+  if (!words) return `[The user attached "${oneLine(file.name)}" (id ${file.id}), which is not included here because ${why}. It is still there: ${open}]`;
+  const cut = words.length > OFFICE_MAX_CHARS;
+  return (
+    `--- ${file.name} (only the words read out of it, because ${why}${file.kind === 'text' ? '' : '; its layout and pictures are not included'}` +
+    `${cut ? `, and only the first ${OFFICE_MAX_CHARS.toLocaleString('en')} of ${words.length.toLocaleString('en')} characters` : ''}` +
+    `${file.text?.truncated ? ', and it was too long to read in full' : ''}. The file is still there: ${open}) ---\n` +
+    `${cut ? words.slice(0, OFFICE_MAX_CHARS) : words}\n--- end of ${file.name} ---`
   );
 }
 

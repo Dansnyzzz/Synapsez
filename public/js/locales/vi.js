@@ -1450,6 +1450,7 @@ export const vi = {
   'upload.tooBig.pdf': '{name} nặng {size}, vượt mức {limit} mà một yêu cầu chịu được, và nó không có chữ để gửi thay — đây là bản scan. Hãy tách nhỏ, hoặc chụp ảnh những trang bạn cần.',
   'upload.tooBig.pdf-long': '{name} nặng {size}. Ngay cả phần chữ bên trong cũng vượt {limit}. Hãy tách theo chương rồi gửi từng phần.',
   'upload.tooBig.other': '{name} nặng {size}, vượt mức {limit} mà một yêu cầu chịu được, và loại tệp này không thể thu nhỏ mà không đổi nội dung. Hãy lưu bản nhẹ hơn rồi gửi.',
+  'upload.storageFailed': 'Không truy cập được kho tệp lúc này. Hãy thử lại sau ít phút.',
   'error.notTheApp': 'Có thứ khác trả lời thay cho ứng dụng. Hãy thử lại sau giây lát.',
   'error.tooLargeForHost': 'Nội dung đó quá lớn để gửi trong một yêu cầu.',
   'error.hostTimedOut': 'Máy chủ trả lời quá lâu.',

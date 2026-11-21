@@ -48,6 +48,12 @@ import { textOfPdf } from './thumbnail.js';
  */
 export const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 
+// How big a file may go as it is, from the limits the server sent (`boot.attachments`). Where files
+// go straight to storage through a signed link (`objectStore`), no request here carries them, so it
+// is the deployment's own limit, 25 MB; otherwise what a request body may carry, above.
+/** @param {{ objectStore?: boolean, maxBytes?: number } | null | undefined} limits */
+export const uploadLimit = (limits) => (limits?.objectStore && Number(limits.maxBytes) > 0 ? Number(limits.maxBytes) : MAX_UPLOAD_BYTES);
+
 /** The long edge no vision model reads past, and the quality to write at. */
 const IMAGE_EDGE = 1600;
 const IMAGE_QUALITY = 0.82;
@@ -283,43 +289,55 @@ async function pdfToText(file) {
   };
 }
 
+// Whether a file goes exactly as it was picked: under the limit, and not a picture bigger than a
+// request here could carry, which is redrawn whatever the limit because no model reads 8 MP.
+const goesAsItIs = (file, limit) => file.size <= limit && !(isImage(String(file?.type || '').toLowerCase(), String(file?.name || '')) && file.size > MAX_UPLOAD_BYTES);
+
 /**
  * Get this file ready to send.
  *
- * @returns `{ name, mime, data, note }` where `note` describes what was done,
- *   or `null` when nothing was. Throws only when the file genuinely cannot be
- *   sent, with a sentence that says what to do about it.
+ * `limit` is what may go as it is (`uploadLimit`). `keep` hands a file that
+ * goes as it is back as itself (`file`), unread, for a send straight to
+ * storage; anything made smaller still comes as `data`.
+ *
+ * @param {File} file
+ * @param {{ limit?: number, keep?: boolean }} [options]
+ * @returns `{ name, mime, data, note }` (or `{ name, mime, file, note }`) where
+ *   `note` describes what was done, or `null` when nothing was. Throws only when
+ *   the file genuinely cannot be sent, with a sentence that says what to do about it.
  */
-export async function prepareUpload(file) {
+export async function prepareUpload(file, { limit = MAX_UPLOAD_BYTES, keep = false } = {}) {
   const name = String(file?.name || 'file');
   const type = String(file?.type || '').toLowerCase();
 
   // Small enough already. Nothing is re-encoded for the sake of it: a 200KB PNG
   // put through a JPEG round trip comes out worse and no smaller.
-  if (file.size <= MAX_UPLOAD_BYTES) {
-    return { name, mime: type, data: await readAsBase64(file), note: null };
+  if (goesAsItIs(file, limit)) {
+    return keep ? { name, mime: type, file, note: null } : { name, mime: type, data: await readAsBase64(file), note: null };
   }
 
   if (isImage(type, name)) {
     const shrunk = await shrinkImage(file).catch(() => null);
-    if (shrunk && bytesOf(shrunk.data) <= MAX_UPLOAD_BYTES) return shrunk;
+    if (shrunk && bytesOf(shrunk.data) <= limit) return shrunk;
+    // One no browser here can redraw goes as it is, if it fits.
+    if (file.size <= limit) return keep ? { name, mime: type, file, note: null } : { name, mime: type, data: await readAsBase64(file), note: null };
     // A photograph that is still too big after all that is a very large photo.
-    throw new Error(tooBig(name, file.size, 'image'));
+    throw new Error(tooBig(name, file.size, 'image', limit));
   }
 
   if (isPdf(type, name)) {
     const text = await pdfToText(file).catch(() => null);
-    if (text && bytesOf(text.data) <= MAX_UPLOAD_BYTES) return text;
-    throw new Error(tooBig(name, file.size, text ? 'pdf-long' : 'pdf'));
+    if (text && bytesOf(text.data) <= limit) return text;
+    throw new Error(tooBig(name, file.size, text ? 'pdf-long' : 'pdf', limit));
   }
 
   if (isOffice(name)) {
     const slim = await slimOffice(file).catch(() => null);
-    if (slim && bytesOf(slim.data) <= MAX_UPLOAD_BYTES) return slim;
-    throw new Error(tooBig(name, file.size, slim ? 'office-long' : 'other'));
+    if (slim && bytesOf(slim.data) <= limit) return slim;
+    throw new Error(tooBig(name, file.size, slim ? 'office-long' : 'other', limit));
   }
 
-  throw new Error(tooBig(name, file.size, 'other'));
+  throw new Error(tooBig(name, file.size, 'other', limit));
 }
 
 /** What `prepareUpload` made, as a file again: something to draw a thumbnail from. */
@@ -341,23 +359,24 @@ export function fileOf(ready) {
  *
  * @param {File} file
  * @param {((file: File) => Promise<any>) | null} thumbnail  null for a file with nothing to draw
+ * @param {{ limit?: number, keep?: boolean }} [options]  as `prepareUpload` takes them
  */
-export async function preparedWithThumb(file, thumbnail) {
+export async function preparedWithThumb(file, thumbnail, options = {}) {
   const none = { thumb: null };
-  if (!thumbnail) return [await prepareUpload(file), none];
-  if (file.size <= MAX_UPLOAD_BYTES) {
-    return Promise.all([prepareUpload(file), thumbnail(file).catch(() => none)]);
+  if (!thumbnail) return [await prepareUpload(file, options), none];
+  if (goesAsItIs(file, options.limit ?? MAX_UPLOAD_BYTES)) {
+    return Promise.all([prepareUpload(file, options), thumbnail(file).catch(() => none)]);
   }
-  const ready = await prepareUpload(file);
+  const ready = await prepareUpload(file, options);
   const source = ready.note?.kind === 'image' ? fileOf(ready) : file;
   return [ready, await thumbnail(source).catch(() => none)];
 }
 
 /** Why this one could not be sent, and what would work. */
-function tooBig(name, size, why) {
+function tooBig(name, size, why, limit = MAX_UPLOAD_BYTES) {
   const mb = (n) => `${(n / 1024 / 1024).toFixed(1)}MB`;
   return t(`upload.tooBig.${why}`)
     .replace('{name}', name)
     .replace('{size}', mb(size))
-    .replace('{limit}', mb(MAX_UPLOAD_BYTES));
+    .replace('{limit}', mb(limit));
 }

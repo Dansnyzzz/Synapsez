@@ -335,8 +335,9 @@ export async function lendEyes({ userId, chatId = null, loaded, vision, document
   if (vision && documents) return;
   for (const row of loaded.values()) {
     // A file storage could not give just now has no bytes to look at, and what a model made of
-    // nothing would be stored on the file (attachments.js, `unreadable`).
-    if (row.unreadable) continue;
+    // nothing would be stored on the file (attachments.js, `unreadable`). Nor has one too big to
+    // send whole this turn (`withheld`): the model is told how to open it instead.
+    if (row.unreadable || row.withheld) continue;
     const blindImage = row.kind === 'image' && !vision;
     const scan = row.kind === 'document' && !documents && !row.text?.text;
     if (!blindImage && !scan) continue;

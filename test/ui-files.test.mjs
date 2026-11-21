@@ -893,6 +893,140 @@ section('a drawing among the outputs of a project is drawn, not a 400 (owner, 20
   check('its card is the picture, with no frame on the run route', out.w > 0 && !out.frame && bad.length === 0, JSON.stringify({ out, bad }));
 }
 
+// Plan 2026-11-20-r2-file-storage, Task 4: a 12 MB PDF goes from the page straight to storage through
+// a signed link, and is confirmed. The stand-in plays storage, with a CORS rule for this page's
+// address, and the app is pointed at it for this section only. The page's own policy gains the
+// store's address (connect-src) in Task 5; until then this runs in a tab that does not apply it,
+// so what is checked is the upload and what the conversation does with it.
+section('a 12 MB PDF goes straight to storage, and stays with the conversation (Task 4)');
+{
+  const blobs = await import('../server/blobs/index.js');
+  const { startFakeR2 } = await import('./helpers/fakeR2.mjs');
+  const SETTINGS = { R2_ACCOUNT_ID: 'testaccount', R2_ACCESS_KEY_ID: 'test-access-key', R2_SECRET_ACCESS_KEY: 'test-secret-key', R2_BUCKET: 'test-bucket' };
+  const origin = `http://127.0.0.1:${PORT}`;
+  const fake = await startFakeR2({
+    bucket: SETTINGS.R2_BUCKET,
+    accessKeyId: SETTINGS.R2_ACCESS_KEY_ID,
+    secretAccessKey: SETTINGS.R2_SECRET_ACCESS_KEY,
+    cors: [{ AllowedOrigins: [origin], AllowedMethods: ['PUT', 'GET', 'HEAD'], AllowedHeaders: ['content-type', 'content-disposition'], ExposeHeaders: ['ETag'], MaxAgeSeconds: 600 }],
+  });
+  const saved = Object.fromEntries(Object.keys(SETTINGS).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, SETTINGS);
+  blobs.__testing.useEndpoint(fake.url);
+
+  // A PDF of about twelve megabytes that pdf.js still reads: one page of words, and a stream
+  // nothing refers to that makes up the size, with the cross-reference table after both.
+  const MB = 1024 * 1024;
+  const twelveMegabytePdf = (line) => {
+    const words = `BT /F1 14 Tf 20 120 Td (${line}) Tj ET`;
+    const filler = 'x'.repeat(12 * MB - 1024);
+    const objects = [
+      '<</Type/Catalog/Pages 2 0 R>>',
+      '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+      '<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+      `<</Length ${words.length}>>\nstream\n${words}\nendstream`,
+      '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+      `<</Length ${filler.length}>>\nstream\n${filler}\nendstream`,
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets = [];
+    objects.forEach((body, i) => {
+      offsets.push(pdf.length);
+      pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const startxref = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((off) => `${String(off).padStart(10, '0')} 00000 n \n`).join('')}`;
+    pdf += `trailer\n<</Size ${objects.length + 1}/Root 1 0 R>>\nstartxref\n${startxref}\n%%EOF\n`;
+    return Buffer.from(pdf, 'latin1');
+  };
+  const pdf = twelveMegabytePdf('Twelve megabytes, straight to storage');
+
+  // A conversation with something in it, so the list shows it.
+  await store.createChat(me.id, { id: 'c-direct', title: 'Straight to storage', model: 'auto' });
+  await store.appendMessage(me.id, 'c-direct', { id: 'd-u0', role: 'user', text: 'a report is coming' });
+  await store.appendMessage(me.id, 'c-direct', { id: 'd-a0', role: 'assistant', text: 'Ready for it.' });
+  // Task 5 lets the page's own policy reach the store (connect-src); until then this tab is one that
+  // does not apply it. Not a page served through a route here: Chrome takes a fulfilled page for a
+  // public one, and refuses its requests to this machine's own address.
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, bypassCSP: true });
+  await context.addCookies(await page.context().cookies());
+  const tab = await context.newPage();
+  tab.on('pageerror', (err) => {
+    failures += 1;
+    realLog(`  \x1b[31m[page error]\x1b[0m ${err.message}`);
+  });
+  await tab.route('**/api/models/news*', (route) => (route.request().method() === 'GET' ? route.fulfill({ contentType: 'application/json', body: '{"model":null}' }) : route.continue()));
+  const through = [];
+  tab.on('request', (request) => {
+    const url = request.url();
+    if (url.startsWith(fake.url) || /\/api\/attachments(\/uploads|$)/.test(new URL(url).pathname)) through.push(`${request.method()} ${url.startsWith(fake.url) ? 'store' : new URL(url).pathname}`);
+  });
+  const waitFor = async (test, ms = 20000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (await test()) return true;
+      await tab.waitForTimeout(100);
+    }
+    return false;
+  };
+  const openChat = async () => {
+    await tab.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
+    await tab.waitForSelector('#model-chip');
+    await tab.waitForTimeout(600);
+    await tab.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
+    await tab.click('.chat-row[data-chat="c-direct"] .chat-item');
+    await tab.waitForTimeout(600);
+  };
+  try {
+    await openChat();
+    check('the page is told files go straight to storage, up to 25 MB', await tab.evaluate(async () => {
+      const boot = await (await fetch('/api/bootstrap')).json();
+      return boot.attachments?.objectStore === true && boot.attachments?.maxBytes === 25 * 1024 * 1024;
+    }));
+
+    await tab.setInputFiles('#file-input', { name: 'twelve.pdf', mimeType: 'application/pdf', buffer: pdf });
+    const settled = await waitFor(() => tab.evaluate(() => !!document.querySelector('#attachments .stage') && !document.querySelector('#attachments .is-uploading')), 60000);
+    const tile = await tab.evaluate(() => ({
+      failed: document.querySelector('#attachments .stage__err')?.textContent || '',
+      thumb: /** @type {HTMLImageElement | null} */ (document.querySelector('#attachments .stage__img'))?.naturalWidth || 0,
+      title: document.querySelector('#attachments .stage')?.getAttribute('title') || '',
+    }));
+    check('the tile settles, with no failure', settled && !tile.failed, JSON.stringify(tile));
+    check('  and shows the first page as its picture', tile.thumb > 0, JSON.stringify(tile));
+    check('  sent as the PDF itself, not its text', tile.title === 'twelve.pdf', tile.title);
+
+    const kept = (await store.rawQuery("SELECT id, bytes, blob_key, pending_until, thumb_key FROM attachments WHERE user_id = $1 AND name = 'twelve.pdf'", [me.id]))[0];
+    check('the bytes went to the store, and through no request here', through.includes('POST /api/attachments/uploads') && through.includes('PUT store') && !through.includes('POST /api/attachments') && fake.objects.get(kept?.blob_key)?.body.length === pdf.length, through.join(' | '));
+    check('  confirmed: kept at its size, no longer in flight, its preview kept too', Number(kept?.bytes) === pdf.length && kept?.pending_until === null && !!kept?.thumb_key, JSON.stringify(kept));
+
+    await tab.fill('#input', 'here is the report');
+    await tab.keyboard.press('Enter');
+    const listed = await waitFor(() => tab.evaluate((id) => !!document.querySelector(`#messages [data-file="${id}"]`), kept?.id));
+    check('sending the message lists the file in it', listed);
+
+    await openChat();
+    const reopened = await waitFor(() =>
+      tab.evaluate((id) => {
+        const img = /** @type {HTMLImageElement | null} */ (document.querySelector(`#messages [data-file="${id}"] img`));
+        if (img) img.loading = 'eager';
+        return !!img && img.complete && img.naturalWidth > 0 && /\/thumb$/.test(img.getAttribute('src') || '');
+      }, kept?.id),
+    );
+    check('reopening the conversation shows it, its picture read back from storage', reopened);
+    // Task 5: the download button returns the same bytes (the redirect to a signed link lands then).
+  } catch (err) {
+    check('this section ran to its end', false, String(err?.stack || err).split('\n').slice(0, 3).join(' | '));
+  } finally {
+    await context.close();
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    blobs.__testing.reset();
+    await fake.close();
+  }
+}
+
 await browser.close();
 server.close();
 realLog(failures ? `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n` : '\n\x1b[32mAll file viewer checks passed.\x1b[0m\n');

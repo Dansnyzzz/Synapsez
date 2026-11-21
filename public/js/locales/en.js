@@ -984,6 +984,7 @@ export const en = {
   'upload.tooBig.pdf': '{name} is {size}, over the {limit} a request can carry, and it has no text to send instead — it is a scan. Split it, or send the pages you need as photos.',
   'upload.tooBig.pdf-long': '{name} is {size}. Even the text inside it is over {limit}. Split it into chapters and send those.',
   'upload.tooBig.other': '{name} is {size}, over the {limit} a request can carry, and this kind of file cannot be made smaller without changing it. Save a smaller version and send that.',
+  'upload.storageFailed': 'File storage cannot be reached right now. Try again in a moment.',
   'error.notTheApp': 'Something answered instead of the app. Try again in a moment.',
   'error.tooLargeForHost': 'That was too large to send in one request.',
   'error.hostTimedOut': 'The server took too long to answer.',

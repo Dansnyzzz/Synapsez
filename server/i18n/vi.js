@@ -1793,4 +1793,16 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'That is not a usable file storage key.': 'Đây không phải là một khoá kho tệp dùng được.',
   'File bytes must be a Buffer.': 'Dữ liệu tệp phải là một Buffer.',
   'A signed upload needs its size in bytes.': 'Liên kết tải lên có chữ ký cần biết kích thước tệp, tính bằng byte.',
+
+  /* ── tải tệp thẳng lên kho qua liên kết có chữ ký (routes/files.js) ── */
+  'Signed uploads need object storage.': 'Tải tệp lên qua liên kết có chữ ký cần có kho lưu trữ đối tượng.',
+  'A file needs a name of at most 200 characters.': 'Tệp cần có tên, dài tối đa 200 ký tự.',
+  'A file type is at most 120 characters.': 'Loại tệp chỉ dài tối đa 120 ký tự.',
+  '{0} files are already on their way. Wait for one of them to finish, then send this one.':
+    'Đang có {0} tệp được gửi lên. Hãy chờ một tệp xong rồi gửi tệp này.',
+  '{0} did not arrive as it was described, so it was not kept. Try sending it again.':
+    '{0} tới nơi không đúng như đã khai báo, nên không được giữ lại. Hãy thử gửi lại.',
+  'That file did not arrive. Try sending it again.': 'Tệp đó chưa tới nơi. Hãy thử gửi lại.',
+  'That file is not one you have just uploaded, or it has not finished uploading.':
+    'Đây không phải tệp bạn vừa tải lên, hoặc tệp chưa tải lên xong.',
 };
