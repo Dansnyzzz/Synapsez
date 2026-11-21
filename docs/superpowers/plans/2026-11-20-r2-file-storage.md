@@ -407,6 +407,20 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
 > - **`headBlob` returning `null`** can also mean a misnamed bucket.
 > - **Types:** compare `headBlob().type` with `storedTypeOf(mime).type`, never with the declared mime.
 > - **`finishPendingUpload`** needs the ETag from the HEAD, and refuses without one.
+>
+> **Rulings 2026-11-21 (Task 4 review):**
+> - **A failed or cancelled upload** releases its pending row at once (`deleteUpload`).
+> - **A kept-back document's words are stored once.**
+>   - Schema 54 gains `attachments.words` (capped at `OFFICE_MAX_CHARS`) and `words_etag`; it is restamped, not bumped, because 54 is unshipped.
+>   - They are written lazily the first time the words are extracted, read before any storage read, and ignored once `blob_etag` differs.
+>   - The `documentText` cache is keyed by id plus ETag.
+> - **`done`** no longer reads the object; HEAD is the check.
+> - **An error with no `status`** in a kept-back read is logged, and the file is marked unreadable.
+> - **A kept-back file attached a second time** never says "shown there in full".
+> - **One upload backs at most one project source.**
+> - **Upload links ignore `chatId`.**
+> - **A kept-back picture** carries its stored `vision_text`.
+> - **`upload.tooBig.*`** no longer says "a request can carry".
 
 > **Ruling 2026-11-21 (Task 2 review, concern 9): what a model is sent inline stays at today's ceiling.** Storage allows 25 MB per file, but `loadForTranscript` and `toParts` send a file's bytes inline to a model only up to **5 MB per file and 20 MB per turn**. A larger file, or one past the turn's budget, is given as its extracted text when it has some, with a note that the assistant can open it with its file tools. That keeps instance memory and provider request sizes where they are today. Add tests to `test/attachments.test.mjs`.
 
