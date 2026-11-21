@@ -402,6 +402,12 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
 
 ### Task 4: Uploads through signed links (server and browser)
 
+> **Notes from the Task 1–3 reviews (2026-11-21):**
+> - **Moving the clock in tests.** A test that moves the blobs clock past `pending_until` must move the stand-in R2's clock with it. Otherwise its 15-minute skew check refuses header-signed calls (`removeBlobs`, `headBlob`), as real R2 would.
+> - **`headBlob` returning `null`** can also mean a misnamed bucket.
+> - **Types:** compare `headBlob().type` with `storedTypeOf(mime).type`, never with the declared mime.
+> - **`finishPendingUpload`** needs the ETag from the HEAD, and refuses without one.
+
 > **Ruling 2026-11-21 (Task 2 review, concern 9): what a model is sent inline stays at today's ceiling.** Storage allows 25 MB per file, but `loadForTranscript` and `toParts` send a file's bytes inline to a model only up to **5 MB per file and 20 MB per turn**. A larger file, or one past the turn's budget, is given as its extracted text when it has some, with a note that the assistant can open it with its file tools. That keeps instance memory and provider request sizes where they are today. Add tests to `test/attachments.test.mjs`.
 
 **Files:**
@@ -556,6 +562,12 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
 - [ ] **Step 3: Write the texts.**
   - **The policy:** plain, in both languages.
   - **`docs/r2.md`:** for the owner, in the style of `docs/google.md`.
+    - **Notes from the Task 1–3 reviews:**
+      - **A real upload.** After setup, upload one real file in a browser, because a browser over HTTP/2 or HTTP/3 sending the signed size is unproven. If that upload fails, set `R2_SIGN_LENGTH=0`.
+      - **When to compact.** Run `node scripts/storage.js --compact` at a quiet time, since `VACUUM FULL` waits behind long transactions and locks each table while it runs. `scripts/storage.js` prints table sizes first.
+      - **No admin storage page yet.** The size report is `node scripts/storage.js`; the `/admin` dashboard, next on the roadmap, will show it.
+      - **After `db:copy`,** retire the old deployment or unset its R2 settings before deleting files on either side. Both share the bucket, and each one's trash run would delete what the other still holds.
+  - **`scripts/copy-database.js`** prints that last warning as one line whenever it copies rows that hold storage keys. Test it in `test/database.test.mjs`.
     - Mark the payment-method step as checked on the live dashboard when this was written, or say plainly that it was not.
     - Explain what `r2-check` prints. "R2 enforces the signed size: yes" means leave `R2_SIGN_LENGTH` unset. Only if a correctly sized signed upload is refused does the guide say to set `R2_SIGN_LENGTH=0`, and that step 6 then keeps reporting the guard as off. The check has 9 steps.
   - **The changelog,** for people:
