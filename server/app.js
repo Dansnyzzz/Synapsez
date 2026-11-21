@@ -665,12 +665,13 @@ export function createApp() {
     const outbox = await flushOutbox({ limit: 40 }).catch(() => null);
     // Files still held in the database go to object storage, 200 MB or two minutes a heartbeat at
     // most, and last, so tasks and workflows keep their time (plan 2026-11-20-r2-file-storage, Task 3).
-    // Once none is left, the file tables give their room back, once (server/blobs/move.js).
+    // Once none is left, the file tables give their room back, once (server/blobs/move.js), and only
+    // with half a minute still in hand: it has no budget of its own (review M-3).
     const moved = await moveToObjectStorage({ budgetBytes: 200_000_000, budgetMs: Math.min(120_000, remaining()) }).catch((err) => {
       log.warn('moving files failed', { error: String(err?.message || err).slice(0, 160) });
       return null;
     });
-    if (moved?.left === 0) await compactFileTables().catch(() => {});
+    if (moved?.left === 0 && remaining() > 30_000) await compactFileTables().catch(() => {});
     return { ran, workflows, resumed, groups, outbox, billing, moved };
   }
 

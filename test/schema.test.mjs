@@ -268,7 +268,9 @@ section('schema.sql and SCHEMA_VERSION move together');
   // comment-only change (the key limit, the page's path) before 52 left its branch (2026-11-13).
   // 53: billing — balances, orders, transfers, subscriptions, promo codes, receipts, e-invoices (spec B1). Restamped without a bump, more than once, before 53 left its branch (it never has: the branch was not pushed): first for comments, later for structure (orders.basis and applied_at, the paid-once indexes, sepay_transfers.credited_at, counted and due_before, the balances_forfeit trigger, the `taking` outcome, receipts_transfer_once).
   // 54: file bytes and previews in object storage — blob_key / blob_etag, pending_until, thumb_key, blob_trash and its triggers.
-  const STAMPED = { version: 54, fingerprint: 'd960973f7de47855' };
+  // Restamped without a bump before 54 left its branch (2026-11-21, Task 3 review M-5): the move's partial indexes on
+  // versions and previews still in the database.
+  const STAMPED = { version: 54, fingerprint: '1548b4a56beed114' };
 
   check(
     'the recorded version matches the code',

@@ -903,6 +903,18 @@ section('a doc comment sits on the code it describes (CODE-039)');
   check('the four the audit named are on their code', /\*\/\r?\nconst MARK_PENDING/.test(src('public/js/render.js')) && /\*\/\r?\nexport function assistantMessage/.test(src('public/js/render.js')) && /\*\/\r?\nfunction openToolPane/.test(src('public/js/app.js')) && /\*\/\r?\nconst DRIVE_ICON/.test(src('public/js/viewer.js')));
 }
 
+// The heartbeat cannot be given a clock here, so its order and its guard are read from the source.
+section('the heartbeat moves files last, and compacts only with half a minute in hand (Task 3 review M-3)');
+{
+  const app = fs.readFileSync(new URL('../server/app.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const start = app.indexOf('async function runHeartbeat()');
+  const beat = start >= 0 ? app.slice(start, app.indexOf('return { ran, workflows', start) + 80) : '';
+  const at = (piece) => beat.indexOf(piece);
+  check('the move comes after every other step, the outbox last among them', at('moveToObjectStorage(') > at('flushOutbox(') && at('flushOutbox(') > at('runDueWorkflows(') && at('flushOutbox(') > 0, `${at('flushOutbox(')} ${at('moveToObjectStorage(')}`);
+  check('  with its budgets: 200 MB, and two minutes or what is left', /moveToObjectStorage\(\{ budgetBytes: 200_000_000, budgetMs: Math\.min\(120_000, remaining\(\)\) \}\)/.test(beat));
+  check('  then compaction, only when nothing is left and more than 30 s remain', /if \(moved\?\.left === 0 && remaining\(\) > 30_000\) await compactFileTables\(\)\.catch\(\(\) => \{\}\);\n\s*return \{ ran, workflows, resumed, groups, outbox, billing, moved \};/.test(beat), beat.slice(at('if (moved'), at('if (moved') + 140));
+}
+
 section('deleting stored files across every account is asked for first (CODE-044)');
 {
   const os = await import('node:os');

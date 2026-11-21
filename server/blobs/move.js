@@ -19,12 +19,19 @@ import { BlobUnavailable, blobBackend, headBlob, newBlobKey, putBlob, removeBlob
 //   - its bytes are put at a fresh key (newBlobKey), then asked for again: the size and the ETag
 //     (R2's md5 of the body) must both be the bytes' own, in the write's answer and in the HEAD's;
 //   - only then is the row changed, and only while it still holds that text and no key. A rewrite,
-//     a delete or another run that got there first leaves no row updated, and the copy is removed
-//     (`skipped`). A copy that fails or does not match is removed too (`failed`), the row untouched.
-// Removed now when storage will; otherwise queued in the trash, as is a copy whose UPDATE threw (its
-// reply may have been lost after it committed, and the trash run spares any key a row holds: the
-// Task 2 rulings). A run killed between a put and its UPDATE leaves one object no row names, the
-// accepted risk of those rulings: storage, never data.
+//     a delete or another run that got there first leaves no row updated (`skipped`); a copy that
+//     does not match is `failed`, the row untouched. Either copy surely landed and nothing holds it,
+//     so it is removed now when storage will, and queued in the trash when it will not.
+// A write or a check that threw (`failed` too) is queued, never removed then and there: a write
+// whose answer timed out may still land after a delete sent now, and leave an object nothing names
+// (review M-1, as Task 2's placeBytes does). So is a copy whose UPDATE threw: its reply may have
+// been lost after it committed, and the trash run spares any key a row holds (the Task 2 rulings).
+// A run killed between a put and its UPDATE leaves one object no row names, the accepted risk of
+// those rulings: storage, never data.
+//
+// A preview moves only as one of the three pictures a preview may be (cleanThumb), the same test
+// in SQL and here. One in any other form stays in its row and is not counted as left (review M-2),
+// so it never holds compaction back or warns every heartbeat.
 //
 // The rows of a batch are listed without their bytes, and each file is read on its own, so a batch
 // of five-megabyte files is never all in memory at once.
@@ -33,8 +40,10 @@ const BATCH = 20;
 // Storage that fails this many files in a row is down rather than refusing one file: the run stops
 // and the next one carries on.
 const OUTAGE_AFTER = 3;
-// A preview as a row holds it (plan, Task 3).
-const PICTURE = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/;
+// A preview as a row holds it (plan, Task 3), and the same test in SQL, where `.` takes a line break
+// too, hence `s` here.
+const PICTURE = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/s;
+const MOVABLE_PREVIEW = `thumb ~ '^data:image/(png|jpeg|webp);base64,.'`;
 // When files last left the database, which is what makes compacting worth doing again.
 const MOVED_AT = 'storage:moved_at';
 // When the file tables were last compacted, and when it was last tried (a try that failed waits a day).
@@ -83,7 +92,7 @@ const KINDS = [
   ...['attachments', 'project_files'].map((table) => ({
     what: 'preview',
     list: `SELECT id, user_id FROM ${table}
-            WHERE thumb IS NOT NULL AND thumb_key IS NULL AND NOT (id = ANY($1::text[]))
+            WHERE thumb IS NOT NULL AND thumb_key IS NULL AND ${MOVABLE_PREVIEW} AND NOT (id = ANY($1::text[]))
          ORDER BY created_at, id LIMIT $2`,
     read: `SELECT thumb AS text FROM ${table} WHERE id = $1 AND thumb IS NOT NULL AND thumb_key IS NULL`,
     // The picture inside the data URL, stored as itself and inline, as a new preview is (placeThumb).
@@ -96,18 +105,19 @@ const KINDS = [
   })),
 ];
 
-// What is still held in the database, previews included: the `left` of a run.
+// What is still held in the database and can move, previews included: the `left` of a run.
 async function heldCount(store) {
   const rows = await store.rawQuery(
     `SELECT (SELECT COUNT(*) FROM attachments WHERE blob_key IS NULL AND data IS NOT NULL AND origin <> 'machine' AND pending_until IS NULL)
           + (SELECT COUNT(*) FROM attachment_versions WHERE blob_key IS NULL AND data IS NOT NULL)
-          + (SELECT COUNT(*) FROM attachments WHERE thumb IS NOT NULL AND thumb_key IS NULL)
-          + (SELECT COUNT(*) FROM project_files WHERE thumb IS NOT NULL AND thumb_key IS NULL) AS n`,
+          + (SELECT COUNT(*) FROM attachments WHERE thumb IS NOT NULL AND thumb_key IS NULL AND ${MOVABLE_PREVIEW})
+          + (SELECT COUNT(*) FROM project_files WHERE thumb IS NOT NULL AND thumb_key IS NULL AND ${MOVABLE_PREVIEW}) AS n`,
   );
   return Number(rows[0]?.n) || 0;
 }
 
-// A copy no row holds: removed now when storage will, queued for the sweep when it will not.
+// A copy that surely landed and that no row holds: removed now when storage will, queued for the
+// sweep when it will not.
 async function forget(store, key) {
   const { failed } = await removeBlobs([key]).catch(() => ({ failed: [key] }));
   if (failed.length) await store.queueTrash(failed);
@@ -139,7 +149,8 @@ async function moveOne(store, kind, row) {
     put = await putBlob(key, bytes, stored);
     head = await headBlob(key);
   } catch (err) {
-    await forget(store, key);
+    // Queued, not removed: a write whose answer never came may still land after a delete sent now.
+    await store.queueTrash([key]);
     return { outcome: 'failed', size: bytes.length, outage: err instanceof BlobUnavailable };
   }
   if (put.etag !== want || !head || head.bytes !== bytes.length || head.etag !== want) {
@@ -162,12 +173,14 @@ async function moveOne(store, kind, row) {
 }
 
 // Moves what it can within its budgets and says how it went:
-//   { moved, movedBytes, skipped, failed, left }, `left` counting what is still in the database.
+//   { moved, movedBytes, skipped, failed, left }, `left` counting what is still in the database and
+//   can move.
 // `budgetBytes` stops the run after the first file that takes it over the line (counting every file
 // read, moved or not); `budgetMs` stops it on the clock, between files. `onProgress` hears the same
 // figures after every batch. `signal` stops it between files, as Ctrl-C does in scripts/storage.js.
 // With files kept in the database (the `db` backend) nothing is asked of storage and it returns at
-// once. A database error is thrown, the copy in hand queued first.
+// once. A database error is thrown, the copy in hand queued first and any files moved before it
+// still recorded for compaction.
 /** @param {{ budgetBytes?: number, budgetMs?: number, onProgress?: (progress: { moved: number, movedBytes: number, skipped: number, failed: number, left: number }) => void, signal?: AbortSignal, store?: any }} [options] */
 export async function moveToObjectStorage({ budgetBytes = Infinity, budgetMs = Infinity, onProgress, signal, store = getStore() } = {}) {
   const result = { moved: 0, movedBytes: 0, skipped: 0, failed: 0, left: 0 };
@@ -176,31 +189,35 @@ export async function moveToObjectStorage({ budgetBytes = Infinity, budgetMs = I
   let spent = 0;
   let outages = 0;
   const over = () => spent >= budgetBytes || Date.now() - startedAt >= budgetMs || outages >= OUTAGE_AFTER || !!signal?.aborted;
-  run: for (const kind of KINDS) {
-    // What this run tried and left (failed or skipped), so a row that stays is not listed again.
-    const tried = [];
-    for (;;) {
-      if (over()) break run;
-      const rows = await store.rawQuery(kind.list, [tried, BATCH]);
-      if (!rows.length) break;
-      for (const row of rows) {
-        if (over()) break;
-        const done = await moveOne(store, kind, row);
-        spent += done.size;
-        outages = done.outage ? outages + 1 : 0;
-        if (done.outcome === 'moved') {
-          result.moved += 1;
-          result.movedBytes += done.size;
-        } else {
-          result[done.outcome] += 1;
-          tried.push(row.id);
+  try {
+    run: for (const kind of KINDS) {
+      // What this run tried and left (failed or skipped), so a row that stays is not listed again.
+      const tried = [];
+      for (;;) {
+        if (over()) break run;
+        const rows = await store.rawQuery(kind.list, [tried, BATCH]);
+        if (!rows.length) break;
+        for (const row of rows) {
+          if (over()) break;
+          const done = await moveOne(store, kind, row);
+          spent += done.size;
+          outages = done.outage ? outages + 1 : 0;
+          if (done.outcome === 'moved') {
+            result.moved += 1;
+            result.movedBytes += done.size;
+          } else {
+            result[done.outcome] += 1;
+            tried.push(row.id);
+          }
         }
+        if (onProgress) onProgress({ ...result, left: await heldCount(store) });
       }
-      if (onProgress) onProgress({ ...result, left: await heldCount(store) });
     }
+    result.left = await heldCount(store);
+  } finally {
+    // Said even when the run throws after moving some, so compaction knows files left.
+    if (result.moved) await store.setSetting(MOVED_AT, new Date().toISOString()).catch(() => {});
   }
-  result.left = await heldCount(store);
-  if (result.moved) await store.setSetting(MOVED_AT, new Date().toISOString()).catch(() => {});
   if (result.moved || result.failed || outages >= OUTAGE_AFTER) {
     log.info('files moved to object storage', { ...result, ms: Date.now() - startedAt, ...(outages >= OUTAGE_AFTER ? { stopped: 'storage unreachable' } : {}) });
   }

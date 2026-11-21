@@ -7305,8 +7305,9 @@ export function createPgStore(connectionString) {
 
     /**
      * A statement as given, for the code that works below the store's methods — the
-     * credential reseal and the cutover (secretsReseal.js, secretsCutover.js). Never from a
-     * route: everything a request does goes through a method that scopes it to its account.
+     * credential reseal and the cutover (secretsReseal.js, secretsCutover.js), and the move of
+     * files to object storage with its compaction (blobs/move.js). Never from a route:
+     * everything a request does goes through a method that scopes it to its account.
      */
     async rawQuery(text, params = []) {
       return q(text, params);

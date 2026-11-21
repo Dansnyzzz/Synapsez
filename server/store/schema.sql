@@ -1675,6 +1675,9 @@ ALTER TABLE attachments         ADD COLUMN IF NOT EXISTS pending_until TIMESTAMP
 ALTER TABLE attachment_versions ADD COLUMN IF NOT EXISTS blob_key TEXT;
 ALTER TABLE attachment_versions ALTER COLUMN data DROP NOT NULL;
 CREATE INDEX IF NOT EXISTS attachments_unmoved_idx ON attachments (created_at) WHERE blob_key IS NULL AND data IS NOT NULL;
+-- The move's batches of versions still in the database, oldest first (server/blobs/move.js); without it every
+-- batch, and every heartbeat's count of what is left, scans the whole table.
+CREATE INDEX IF NOT EXISTS attachment_versions_unmoved_idx ON attachment_versions (created_at) WHERE blob_key IS NULL AND data IS NOT NULL;
 CREATE INDEX IF NOT EXISTS attachments_pending_idx ON attachments (user_id, pending_until) WHERE pending_until IS NOT NULL;
 -- The triggers below ask, on every rewrite, whether anything else holds a key; without these that is a
 -- scan of both tables each time.
@@ -1711,6 +1714,11 @@ CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key
 -- Preview pictures live in R2 too (owner, 2026-11-20: each kind of data where it fits best).
 ALTER TABLE attachments   ADD COLUMN IF NOT EXISTS thumb_key TEXT;
 ALTER TABLE project_files ADD COLUMN IF NOT EXISTS thumb_key TEXT;
+-- The move's batches of previews still in a row, oldest first, and its count of what is left (server/blobs/move.js):
+-- without these, each is a scan of the whole table.
+CREATE INDEX IF NOT EXISTS attachments_thumb_unmoved_idx ON attachments (created_at) WHERE thumb_key IS NULL AND thumb IS NOT NULL;
+-- The same for the previews on a project's shelf.
+CREATE INDEX IF NOT EXISTS project_files_thumb_unmoved_idx ON project_files (created_at) WHERE thumb_key IS NULL AND thumb IS NOT NULL;
 CREATE OR REPLACE FUNCTION queue_thumb_trash() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF TG_OP = 'DELETE' THEN

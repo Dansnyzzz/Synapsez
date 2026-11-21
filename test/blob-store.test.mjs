@@ -152,6 +152,9 @@ try {
     const triggers = (await sql.query(`SELECT tgname FROM pg_trigger WHERE NOT tgisinternal`)).map((r) => r.tgname);
     const wanted = ['attachments_blob_trash', 'attachment_versions_blob_trash', 'attachments_thumb_trash', 'project_files_thumb_trash'];
     check('the four triggers are there', wanted.every((t) => triggers.includes(t)), triggers.join(', '));
+    const indexes = (await sql.query(`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()`)).map((r) => r.indexname);
+    const moving = ['attachments_unmoved_idx', 'attachment_versions_unmoved_idx', 'attachments_thumb_unmoved_idx', 'project_files_thumb_unmoved_idx'];
+    check('the move\'s partial indexes are there (review M-5)', moving.every((i) => indexes.includes(i)), moving.filter((i) => !indexes.includes(i)).join(', '));
     check('maxAttachmentBytes is exported', typeof pg.maxAttachmentBytes === 'function');
   });
 
@@ -791,6 +794,8 @@ try {
   };
   // Another picture, a real PNG to anything that reads its first bytes, so it reads back as itself.
   const OTHER_THUMB = `data:image/png;base64,${Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from('another picture')]).toString('base64')}`;
+  // A one-pixel GIF: a picture, but not one of the three a preview is moved as.
+  const GIF_THUMB = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const spyVacuum = () => {
     const seen = [];
     const real = store2.rawQuery;
@@ -839,8 +844,9 @@ try {
       seeded.set(id, { table: 'attachments', user: 'm-ann', data });
       await pause(3);
     }
-    // A file kept on the cloud computer has no bytes here and is not one to move.
-    await store2.createAttachment('m-ann', { id: 'mv-machine', name: 'disk.iso', mime: 'application/octet-stream', kind: 'binary', bytes: 10, data: '', origin: 'machine', source: 'uploads/disk.iso' });
+    // A file kept on the cloud computer has no bytes here and is not one to move. Its preview is a
+    // picture no preview may be now (cleanThumb): it stays in its row and is never counted as left.
+    await store2.createAttachment('m-ann', { id: 'mv-machine', name: 'disk.iso', mime: 'application/octet-stream', kind: 'binary', bytes: 10, data: '', origin: 'machine', source: 'uploads/disk.iso', thumb: GIF_THUMB });
     await store2.createProject('m-ann', { id: 'mv-proj', name: 'Moving' });
     for (const id of ['mv-pf-0', 'mv-pf-1']) {
       await store2.addProjectFile('m-ann', 'mv-proj', { id, name: `${id}.txt`, mime: 'text/plain', kind: 'text', bytes: 5, text: 'words', thumb: THUMB });
@@ -862,6 +868,26 @@ try {
     const down = await move.moveToObjectStorage({ store: store2, budgetBytes: 1 });
     check('a write that fails: that file failed, nothing moved', down.failed === 1 && down.moved === 0 && down.left === 12, JSON.stringify(down));
     check('  and no row lost its bytes', (await intact()).length === 8, `${(await intact()).length} of 8 intact`);
+
+    // A write whose answer never came, or a check that threw, may still have landed or land later:
+    // queued, never deleted then and there (review M-1).
+    await sql2.query('DELETE FROM blob_trash');
+    let landed = null;
+    fake2.onPut(({ key }) => {
+      fake2.onPut();
+      landed = key;
+      throw new Error('the answer to this write is lost');
+    });
+    const deletesBefore = fake2.deletes;
+    const lost = await move.moveToObjectStorage({ store: store2, budgetBytes: 1 });
+    check('a write that threw after storage kept the object: failed, the row keeps its bytes', lost.failed === 1 && lost.moved === 0 && (await intact()).length === 8, JSON.stringify(lost));
+    check('  and its key is queued, not deleted then and there', !!landed && fake2.objects.has(landed) && (await trash2()).has(landed) && fake2.deletes === deletesBefore, `${landed} deletes ${fake2.deletes - deletesBefore}`);
+    fake2.failNext('HEAD', 503);
+    const unchecked = await move.moveToObjectStorage({ store: store2, budgetBytes: 1 });
+    const queued = [...(await trash2())].filter((key) => key !== landed);
+    check('a check that threw: failed, its copy queued and not deleted', unchecked.failed === 1 && (await intact()).length === 8 && queued.length === 1 && fake2.objects.has(queued[0]) && fake2.deletes === deletesBefore, `${JSON.stringify(unchecked)} ${queued.join(', ')}`);
+    const emptied = await store2.emptyBlobTrash({ budgetMs: 20_000 });
+    check('  the next trash run removes both', emptied.removed === 2 && !fake2.objects.has(landed) && !fake2.objects.has(queued[0]) && (await trash2()).size === 0, JSON.stringify(emptied));
 
     let wrong = null;
     fake2.onPut(({ key }) => {
@@ -983,6 +1009,7 @@ try {
     check('every preview moved to its key, its picture decoded from the data URL, stored inline', pictures.length === 0, pictures.join(', '));
     const machine = await row2('attachments', 'mv-machine');
     check('a file kept on the cloud computer is left as it is', machine?.blob_key === null && machine?.data === '');
+    check('a preview in another form stays in its row (review M-2)', machine?.thumb === GIF_THUMB && machine?.thumb_key === null, String(machine?.thumb_key));
     const reads = [];
     for (const [id, { table, user, data, attachment, revision }] of seeded) {
       const got = table === 'attachments' ? await store2.getAttachment(user, id) : await store2.getAttachmentVersion(user, attachment, revision);
@@ -1001,6 +1028,9 @@ try {
       check('it runs VACUUM (FULL, ANALYZE) on the three file tables, once each', ran.ran === true && spy.seen.length === 3 && ['attachments', 'attachment_versions', 'project_files'].every((t) => spy.seen.includes(`VACUUM (FULL, ANALYZE) ${t}`)), `${JSON.stringify(ran)} ${spy.seen.join(' | ')}`);
       const at = await store2.getSetting('storage:compacted_at');
       check('  and records storage:compacted_at', typeof at === 'string' && Number.isFinite(Date.parse(at)), String(at));
+      const idle = await quietWarnings(() => move.moveToObjectStorage({ store: store2 }));
+      const kept = await row2('attachments', 'mv-machine');
+      check('  with a preview in another form still in its row: not left to move, not warned about each run', ran.ran === true && kept?.thumb === GIF_THUMB && idle.value?.left === 0 && idle.value?.failed === 0 && idle.lines.length === 0, `${JSON.stringify(idle.value)} | ${idle.lines.join(' | ')}`);
       const shrunk = Object.keys(sizes.seeded || {}).filter((t) => t !== 'project_files').every((t) => sizes.compacted[t] < sizes.seeded[t] / 4);
       check('  the tables are a fraction of what they were with the bytes in them', shrunk && ran.before > ran.after && total(sizes.compacted) < total(sizes.seeded), JSON.stringify(sizes));
       const reads = [];
@@ -1029,6 +1059,31 @@ try {
   });
 
   await part('compaction that fails is logged, never thrown, and tried again the next day', async () => {
+    // A run that throws after moving a file still records that files left, so compaction comes.
+    useDb();
+    for (const id of ['mv-throw-a', 'mv-throw-b']) {
+      await store2.createAttachment('m-ben', { id, name: `${id}.txt`, mime: 'text/plain', kind: 'text', bytes: id.length, data: b64(id) });
+      await pause(3);
+    }
+    useMoveStorage();
+    await store2.setSetting('storage:moved_at', '2000-01-01T00:00:00.000Z');
+    const realRaw = store2.rawQuery;
+    let writes = 0;
+    store2.rawQuery = (text, params) => {
+      if (/^UPDATE attachments SET blob_key/.test(text) && (writes += 1) === 2) return Promise.reject(new Error('Connection terminated unexpectedly'));
+      return realRaw.call(store2, text, params);
+    };
+    let thrown;
+    try {
+      thrown = await caught(move.moveToObjectStorage({ store: store2 }));
+    } finally {
+      store2.rawQuery = realRaw;
+    }
+    const movedAt = await store2.getSetting('storage:moved_at');
+    const first = await row2('attachments', 'mv-throw-a');
+    const second = await row2('attachments', 'mv-throw-b');
+    check('a run that throws after moving a file still records that files left', thrown?.message === 'Connection terminated unexpectedly' && Date.parse(movedAt) > Date.parse('2001-01-01') && FILE_KEY.test(first?.blob_key || '') && second?.data === b64('mv-throw-b') && second?.blob_key === null, `${thrown?.message} ${movedAt}`);
+
     useDb();
     await store2.createAttachment('m-ben', { id: 'mv-later', name: 'later.txt', mime: 'text/plain', kind: 'text', bytes: 5, data: b64('later') });
     useMoveStorage();
@@ -1091,8 +1146,8 @@ try {
           await sql.query(
             `SELECT (SELECT COUNT(*) FROM attachments WHERE blob_key IS NULL AND data IS NOT NULL AND origin <> 'machine' AND pending_until IS NULL)
                   + (SELECT COUNT(*) FROM attachment_versions WHERE blob_key IS NULL AND data IS NOT NULL)
-                  + (SELECT COUNT(*) FROM attachments WHERE thumb IS NOT NULL AND thumb_key IS NULL)
-                  + (SELECT COUNT(*) FROM project_files WHERE thumb IS NOT NULL AND thumb_key IS NULL) AS n`,
+                  + (SELECT COUNT(*) FROM attachments WHERE thumb IS NOT NULL AND thumb_key IS NULL AND thumb ~ '^data:image/(png|jpeg|webp);base64,.')
+                  + (SELECT COUNT(*) FROM project_files WHERE thumb IS NOT NULL AND thumb_key IS NULL AND thumb ~ '^data:image/(png|jpeg|webp);base64,.') AS n`,
           )
         )[0].n,
       );
