@@ -43,7 +43,7 @@ const OUTAGE_AFTER = 3;
 // A preview as a row holds it (plan, Task 3), and the same test in SQL, where `.` takes a line break
 // too, hence `s` here.
 const PICTURE = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/s;
-const MOVABLE_PREVIEW = `thumb ~ '^data:image/(png|jpeg|webp);base64,.'`;
+const MOVABLE_PREVIEW = `substr(thumb, 1, 40) ~ '^data:image/(png|jpeg|webp);base64,.'`;
 // When files last left the database, which is what makes compacting worth doing again.
 const MOVED_AT = 'storage:moved_at';
 // When the file tables were last compacted, and when it was last tried (a try that failed waits a day).
