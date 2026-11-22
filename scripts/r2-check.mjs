@@ -13,9 +13,10 @@
 //   8. a CORS preflight from https://www.ephapse.net, for an upload (PUT) and for a download (GET)
 //   9. delete everything it made
 //
-// Steps 6 and 7 measure two things the design depends on, and print them:
+// Steps 6 and 7 measure what the design depends on, and print it:
 //   "R2 enforces the signed size: yes/no"
-//   "R2 honours response overrides: yes/no"
+//   "R2 honours response overrides: yes/no"        (the type and the name a download is given)
+//   "R2 keeps the download window cache: yes/no"   (a no loses only the reuse; nothing breaks)
 // Upload links sign the file's size by default. Step 6 always measures that default, whatever
 // R2_SIGN_LENGTH says. If R2 refuses an upload of exactly its signed size, it says to set
 // R2_SIGN_LENGTH=0; once that is set, step 6 keeps failing, because the size guard is then off.
@@ -187,13 +188,18 @@ await step(7, 'a signed download with response overrides', async () => {
   const body = Buffer.from(await res.arrayBuffer());
   report(7, 'a signed download returns the bytes', res.ok && body.equals(bytes), `HTTP ${res.status}`);
   const disposition = res.headers.get('content-disposition') || '';
-  // The name has a space, so this also shows the space survived the signed query as %20. A download
-  // link also asks for its answer to be kept for its window (server/blobs/r2.js, Task 5 review M-1).
-  const honoured =
-    disposition.startsWith('attachment') && disposition.includes('filename="r2-check override.txt"') && res.headers.get('content-type') === 'application/octet-stream' &&
-    res.headers.get('cache-control') === 'private, max-age=300';
-  // Measured only on an answer that carried the object; a refusal says nothing about overrides.
+  // The name has a space, so this also shows the space survived the signed query as %20.
+  const honoured = disposition.startsWith('attachment') && disposition.includes('filename="r2-check override.txt"') && res.headers.get('content-type') === 'application/octet-stream';
+  // A download link also asks for its answer to be kept for its window (server/blobs/r2.js, Task 5
+  // review M-1). Its own line (Task 5 re-review): without it a browser fetches a file afresh each
+  // time instead of reusing it for those minutes, and nothing else changes.
+  const cached = res.headers.get('cache-control') === 'private, max-age=300';
+  // Measured only on an answer that carried the object; a refusal says nothing about either.
   console.log(`R2 honours response overrides: ${res.ok ? (honoured ? 'yes' : 'no') : 'not measured'}`);
+  console.log(`R2 keeps the download window cache: ${res.ok ? (cached ? 'yes' : 'no') : 'not measured'}`);
+  if (res.ok && !cached) {
+    console.log('      Only the reuse is lost: a browser fetches a file afresh each time instead of keeping it for a few minutes. Downloads, the viewer and uploads work as they are; nothing to set.');
+  }
 });
 
 // Two preflights, each its own line: an upload (PUT, with the two headers it signs), and a download

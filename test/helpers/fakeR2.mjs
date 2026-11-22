@@ -27,7 +27,8 @@
 //     CORS policy takes: { AllowedOrigins, AllowedMethods, AllowedHeaders, ExposeHeaders, MaxAgeSeconds }.
 //
 // Started with `refuseSignedSize`, it refuses every upload link that signs Content-Length, as a
-// store that cannot honour a signed size would.
+// store that cannot honour a signed size would. Started with `ignoreCacheControl`, a GET leaves
+// response-cache-control out of its answer, as a store that does not honour that one override would.
 //
 // For tests: the counters `puts`, `gets`, `heads` and `deletes` (every request of that kind that
 // arrives, refused or not), `sentBytes` (GET body bytes handed to the socket) and `cutOff` (GETs whose
@@ -93,6 +94,9 @@ export async function startFakeR2({
   // A store that refuses any upload link signing Content-Length, the case scripts/r2-check.mjs
   // must tell from a wrong secret before it advises R2_SIGN_LENGTH=0.
   refuseSignedSize = false,
+  // A store that honours the type and disposition overrides but not response-cache-control, the case
+  // scripts/r2-check.mjs reports on a line of its own (Task 5 re-review).
+  ignoreCacheControl = false,
 } = {}) {
   const objects = new Map();
   const counts = { PUT: 0, GET: 0, HEAD: 0, DELETE: 0, sentBytes: 0, cutOff: 0 };
@@ -301,7 +305,7 @@ export async function startFakeR2({
       if (!object) return refuse(res, req, 404, 'NoSuchKey');
       if (req.headers['if-match'] && !matches(req.headers['if-match'], object.etag)) return refuse(res, req, 412, 'PreconditionFailed');
       const disposition = (op === 'GET' && url.searchParams.get('response-content-disposition')) || object.disposition;
-      const cacheControl = op === 'GET' ? url.searchParams.get('response-cache-control') : null;
+      const cacheControl = op === 'GET' && !ignoreCacheControl ? url.searchParams.get('response-cache-control') : null;
       // The body as this GET sends it (useBodyMode): compressed, or with no length said beforehand.
       const packed = op === 'GET' && bodyMode === 'gzip' ? zlib.gzipSync(object.body) : null;
       const sent = packed || object.body;

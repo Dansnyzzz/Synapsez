@@ -439,20 +439,24 @@ export function mountPublicChatShare(app, { wrap }) {
     wrap(async (req, res, next) => {
       const scope = await visitorScope(req);
       if (!scope || !scope.files.has(req.params.id)) return next();
-      // A visitor's own reads only, by address: the owner, and anyone reading their own files, went
-      // on above (ratelimit.js, `share-read`).
-      const limited = await consume(req, 'share-read');
-      if (limited) {
-        res.setHeader('Retry-After', String(limited.retryAfterSec));
-        return res.status(limited.status).json(limited.body);
-      }
       const store = getStore();
       // A file storage could not hand over is said as storage says it, never as the server failing.
       const refused = (err) => {
         if (!isStorageError(err)) throw err;
         res.status(err.status).json({ error: clientError(err) });
       };
-      if (req.path.endsWith('/thumb')) {
+      // A visitor's own reads only, by address: the owner, and anyone reading their own files, went on
+      // above (ratelimit.js). A preview is not counted with the files (Task 5 re-review): 200 KB at
+      // most, kept by the visitor's browser for a day, and a page of them is one look at the
+      // conversation, so counted with them a school or an office behind one address ran out reading a
+      // single shared page. It has a ceiling of its own, far higher, for a script.
+      const preview = req.path.endsWith('/thumb');
+      const limited = await consume(req, preview ? 'share-thumb' : 'share-read');
+      if (limited) {
+        res.setHeader('Retry-After', String(limited.retryAfterSec));
+        return res.status(limited.status).json(limited.body);
+      }
+      if (preview) {
         let thumb;
         try {
           thumb = await store.getAttachmentThumb(scope.chat.user_id, req.params.id);

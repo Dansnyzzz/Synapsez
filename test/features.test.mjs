@@ -899,12 +899,15 @@ section('a file over the limit is told what the limit is of, by where it goes');
   );
 }
 
-// Task 5 review, concern 3: a recording plays from a signed link that runs out, so its first error asks
-// this app for it again (a fresh link) and carries on where it was; a second error is left alone.
-section('a recording whose link ran out asks again once, and carries on where it was');
+// Task 5 review, concern 3: a recording plays from a signed link that runs out, so its error asks this
+// app for it again (a fresh link) and carries on where it was. Task 5 re-review: once it has loaded
+// again it may ask again, so a long recording paused past two links' ends comes back; never twice in
+// a minute, so a real error is left alone rather than asked for forever.
+section('a recording whose link ran out asks again, at most once a minute, and carries on where it was');
 {
   const { replayOnce } = await import('../public/js/media.js');
   // As much of an <audio> as the helper touches: its address, where it was, whether it was playing.
+  // A new address starts it over, paused at the beginning, as a browser's load does.
   class Recording extends globalThis.EventTarget {
     constructor(src) {
       super();
@@ -922,6 +925,7 @@ section('a recording whose link ran out asks again once, and carries on where it
       this.attributes.src = value;
       this.loads += 1;
       this.currentTime = 0;
+      this.paused = true;
     }
     play() {
       this.plays += 1;
@@ -929,22 +933,66 @@ section('a recording whose link ran out asks again once, and carries on where it
       return Promise.resolve();
     }
   }
+  const fire = (media, type) => media.dispatchEvent(new globalThis.Event(type));
+  let clock = 1_000_000;
+  const now = () => clock;
+  const MINUTE = 60_000;
+
   const playing = new Recording('/api/attachments/a1?v=7');
-  replayOnce(playing);
+  replayOnce(playing, now);
   playing.currentTime = 42.5;
   playing.paused = false;
-  playing.dispatchEvent(new globalThis.Event('error'));
+  fire(playing, 'error');
   check('its first error asks for the same address again, which signs a fresh link', playing.loads === 1 && playing.getAttribute('src') === '/api/attachments/a1?v=7' && playing.dataset.replayed === '1', `${playing.loads} ${playing.getAttribute('src')}`);
-  playing.dispatchEvent(new globalThis.Event('loadedmetadata'));
-  check('  and once it is there again, it goes on from where it was, playing', playing.currentTime === 42.5 && playing.plays === 1, `${playing.currentTime} ${playing.plays}`);
-  playing.dispatchEvent(new globalThis.Event('error'));
-  check('  a second error is a real one: not asked for again', playing.loads === 1);
+  fire(playing, 'loadedmetadata');
+  check('  and once it is there again, it goes on from where it was, playing', playing.currentTime === 42.5 && playing.plays === 1 && !playing.paused, `${playing.currentTime} ${playing.plays}`);
+  clock += MINUTE - 1;
+  fire(playing, 'error');
+  check('  an error within a minute of asking is a real one: not asked for again', playing.loads === 1, String(playing.loads));
+  clock += 10 * MINUTE;
+  fire(playing, 'error');
+  check('  nor later: once left for the person to see, it stays', playing.loads === 1, String(playing.loads));
+
+  // Paused past one link's end, then past the next one's: each time it loaded again, so each time it may ask.
+  const long = new Recording('/api/attachments/a3?v=2');
+  replayOnce(long, now);
+  long.currentTime = 600;
+  clock += 8 * MINUTE;
+  fire(long, 'error');
+  fire(long, 'loadedmetadata');
+  long.currentTime = 1200;
+  long.paused = false;
+  clock += 9 * MINUTE;
+  fire(long, 'error');
+  check('a long recording paused past two links asks again the second time too, a minute or more after the first', long.loads === 2, String(long.loads));
+  fire(long, 'loadedmetadata');
+  check('  and comes back to its place again, playing as it was', long.currentTime === 1200 && long.plays === 1 && !long.paused, `${long.currentTime} ${long.plays}`);
+  clock += 2 * MINUTE;
+  fire(long, 'error');
+  check('  a third time too, once it has loaded again and a minute has passed', long.loads === 3, String(long.loads));
+
+  // Back by `playing` alone: that counts as loaded again as well.
+  const resumed = new Recording('/api/attachments/a4?v=1');
+  replayOnce(resumed, now);
+  fire(resumed, 'error');
+  fire(resumed, 'playing');
+  clock += 6 * MINUTE;
+  fire(resumed, 'error');
+  check('one that came back by playing (no loadedmetadata seen) may ask again too', resumed.loads === 2, String(resumed.loads));
+
+  // Asked again and never loaded: nothing to show it was the link, so it is not asked a second time.
+  const broken = new Recording('/api/attachments/a5?v=1');
+  replayOnce(broken, now);
+  fire(broken, 'error');
+  clock += 10 * MINUTE;
+  fire(broken, 'error');
+  check('one that does not load when asked again is left alone, however long after', broken.loads === 1, String(broken.loads));
 
   const paused = new Recording('/api/attachments/a2?v=1');
-  replayOnce(paused);
+  replayOnce(paused, now);
   paused.currentTime = 9;
-  paused.dispatchEvent(new globalThis.Event('error'));
-  paused.dispatchEvent(new globalThis.Event('loadedmetadata'));
+  fire(paused, 'error');
+  fire(paused, 'loadedmetadata');
   check('one that was paused comes back paused, at its place', paused.currentTime === 9 && paused.plays === 0 && paused.paused, `${paused.currentTime} ${paused.plays}`);
   const src = fs.readFileSync(new URL('../public/js/viewer.js', import.meta.url), 'utf8');
   check('the viewer gives every recording it draws this', /querySelectorAll\('audio, video'\)\)\) replayOnce\(media\)/.test(src));

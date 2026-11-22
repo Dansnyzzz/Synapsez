@@ -335,6 +335,15 @@ section('db:copy carries files kept in object storage only to a deployment that 
   await local.createAttachment('u-files', { id: 'a-kept', name: 'kept.txt', mime: 'text/plain', kind: 'text', bytes: 4, data: 'a2VwdA==' });
   const inRows = await copyInto(plain, { toBucket: 'another-bucket' });
   check('files whose bytes are in their rows go anywhere', inRows.refused === '' && inRows.row?.data === 'a2VwdA==' && !inRows.said.some((l) => /bucket/.test(l)), inRows.refused || inRows.said.join(' | '));
+  // Task 3 review, concern 3: with rows that hold storage keys copied, the two deployments share the
+  // objects, and each one's clean-up would delete what the other still holds. One line says so.
+  const retire = (said) => said.filter((l) => /Retire the old deployment, or unset its R2 settings, before deleting files on either side/.test(l));
+  check(
+    'rows with storage keys copied: one warning line, to retire the old deployment or unset its R2 settings before deleting files on either side',
+    retire(shared.said).length === 1 && retire(unset.said).length === 1 && retire(shared.said)[0].split('\n').length === 1,
+    `${retire(shared.said).length} ${retire(unset.said).length} | ${shared.said.join(' | ').slice(-300)}`,
+  );
+  check('  and none where the copy was refused, or no row held a key', retire(other.said).length === 0 && retire(unsaid.said).length === 0 && retire(inRows.said).length === 0);
   await plain.close();
   await source.close();
 }

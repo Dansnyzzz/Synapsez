@@ -160,29 +160,36 @@ export function mediaTools({ blob, name }) {
 
 // A recording kept in object storage plays from a signed link that lasts minutes (Task 5,
 // server/blobs/r2.js), so one sought into or carried on after that is refused its next piece. Its
-// first error asks this app for it again, which signs a fresh link, and it goes on from where it was,
-// playing if it was. Once per element (Task 5 review, concern 3): a second error is a real one, and
-// stays for the person to see.
-export function replayOnce(media) {
-  media.addEventListener(
-    'error',
-    () => {
-      media.dataset.replayed = '1';
-      const at = Number(media.currentTime) || 0;
-      const playing = !media.paused;
-      media.addEventListener(
-        'loadedmetadata',
-        () => {
-          if (at) media.currentTime = at;
-          if (playing) Promise.resolve(media.play()).catch(() => {});
-        },
-        { once: true },
-      );
-      // The same address: this app answers it with a link signed now.
-      media.src = media.getAttribute('src') || '';
-    },
-    { once: true },
-  );
+// error asks this app for it again, which signs a fresh link, and it goes on from where it was,
+// playing if it was (Task 5 review, concern 3).
+//
+// Once it has loaded again (`loadedmetadata` or `playing`), it may ask once more, so a long
+// recording paused past two links' ends still comes back (Task 5 re-review). Never twice within a
+// minute: a fresh link lasts at least five, so an error that soon after asking is a real one, and
+// stays for the person to see rather than asking forever. One that fails to load again is left too.
+// `now` is for tests.
+const ASK_AGAIN_AFTER_MS = 60_000;
+export function replayOnce(media, now = () => Date.now()) {
+  let askedAt = -Infinity;
+  const onError = () => {
+    if (now() - askedAt < ASK_AGAIN_AFTER_MS) return;
+    askedAt = now();
+    media.dataset.replayed = '1';
+    const at = Number(media.currentTime) || 0;
+    const playing = !media.paused;
+    const back = () => {
+      media.removeEventListener('loadedmetadata', back);
+      media.removeEventListener('playing', back);
+      if (at) media.currentTime = at;
+      if (playing) Promise.resolve(media.play()).catch(() => {});
+      media.addEventListener('error', onError, { once: true });
+    };
+    media.addEventListener('loadedmetadata', back);
+    media.addEventListener('playing', back);
+    // The same address: this app answers it with a link signed now.
+    media.src = media.getAttribute('src') || '';
+  };
+  media.addEventListener('error', onError, { once: true });
 }
 
 /** An image already on the server, as a PNG blob (clipboards take PNG, not JPEG). */

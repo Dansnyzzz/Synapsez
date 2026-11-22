@@ -577,6 +577,9 @@ try {
     check('  one of them a read pinned to another ETag, refused with 412', /^PASS {2}4\. a read pinned to another ETag is refused \(412\)$/m.test(out));
     check('  it measures the signed size', /^R2 enforces the signed size: yes$/m.test(out));
     check('  and the response overrides', /^R2 honours response overrides: yes$/m.test(out));
+    // Task 5 re-review: the download window's cache is its own line, so a store that drops it is not
+    // read as one that ignores the type and the name.
+    check('  and, on a line of its own, the download window cache', /^R2 keeps the download window cache: yes$/m.test(out) && !/Only the reuse is lost/.test(out));
     check(
       '  step 8 asks the CORS rule for an upload and for a download, each on its own line',
       /^PASS {2}8\. a CORS preflight from the site, for an upload \(PUT\) \(HTTP 200\)$/m.test(out) && /^PASS {2}8\. a CORS preflight from the site, for a download \(GET\) \(HTTP 200\)$/m.test(out),
@@ -601,6 +604,28 @@ try {
       'a CORS rule without GET: the upload preflight passes, the download one fails, naming GET',
       /^PASS {2}8\. a CORS preflight from the site, for an upload \(PUT\)/m.test(sizelessOut) && /^FAIL {2}8\. a CORS preflight from the site, for a download \(GET\) \(HTTP 403; not allowed: the origin; GET\)$/m.test(sizelessOut),
       sizelessOut.split('\n').filter((l) => / 8\./.test(l)).join(' | '),
+    );
+    // A store that honours the type and the name but not the cache override: a no on that line only,
+    // said as the reuse lost and nothing broken, and not a failure.
+    const uncached = await startFakeR2({
+      bucket: ENV.R2_BUCKET,
+      accessKeyId: ENV.R2_ACCESS_KEY_ID,
+      secretAccessKey: SECRET,
+      ignoreCacheControl: true,
+      cors: [{ AllowedOrigins: [SITE], AllowedMethods: ['GET', 'PUT', 'HEAD'], AllowedHeaders: ['content-type', 'content-disposition'], ExposeHeaders: ['ETag'], MaxAgeSeconds: 3600 }],
+    });
+    const cacheless = await run(ENV, uncached.url);
+    await uncached.close();
+    const cachelessOut = cacheless.stdout;
+    check(
+      'a store that drops the cache override: overrides yes, the window cache no, on separate lines',
+      /^R2 honours response overrides: yes$/m.test(cachelessOut) && /^R2 keeps the download window cache: no$/m.test(cachelessOut),
+      cachelessOut.split('\n').filter((l) => /^R2 /.test(l)).join(' | '),
+    );
+    check(
+      '  saying only the reuse is lost and nothing breaks, with every step passing and exit 0',
+      /Only the reuse is lost/.test(cachelessOut) && /nothing to set/.test(cachelessOut) && !/^FAIL/m.test(cachelessOut) && cacheless.status === 0 && !/R2_SIGN_LENGTH=0/.test(cachelessOut),
+      `exit ${cacheless.status} ${cachelessOut.split('\n').filter((l) => /^FAIL|reuse/.test(l)).join(' | ')}`,
     );
     const unset = await run({ R2_ACCOUNT_ID: '', R2_ACCESS_KEY_ID: '', R2_SECRET_ACCESS_KEY: '', R2_BUCKET: '' });
     check('no settings: it names the four and exits 1', unset.status === 1 && SETTINGS.every((name) => unset.stdout.includes(name)), unset.stdout.trim());

@@ -84,10 +84,17 @@ export const LIMITS = {
   /** A receipt is drawn, an invoice is fetched from SePay: thirty PDFs a minute is a page's worth of downloads and no flood. */
   'billing-pdf': { limit: 30, windowMs: 60_000 },
   // What a share link serves to whoever holds it, with no session (plan 2026-11-20-r2-file-storage,
-  // amended 2026-11-22, Task 5 review): a shared file, and the files and pictures of a shared
-  // conversation, 120 a minute from one address. A page of pictures is a few dozen; a script
-  // fetching one link over and over is not, and each answer is a read from storage.
-  'share-read': { limit: 120, windowMs: 60_000 },
+  // amended 2026-11-22, Task 5 review and re-review): a shared file, and the files of a shared
+  // conversation, 600 a minute from one address. One address can be a whole school, office or mobile
+  // carrier, so the ceiling is for a script fetching one link over and over, not for a room of people
+  // reading the same page; each answer is a read from storage. A shared conversation's previews are
+  // not counted here (routes/chatShare.js).
+  'share-read': { limit: 600, windowMs: 60_000 },
+  // Those previews, counted apart (Task 6): each is one look at a picture, kept by the browser for a
+  // day, so a room of people opening a long shared page asks for thousands. 3,000 a minute from one
+  // address is thirty people opening a hundred pictures in the same minute, and still a ceiling for
+  // a script, because the route is open to anyone holding the link.
+  'share-thumb': { limit: 3000, windowMs: 60_000 },
 };
 
 /**

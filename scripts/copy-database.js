@@ -313,6 +313,10 @@ export async function copyDatabase(from, to, { say = console.log, merge = [], fr
   if (rebinding.v1Left) say(`  ${rebinding.v1Left} stored credential(s) from before 1.26.0 were copied as they were (no ENCRYPTION_KEY here to seal them again): run npm run secrets:reseal on the new database before setting ENCRYPTION_REFUSE_V1`);
   // The check above stops the copy before this can happen; a value that changed since it ran is still said.
   if (rebinding.unopenable) say(`  ${rebinding.unopenable} stored credential(s) of merged accounts could not be opened here and were copied as they were — they will not open, and the person enters them again`);
+  // The two deployments now name the same objects (Task 3 review, concern 3), and each one's daily
+  // clean-up deletes what its own database lets go of, which the other may still hold. One line,
+  // whenever rows with storage keys were copied; docs/r2.md says the same.
+  if (keyed) say(`  Warning: both deployments now share the files kept in object storage. Retire the old deployment, or unset its R2 settings, before deleting files on either side: each one's clean-up would delete what the other still holds.`);
   await restartSequences(to, say);
   return copied;
 }

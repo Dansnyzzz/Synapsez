@@ -2397,16 +2397,17 @@ section('a file kept in storage is fetched from there through a signed link; wha
       `${said(quizSave)} ${quizSaved?.headers.get('content-type')}`,
     );
 
-    // Task 5 review, concern 4: 120 a minute from one address, and the 121st refused.
+    // Task 5 review, concern 4, raised in its re-review: 600 a minute from one address, which can be a
+    // whole school or office, and the 601st refused.
     const SHARE_ADDRESS = { 'x-real-ip': '10.72.0.1' };
     const shareCodes = [];
-    for (let i = 0; i < 120; i += 1) shareCodes.push((await raw(null, notesPath, SHARE_ADDRESS)).status);
-    const share121 = await raw(null, notesPath, SHARE_ADDRESS);
+    for (let i = 0; i < 600; i += 1) shareCodes.push((await raw(null, notesPath, SHARE_ADDRESS)).status);
+    const share601 = await raw(null, notesPath, SHARE_ADDRESS);
     const shareElsewhere = await raw(null, notesPath, { 'x-real-ip': '10.72.0.2' });
     check(
-      'a share link: 120 a minute from one address, the 121st refused 429, saying when to try again; another address unaffected',
-      !shareCodes.includes(429) && share121.status === 429 && !!share121.headers.get('retry-after') && /Too many attempts/.test(await share121.text()) && shareElsewhere.status === 200,
-      `${[...new Set(shareCodes)].join(',')} then ${share121.status} ${share121.headers.get('retry-after')}, elsewhere ${shareElsewhere.status}`,
+      'a share link: 600 a minute from one address, the 601st refused 429, saying when to try again; another address unaffected',
+      !shareCodes.includes(429) && share601.status === 429 && !!share601.headers.get('retry-after') && /Too many attempts/.test(await share601.text()) && shareElsewhere.status === 200,
+      `${[...new Set(shareCodes)].join(',')} then ${share601.status} ${share601.headers.get('retry-after')}, elsewhere ${shareElsewhere.status}`,
     );
 
     await ann.session.call('DELETE', `/api/attachments/${report.id}/share`);
@@ -2416,7 +2417,7 @@ section('a file kept in storage is fetched from there through a signed link; wha
 
     // ── a shared conversation's files ──
     await store.createChat(ann.id, { id: 'c-dl-shared', title: 'Shared', model: null });
-    const sent = await saveUpload(ann.id, { name: 'photo.png', mime: 'image/png', data: PNG });
+    const sent = await saveUpload(ann.id, { name: 'photo.png', mime: 'image/png', data: PNG, thumb: THUMB });
     const drawn = await saveGenerated(ann.id, { name: 'drawn.png', mime: 'image/png', data: PNG, chatId: 'c-dl-shared' });
     const sketch = await saveUpload(ann.id, { name: 'sketch.svg', mime: 'image/svg+xml', data: b64('<svg xmlns="http://www.w3.org/2000/svg"/>') });
     await store.appendMessage(ann.id, 'c-dl-shared', { id: 'dl-u1', role: 'user', text: 'see these', attachments: [sent, drawn, sketch].map((f) => ({ id: f.id, name: f.name, kind: f.kind, mime: f.mime, bytes: f.bytes })) });
@@ -2455,18 +2456,40 @@ section('a file kept in storage is fetched from there through a signed link; wha
         signedFor(sketchSave, (await rowOf(sketch.id))?.blob_key) && sketchSaveRead === 0 && sketchSaved?.headers.get('content-type') === 'application/octet-stream' && /^attachment; /.test(sketchSaved?.headers.get('content-disposition') || ''),
       `${sketchView.status} ${sketchViewRead} | ${said(sketchSave)} ${sketchSaveRead}`,
     );
-    // Task 5 review, concern 4: the visitor's reads, 120 a minute from one address; the owner's own are
-    // not the visitor's and are never counted.
+    // Task 5 review, concern 4, raised in its re-review: the visitor's reads of files, 600 a minute from
+    // one address; its previews are not counted, before the ceiling or after it; and the owner's own
+    // reads are not the visitor's and are never counted.
     const VISIT_ADDRESS = { 'x-real-ip': '10.72.0.3' };
+    const thumbCodes = [];
+    for (let i = 0; i < 40; i += 1) thumbCodes.push((await raw(visitor, `/api/attachments/${sent.id}/thumb`, VISIT_ADDRESS)).status);
     const visitCodes = [];
-    for (let i = 0; i < 120; i += 1) visitCodes.push((await raw(visitor, `/api/attachments/${sent.id}`, VISIT_ADDRESS)).status);
-    const visit121 = await raw(visitor, `/api/attachments/${sent.id}`, VISIT_ADDRESS);
-    const visit121Body = await visit121.text();
+    for (let i = 0; i < 600; i += 1) visitCodes.push((await raw(visitor, `/api/attachments/${sent.id}`, VISIT_ADDRESS)).status);
+    const visit601 = await raw(visitor, `/api/attachments/${sent.id}`, VISIT_ADDRESS);
+    const visit601Body = await visit601.text();
+    const thumbAfter = await raw(visitor, `/api/attachments/${sent.id}/thumb`, VISIT_ADDRESS);
     const ownerThere = await raw(ann, `/api/attachments/${sent.id}`, VISIT_ADDRESS);
     check(
-      "  a shared conversation's files: 120 a minute from one address, the 121st refused 429; the owner's own reads from there unaffected",
-      !visitCodes.includes(429) && visit121.status === 429 && !!visit121.headers.get('retry-after') && /Too many attempts/.test(visit121Body) && ownerThere.status === 302,
-      `${[...new Set(visitCodes)].join(',')} then ${visit121.status}, owner ${ownerThere.status}`,
+      "  a shared conversation's previews: not counted, 40 of them read before the files and all shown",
+      thumbCodes.every((code) => code === 200),
+      [...new Set(thumbCodes)].join(','),
+    );
+    check(
+      "  its files: 600 a minute from one address after those previews, the 601st refused 429; the owner's own reads from there unaffected",
+      !visitCodes.includes(429) && visit601.status === 429 && !!visit601.headers.get('retry-after') && /Too many attempts/.test(visit601Body) && ownerThere.status === 302,
+      `${[...new Set(visitCodes)].join(',')} then ${visit601.status}, owner ${ownerThere.status}`,
+    );
+    check('  and a preview past the ceiling is still shown', thumbAfter.status === 200 && thumbAfter.headers.get('content-type') === 'image/png', `${thumbAfter.status} ${thumbAfter.headers.get('content-type')}`);
+    // Open to anyone holding the link, so previews have a ceiling of their own, far above the files':
+    // counted up to it here rather than asked for 3,000 times.
+    const { LIMITS } = await import('../server/ratelimit.js');
+    const THUMB_ADDRESS = '10.72.0.4';
+    await store.rawQuery(`INSERT INTO rate_limits (bucket, count, expires_at) VALUES ($1, $2, NOW() + interval '1 minute')`, [`share-thumb:ip:${THUMB_ADDRESS}`, LIMITS['share-thumb'].limit]);
+    const thumbOver = await raw(visitor, `/api/attachments/${sent.id}/thumb`, { 'x-real-ip': THUMB_ADDRESS });
+    const fileThere = await raw(visitor, `/api/attachments/${sent.id}`, { 'x-real-ip': THUMB_ADDRESS });
+    check(
+      `  previews have their own ceiling, ${LIMITS['share-thumb'].limit} a minute from one address, five times the files' ${LIMITS['share-read'].limit}: the next one past it refused 429, the files from there unaffected`,
+      LIMITS['share-thumb'].limit === 5 * LIMITS['share-read'].limit && thumbOver.status === 429 && !!thumbOver.headers.get('retry-after') && fileThere.status === 302,
+      `${thumbOver.status} ${thumbOver.headers.get('retry-after')}, file ${fileThere.status}`,
     );
     const outside = await raw(visitor, `/api/attachments/${png.id}`);
     check("  a file the conversation does not name: no link, it is not the visitor's", outside.status === 401 && !outside.headers.get('location'), said(outside));
