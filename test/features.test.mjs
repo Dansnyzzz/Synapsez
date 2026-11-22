@@ -3288,7 +3288,8 @@ section('Google on free review and the public contact address (1.33.1)');
   }
   const notice = read('public/privacy.html');
   const { LEGAL } = await import('../server/legal.js');
-  check('the privacy notice is privacy-2026-11-18: what Ephapse reaches changed, so it is asked once (its own section 9)', LEGAL.notice === 'privacy-2026-11-18' && notice.includes('Phiên bản privacy-2026-11-18') && notice.includes('Version privacy-2026-11-18'), LEGAL.notice);
+  // Read by what the page keeps, as later notices move on (1.35.0 is privacy-2026-11-22, pinned in its own section).
+  check('the privacy notice moved to privacy-2026-11-18 here: what Ephapse reaches changed, so it was asked once, and the page still says what changed since it', LEGAL.notice >= 'privacy-2026-11-18' && notice.includes('So với bản privacy-2026-11-18:') && notice.includes('Since privacy-2026-11-18:'), LEGAL.notice);
   check('the privacy notice says what changed since privacy-2026-11-12, in both languages', notice.includes('So với bản privacy-2026-11-12:') && notice.includes('Since privacy-2026-11-12:'));
   check('  and that the Picker hands the browser a short-lived Drive token, where it said none ever reached it', /mã ngắn hạn/.test(notice) && /short-lived token/.test(notice) && !/never sent to the browser/.test(notice));
   check('  and how a connection made before narrows: disconnect, then connect again', /made before the 1\.33\.1 update/.test(notice) && /tạo trước bản cập nhật 1\.33\.1/.test(notice));
@@ -3500,8 +3501,9 @@ section('diagrams that come out right (1.34.0)');
   check('  with no conversation the drawing is shown at once, and only the first flawed try is held back', /chatId \? await redrawTry\(chatId, turnId\) : 0/.test(widget) && /if \(tries === 1\)/.test(widget));
   const log = JSON.parse(read('public/changelog.json')).entries.find((e) => e.version === '1.34.0');
   const all = (lang) => ['new', 'improved', 'fixed'].flatMap((s) => log?.[s]?.[lang] || []);
-  check('1.34.0 is released first, in both languages, with arrays of the same length', JSON.parse(read('public/changelog.json')).entries[0].version === '1.34.0' && !!log && all('en').length > 0 && all('vi').length === all('en').length && ['new', 'improved', 'fixed'].every((s) => (log[s]?.vi?.length || 0) === (log[s]?.en?.length || 0)));
-  check('  and package.json and CHANGELOG.md carry it', JSON.parse(read('package.json')).version === '1.34.0' && read('CHANGELOG.md').includes('(1.34.0)'));
+  // Read by version, as the 1.31.x pins are: 1.35.0 went on top without moving this one.
+  check('1.34.0 is released, in both languages, with arrays of the same length', !!log && all('en').length > 0 && all('vi').length === all('en').length && ['new', 'improved', 'fixed'].every((s) => (log[s]?.vi?.length || 0) === (log[s]?.en?.length || 0)));
+  check('  and CHANGELOG.md carries it', read('CHANGELOG.md').includes('(1.34.0)'));
   check('  and the README says what can be drawn', /^\| \*\*Diagrams\*\* \|.*every line starts and ends on its box/m.test(read('README.md')));
   // Final review, I1: the claims kept to what shipped. The assistant redraws, not Ephapse; only a
   // hand drawing is checked; only the recipes are tested in dark mode and at narrow widths.
@@ -3522,6 +3524,131 @@ section('diagrams that come out right (1.34.0)');
     JSON.stringify(log?.improved?.en || []),
   );
   check('  and CHANGELOG.md says the limits are named with how to fit them, not that the drawing is split', /told which limit it hit and how to fit within it/.test(read('CHANGELOG.md')) && !/told which limit it hit and splits the drawing in two/.test(read('CHANGELOG.md')));
+}
+
+// Plan 2026-11-20-r2-file-storage, Task 6: the privacy notice, the owner's guide and the release
+// say what shipped, with the figures read from the code that holds them.
+section('files kept in their own storage, up to 25 MB (1.35.0)');
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const flat = (s) => s.replace(/\s+/g, ' ');
+  const { LEGAL } = await import('../server/legal.js');
+
+  // ── the privacy notice, in both languages ──
+  const notice = read('public/privacy.html');
+  const split = notice.indexOf('<h1 id="en"');
+  const vi = flat(notice.slice(0, split));
+  const en = flat(notice.slice(split));
+  check('the privacy notice is privacy-2026-11-22, newer than privacy-2026-11-18, so everyone is asked once', LEGAL.notice === 'privacy-2026-11-22' && LEGAL.notice > 'privacy-2026-11-18', LEGAL.notice);
+  check('  and the page shows that version and date in both languages', vi.includes('Phiên bản privacy-2026-11-22, có hiệu lực từ ngày 22/11/2026.') && en.includes('Version privacy-2026-11-22, effective 22 November 2026.'));
+  check('  it names Cloudflare R2 as where files and their preview pictures are kept, in both languages', /<strong>Cloudflare R2<\/strong> \(kho tệp\): giữ tệp bạn gửi, tệp trợ lý tạo ra, các bản trước của chúng và ảnh xem trước, mỗi tệp tối đa 25 MB/.test(vi) && /Cloudflare R2 keeps your files: the ones you send, the ones the assistant makes, their earlier versions and their preview pictures, up to 25 MB each/.test(en));
+  check('  a file over 25 MB is the one that goes straight to the cloud computer, in both languages', vi.includes('tệp lớn hơn 25 MB đi thẳng từ trình duyệt tới máy của bạn') && en.includes('a file over 25 MB goes straight from your browser to your machine there'));
+  check('  and "3 MB" is said nowhere on the page', !/\b3 MB\b/.test(notice), (notice.match(/.{40}\b3 MB\b.{20}/g) || []).join(' | '));
+  check('  the browser sends and fetches files directly, through a short-lived link given after checking the account', /tải tệp lên và tải về thẳng từ Cloudflare R2, qua một liên kết ngắn hạn mà Ephapse cấp sau khi kiểm tra tài khoản/.test(vi) && /sends and fetches them directly from Cloudflare R2, through a short-lived link Ephapse gives it after checking your account/.test(en));
+  check(
+    '  a file already opened can still be fetched for up to 10 minutes after it is deleted or no longer shared, in both languages',
+    /Ai đã mở một tệp trước khi bạn xoá nó hoặc ngừng chia sẻ vẫn có thể tải được nó thêm tối đa 10 phút\./.test(vi) && /Someone who opened a file before you deleted it or stopped sharing it can still fetch it for up to 10 minutes after\./.test(en),
+  );
+  check('  and a deleted file leaves file storage at the next clean-up, not at once', /rời kho tệp ở lần dọn dẹp tiếp theo/.test(vi) && /leaves file storage at the next clean-up/.test(en));
+  check(
+    '  its section 9 says what changed since privacy-2026-11-18, first, in both languages',
+    vi.indexOf('So với bản privacy-2026-11-18:') > 0 && vi.indexOf('So với bản privacy-2026-11-18:') < vi.indexOf('So với bản privacy-2026-11-12:') &&
+      en.indexOf('Since privacy-2026-11-18:') > 0 && en.indexOf('Since privacy-2026-11-18:') < en.indexOf('Since privacy-2026-11-12:'),
+  );
+
+  // ── the owner's guide ──
+  const guide = read('docs/r2.md');
+  const headings = guide.split(/\r?\n/).filter((l) => /^## \d+\. /.test(l));
+  const want = [
+    '## 1. Turn on R2',
+    '## 2. Create the bucket `ephapse-files`',
+    '## 3. Create a token for this bucket only',
+    '## 4. Add the CORS rule',
+    '## 5. The four settings: in `.env` now, on Vercel when you switch',
+    '## 6. Run the live check, then switch',
+    '## 7. Move the files already in the database',
+    '## 8. Compact the database, at a quiet time',
+  ];
+  check('docs/r2.md has the eight numbered steps, in order', JSON.stringify(headings) === JSON.stringify(want), headings.join(' | '));
+  const part = (n) => {
+    const from = guide.indexOf(want[n - 1]);
+    const to = n < want.length ? guide.indexOf(want[n]) : guide.indexOf('\n## ', from + 4);
+    return flat(guide.slice(from, to < 0 ? undefined : to));
+  };
+  check('  step 1 says plainly the payment method was not checked on the live dashboard', /\*\*This was not checked on the live dashboard\*\*/.test(part(1)) && /payment method/.test(part(1)));
+  check('  step 2: the bucket ephapse-files, with the Asia-Pacific location hint and no jurisdiction', /`ephapse-files`/.test(part(2)) && /location hint \*\*Asia-Pacific \(APAC\)\*\*/.test(part(2)) && /Do \*\*not\*\* choose a \*Jurisdiction\*/.test(part(2)));
+  check(
+    '  step 3: Object Read & Write on this bucket only, the Access Key ID and Secret Access Key, not the token value',
+    /\*\*Object Read & Write\*\*/.test(part(3)) && /\*\*Apply to specific buckets only\*\*, then `ephapse-files`/.test(part(3)) && /\*\*Access Key ID\*\*, which is `R2_ACCESS_KEY_ID`/.test(part(3)) && /\*\*Secret Access Key\*\*, which is `R2_SECRET_ACCESS_KEY`/.test(part(3)) && /does \*\*not\*\* use the \*token value\*/.test(part(3)),
+  );
+  // The rule the owner already uses (2026-11-22): the two site origins and localhost for testing.
+  const cors = /```json\r?\n([\s\S]*?)\r?\n```/.exec(guide.slice(guide.indexOf(want[3]), guide.indexOf(want[4])))?.[1] ?? '';
+  let rule = null;
+  try {
+    rule = JSON.parse(cors);
+  } catch {
+    rule = null;
+  }
+  const only = Array.isArray(rule) && rule.length === 1 ? rule[0] : {};
+  const same = (a, b) => Array.isArray(a) && a.length === b.length && [...a].sort().join() === [...b].sort().join();
+  check(
+    '  step 4: the CORS JSON parses, as one rule',
+    Array.isArray(rule) && rule.length === 1 && Object.keys(only).sort().join() === 'AllowedHeaders,AllowedMethods,AllowedOrigins,ExposeHeaders,MaxAgeSeconds',
+    cors.slice(0, 120),
+  );
+  check('    its origins are the site with and without www, and localhost:5173 for testing', same(only.AllowedOrigins, ['https://www.ephapse.net', 'https://ephapse.net', 'http://localhost:5173']), JSON.stringify(only.AllowedOrigins));
+  check('    its methods are GET, PUT and HEAD', same(only.AllowedMethods, ['GET', 'PUT', 'HEAD']), JSON.stringify(only.AllowedMethods));
+  check('    its headers are content-type and content-disposition, written out, with no wildcard anywhere', same(only.AllowedHeaders, ['content-type', 'content-disposition']) && !cors.includes('*'), JSON.stringify(only.AllowedHeaders));
+  check('    it exposes ETag and is remembered for an hour', same(only.ExposeHeaders, ['ETag']) && only.MaxAgeSeconds === 3600, `${JSON.stringify(only.ExposeHeaders)} ${only.MaxAgeSeconds}`);
+  check('    and the guide says localhost may go later, and that GET is required, for downloads, the viewer and canvas pictures', /`http:\/\/localhost:5173` is for testing on your own computer/.test(part(4)) && /You can remove it later/.test(part(4)) && /\*\*`GET` is required\.\*\* Downloads, the file viewer and pictures drawn onto a canvas/.test(part(4)));
+  check(
+    '  step 5: the four settings, in .env for the check and on Vercel for Production and Preview only when ready to switch',
+    ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'].every((name) => part(5).includes(`| \`${name}\` |`)) &&
+      /\*\*In `\.env`, for the check\.\*\*/.test(part(5)) && /\*\*On Vercel, only when you are ready to switch\.\*\*/.test(part(5)) && /\*\*Production\*\* and \*\*Preview\*\*/.test(part(5)),
+  );
+  check('    and names, in one sentence, the CDN policy allowing *.r2.cloudflarestorage.com as ruled', /allows any `\*\.r2\.cloudflarestorage\.com` address, not only your account's, because that file cannot read a setting\./.test(part(5)) && /ruled on purpose \(2026-11-22\)/.test(part(5)));
+  // What r2-check prints is read from the script, so the guide cannot drift from it.
+  const checker = read('scripts/r2-check.mjs');
+  const stepsRun = [...checker.matchAll(/^await step\((\d+),/gm)].map((m) => Number(m[1]));
+  check('  step 6: the command, and the check has 9 steps, each in the guide\'s table', part(6).includes('node --env-file="<path to .env>" scripts/r2-check.mjs') && stepsRun.join() === '1,2,3,4,5,6,7,8,9' && stepsRun.every((n) => new RegExp(`\\| ${n} \\|`).test(part(6))), stepsRun.join());
+  const lines = ['R2 enforces the signed size: ', 'R2 honours response overrides: ', 'R2 keeps the download window cache: '];
+  check('    and the three yes/no lines, as the script prints them, each explained', lines.every((l) => checker.includes(`\`${l}\${`) && part(6).includes(`**\`${l}yes\`**`)), lines.filter((l) => !part(6).includes(`**\`${l}yes\`**`)).join(' | '));
+  check('    yes on the size means leave R2_SIGN_LENGTH unset; a refused right-sized upload is when to set R2_SIGN_LENGTH=0, and step 6 keeps reporting the guard as off', /means leave `R2_SIGN_LENGTH` unset/.test(part(6)) && /it says to set `R2_SIGN_LENGTH=0`/.test(part(6)) && /step 6 keeps reporting the guard as off/.test(part(6)));
+  check('    a no on the cache line loses only the reuse, and nothing breaks', /only that reuse is lost/.test(part(6)) && /Nothing breaks, and there is nothing to set\./.test(part(6)));
+  check('    then one real upload in a browser, with R2_SIGN_LENGTH=0 if it fails', /\*\*Then upload one real file in a browser\.\*\*/.test(part(6)) && /HTTP\/2 or HTTP\/3/.test(part(6)) && /If the upload fails, set `R2_SIGN_LENGTH=0` on Vercel/.test(part(6)));
+  const app = read('server/app.js');
+  check(
+    '  step 7: by themselves, at the heartbeat\'s own 200 MB, or all at once with scripts/storage.js --move; the size report is scripts/storage.js, with no admin page yet',
+    /budgetBytes: 200_000_000/.test(app) && /up to 200 MB, or two minutes' worth/.test(part(7)) && part(7).includes('node --env-file="<path to .env>" scripts/storage.js --move') &&
+      /There is no admin page for this yet\. The size report is:/.test(part(7)) && /node --env-file="<path to \.env>" scripts\/storage\.js ```/.test(part(7)) && /The `\/admin` dashboard, next on the roadmap, will show the same\./.test(part(7)),
+  );
+  check('  step 8: compacting by hand at a quiet time, because VACUUM FULL waits behind long transactions and locks each table', part(8).includes('node --env-file="<path to .env>" scripts/storage.js --compact') && /`VACUUM FULL` waits behind any long transaction and locks each table/.test(part(8)));
+  check('  after db:copy: retire the old deployment, or unset its R2 settings, before deleting files on either side', /\*\*retire the old deployment, or unset its R2 settings, before deleting files on either side\*\*/.test(flat(guide)));
+  check('  and a link already opened keeps working for up to 10 minutes after a share is taken back or a file is deleted', /\*\*A link already opened keeps working for up to 10 minutes\*\* after a share is taken back or a file is deleted/.test(flat(guide)));
+  check('  and it lists what is not yet tried live', /## Not yet tried live/.test(guide) && /HTTP\/2 or HTTP\/3/.test(guide) && /`VACUUM` through Supabase's pooler/.test(guide));
+
+  // ── the release ──
+  const log = JSON.parse(read('public/changelog.json')).entries;
+  const r135 = log[0];
+  const all = (lang) => ['new', 'improved', 'fixed'].flatMap((s) => r135?.[s]?.[lang] || []);
+  check('1.35.0 is released first, dated 2026-11-22, in both languages, with arrays of the same length', r135?.version === '1.35.0' && r135.date === '2026-11-22' && all('en').length > 0 && ['new', 'improved', 'fixed'].every((s) => (r135[s]?.vi?.length || 0) === (r135[s]?.en?.length || 0)), r135?.version);
+  const words = { en: all('en').join(' '), vi: all('vi').join(' ') };
+  check('  it says files up to 25 MB can be sent, from 5 MB, once the storage is switched on, in both languages', /up to 25 MB/.test(words.en) && /\(it was 5 MB\)/.test(words.en) && /switched on/.test(words.en) && /tới 25 MB/.test(words.vi) && /\(trước là 5 MB\)/.test(words.vi) && /được bật/.test(words.vi));
+  check('  that files are kept in their own storage, so the app stays fast, and move by themselves with nothing to do', /their own file storage/.test(words.en) && /stays fast/.test(words.en) && /move over by themselves/.test(words.en) && /nothing for you to do/.test(words.en) && /kho tệp riêng/.test(words.vi) && /vẫn nhanh/.test(words.vi) && /tự chuyển sang/.test(words.vi) && /không cần làm gì/.test(words.vi));
+  check('  naming no service and no internals, and claiming no check that has not run', !/R2|Cloudflare|bucket|Supabase|Postgres|database|cơ sở dữ liệu|signed|ký|tested|kiểm thử|verified|real browser/i.test(`${words.en} ${words.vi}`), `${words.en} ${words.vi}`.match(/R2|Cloudflare|bucket|Supabase|Postgres|database|cơ sở dữ liệu|signed|ký|tested|kiểm thử|verified|real browser/i)?.[0]);
+  const lock = JSON.parse(read('package-lock.json'));
+  check('  package.json and package-lock.json\'s root say 1.35.0', JSON.parse(read('package.json')).version === '1.35.0' && lock.version === '1.35.0' && lock.packages?.['']?.version === '1.35.0', `${lock.version} ${lock.packages?.['']?.version}`);
+  const changelog = read('CHANGELOG.md');
+  const notes = flat(changelog.slice(changelog.indexOf('(1.35.0)'), changelog.indexOf('(1.34.0)')));
+  check("  CHANGELOG.md's first section is 1.35.0", /^## .*\(([\d.]+)\)\r?$/m.exec(changelog)?.[1] === '1.35.0');
+  check(
+    '  and it lists what is not verified live: the real bucket (signed size, overrides, CORS GET, cache-control), a browser over HTTP/2 or HTTP/3, VACUUM on Supabase\'s pooler, real parse times',
+    /\*\*Not verified live\.\*\*/.test(notes) && /enforces the signed size/.test(notes) && /honours the response overrides/.test(notes) && /answers a CORS `GET`/.test(notes) && /`cache-control`/.test(notes) &&
+      /HTTP\/2 or HTTP\/3/.test(notes) && /`VACUUM` through Supabase's pooler/.test(notes) && /Real parse times/.test(notes),
+  );
+  const readme = read('README.md');
+  check('the README documents the R2 settings and links the guide, and no longer says files are 5MB each without R2', /\| `R2_ACCOUNT_ID` \+ `R2_ACCESS_KEY_ID` \+ `R2_SECRET_ACCESS_KEY` \+ `R2_BUCKET` \|/.test(readme) && /\| `R2_SIGN_LENGTH` \|/.test(readme) && readme.includes('[docs/r2.md](docs/r2.md)') && !/5MB each\./.test(readme));
 }
 
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);

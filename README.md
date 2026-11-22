@@ -844,8 +844,8 @@ a database, an unusual format) reaches it as a note saying the file is there and
 the cloud computer, with a zip's contents listed.
 
 **How much an account may keep.** Files are stored in the database (as base64, so a gigabyte of them is
-about a third more on disk), and until they move to object storage an account that is not an
-administrator keeps at most **0.5 GB** of them: uploads, files the assistant writes, and every earlier
+about a third more on disk), or, once the deployment sets it up, in a Cloudflare R2 bucket (1.35.0;
+[docs/r2.md](docs/r2.md)). Either way an account that is not an administrator keeps at most **0.5 GB** of them: uploads, files the assistant writes, and every earlier
 copy kept for the version switcher all count, by their own size. A new upload, a new file, a new version
 and a shared conversation's files copied in are refused with a 422 (`storage_full`) when they would pass
 it, and the message names where to delete files: **Settings → Privacy → Your data** (Uploaded files and
@@ -861,8 +861,10 @@ flac, m4a for sound, mp4, mov, mpeg, webm for video. Otherwise the composer says
 the file can be opened on the machine with ffmpeg. They never go while personal details are hidden:
 nothing can hide what is said in them.
 
-**Big files** go straight from the browser to the account's own machine on a link signed for one path,
-because the host stops a request at 4.5 MB and the database row at 5. Up to 2 GB; deleted after 30 days
+**Big files** go straight from the browser to the account's own machine on a link signed for one path.
+With files in the database that is anything over about 3 MB, because the host stops a request at 4.5 MB
+and the database row at 5. With R2 (1.35.0) it is anything over 25 MB, since a file up to that goes
+straight to the bucket instead. Up to 2 GB; deleted after 30 days
 (`expireMachineUploads`) or with its row, and the whole machine goes with the account. Without E2B the
 limit is the row's.
 
@@ -902,7 +904,8 @@ The old binary `.doc` and `.ppt` are refused by name, with the fix attached: ope
 modern one. A password-protected file says that it is password-protected — and the assistant is told
 to ask for the password to come off — rather than "unsupported".
 
-Anything else is refused by name at the moment you pick it. Six files per message, 5MB each.
+Anything else is refused by name at the moment you pick it. Six files per message, 5 MB each, or 25 MB
+each once files are kept in R2 (1.35.0).
 
 **Every stored file opens.** Press the chip in a message — or the file card under an assistant turn —
 and the viewer shows what it actually is:
@@ -2130,7 +2133,9 @@ step, with the optional certificate and how to bring data over from another data
 | `FREE_TIER_ONLY` | optional | On by default: every metered search service stops at its free allowance (see "Free tiers"). `false` counts them but stops none, for a deployment that pays. |
 | `FREE_TIER_USER_MONTHLY_MIN` / `FREE_TIER_USER_MONTHLY_MAX` | optional | The bounds of an account's worked-out monthly share of metered searches (defaults `30` and `900`). Replaces `FREE_TIER_USER_DAILY` (1.30.0), which is no longer read. |
 | `FREE_SHARE_RESERVE` | optional | The part of the free keys' capacity kept back on the 1st for people who start later in the month (default `0.2`). |
-| `FREE_STORAGE_BYTES` | optional | What an account that is not an administrator may keep in files while they live in the database (default `500000000`, 0.5 GB); see "Photos and files". |
+| `FREE_STORAGE_BYTES` | optional | What an account that is not an administrator may keep in files, in the database or in R2 (default `500000000`, 0.5 GB); see "Photos and files". |
+| `R2_ACCOUNT_ID` + `R2_ACCESS_KEY_ID` + `R2_SECRET_ACCESS_KEY` + `R2_BUCKET` | optional | Keep files and their preview pictures in a Cloudflare R2 bucket instead of the database, up to 25 MB each, sent and fetched by the browser through short-lived signed links (1.35.0). All four or none: with only some set, files stay in the database and the log names what is missing. Set them on Vercel only when ready to switch, because new files go to the bucket at once and old ones start moving. See [docs/r2.md](docs/r2.md). |
+| `R2_SIGN_LENGTH` | optional | `0` leaves the file's size out of upload links. Set it only if `scripts/r2-check.mjs` or a real upload shows R2 refusing a correctly sized signed upload ([docs/r2.md](docs/r2.md), step 6). Unset, each link is held to its size. |
 | `BILLING_MODE` | optional | Who sees billing: `preview` (the default when unset or unknown) shows plans, checkout and the Billing tab to administrators only, and nobody is refused; `off` hides it and every billing route answers 404; `live` is for going live (B2) and is not used yet. |
 | `SEPAY_BANK_ACCOUNT` | optional | The bank account SePay watches and the QR pays into (the receiving account number). Without it checkout cannot show a QR and no transfer is taken: the webhook answers 503 and the backup poll asks nothing. |
 | `SEPAY_BANK_CODE` | optional | The bank's short code for the QR, as SePay's QR image expects it (for example `MBBank`). |

@@ -14,7 +14,9 @@
  * the page.
  */
 export const LEGAL = Object.freeze({
-  notice: 'privacy-2026-11-18',
+  // 1.35.0: files and their preview pictures are kept in Cloudflare R2, up to 25 MB each; a deleted or
+  // unshared file can still be fetched for up to 10 minutes where it was already opened. Asked once.
+  notice: 'privacy-2026-11-22',
   terms: 'terms-2026-11-03',
   usage: 'usage-2026-10-26',
 });

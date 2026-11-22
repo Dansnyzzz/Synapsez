@@ -1,6 +1,28 @@
 {
   "entries": [
     {
+      "version": "1.35.0",
+      "date": "2026-11-22",
+      "new": {
+        "vi": [
+          "Khi kho tệp mới của trang được bật, bạn có thể gửi tệp tới 25 MB trong một cuộc trò chuyện (trước là 5 MB). Tệp lớn hơn vẫn đi tới máy tính đám mây của bạn như trước. Cho tới lúc đó, giới hạn vẫn như cũ."
+        ],
+        "en": [
+          "Once the site's new file storage is switched on, you can send files up to 25 MB in a conversation (it was 5 MB). Bigger files still go to your cloud computer, as before. Until then, the limits stay as they were."
+        ]
+      },
+      "improved": {
+        "vi": [
+          "Tệp được giữ trong một kho tệp riêng, tách khỏi các cuộc trò chuyện, nên ứng dụng vẫn nhanh khi tệp nhiều lên. Tệp bạn đã gửi tự chuyển sang đó; bạn không cần làm gì. Cũng như giới hạn mới, việc này bắt đầu khi kho tệp được bật.",
+          "Chính sách quyền riêng tư nói tệp được giữ ở đâu, và người đã mở một tệp còn tải được nó bao lâu sau khi bạn xoá hoặc ngừng chia sẻ; bạn được hỏi đồng ý một lần."
+        ],
+        "en": [
+          "Files are kept in their own file storage, separate from your conversations, so the app stays fast as files pile up. Files you have already sent move over by themselves; there is nothing for you to do. Like the larger limit, this starts once the storage is switched on.",
+          "The privacy policy says where files are kept, and how long someone who already opened a file can still fetch it after you delete it or stop sharing it; you are asked once to agree to it."
+        ]
+      }
+    },
+    {
       "version": "1.34.0",
       "date": "2026-11-20",
       "new": {
