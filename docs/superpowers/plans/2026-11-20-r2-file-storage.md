@@ -46,6 +46,8 @@
 
 **Signed links:**
 - They last 300 s (`X-Amz-Expires=300`) and carry `Cache-Control: private, no-store` on the redirect.
+  - **Amended 2026-11-22 (Task 5 review, M-1):** a download link is signed at the time rounded down to a 300 s window, with `X-Amz-Expires=600` and `response-cache-control: private, max-age=300`. Within one window the browser reuses one link and its response, and every link is valid for between 300 and 600 s. The redirect itself stays `no-store`.
+  - **Audio and video** keep this lifetime. The player re-requests `/api/attachments/:id` once on its first `error`, then restores `currentTime` (Task 5 review, concern 3).
 - A signed PUT signs `content-type`, `content-disposition` and **`content-length` by default** (`allHeaders: true`). That is ruled 2026-11-20 after the Task 1 review (I1).
   - SigV4 binds every signed header, so a body of another size cannot use the link. Each reuse of a link within its 300 s is therefore capped at the declared size.
   - `R2_SIGN_LENGTH=0` turns it off, only if the owner's live check shows R2 refuses correctly-sized signed uploads.
@@ -56,7 +58,10 @@
 
 **Stored type:**
 - An object is stored with its own type only when it matches the download route's `INLINE_SAFE` (`server/routes/files.js:134`). Everything else is stored as `application/octet-stream` with `content-disposition: attachment`.
-- **Risky types are never redirected; the server reads and serves them:** `text/html`, `application/xhtml+xml`, `image/svg+xml`, any `*/xml` or `*+xml`, `text/javascript`, `application/javascript`, `text/css`.
+- **Risky types are never redirected to be viewed; the server reads and serves them** (amended 2026-11-22, Task 5 review I-1): `text/html`, `application/xhtml+xml`, `image/svg+xml`, any `*/xml` or `*+xml`, `text/javascript`, `application/javascript`, `text/css`.
+  - A **download** (`?download=1`) of a risky type is redirected. Storage keeps it as `application/octet-stream` with `attachment`, and `signGet(…, { download: true, type })` forces both, so nothing renders or runs, and nothing reaches the app's origin. This lets a large XML or SVG be downloaded past Vercel's 4.5 MB response limit.
+  - **The CDN copy of the policy** (`vercel.json`) carries `https://*.r2.cloudflarestorage.com` for every deployment. It is a ruled deviation (2026-11-22, Task 5 review, concern 1), because `vercel.json` cannot read a setting. It matches the existing `*.e2b.app` and `*.vercel.run` entries, and the account host is visible in every redirect anyway. Express still sends the exact origin, and with `db` its policy is today's text.
+  - **The public share routes** (`/api/share/:token` and the shared-conversation file route) get a per-address limit of 120 a minute.
 
 **Limits:**
 - 25 MB per file;
