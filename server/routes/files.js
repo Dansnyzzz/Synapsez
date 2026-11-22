@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { limit as rateLimit, consume } from '../ratelimit.js';
 import { saveUpload, saveMachineFile, machineFileName, replaceWithRoom, describeUpload, cleanThumb, MAX_DIRECT_BYTES } from '../attachments.js';
 import { StorageFull, assertRoom } from '../storageQuota.js';
-import { BlobChanged, BlobMissing, BlobTooLarge, BlobUnavailable, blobBackend, getBlob, headBlob, newBlobKey, recordableEtag, signPut, storedTypeOf } from '../blobs/index.js';
+import { BlobUnavailable, blobBackend, headBlob, newBlobKey, recordableEtag, signPut, storedTypeOf } from '../blobs/index.js';
 import { maxAttachmentBytes } from '../store/pg.js';
 import { log } from '../util/trace.js';
 import { faviconFor, cleanHost } from '../favicon.js';
@@ -78,10 +78,9 @@ export function mountFileRoutes(api, { wrap, body }) {
       const bytes = Math.floor(Number(req.body?.bytes));
       if (!Number.isSafeInteger(bytes) || bytes < 0) return res.status(400).json({ error: 'Say how big the file is.' });
       const store = getStore();
-      const chatId = req.body?.chatId == null || req.body.chatId === '' ? null : String(req.body.chatId);
-      if (chatId && !(await store.getChat(req.user.id, chatId))) return res.status(404).json({ error: 'Chat not found' });
-
-      // Its uploads whose 15 minutes are up go first, so an abandoned one never holds a place.
+      // A `chatId` is not taken (review M-6): a file joins a conversation when a message carrying it
+      // is sent, as an upload through this app does. Its uploads whose 15 minutes are up go first,
+      // so an abandoned one never holds a place.
       await store.dropPendingUploads(req.user.id);
       if ((await store.countPendingUploads(req.user.id)) >= PENDING_AT_ONCE) {
         return res.status(429).json({ error: `${PENDING_AT_ONCE} files are already on their way. Wait for one of them to finish, then send this one.` });
@@ -106,7 +105,7 @@ export function mountFileRoutes(api, { wrap, body }) {
       const id = crypto.randomUUID();
       const blobKey = newBlobKey(req.user.id, id);
       // In flight for 15 minutes, and counted against the room by the size it declared until then.
-      await store.createPendingUpload(req.user.id, { id, name: file.name, mime: file.mime, kind: file.kind, bytes: file.bytes, chatId, blobKey });
+      await store.createPendingUpload(req.user.id, { id, name: file.name, mime: file.mime, kind: file.kind, bytes: file.bytes, chatId: null, blobKey });
       let link;
       try {
         link = await signPut(blobKey, { ...storedTypeOf(file.mime), bytes: file.bytes, name: file.name });
@@ -154,27 +153,19 @@ export function mountFileRoutes(api, { wrap, body }) {
       // Its stored type, not the declared one: storage keeps what storedTypeOf made of it.
       if (head.bytes !== pending.bytes || head.bytes > maxAttachmentBytes()) return notAsSaid('size');
       if (head.type !== storedTypeOf(pending.mime).type) return notAsSaid('type');
+      // The HEAD is the check, and its ETag is what the row records (review M-3): every later read is
+      // pinned to it with If-Match, so bytes swapped after this are never read as the file.
       const etag = recordableEtag(head.etag);
       if (!etag) {
         log.warn('upload: storage answered with no usable ETag', { id: idHint(pending.id) });
         return storageFailed(new BlobUnavailable());
       }
-
-      // Read once, pinned to what was checked, so bytes swapped after the check are never kept.
-      let buffer;
-      try {
-        buffer = await getBlob(pending.blobKey, { maxBytes: maxAttachmentBytes(), etag });
-      } catch (err) {
-        if (err instanceof BlobChanged || err instanceof BlobTooLarge || err instanceof BlobMissing) return notAsSaid(err.code);
-        return storageFailed(err);
-      }
       let file;
       try {
-        file = describeUpload({ name: pending.name, mime: pending.mime, buffer });
+        file = describeUpload({ name: pending.name, mime: pending.mime, bytes: head.bytes });
       } catch {
         return notAsSaid('described');
       }
-      if (file.bytes !== pending.bytes) return notAsSaid('size');
       const attachment = await store.finishPendingUpload(req.user.id, pending.id, { bytes: file.bytes, thumb: cleanThumb(req.body?.thumb), kind: file.kind, etag });
       if (!attachment) return res.status(404).json({ error: 'Not found' });
       res.status(201).json({ attachment });

@@ -111,8 +111,17 @@ export async function addSource(userId, projectId, { name, mime, data, thumb, at
   // named by its id: read back once and kept as this source's original, never written a second time.
   // Only one this account uploaded and has not sent anywhere yet, because deleting the source deletes
   // its original; an upload still in flight is no file at all (the store's getters leave it out).
-  const uploaded = attachmentId == null || attachmentId === '' ? null : await store.getAttachment(userId, String(attachmentId));
-  if (attachmentId != null && attachmentId !== '' && (!uploaded || uploaded.origin !== 'upload' || uploaded.chat_id)) {
+  // And only one no other source holds (review M-4), asked before its bytes are read and again just
+  // before the source is written.
+  const named = attachmentId != null && attachmentId !== '';
+  const shelvedAlready = async () => {
+    if (named && (await store.isShelved(userId, String(attachmentId)))) {
+      throw Object.assign(new Error('That file is already a source on one of your projects. Upload it again to add it here too.'), { status: 409 });
+    }
+  };
+  await shelvedAlready();
+  const uploaded = named ? await store.getAttachment(userId, String(attachmentId)) : null;
+  if (named && (!uploaded || uploaded.origin !== 'upload' || uploaded.chat_id)) {
     throw Object.assign(new Error('That file is not one you have just uploaded, or it has not finished uploading.'), { status: 404 });
   }
   if (uploaded) {
@@ -156,6 +165,7 @@ export async function addSource(userId, projectId, { name, mime, data, thumb, at
    */
   if (kind === 'image') {
     const stored = uploaded ?? (await saveUpload(userId, { name: filename, mime, data: base64 }));
+    await shelvedAlready();
     return store.addProjectFile(userId, projectId, {
       id: crypto.randomUUID(),
       name: filename,
@@ -236,6 +246,7 @@ export async function addSource(userId, projectId, { name, mime, data, thumb, at
       return null;
     }));
 
+  await shelvedAlready();
   return store.addProjectFile(userId, projectId, {
     id: crypto.randomUUID(),
     name: filename,

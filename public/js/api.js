@@ -565,27 +565,56 @@ export const api = {
 //   - `onStop` is handed what stops it, for the tile's ✕;
 //   - a send that fails, or is stopped, is said in the storage sentence. A refusal by the server
 //     (too big, no room, too many at once) is said in its own words.
+//   - Once the link is handed out, anything that ends the upload short (a send that failed or was
+//     stopped, a refusal at the end) lets its place go at once (Task 4 review, I-1): an upload in
+//     flight holds one of six places and its size against the room for fifteen minutes otherwise.
 // XMLHttpRequest rather than fetch, because only it reports how much of an upload has gone.
 /**
- * @param {{ name: string, mime?: string, body: Blob, thumb?: string|null, chatId?: string|null }} file
+ * @param {{ name: string, mime?: string, body: Blob, thumb?: string|null }} file
  * @param {{ onProgress?: (percent: number) => void, onStop?: (stop: () => void) => void }} [hooks]
  */
-export async function uploadThroughLink({ name, mime = '', body, thumb = null, chatId = null }, { onProgress = () => {}, onStop = () => {} } = {}) {
-  const { id, url, headers } = await api.requestUpload({ name: String(name).slice(0, 200), mime: String(mime || '').slice(0, 120), bytes: body.size, ...(chatId ? { chatId } : {}) });
-  await new Promise((resolve, reject) => {
-    const put = new XMLHttpRequest();
-    const failed = () => reject(new Error(t('upload.storageFailed')));
-    onStop(() => put.abort());
-    put.upload.addEventListener('progress', ({ loaded, total }) => onProgress(Math.floor((loaded / (total || body.size || 1)) * 100)));
-    put.addEventListener('load', () => (put.status >= 200 && put.status < 300 ? resolve(undefined) : failed()));
-    put.addEventListener('error', failed);
-    put.addEventListener('abort', failed);
-    put.open('PUT', url);
-    for (const [header, value] of Object.entries(headers || {})) put.setRequestHeader(header, String(value));
-    put.send(body);
-  });
-  const { attachment } = await api.finishUpload(id, thumb ? { thumb } : {});
-  return attachment;
+export async function uploadThroughLink({ name, mime = '', body, thumb = null }, { onProgress = () => {}, onStop = () => {} } = {}) {
+  const { id, url, headers } = await api.requestUpload({ name: String(name).slice(0, 200), mime: String(mime || '').slice(0, 120), bytes: body.size });
+  try {
+    await new Promise((resolve, reject) => {
+      const put = new XMLHttpRequest();
+      const failed = () => reject(new Error(t('upload.storageFailed')));
+      onStop(() => put.abort());
+      put.upload.addEventListener('progress', ({ loaded, total }) => onProgress(Math.floor((loaded / (total || body.size || 1)) * 100)));
+      put.addEventListener('load', () => (put.status >= 200 && put.status < 300 ? resolve(undefined) : failed()));
+      put.addEventListener('error', failed);
+      put.addEventListener('abort', failed);
+      put.open('PUT', url);
+      for (const [header, value] of Object.entries(headers || {})) put.setRequestHeader(header, String(value));
+      put.send(body);
+    });
+    const { attachment } = await api.finishUpload(id, thumb ? { thumb } : {});
+    return attachment;
+  } catch (err) {
+    await api.deleteUpload(id).catch(() => {});
+    throw err;
+  }
+}
+
+// A project's source sent straight to storage: the file first, then the shelf handed its id, which
+// reads the words out of it there. If the shelf refused it (an answer in the 400s), the upload is let
+// go. If no answer came, or the server failed on its own side, it is kept, because the source may
+// already hold it as its original and deleting it would take that away (Task 4 review, M-4); an
+// unsent upload no source holds goes with the daily sweep.
+/**
+ * @param {string} projectId
+ * @param {{ name: string, mime?: string, body: Blob }} file
+ * @param {string|null} [thumb]
+ */
+export async function shelveThroughLink(projectId, { name, mime = '', body }, thumb = null) {
+  const sent = await uploadThroughLink({ name, mime, body });
+  try {
+    return await api.addProjectFile(projectId, { attachmentId: sent.id, thumb });
+  } catch (err) {
+    const status = Number(/** @type {any} */ (err)?.status);
+    if (status >= 400 && status < 500) await api.deleteUpload(sent.id).catch(() => {});
+    throw err;
+  }
 }
 
 /**

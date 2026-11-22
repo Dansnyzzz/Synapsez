@@ -9,6 +9,7 @@ import { groundedImage } from './imageGround.js';
 import { DRIVE_ORIGIN } from './googleData.js';
 import { viewCopy } from './util/picture.js';
 import { assertRoomFor } from './storageQuota.js';
+import { BlobUnavailable } from './blobs/index.js';
 
 /**
  * Photos and files — the ones sent with a message, and the ones the assistant
@@ -147,8 +148,9 @@ export function cleanThumb(thumb) {
 // Task 4): sent here as base64 (saveUpload), or put straight into storage through a signed link and
 // confirmed (routes/files.js, `/attachments/uploads`). Its name as it is kept, its type, its kind
 // and its size, or the sentence that refuses it. It writes nothing, so a file already in storage is
-// described by the same rules without its bytes being written a second time. `buffer`, when the
-// bytes are here, is what the size is measured on; otherwise `bytes` is what was declared.
+// described by the same rules without its bytes being written, or read, a second time. `buffer`,
+// when the bytes are here, is what the size is measured on; otherwise `bytes` is the size given
+// (declared for a link, measured by storage's HEAD when one is confirmed).
 //
 // saveUpload never read text out of a file and neither does this: a document's words are read
 // when a turn needs them (loadForTranscript) or when it goes on a project's shelf (addSource).
@@ -535,22 +537,32 @@ function inlinePlan(live, about) {
 }
 
 /**
- * Extracted document text, keyed by attachment id.
+ * Extracted document text, keyed by attachment id and the ETag of the bytes it
+ * was read from (`docKey`).
  *
- * An attachment never changes once stored, so this can never go stale. It is
+ * Not by id alone: a file the assistant rewrites keeps its id (update_file,
+ * restoring a version), so an id said nothing about which bytes were read, and
+ * a rewritten document went on being read as it was (Task 4 review, I-2). It is
  * here because the alternative is re-parsing the same document on every step of
  * every turn — a conversation about a 40-page PDF would parse it dozens of
  * times to send the same characters. Small and bounded: a serverless instance
- * is short-lived and a long-lived one should not accumulate documents.
+ * is short-lived and a long-lived one should not accumulate documents. Each
+ * entry says whether the read came to an answer (`settled`): one that ran out of
+ * time is not an answer, and is never kept beside the file (withheldView).
  */
 const documentText = new Map();
 const DOCUMENT_CACHE = 24;
 
-function remember(id, value) {
-  if (documentText.size >= DOCUMENT_CACHE) documentText.delete(documentText.keys().next().value);
-  documentText.set(id, value);
-  return value;
+function remember(key, entry) {
+  if (documentText.size >= DOCUMENT_CACHE && !documentText.has(key)) documentText.delete(documentText.keys().next().value);
+  documentText.set(key, entry);
+  return entry;
 }
+
+// The ETag of the bytes in hand, as storage gives one: the MD5 of the bytes, hex.
+const contentTag = (row) => crypto.createHash('md5').update(Buffer.from(String(row.data || ''), 'base64')).digest('hex');
+// Which read of a file this is: its id and the ETag of its bytes, given (`stamp`) or worked out.
+const docKey = (row, stamp = null) => `${row.id}:${stamp || contentTag(row)}`;
 
 /**
  * The pictures out of a document, held for the requests that follow.
@@ -592,10 +604,19 @@ export function mediaOf(row, index) {
   return media[Number(index)] ?? null;
 }
 
-async function readDocument(row) {
-  if (documentText.has(row.id)) return documentText.get(row.id);
+async function readDocument(row, stamp = null) {
+  return (await readDocumentSettled(row, stamp)).value;
+}
+
+// What readDocument gives, and whether it is an answer: a read that finished, or an Office file
+// that says why it has no words (a password, nothing in it), is; one that broke or ran out of time
+// is not.
+async function readDocumentSettled(row, stamp = null) {
+  const key = docKey(row, stamp);
+  if (documentText.has(key)) return documentText.get(key);
 
   let result;
+  let settled = true;
   try {
     if (row.kind === 'office') {
       const format = officeFormat(row.name, row.mime);
@@ -615,10 +636,13 @@ async function readDocument(row) {
      */
     log.warn('attachment: could not read', { kind: row.kind, format: officeFormat(row.name, row.mime), code: err?.code || 'unreadable' });
     result = row.kind === 'office' ? { text: '', format: officeFormat(row.name, row.mime), failed: { code: err?.code || 'unreadable', message: String(err?.message || err).slice(0, 300) } } : null;
+    settled = row.kind === 'office' && SAYS_WHY.has(String(err?.code));
   }
 
-  return remember(row.id, result);
+  return remember(key, { value: result, settled });
 }
+// The reasons an Office file has no words that reading it again would not change.
+const SAYS_WHY = new Set(['encrypted', 'empty', 'no_sheets']);
 
 /**
  * Load the bytes for a transcript, newest first, up to the budget.
@@ -721,13 +745,49 @@ export async function loadForTranscript(userId, messages, { extractText = false,
 const HAS_WORDS = new Set(['document', 'office', 'text']);
 // The most of a withheld text file's words a model is sent: the same as one sent whole (toParts).
 const TEXT_MAX_CHARS = 100_000;
+// Where a file's words were cut short, said inside them, so the words kept beside the file and the
+// words read just now are the same text on every turn.
+const WORDS_CUT = '\n\n[truncated]';
+
+// A kept-back file's words as a model is sent them, and as they are kept beside the file
+// (`attachments.words`): at most OFFICE_MAX_CHARS (a text file's, TEXT_MAX_CHARS), cut where said.
+// `settled` is whether that is an answer worth keeping, rather than a read that failed.
+async function wordsOf(row, stamp) {
+  if (row.kind === 'text') {
+    const words = row.data ? Buffer.from(row.data, 'base64').toString('utf8') : '';
+    return { words: words.length > TEXT_MAX_CHARS ? `${words.slice(0, TEXT_MAX_CHARS)}${WORDS_CUT}` : words, settled: true };
+  }
+  if (!row.data) return { words: '', settled: false };
+  const { value, settled } = await readDocumentSettled(row, stamp);
+  return { words: wordsOfRead(value), settled };
+}
+
+// A document's reading (readDocument) as the words kept and sent of it.
+function wordsOfRead(value) {
+  const words = String(value?.text || '');
+  const cut = words.length > OFFICE_MAX_CHARS || (!!words && !!value?.truncated);
+  return cut ? `${words.slice(0, OFFICE_MAX_CHARS - WORDS_CUT.length)}${WORDS_CUT}` : words;
+}
+
+// A kept-back file that cannot be read just now, as a batch marks one (Task 2 review, I-2): a
+// storage error says its own sentence; anything else is logged, by the id's first eight
+// characters and the error's name only, and said as storage being out of reach (review M-1).
+function unreadableView(view, err) {
+  const known = typeof err?.status === 'number';
+  if (!known) log.warn('a kept-back file could not be read', { idHint: String(view.id).slice(0, 8), error: String(err?.name || 'Error') });
+  return { id: view.id, name: view.name, kind: view.kind, unreadable: known ? String(err.message) : new BlobUnavailable().message };
+}
 
 // A file that is not sent whole this step (inlinePlan), as `toParts` shows it: what it is, which
-// limit kept it back (`withheld`), and its words when it has any, never its bytes. The words are
-// read from what the turn already holds (a row it had whole, or the view it made before), from what
-// this instance read before (readDocument's cache), or else from the file itself, read alone and
-// let go once its words are out, so no more than one such file is held at a time. Null for a file
-// that is no longer there; a file storage cannot give just now is `unreadable`, as in a batch.
+// limit kept it back (`withheld`), what a model that can see read in a picture of it
+// (`vision_text`), and its words when it has any, never its bytes. The words come, first found:
+//   - from a row the turn already holds whole, or the view it made before;
+//   - from the words kept beside the file (`attachments.words`), while its bytes are still the ones
+//     they were read from, so a later turn, on any instance, reads no object and parses nothing;
+//   - from what this instance read of those bytes before (readDocument's cache);
+//   - from the file itself, read alone and let go once its words are out, so no more than one such
+//     file is held at a time. Words that came to an answer are then kept beside the file.
+// Null for a file that is no longer there; one that cannot be read just now is `unreadable`.
 /**
  * @param {string} userId
  * @param {any} meta  the row as listed, without its bytes
@@ -736,7 +796,9 @@ const TEXT_MAX_CHARS = 100_000;
  */
 async function withheldView(userId, meta, cached, reason) {
   if (cached?.withheld) return cached.withheld === reason ? cached : { ...cached, withheld: reason };
+  const store = getStore();
   const source = cached ?? meta;
+  /** @type {any} */
   const view = {
     id: source.id,
     name: source.name,
@@ -746,24 +808,52 @@ async function withheldView(userId, meta, cached, reason) {
     origin: source.origin,
     withheld: reason,
   };
+  if (cached?.data !== undefined) {
+    if (cached.vision_text) view.vision_text = cached.vision_text;
+    if (!HAS_WORDS.has(view.kind)) return view;
+    const { words, settled } = await wordsOf(cached, null);
+    // The bytes in hand are the ones whose ETag this is; the store keeps the words only if the file
+    // still has them (and never for bytes kept in the database, which have no ETag).
+    if (settled) await store.keepWords(userId, view.id, words, contentTag(cached)).catch((err) => log.warn('kept-back words not kept', { idHint: String(view.id).slice(0, 8), error: String(err?.name || 'Error') }));
+    return { ...view, text: { text: words } };
+  }
+  let facts;
+  try {
+    facts = await store.keptBackOf(userId, view.id);
+  } catch (err) {
+    return unreadableView(view, err);
+  }
+  if (!facts) return null;
+  if (facts.visionText) view.vision_text = facts.visionText;
   if (!HAS_WORDS.has(view.kind)) return view;
-  let row = cached?.data !== undefined ? cached : null;
-  if (!row && view.kind !== 'text' && documentText.has(view.id)) return { ...view, text: documentText.get(view.id) };
-  if (!row) {
-    try {
-      row = await getStore().getAttachment(userId, view.id);
-    } catch (err) {
-      // A storage error says itself (BlobUnavailable and its kin carry `status`); anything else is not one.
-      if (!err?.status) throw err;
-      return { id: view.id, name: view.name, kind: view.kind, unreadable: String(err.message) };
-    }
-    if (!row) return null;
+  if (facts.words !== null) return { ...view, text: { text: facts.words } };
+  const keep = async (words) => {
+    if (!facts.stamp) return;
+    await store.keepWords(userId, view.id, words, facts.stamp).catch((err) => log.warn('kept-back words not kept', { idHint: String(view.id).slice(0, 8), error: String(err?.name || 'Error') }));
+  };
+  const readBefore = facts.stamp && view.kind !== 'text' ? documentText.get(`${view.id}:${facts.stamp}`) : null;
+  // Read on this instance already: no object read again. A read that failed is not kept beside the
+  // file, so a fresh instance tries once more.
+  if (readBefore) {
+    const words = wordsOfRead(readBefore.value);
+    if (readBefore.settled) await keep(words);
+    return { ...view, text: { text: words } };
   }
-  if (view.kind === 'text') {
-    const words = row.data ? Buffer.from(row.data, 'base64').toString('utf8') : '';
-    return { ...view, text: { text: words.length > TEXT_MAX_CHARS ? `${words.slice(0, TEXT_MAX_CHARS)}\n\n[truncated]` : words, format: 'text' } };
+  let row;
+  try {
+    row = await store.getAttachment(userId, view.id);
+  } catch (err) {
+    return unreadableView(view, err);
   }
-  return { ...view, text: row.data ? await readDocument(row) : null };
+  if (!row) return null;
+  let read;
+  try {
+    read = await wordsOf(row, facts.stamp);
+  } catch (err) {
+    return unreadableView(view, err);
+  }
+  if (read.settled) await keep(read.words);
+  return { ...view, text: { text: read.words } };
 }
 
 /**
@@ -890,7 +980,10 @@ export function toParts(message, loaded, { vision = true, documents = true, seen
     // first appears — which also keeps the earlier turns, and the prompt cache
     // over them, unchanged.
     if (seen?.has(file.id)) {
-      parts.push({ type: 'text', text: `[${file.name} — the same file as attached earlier in this conversation, shown there in full]` });
+      // One kept back (inlinePlan) was never shown in full, so that is not what is said of it (review M-2).
+      const earlier = loaded.get(file.id);
+      const there = !earlier?.withheld ? ', shown there in full' : earlier.text?.text ? '; its words were given there' : '; how to open it was said there';
+      parts.push({ type: 'text', text: `[${file.name} — the same file as attached earlier in this conversation${there}]` });
       continue;
     }
     seen?.add(file.id);
@@ -906,7 +999,7 @@ export function toParts(message, loaded, { vision = true, documents = true, seen
 
     // Too big to send whole, or past what this turn's files may come to (inlinePlan).
     if (full.withheld) {
-      parts.push({ type: 'text', text: withheldText(full) });
+      parts.push({ type: 'text', text: withheldText(full, { vision }) });
       continue;
     }
 
@@ -1106,23 +1199,27 @@ const OPEN_WITH = {
 
 // What a model reads in place of a file that was not sent whole (inlinePlan): which limit kept it
 // back, its words when it has any, and the tools that open the rest. Never "cannot read it": the
-// file is there, and those tools reach it by its id.
-/** @param {{ id: string, name: string, kind: string, bytes?: number, withheld: string, text?: any }} file */
-function withheldText(file) {
+// file is there, and those tools reach it by its id. The words are already cut to what is sent
+// (wordsOf), and say so where they were. A picture kept back from a model that cannot see comes
+// with what a model that can read in it, when one has (`vision_text`), as one sent whole would.
+/**
+ * @param {{ id: string, name: string, kind: string, bytes?: number, withheld: string, text?: any, vision_text?: string|null }} file
+ * @param {{ vision?: boolean }} [options]
+ */
+function withheldText(file, { vision = true } = {}) {
   const size = humanSize(Number(file.bytes) || 0);
   const why =
     file.withheld === 'file'
       ? `it is ${size}, over the ${humanSize(INLINE_FILE_BYTES)} a file is sent to you whole`
       : `the files of this turn come to more than the ${humanSize(INLINE_TURN_BYTES)} sent whole at once`;
   const open = (OPEN_WITH[file.kind] || OPEN_WITH.other).replace('{id}', file.id);
+  const note = `[The user attached "${oneLine(file.name)}" (id ${file.id}), which is not included here because ${why}. It is still there: ${open}]`;
+  if (file.kind === 'image' && !vision && file.vision_text) return `${sightText(file.name, 'image', file.vision_text)}\n${note}`;
   const words = String(file.text?.text || '');
-  if (!words) return `[The user attached "${oneLine(file.name)}" (id ${file.id}), which is not included here because ${why}. It is still there: ${open}]`;
-  const cut = words.length > OFFICE_MAX_CHARS;
+  if (!words) return note;
   return (
-    `--- ${file.name} (only the words read out of it, because ${why}${file.kind === 'text' ? '' : '; its layout and pictures are not included'}` +
-    `${cut ? `, and only the first ${OFFICE_MAX_CHARS.toLocaleString('en')} of ${words.length.toLocaleString('en')} characters` : ''}` +
-    `${file.text?.truncated ? ', and it was too long to read in full' : ''}. The file is still there: ${open}) ---\n` +
-    `${cut ? words.slice(0, OFFICE_MAX_CHARS) : words}\n--- end of ${file.name} ---`
+    `--- ${file.name} (only the words read out of it, because ${why}${file.kind === 'text' ? '' : '; its layout and pictures are not included'}. ` +
+    `The file is still there: ${open}) ---\n${words}\n--- end of ${file.name} ---`
   );
 }
 
@@ -1158,7 +1255,7 @@ export async function previewOf(row) {
       // a single word of it could be drawn.
       mediaSrc: (index) => `/api/attachments/${encodeURIComponent(row.id)}/media/${index}`,
     });
-    remember(row.id, { text: read.text, format, meta: read.meta });
+    remember(docKey(row), { value: { text: read.text, format, meta: read.meta }, settled: true });
     if (read.media?.length) rememberMedia(row.id, read.media);
     // How wide a slide is against how tall, so its place is the right shape before its picture arrives.
     if (format === 'pptx') {
@@ -1254,3 +1351,12 @@ export function machineFileName(name) {
     .slice(0, 180);
   return clean || 'file';
 }
+
+// Test seams; nothing in the app calls them.
+export const __testing = {
+  // An instance that has read nothing yet, as a cold start is: what it read of documents is let go.
+  forgetReads() {
+    documentText.clear();
+    documentMedia.clear();
+  },
+};

@@ -1711,6 +1711,13 @@ DROP TRIGGER IF EXISTS attachment_versions_blob_trash ON attachment_versions;
 CREATE TRIGGER attachment_versions_blob_trash AFTER DELETE OR UPDATE OF blob_key ON attachment_versions
   FOR EACH ROW EXECUTE FUNCTION queue_blob_trash();
 
+-- The words of a file too big to send a model whole (Task 4 review, I-2): read out of it once, the first time
+-- a turn keeps it back, and kept here so later turns read no object and parse nothing. `words_etag` is the
+-- `blob_etag` of the bytes they came from; once a rewrite gives the file another, the words are not used.
+-- Capped at 120,000 characters, what a model is sent of a document's words (server/attachments.js).
+ALTER TABLE attachments         ADD COLUMN IF NOT EXISTS words TEXT;
+ALTER TABLE attachments         ADD COLUMN IF NOT EXISTS words_etag TEXT;
+
 -- Preview pictures live in R2 too (owner, 2026-11-20: each kind of data where it fits best).
 ALTER TABLE attachments   ADD COLUMN IF NOT EXISTS thumb_key TEXT;
 ALTER TABLE project_files ADD COLUMN IF NOT EXISTS thumb_key TEXT;

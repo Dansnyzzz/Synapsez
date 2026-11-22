@@ -1884,8 +1884,9 @@ section('a file goes straight to storage through a signed link, and is confirmed
     const badType = await ask(pat, { name: 'a.txt', mime: 'x'.repeat(121), bytes: 5 });
     const badSize = await ask(pat, { name: 'a.txt', mime: 'text/plain', bytes: 'lots' });
     check('a name over 200 characters, a type over 120 and a size that is no number are refused, 400', badName.status === 400 && badType.status === 400 && badSize.status === 400, `${badName.status} ${badType.status} ${badSize.status}`);
-    const notMine = await ask(pat, { name: 'a.txt', mime: 'text/plain', bytes: 5, chatId: 'c-not-pats' });
-    check("  and a conversation that is not the account's, 404", notMine.status === 404, String(notMine.status));
+    // A file joins a conversation when its message is sent, not when its link is asked for (review M-6).
+    const withChat = await ask(pat, { name: 'a.txt', mime: 'text/plain', bytes: 5, chatId: 'c-not-pats' });
+    check('  a chatId is not taken: the upload belongs to no conversation until it is sent', withChat.status === 201 && (await rowOf(withChat.json?.id))?.chat_id === null, `${withChat.status} ${(await rowOf(withChat.json?.id))?.chat_id}`);
 
     process.env.FREE_STORAGE_BYTES = String(40 * MB);
     const full = await ask(pat, { name: 'more.pdf', mime: 'application/pdf', bytes: 4 * MB });
@@ -1899,7 +1900,9 @@ section('a file goes straight to storage through a signed link, and is confirmed
     check('the file goes to the store with the link and its headers', sent?.status === 200, String(sent?.status));
     const wrongSize = small.json?.url ? await put(small.json, Buffer.concat([body, Buffer.from(' ')])) : null;
     check('  the same link will not carry another size (the size is signed)', wrongSize?.status === 403, String(wrongSize?.status));
+    const getsBefore = fake.gets;
     const confirmed = await done(pat, small.json?.id, { thumb: THUMB });
+    check('  done reads no object: its HEAD is the check (review M-3)', fake.gets === getsBefore, `${fake.gets - getsBefore} read(s)`);
     const smallRow = await rowOf(small.json?.id);
     check('done: 201 with the attachment', confirmed.status === 201 && confirmed.json?.attachment?.id === small.json?.id && confirmed.json?.attachment?.kind === 'document' && confirmed.json?.attachment?.bytes === body.length, `${confirmed.status} ${JSON.stringify(confirmed.json).slice(0, 160)}`);
     check('  no longer in flight, pinned to the ETag that arrived', !!smallRow && smallRow.pending_until === null && smallRow.blob_etag === fake.objects.get(smallRow.blob_key)?.etag, JSON.stringify({ p: smallRow?.pending_until, e: smallRow?.blob_etag }));
@@ -1951,6 +1954,100 @@ section('a file goes straight to storage through a signed link, and is confirmed
     check("  kept as the source's original, not written a second time", shelved.json?.file?.attachment_id === shelfLink.json?.id && copies === 1, `${shelved.json?.file?.attachment_id} ${copies}`);
     const othersShelf = await other.session.call('POST', '/api/projects/p-up-pat/files', { attachmentId: shelfLink.json?.id });
     check('  and another account cannot shelve it, 404', othersShelf.status === 404, String(othersShelf.status));
+    // One upload backs one source (review M-4): deleting a source deletes its original.
+    await store.createProject(pat.id, { id: 'p-up-pat-2', name: 'Another shelf' });
+    const again = await pat.session.call('POST', '/api/projects/p-up-pat/files', { attachmentId: shelfLink.json?.id });
+    const elsewhere = await pat.session.call('POST', '/api/projects/p-up-pat-2/files', { attachmentId: shelfLink.json?.id });
+    const ONE_SOURCE = 'That file is already a source on one of your projects. Upload it again to add it here too.';
+    check('a file already a source is refused a second source, 409, on its shelf or another', again.status === 409 && elsewhere.status === 409 && again.json?.error === ONE_SOURCE && elsewhere.json?.error === ONE_SOURCE, `${again.status} ${elsewhere.status} ${again.json?.error}`);
+    const holders = (await store.rawQuery('SELECT COUNT(*)::int AS n FROM project_files WHERE attachment_id = $1', [String(shelfLink.json?.id)]))[0].n;
+    check('  and it is still held by the one', holders === 1, String(holders));
+
+    // ── the page's own calls (public/js/api.js), in Node ──
+    // Its requests go to this server with one account's session, and the send to storage is a
+    // stand-in XMLHttpRequest that fails, is answered 403, says it went when nothing did, is stopped
+    // with the tile's ✕, or really sends.
+    const sam = await account('u-up-sam');
+    const page = await import('../public/js/api.js');
+    const realFetch = globalThis.fetch;
+    const realXhr = globalThis.XMLHttpRequest;
+    let unanswered = null;
+    globalThis.fetch = (url, init = {}) => {
+      if (typeof url !== 'string' || !url.startsWith('/')) return realFetch(url, init);
+      if (unanswered && url.startsWith(unanswered)) return Promise.reject(new TypeError('Failed to fetch'));
+      return realFetch(`${base}${url}`, { ...init, headers: { ...init.headers, Cookie: sam.session.value } });
+    };
+    let mode = 'error';
+    class StandInXhr {
+      constructor() {
+        this.listeners = {};
+        this.headers = {};
+        this.upload = { addEventListener: () => {} };
+        this.status = 0;
+      }
+      addEventListener(type, fn) {
+        this.listeners[type] = fn;
+      }
+      open(_method, url) {
+        this.url = url;
+      }
+      setRequestHeader(name, value) {
+        this.headers[name] = value;
+      }
+      abort() {
+        setTimeout(() => this.listeners.abort?.(), 0);
+      }
+      send(body) {
+        const answer = (status) => {
+          this.status = status;
+          this.listeners.load?.();
+        };
+        if (mode === 'error') setTimeout(() => this.listeners.error?.(), 0);
+        else if (mode === 'refused') setTimeout(() => answer(403), 0);
+        else if (mode === 'claims') setTimeout(() => answer(200), 0);
+        else if (mode === 'sends') realFetch(this.url, { method: 'PUT', headers: this.headers, body }).then((res) => answer(res.status), () => this.listeners.error?.());
+        // 'stopped': no answer until ✕ is pressed.
+      }
+    }
+    globalThis.XMLHttpRequest = /** @type {any} */ (StandInXhr);
+    const file = (name, text = 'ten bytes!') => ({ name, mime: 'text/plain', body: new Blob([text], { type: 'text/plain' }) });
+    const inFlight = async () => (await store.rawQuery('SELECT COUNT(*)::int AS n FROM attachments WHERE user_id = $1 AND pending_until IS NOT NULL', [sam.id]))[0].n;
+    try {
+      const said = [];
+      for (const how of ['error', 'refused', 'claims', 'stopped', 'stopped', 'error']) {
+        mode = how;
+        let stop = null;
+        const going = page.uploadThroughLink(file(`${how}.txt`), { onStop: (fn) => (stop = fn) });
+        if (how === 'stopped') {
+          for (let i = 0; i < 200 && !stop; i += 1) await new Promise((r) => setTimeout(r, 10));
+          stop?.();
+        }
+        said.push(await going.then(() => 'sent', (err) => err.message));
+      }
+      const STORAGE = 'File storage cannot be reached right now. Try again in a moment.';
+      check('six uploads that end short: failed, refused, stopped with ✕, or not there when confirmed', said.join('|') === [STORAGE, STORAGE, 'That file did not arrive. Try sending it again.', STORAGE, STORAGE, STORAGE].join('|'), said.join(' | '));
+      check('  each lets its place go at once (review I-1)', (await inFlight()) === 0, `${await inFlight()} still in flight`);
+      mode = 'sends';
+      const next = [];
+      for (let i = 0; i < 6; i += 1) next.push(await page.uploadThroughLink(file(`next${i}.txt`)).then((a) => a?.id, (err) => err.message));
+      check('  so the next six all start, and arrive', next.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id)), next.join(' | '));
+
+      // A source the shelf refused lets its upload go; one whose answer never came keeps it, because
+      // the source may hold it (review M-4).
+      await store.createProject(sam.id, { id: 'p-up-sam', name: 'Sam' });
+      const refusedBy = await page.shelveThroughLink('p-up-sam', { name: 'tool.exe', mime: 'application/octet-stream', body: new Blob(['MZ not words']) }).then(() => null, (err) => err);
+      const refusedRow = (await store.rawQuery("SELECT id FROM attachments WHERE user_id = $1 AND name = 'tool.exe'", [sam.id]))[0];
+      check('a source the shelf refused (4xx): the upload is let go', refusedBy?.status === 400 && !refusedRow, `${refusedBy?.status} ${refusedBy?.message} ${refusedRow?.id || 'gone'}`);
+      unanswered = '/api/projects/';
+      const lost = await page.shelveThroughLink('p-up-sam', file('kept.txt', 'words a shelf would keep')).then(() => null, (err) => err);
+      unanswered = null;
+      const keptRow = (await store.rawQuery("SELECT id, pending_until FROM attachments WHERE user_id = $1 AND name = 'kept.txt'", [sam.id]))[0];
+      check('  one whose answer never came: the upload is kept, finished', !!lost && !lost.status && !!keptRow && keptRow.pending_until === null, `${lost?.message} ${JSON.stringify(keptRow)}`);
+    } finally {
+      globalThis.fetch = realFetch;
+      if (realXhr) globalThis.XMLHttpRequest = realXhr;
+      else delete globalThis.XMLHttpRequest;
+    }
 
     // ── at most six in flight; one past its 15 minutes makes room ──
     const quinn = await account('u-up-quinn');

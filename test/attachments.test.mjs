@@ -1132,10 +1132,154 @@ section('a model is sent 5 MB of a file and 20 MB of a turn, whole; the rest as 
     const later = { id: 'm-later', role: 'user', text: 'one more', attachments: [bigPdf] };
     const step = await loadForTranscript(owner.id, [mixed, later]);
     check('a big file sent later does not count against the turn, being kept back', [small, four[1], four[2]].every((f) => !step.get(f.id)?.withheld) && step.get(bigPdf.id)?.withheld === 'file');
+
+    // Attached again later in the conversation: never "shown there in full", which it was not (review M-2).
+    const twice = new Set();
+    const first = { id: 'm-first', role: 'user', text: 'these', attachments: [bigPdf, wide] };
+    const second = { id: 'm-second', role: 'user', text: 'again', attachments: [bigPdf, wide] };
+    const both = await loadForTranscript(owner.id, [first, second]);
+    toParts(first, both, { seen: twice });
+    const repeated = toParts(second, both, { seen: twice }).map((p) => p.text);
+    check('a kept-back file attached again says its words were given there, not that it was shown in full', repeated[0] === '[big.pdf — the same file as attached earlier in this conversation; its words were given there]', repeated[0]);
+    check('  and one with no words, that how to open it was said there', repeated[1] === '[wide.png — the same file as attached earlier in this conversation; how to open it was said there]', repeated[1]);
+
+    // A kept-back picture, for a model that cannot see: what a model that can read in it, when one has.
+    await store.setAttachmentVisionText(owner.id, wide.id, '[read from the picture — the text may contain mistakes]\nA chart of sales by month');
+    const read = await loadForTranscript(owner.id, [sent]);
+    const blindText = toParts(sent, read, { vision: false }).find((p) => p.text?.includes('wide.png'))?.text || '';
+    const seeingText = toParts(sent, read, { vision: true }).find((p) => p.text?.includes('wide.png'))?.text || '';
+    check('a kept-back picture comes with what was read in it, for a model that cannot see', read.get(wide.id)?.withheld === 'file' && blindText.includes('A chart of sales by month') && /you cannot see it yourself/.test(blindText) && blindText.includes(`look_at with file_id ${wide.id}`), blindText.slice(0, 300));
+    check('  and a model that can see is told only how to look at it', !seeingText.includes('A chart of sales') && seeingText.includes(`look_at with file_id ${wide.id}`), seeingText.slice(0, 200));
   } finally {
     store.getAttachments = real.many;
     store.getAttachment = real.one;
     store.listAttachments = real.listed;
+  }
+}
+
+// Task 4 review, I-2: a kept-back document's words are read out of it once and kept beside it
+// (`attachments.words`, `words_etag`), so a later turn on a cold instance reads no object and parses
+// nothing; a rewrite makes them stale. With the stand-in as the object store, whose `gets` counts
+// every object read.
+section("a kept-back document's words are kept once, beside it, and a rewrite makes them stale");
+{
+  const files = await import('../server/attachments.js');
+  const blobs = await import('../server/blobs/index.js');
+  const { startFakeR2 } = await import('./helpers/fakeR2.mjs');
+  const MB = 1024 * 1024;
+  const SENTENCE = 'File storage cannot be reached right now. Try again in a moment.';
+  const SETTINGS = { R2_ACCOUNT_ID: 'testaccount', R2_ACCESS_KEY_ID: 'test-access-key', R2_SECRET_ACCESS_KEY: 'test-secret-key', R2_BUCKET: 'test-bucket' };
+  const fake = await startFakeR2({ bucket: SETTINGS.R2_BUCKET, accessKeyId: SETTINGS.R2_ACCESS_KEY_ID, secretAccessKey: SETTINGS.R2_SECRET_ACCESS_KEY });
+  Object.assign(process.env, SETTINGS);
+  blobs.__testing.useEndpoint(fake.url);
+  // A cold instance: nothing read before (the seam is new in this round, so it may be missing).
+  const cold = () => files.__testing?.forgetReads?.();
+  // A PDF of `size` bytes that pdf.js reads: one page of words, and a stream nothing refers to.
+  const paddedPdf = (line, size) => {
+    const words = `BT /F1 14 Tf 20 120 Td (${line}) Tj ET`;
+    const filler = 'x'.repeat(size);
+    const objects = [
+      '<</Type/Catalog/Pages 2 0 R>>',
+      '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+      '<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+      `<</Length ${words.length}>>\nstream\n${words}\nendstream`,
+      '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+      `<</Length ${filler.length}>>\nstream\n${filler}\nendstream`,
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets = [];
+    objects.forEach((body, i) => {
+      offsets.push(pdf.length);
+      pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const startxref = pdf.length;
+    pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((off) => `${String(off).padStart(10, '0')} 00000 n \n`).join('')}`;
+    pdf += `trailer\n<</Size ${objects.length + 1}/Root 1 0 R>>\nstartxref\n${startxref}\n%%EOF\n`;
+    return Buffer.from(pdf, 'latin1').toString('base64');
+  };
+  const rowOf = async (id) => (await store.rawQuery('SELECT words, words_etag, blob_etag FROM attachments WHERE id = $1', [id]))[0];
+  const textOf = (message, loaded) => toParts(message, loaded).map((p) => p.text).join('\n');
+  const { toParts, loadForTranscript, saveUpload, saveGenerated } = files;
+  try {
+    const owner = await store.createUser({ id: 'u-words', email: 'words@example.com', name: 'Words', passwordHash: 'x', role: 'user' });
+    const pdf = await saveUpload(owner.id, { name: 'manual.pdf', mime: 'application/pdf', data: paddedPdf('Words of the six megabyte manual', 6 * MB) });
+    const long = 'every line of a long log file\n'.repeat(Math.ceil((6 * MB) / 30));
+    const log = await saveUpload(owner.id, { name: 'server.log', mime: 'text/plain', data: Buffer.from(long).toString('base64') });
+    // A PDF the assistant made, so it can be rewritten in place, keeping its id.
+    const notes = await saveGenerated(owner.id, { name: 'notes.pdf', mime: 'application/pdf', data: paddedPdf('First draft of the notes', 6 * MB), source: 'First draft of the notes' });
+    const draft = (line) => {
+      const data = paddedPdf(line, 6 * MB);
+      return { data, bytes: Buffer.byteLength(data, 'base64'), source: line };
+    };
+    const sent = { id: 'm-words', role: 'user', text: 'read these', attachments: [pdf, log, notes].map((f) => ({ id: f.id, name: f.name, kind: f.kind })) };
+
+    cold();
+    const before = fake.gets;
+    const firstTurn = await loadForTranscript(owner.id, [sent]);
+    const firstText = textOf(sent, firstTurn);
+    const kept = await Promise.all([pdf, log, notes].map((f) => rowOf(f.id)));
+    check('each is kept back, and read once for its words', [pdf, log, notes].every((f) => firstTurn.get(f.id)?.withheld === 'file') && fake.gets - before === 3, `${fake.gets - before} read(s)`);
+    check('  the words are kept beside each, for the bytes they came from', kept.every((r) => !!r?.words && r.words_etag === r.blob_etag), JSON.stringify(kept.map((r) => [String(r?.words).slice(0, 20), r?.words_etag === r?.blob_etag])));
+    check('  the PDF\'s are its words', /Words of the six megabyte manual/.test(kept[0]?.words || ''), String(kept[0]?.words).slice(0, 80));
+
+    cold();
+    const coldBefore = fake.gets;
+    const laterTurn = await loadForTranscript(owner.id, [sent]);
+    check('a later turn on a cold instance reads no object', fake.gets === coldBefore, `${fake.gets - coldBefore} read(s)`);
+    check('  and the model is sent the same words, so the turn before it is unchanged', textOf(sent, laterTurn) === firstText && /Words of the six megabyte manual/.test(firstText));
+
+    // The cap: a text file's words stop at 100,000 characters, saying so; nothing kept passes 120,000.
+    check("the words kept are capped: a text file's at 100,000 characters, with where they stop", kept[1]?.words?.length === 100_000 + '\n\n[truncated]'.length && kept[1].words.endsWith('[truncated]'), String(kept[1]?.words?.length));
+    await store.keepWords(owner.id, pdf.id, 'y'.repeat(200_000), kept[0].blob_etag);
+    check('  and whatever is handed in, the store keeps at most 120,000', (await rowOf(pdf.id))?.words?.length === 120_000, String((await rowOf(pdf.id))?.words?.length));
+    await store.keepWords(owner.id, pdf.id, kept[0].words, kept[0].blob_etag);
+
+    // Words kept for other bytes are not used: read again, and kept again for the bytes there now.
+    await store.rawQuery("UPDATE attachments SET words = 'words of some other bytes', words_etag = 'not-these-bytes' WHERE id = $1", [pdf.id]);
+    cold();
+    const staleBefore = fake.gets;
+    const stale = await loadForTranscript(owner.id, [sent]);
+    check('words kept for other bytes are not used: the file is read again', fake.gets - staleBefore === 1 && !textOf(sent, stale).includes('words of some other bytes') && /Words of the six megabyte manual/.test(textOf(sent, stale)), `${fake.gets - staleBefore} read(s)`);
+    check('  and its words are kept again, for these bytes', (await rowOf(pdf.id))?.words_etag === (await rowOf(pdf.id))?.blob_etag);
+
+    // A rewrite (update_file keeps the id): the words of the old bytes go, and the new ones are read.
+    await store.replaceAttachment(owner.id, notes.id, draft('Second draft of the notes'));
+    const rewritten = await rowOf(notes.id);
+    check('a rewrite lets the words of the old bytes go', rewritten?.words === null && rewritten?.words_etag === null, JSON.stringify({ w: String(rewritten?.words).slice(0, 20), e: rewritten?.words_etag }));
+    cold();
+    const rewriteBefore = fake.gets;
+    const afterRewrite = await loadForTranscript(owner.id, [sent]);
+    const rewriteText = textOf(sent, afterRewrite);
+    check('  the next turn reads the new bytes, and only those', fake.gets - rewriteBefore === 1 && rewriteText.includes('Second draft of the notes') && !rewriteText.includes('First draft of the notes'), `${fake.gets - rewriteBefore} read(s)`);
+    // Not cold this time: what this instance read of the old bytes is keyed by their ETag, not the id.
+    await store.replaceAttachment(owner.id, notes.id, draft('Third draft of the notes'));
+    const warm = textOf(sent, await loadForTranscript(owner.id, [sent]));
+    check('  and an instance that read the old bytes still reads the new ones', warm.includes('Third draft of the notes') && !warm.includes('Second draft of the notes'), warm.slice(0, 160));
+
+    // Review M-1: a read that fails with no storage status is logged and said as storage out of reach.
+    const unwritten = await saveUpload(owner.id, { name: 'unread.txt', mime: 'text/plain', data: Buffer.from(`unread ${'u'.repeat(6 * MB)}`).toString('base64') });
+    const message = { id: 'm-unread', role: 'user', text: 'and this', attachments: [{ id: unwritten.id, name: 'unread.txt', kind: 'text' }] };
+    const realGet = store.getAttachment;
+    store.getAttachment = async () => {
+      throw new Error('socket hang up');
+    };
+    const turn = new Map();
+    let failed;
+    try {
+      failed = await loadForTranscript(owner.id, [message], { cache: turn });
+    } catch (err) {
+      failed = new Map([['thrown', { unreadable: String(err?.message) }]]);
+    } finally {
+      store.getAttachment = realGet;
+    }
+    check('a kept-back read that fails with no status marks the file unreadable, in the storage sentence', failed.get(unwritten.id)?.unreadable === SENTENCE, JSON.stringify([...failed.values()]).slice(0, 160));
+    check('  the model is told so, and the turn keeps nothing of it', toParts(message, failed)[0]?.text === `[unread.txt — could not be read just now: ${SENTENCE}]` && !turn.has(unwritten.id));
+  } catch (err) {
+    check('this section ran to its end', false, String(err?.stack || err).split('\n').slice(0, 3).join(' | '));
+  } finally {
+    for (const name of Object.keys(SETTINGS)) delete process.env[name];
+    blobs.__testing.reset();
+    await fake.close();
   }
 }
 

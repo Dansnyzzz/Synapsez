@@ -1805,4 +1805,6 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'That file did not arrive. Try sending it again.': 'Tệp đó chưa tới nơi. Hãy thử gửi lại.',
   'That file is not one you have just uploaded, or it has not finished uploading.':
     'Đây không phải tệp bạn vừa tải lên, hoặc tệp chưa tải lên xong.',
+  'That file is already a source on one of your projects. Upload it again to add it here too.':
+    'Tệp này đã là nguồn trong một dự án của bạn. Hãy tải nó lên lần nữa để thêm vào đây.',
 };

@@ -355,7 +355,10 @@ const TRASH_REMOVE_PER_CALL = 8;
 const PENDING_MINUTES = 15;
 // The columns that say where a row's bytes are. The store reads them and never hands them on: a key
 // carries the account's id, and a caller that wants one asks blobKeyOf.
-const STORAGE_COLUMNS = ['blob_key', 'blob_etag', 'thumb_key', 'pending_until'];
+const STORAGE_COLUMNS = ['blob_key', 'blob_etag', 'thumb_key', 'pending_until', 'words', 'words_etag'];
+// The most of a file's words kept beside it (schema 54, `attachments.words`): what a model is sent of
+// a document's words (server/attachments.js, OFFICE_MAX_CHARS).
+const WORDS_MAX_CHARS = 120_000;
 // What storage itself says when a file cannot be read: each a plain sentence for the person.
 const STORAGE_ERRORS = [BlobUnavailable, BlobChanged, BlobTooLarge, BlobMissing];
 // A preview as a data URL: the three picture types cleanThumb lets through.
@@ -2795,6 +2798,31 @@ export function createPgStore(connectionString) {
       );
       return rows.length > 0;
     },
+    // What a turn needs of a file it keeps back (attachments.js, withheldView; Task 4 review, I-2):
+    // `stamp`, the ETag of its bytes (null while they are in the database); `words`, the words kept
+    // from those bytes, only while they are still those bytes; and `visionText`. Null for a file
+    // this account does not have.
+    async keptBackOf(userId, id) {
+      const rows = await q(
+        `SELECT blob_etag, vision_text,
+                CASE WHEN words_etag IS NOT NULL AND words_etag = blob_etag THEN words END AS words
+           FROM attachments WHERE id = $1 AND user_id = $2 AND pending_until IS NULL`,
+        [id, userId],
+      );
+      const row = rows[0];
+      return row ? { stamp: row.blob_etag ?? null, words: row.words ?? null, visionText: row.vision_text ?? null } : null;
+    },
+    // Keep a file's words beside it, for the bytes whose ETag is `stamp`. Written only while the file
+    // still has those bytes, so words read just before a rewrite are never kept for the new ones.
+    async keepWords(userId, id, words, stamp) {
+      if (!stamp) return false;
+      const rows = await q(
+        `UPDATE attachments SET words = $3, words_etag = $4
+          WHERE id = $1 AND user_id = $2 AND blob_etag = $4 AND pending_until IS NULL RETURNING id`,
+        [id, userId, String(words ?? '').slice(0, WORDS_MAX_CHARS), stamp],
+      );
+      return rows.length > 0;
+    },
     /**
      * Everything the assistant made in one conversation, newest first.
      *
@@ -3083,7 +3111,8 @@ export function createPgStore(connectionString) {
            )
            UPDATE attachments
               SET data = $3, blob_key = $10, blob_etag = $11, bytes = $4, source = $5,
-                  name = COALESCE($6, name), mime = COALESCE($7, mime), created_at = NOW()
+                  name = COALESCE($6, name), mime = COALESCE($7, mime), created_at = NOW(),
+                  words = NULL, words_etag = NULL
             WHERE id = $1 AND user_id = $2 AND id IN (SELECT attachment_id FROM filed)
         RETURNING id, name, mime, kind, bytes, origin, created_at`,
           [id, userId, placed.data, bytes, source ?? null, name ?? null, mime ?? null, `${id}-v${revision}`, revision, placed.blobKey, placed.blobEtag],
@@ -4073,6 +4102,12 @@ export function createPgStore(connectionString) {
           LIMIT $3`,
         [userId, projectId, Math.max(1, Math.min(Number(limit) || 100, 500))],
       );
+    },
+    // Whether a source on one of this account's shelves holds this file as its original (Task 4
+    // review M-4): one upload backs at most one source, because deleting a source deletes its original.
+    async isShelved(userId, attachmentId) {
+      const rows = await q('SELECT 1 FROM project_files WHERE user_id = $1 AND attachment_id = $2 LIMIT 1', [userId, String(attachmentId)]);
+      return rows.length > 0;
     },
     async addProjectFile(userId, projectId, file) {
       // The preview first, where previews are kept, and taken back if the row does not go in.

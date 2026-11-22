@@ -1,4 +1,4 @@
-import { api, uploadThroughLink } from './api.js';
+import { api, shelveThroughLink } from './api.js';
 import { t, currentLanguage, localeTag } from './i18n.js';
 import { escapeHtml } from './markdown.js';
 import { openMenu } from './menu.js';
@@ -1174,12 +1174,8 @@ export function createProjectPage({
         const toStorage = !!limits?.objectStore;
         const [ready, { thumb }] = await preparedWithThumb(file, thumbnailFor, { limit: uploadLimit(limits), keep: toStorage });
         if (toStorage) {
-          const sent = await uploadThroughLink({ name: ready.name, mime: ready.mime, body: ready.file || fileOf(ready) });
-          // A file the shelf refused is not kept for nothing.
-          await api.addProjectFile(data.project.id, { attachmentId: sent.id, thumb }).catch((err) => {
-            api.deleteUpload(sent.id).catch(() => {});
-            throw err;
-          });
+          // An upload the shelf refused is let go; one it may hold is never deleted (shelveThroughLink).
+          await shelveThroughLink(data.project.id, { name: ready.name, mime: ready.mime, body: ready.file || fileOf(ready) }, thumb);
         } else {
           await api.addProjectFile(data.project.id, { ...ready, thumb });
         }
