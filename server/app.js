@@ -100,7 +100,7 @@ import { serviceKeyContext } from './secretContexts.js';
 import { chainTurn, continueTurn } from './turnContinue.js';
 import { refreshSecretPolicy, cutoverStatus, setRefuseV1 } from './secretsCutover.js';
 import { firecrawlAccount } from './firecrawl.js';
-import { SECURITY_HEADERS, HSTS } from './securityHeaders.js';
+import { securityHeaders, HSTS } from './securityHeaders.js';
 import { insightsConfig } from './insights.js';
 import { withTrace, newTraceId, annotate, log, mark, since } from './util/trace.js';
 import {
@@ -145,7 +145,7 @@ import { billingTick } from './billing/daily.js';
 import { mountBillingRoutes } from './routes/billing.js';
 import { flushOutbox } from './outbox.js';
 import { moveToObjectStorage, compactFileTables } from './blobs/move.js';
-import { blobBackend } from './blobs/index.js';
+import { blobBackend, isStorageError } from './blobs/index.js';
 import { mountConnectorRoutes } from './routes/connectors.js';
 import { translateErrors, translateEvent, languageOf, translateMessage } from './i18n/index.js';
 import { approximateLocation } from './whereabouts.js';
@@ -360,8 +360,9 @@ export function createApp() {
    * server/securityHeaders.js, which vercel.json mirrors for the static
    * frontend the CDN serves without passing through here.
    */
+  // The page policy as it stands now, with the file store's address when there is one (Task 5).
   app.use((req, res, next) => {
-    for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value);
+    for (const [name, value] of Object.entries(securityHeaders())) res.setHeader(name, value);
     // Only over TLS: sending HSTS from a plain-HTTP LAN address would make the
     // phone that saw it refuse to reach the app at all.
     if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
@@ -2086,6 +2087,27 @@ export function createApp() {
     wrap(async (req, res) => {
       await getStore().deleteProjectFile(req.user.id, req.params.fileId);
       res.json({ ok: true });
+    }),
+  );
+
+  // A source's preview picture, where the shelf's listing gives it as `thumbUrl` (one kept in object
+  // storage, Task 5): read here and served as the picture, for this account's own project only. It
+  // never changes for its id, so a browser keeps it.
+  api.get(
+    '/projects/:id/files/:fileId/thumb',
+    wrap(async (req, res) => {
+      let picture;
+      try {
+        picture = await getStore().getProjectFileThumb(req.user.id, req.params.id, req.params.fileId);
+      } catch (err) {
+        if (isStorageError(err)) return res.status(err.status).json({ error: clientError(err) });
+        throw err;
+      }
+      if (!picture) return res.status(404).json({ error: 'Not found' });
+      res.setHeader('Content-Type', picture.type);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+      res.send(picture.bytes);
     }),
   );
 

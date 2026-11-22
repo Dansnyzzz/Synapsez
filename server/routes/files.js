@@ -6,7 +6,19 @@ import crypto from 'node:crypto';
 import { limit as rateLimit, consume } from '../ratelimit.js';
 import { saveUpload, saveMachineFile, machineFileName, replaceWithRoom, describeUpload, cleanThumb, MAX_DIRECT_BYTES } from '../attachments.js';
 import { StorageFull, assertRoom } from '../storageQuota.js';
-import { BlobUnavailable, blobBackend, headBlob, newBlobKey, recordableEtag, signPut, storedTypeOf } from '../blobs/index.js';
+import {
+  BlobUnavailable,
+  blobBackend,
+  dispositionOf,
+  headBlob,
+  isRiskyType,
+  isStorageError,
+  newBlobKey,
+  recordableEtag,
+  signGet,
+  signPut,
+  storedTypeOf,
+} from '../blobs/index.js';
 import { maxAttachmentBytes } from '../store/pg.js';
 import { log } from '../util/trace.js';
 import { faviconFor, cleanHost } from '../favicon.js';
@@ -254,18 +266,9 @@ export function mountFileRoutes(api, { wrap, body }) {
   // Sound and video the same: a player plays them, and they run nothing.
   const INLINE_SAFE = /^(image\/(png|jpe?g|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)|application\/pdf|audio\/(mpeg|mp4|wav|x-wav|aac|ogg|opus|flac|webm)|video\/(mp4|webm|quicktime|mpeg|ogg))$/i;
 
-  /**
-   * A filename for the `Content-Disposition` header.
-   *
-   * The plain `filename=` parameter is bytes, not Unicode, so "Báo cáo.docx"
-   * either mangles or breaks the header depending on the client. The ASCII
-   * fallback goes there and the real name goes in `filename*`, which every
-   * browser released this decade prefers.
-   */
-  const asciiFilename = (name) =>
-    String(name)
-      .replace(/[\\"]/g, '')
-      .replace(/[^ -~]/g, '_') || 'file';
+  // A file that could not be read from storage is said as storage says it (a sentence and a status),
+  // never as the server failing.
+  const storageRefused = (res, err) => res.status(err.status).json({ error: clientError(err) });
 
   /**
    * Put a file in the person's own Google Drive.
@@ -353,7 +356,15 @@ export function mountFileRoutes(api, { wrap, body }) {
   api.get(
     '/attachments/:id/thumb',
     wrap(async (req, res) => {
-      const thumb = await getStore().getAttachmentThumb(req.user.id, req.params.id);
+      // Read here even when it is kept in object storage (Task 5): a preview is small, and served
+      // from this address a browser keeps it for good, where a signed link would change every time.
+      let thumb;
+      try {
+        thumb = await getStore().getAttachmentThumb(req.user.id, req.params.id);
+      } catch (err) {
+        if (isStorageError(err)) return storageRefused(res, err);
+        throw err;
+      }
       const m = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(thumb || '');
       if (!m) return res.status(404).json({ error: 'Not found' });
       res.setHeader('Content-Type', m[1]);
@@ -365,7 +376,33 @@ export function mountFileRoutes(api, { wrap, body }) {
   api.get(
     '/attachments/:id',
     wrap(async (req, res) => {
-      const file = await getStore().getAttachment(req.user.id, req.params.id);
+      const store = getStore();
+      const wantsDownload = req.query.download === '1' || req.query.download === 'true';
+
+      // Kept in object storage and nothing a browser would run (plan 2026-11-20-r2-file-storage,
+      // Task 5): the browser fetches it from there, through a link signed for this one file for five
+      // minutes, and its bytes never pass through here. Whose file it is is settled first, by the
+      // row being this account's. The link answers with the type and disposition this route would
+      // have (`type`), whatever the object was written with. It is never kept in a cache, so a file
+      // the assistant rewrites (at a new key, every time) is what the next request is sent to.
+      // Anything else is read and served here, as below: a page or a drawing under this route's own
+      // policy, a file still in the database, and one on the cloud computer.
+      if (blobBackend() === 'r2') {
+        const where = await store.blobKeyOf(req.user.id, req.params.id);
+        if (!where) return res.status(404).json({ error: 'Not found' });
+        if (where.blobKey && where.origin !== 'machine' && !isRiskyType(where.mime)) {
+          res.setHeader('Cache-Control', 'private, no-store');
+          return res.redirect(302, await signGet(where.blobKey, { download: wantsDownload, name: where.name, type: where.mime }));
+        }
+      }
+
+      let file;
+      try {
+        file = await store.getAttachment(req.user.id, req.params.id);
+      } catch (err) {
+        if (isStorageError(err)) return storageRefused(res, err);
+        throw err;
+      }
       if (!file) return res.status(404).json({ error: 'Not found' });
 
       /*
@@ -389,7 +426,6 @@ export function mountFileRoutes(api, { wrap, body }) {
         }
       }
 
-      const wantsDownload = req.query.download === '1' || req.query.download === 'true';
       const inline = !wantsDownload && INLINE_SAFE.test(file.mime);
 
       res.setHeader('Content-Type', inline ? file.mime : 'application/octet-stream');
@@ -406,10 +442,8 @@ export function mountFileRoutes(api, { wrap, body }) {
           ? 'private, no-cache, must-revalidate'
           : 'private, max-age=31536000, immutable',
       );
-      res.setHeader(
-        'Content-Disposition',
-        `${inline ? 'inline' : 'attachment'}; filename="${asciiFilename(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-      );
+      // The name as the signed link gives it, `'()*` escaped in `filename*` too (Task 1).
+      res.setHeader('Content-Disposition', dispositionOf(inline ? 'inline' : 'attachment', file.name));
       // Replaces the page policy for this response: a binary asset has no
       // scripts, styles or images of its own, and the viewer needs to frame it.
       res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self'");
@@ -504,7 +538,15 @@ export function mountFileRoutes(api, { wrap, body }) {
   api.get(
     '/attachments/:id/run',
     wrap(async (req, res) => {
-      const file = await getStore().getAttachment(req.user.id, req.params.id);
+      // Read here wherever its bytes are kept, and never sent elsewhere: this policy is what holds
+      // the page in (Task 5).
+      let file;
+      try {
+        file = await getStore().getAttachment(req.user.id, req.params.id);
+      } catch (err) {
+        if (isStorageError(err)) return storageRefused(res, err);
+        throw err;
+      }
       if (!file) return res.status(404).json({ error: 'Not found' });
 
       if (file.origin !== 'generated' || !RUNNABLE.has(extensionOf(file.name))) {

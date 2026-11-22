@@ -770,6 +770,10 @@ export function createProjectPage({
       </div>`;
   }
 
+  // A source's picture: where the listing says to fetch it (`thumbUrl`, one kept in object storage,
+  // Task 5), or the small copy it came with.
+  const shotOf = (file) => file.thumbUrl || file.thumb || null;
+
   /**
    * One source, as a card.
    *
@@ -788,15 +792,13 @@ export function createProjectPage({
       .filter(Boolean)
       .join(' · ');
 
-    // thumbUrl: Task 5. A preview kept in object storage comes as `file.thumbUrl`, with `thumb` null
-    // (store.listProjectFiles); its route arrives with the signed downloads, so it is not drawn yet.
     return `
       <div class="card${selected.has(file.id) ? ' is-picked' : ''}" data-file="${escapeHtml(file.id)}">
         <button class="card__open" type="button" data-open="${escapeHtml(file.id)}"
                 aria-label="${escapeHtml(file.name)}">
           ${
-            file.thumb
-              ? `<span class="card__shot"><img src="${escapeHtml(file.thumb)}" alt="" loading="lazy"></span>`
+            shotOf(file)
+              ? `<span class="card__shot"><img src="${escapeHtml(shotOf(file))}" alt="" loading="lazy"></span>`
               : `<span class="card__name">${escapeHtml(file.name)}</span>`
           }
           <span class="card__foot">
@@ -972,14 +974,15 @@ export function createProjectPage({
     body.innerHTML = '';
 
     const canGet = !!file.attachment_id;
-    const href = canGet ? `/api/attachments/${encodeURIComponent(file.attachment_id)}` : null;
+    // `download=1`: a file kept in object storage is fetched from there (Task 5), and a browser
+    // ignores `download` on a link that ends elsewhere, so the answer itself has to say "save this".
+    const href = canGet ? `/api/attachments/${encodeURIComponent(file.attachment_id)}?download=1` : null;
 
-    // thumbUrl: Task 5 (see the card above).
-    if (file.thumb) {
+    if (shotOf(file)) {
       const figure = document.createElement('div');
       figure.className = `sourceview__figure${file.kind === 'document' ? ' is-paper' : ''}`;
       const img = document.createElement('img');
-      img.src = file.thumb;
+      img.src = shotOf(file);
       img.alt = file.name;
       figure.append(img);
 
@@ -1014,7 +1017,7 @@ export function createProjectPage({
 
     // Without a thumbnail there is nothing to hover, so the download is its own
     // button rather than something nobody would find.
-    if (href && !file.thumb) {
+    if (href && !shotOf(file)) {
       const get = document.createElement('a');
       get.className = 'btn btn--primary sourceview__plainget';
       get.href = href;
@@ -1072,19 +1075,19 @@ export function createProjectPage({
       if (file.attachment_id) {
         const get = document.createElement('a');
         get.className = 'btn btn--tiny';
-        get.href = `/api/attachments/${encodeURIComponent(file.attachment_id)}`;
+        // `download=1` for the reason showSource gives.
+        get.href = `/api/attachments/${encodeURIComponent(file.attachment_id)}?download=1`;
         get.download = file.name;
         get.textContent = t('proj.download');
         head.append(get);
       }
       view.append(head);
 
-      // thumbUrl: Task 5 (see the card above).
-      if (file.thumb) {
+      if (shotOf(file)) {
         const figure = document.createElement('div');
         figure.className = `browse__figure${file.kind === 'document' ? ' is-paper' : ''}`;
         const img = document.createElement('img');
-        img.src = file.thumb;
+        img.src = shotOf(file);
         img.alt = file.name;
         figure.append(img);
         view.append(figure);

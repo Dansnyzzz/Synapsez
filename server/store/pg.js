@@ -674,8 +674,15 @@ export function createPgStore(connectionString) {
     const type = pictureType(bytes);
     return type ? `data:${type};base64,${bytes.toString('base64')}` : null;
   }
+  // The same preview as the picture itself, `{ type, bytes }`, for a route that serves it; null as
+  // thumbOf is, and for a data URL that is not one of the three picture types.
+  async function pictureOf(row) {
+    const picture = THUMB_URL.exec(String((await thumbOf(row)) ?? ''));
+    return picture ? { type: picture[1], bytes: Buffer.from(picture[2], 'base64') } : null;
+  }
   // A shelf row as the page gets it: a preview held in storage is an address to fetch it from (the
-  // route comes with the signed downloads), one still in the database comes inline, and never the key.
+  // route behind it, in app.js, reads it with getProjectFileThumb), one still in the database comes
+  // inline, and never the key.
   const shelfRow = (projectId) => (row) => {
     if (!row) return row;
     const { thumb_key: key, ...rest } = row;
@@ -2666,6 +2673,31 @@ export function createPgStore(connectionString) {
       const row = rows[0];
       return row ? { blobKey: row.blob_key ?? null, mime: row.mime, name: row.name, origin: row.origin } : null;
     },
+    // Where a file's bytes were at `at`, chosen as getAttachmentAt chooses them (PRV-011), for the
+    // shared-conversation route that hands out a signed link (Task 5): the file's own when it was
+    // last written by then, otherwise the newest version written by then, with that version's key,
+    // name and type. Null where getAttachmentAt is null.
+    async blobKeyAt(userId, id, at) {
+      if (!at) return null;
+      const found = await q(
+        `SELECT blob_key, mime, name, origin, created_at <= $3::timestamptz AS settled
+           FROM attachments WHERE id = $1 AND user_id = $2 AND pending_until IS NULL`,
+        [id, userId, at],
+      );
+      const current = found[0];
+      if (!current) return null;
+      const where = (row) => ({ blobKey: row.blob_key ?? null, mime: row.mime, name: row.name, origin: current.origin });
+      if (current.settled) return where(current);
+      const rows = await q(
+        `SELECT blob_key, mime, name
+           FROM attachment_versions
+          WHERE user_id = $1 AND attachment_id = $2 AND created_at <= $3::timestamptz - interval '1 millisecond'
+          ORDER BY created_at DESC, revision DESC
+          LIMIT 1`,
+        [userId, id, at],
+      );
+      return rows[0] ? where(rows[0]) : null;
+    },
     /**
      * A file as it stood at `at` — for a conversation shared as a snapshot
      * (PRV-011). The messages of a shared link stop at `shared_at`; its files
@@ -2744,6 +2776,18 @@ export function createPgStore(connectionString) {
         [token],
       );
       return withBytes(rows[0]);
+    },
+    // Where the file a share link points at keeps its bytes, for the same route when it hands out a
+    // signed link instead (Task 5): the row getSharedAttachment reads, and null where it is null.
+    async sharedBlobKeyOf(token) {
+      if (!token) return null;
+      const rows = await q(
+        `SELECT blob_key, mime, name, origin
+           FROM attachments WHERE share_token = $1 AND origin = 'generated' AND pending_until IS NULL`,
+        [token],
+      );
+      const row = rows[0];
+      return row ? { blobKey: row.blob_key ?? null, mime: row.mime, name: row.name, origin: row.origin } : null;
     },
     /**
      * Several at once, for the transcript loader.
@@ -4078,6 +4122,17 @@ export function createPgStore(connectionString) {
         [userId, projectId],
       );
       return rows.map(shelfRow(projectId));
+    },
+    // One source's preview picture, `{ type, bytes }`, wherever it is kept: the route behind a shelf
+    // row's `thumbUrl` (Task 5). Null when this account has no such source on that project, or it
+    // has no preview.
+    async getProjectFileThumb(userId, projectId, fileId) {
+      const rows = await q('SELECT thumb, thumb_key FROM project_files WHERE user_id = $1 AND project_id = $2 AND id = $3', [
+        userId,
+        String(projectId),
+        String(fileId),
+      ]);
+      return pictureOf(rows[0]);
     },
     /** With the text, for the turn that is about to be grounded in it. */
     /**

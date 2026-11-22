@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import { getStore } from '../store/index.js';
 import { extensionOf, RUNNABLE } from '../office/index.js';
+import { blobBackend, dispositionOf, isRiskyType, isStorageError, signGet } from '../blobs/index.js';
+import { languageOf, translateMessage } from '../i18n/index.js';
+import { clientError } from '../util/clientError.js';
 
 /**
  * A link to something the assistant made, that opens without signing in.
@@ -70,11 +73,6 @@ export function withVisitorShim(html) {
   return head ? text.replace(head[0], `${head[0]}${VISITOR_SHIM}`) : `${VISITOR_SHIM}${text}`;
 }
 
-const asciiFilename = (name) =>
-  String(name)
-    .replace(/[\\"]/g, '')
-    .replace(/[^ -~]/g, '_') || 'file';
-
 /**
  * The owner's side: make a link, read it back, take it away.
  *
@@ -142,18 +140,44 @@ export function mountPublicShare(app, { wrap }) {
     '/api/share/:token',
     wrap(async (req, res) => {
       const token = String(req.params.token || '');
-      const file = TOKEN.test(token) ? await getStore().getSharedAttachment(token) : null;
+      const store = getStore();
+      const usable = TOKEN.test(token);
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
       res.setHeader('Referrer-Policy', 'no-referrer');
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      if (!file) {
+      const gone = () => {
         res.setHeader('Content-Security-Policy', "default-src 'none'");
         return res.status(404).type('text/plain').send('This link does not exist, or was taken back.');
+      };
+      const wantsDownload = req.query.download === '1';
+
+      // Kept in object storage, and not a page, a drawing or words shown as text (Task 5): the
+      // visitor is sent to it through a link signed for five minutes, by the same rules as the
+      // signed-in route (files.js). The token is the only permission, so a link taken back finds no
+      // row and hands out nothing. A picture or a PDF opens in place; anything else downloads.
+      if (usable && blobBackend() === 'r2') {
+        const where = await store.sharedBlobKeyOf(token);
+        if (!where) return gone();
+        const shownHere = !wantsDownload && (RUNNABLE.has(extensionOf(where.name)) || TEXTUAL.test(where.mime));
+        if (where.blobKey && !shownHere && !isRiskyType(where.mime)) {
+          res.setHeader('Cache-Control', 'private, no-store');
+          const download = wantsDownload || !INLINE_SAFE.test(where.mime);
+          return res.redirect(302, await signGet(where.blobKey, { download, name: where.name, type: where.mime }));
+        }
       }
 
+      let file;
+      try {
+        file = usable ? await store.getSharedAttachment(token) : null;
+      } catch (err) {
+        if (!isStorageError(err)) throw err;
+        res.setHeader('Content-Security-Policy', "default-src 'none'");
+        return res.status(err.status).type('text/plain').send(translateMessage(clientError(err), languageOf(req)));
+      }
+      if (!file) return gone();
+
       const bytes = Buffer.from(file.data, 'base64');
-      const wantsDownload = req.query.download === '1';
 
       if (!wantsDownload && RUNNABLE.has(extensionOf(file.name))) {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -179,10 +203,7 @@ export function mountPublicShare(app, { wrap }) {
         'Content-Type',
         inline ? (TEXTUAL.test(file.mime) ? 'text/plain; charset=utf-8' : file.mime) : 'application/octet-stream',
       );
-      res.setHeader(
-        'Content-Disposition',
-        `${inline ? 'inline' : 'attachment'}; filename="${asciiFilename(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
-      );
+      res.setHeader('Content-Disposition', dispositionOf(inline ? 'inline' : 'attachment', file.name));
       // No `sandbox` here: Chrome refuses to open a PDF in a sandboxed document,
       // and a picture or a PDF runs nothing of its own for it to contain.
       res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");

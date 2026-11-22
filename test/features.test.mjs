@@ -430,7 +430,8 @@ section('page views and speed: on Vercel only, the path only, never against the 
   const csp = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')).headers[0].headers.find((h) => h.key === 'Content-Security-Policy').value;
   // The one addition is the cloud browser's socket to the account's own machine, on E2B or Vercel — nothing for these.
   // script-src's one other origin is Google's loader for the Drive Picker (2026-11-18), not theirs.
-  check('  and the policy was not widened for them', /script-src 'self' https:\/\/apis\.google\.com;/.test(csp) && /connect-src 'self'(?: https:\/\/\*\.e2b\.app)?(?: wss:\/\/\*\.e2b\.app)?(?: wss:\/\/\*\.vercel\.run)?;/.test(csp));
+  // connect-src also reaches the file store, where uploads go (2026-11-20 file storage, Task 5).
+  check('  and the policy was not widened for them', /script-src 'self' https:\/\/apis\.google\.com;/.test(csp) && /connect-src 'self'(?: https:\/\/\*\.e2b\.app)?(?: wss:\/\/\*\.e2b\.app)?(?: wss:\/\/\*\.vercel\.run)?(?: https:\/\/\*\.r2\.cloudflarestorage\.com)?;/.test(csp));
   const appSrc = fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
   const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
   check('the app starts it from the session, and says so only where it measures', /startInsights\(session\.insights\)/.test(appSrc) && /insightsNote\.hidden = !session\.insights/.test(appSrc) && /id="insights-note" data-i18n="memory\.insights" hidden/.test(html));
@@ -859,6 +860,43 @@ section('a file that must be shrunk is not decoded twice at once (PERF-021)');
   if (!hadReader) delete globalThis.FileReader;
   const src = fs.readFileSync(new URL('../public/js/attachments.js', import.meta.url), 'utf8');
   check('the composer uses it rather than starting both at once', /await preparedWithThumb\(file, /.test(src) && !/Promise\.all\(\[\s*prepareUpload/.test(src));
+}
+
+// Task 4 review, carried into Task 5: the two refusals that say what the limit is of say it by where
+// the file goes. Straight to storage it is what a file can be (25 MB); through the app it is what one
+// request can carry (3 MB), which is less than a file may be once it is here (5 MB).
+section('a file over the limit is told what the limit is of, by where it goes');
+{
+  const { prepareUpload, MAX_UPLOAD_BYTES } = await import('../public/js/shrink.js');
+  const { en } = await import('../public/js/locales/en.js');
+  const { vi } = await import('../public/js/locales/vi.js');
+  const MB = 1024 * 1024;
+  const picked = (name, type, bytes) => new File([new Uint8Array(bytes)], name, { type });
+  const refusal = (file, options) => prepareUpload(file, options).then(() => '', (err) => err.message);
+  const here = await refusal(picked('clip.mov', 'video/quicktime', MAX_UPLOAD_BYTES + 1), { limit: MAX_UPLOAD_BYTES });
+  const there = await refusal(picked('clip.mov', 'video/quicktime', 25 * MB + 1), { limit: 25 * MB, keep: true });
+  check(
+    'through the app: over the 3 MB a request can carry',
+    here === 'clip.mov is 3.0MB, over the 3.0MB a request can carry, and this kind of file cannot be made smaller without changing it. Save a smaller version and send that.',
+    here,
+  );
+  check(
+    'straight to storage: over the 25 MB a file can be',
+    there === 'clip.mov is 25.0MB, over the 25.0MB a file can be, and this kind of file cannot be made smaller without changing it. Save a smaller version and send that.',
+    there,
+  );
+  // A PDF with no words to send instead: pdf.js does not load here, which reads as a scan.
+  const scanHere = await refusal(picked('scan.pdf', 'application/pdf', MAX_UPLOAD_BYTES + 1), { limit: MAX_UPLOAD_BYTES });
+  const scanThere = await refusal(picked('scan.pdf', 'application/pdf', 25 * MB + 1), { limit: 25 * MB, keep: true });
+  check('  a scan the same way', /over the 3\.0MB a request can carry, and it has no text/.test(scanHere) && /over the 25\.0MB a file can be, and it has no text/.test(scanThere), `${scanHere} | ${scanThere}`);
+  check(
+    '  both sentences, both ways, in both languages',
+    ['pdf', 'other'].every(
+      (why) =>
+        /a file can be/.test(en[`upload.tooBig.${why}`]) && /a request can carry/.test(en[`upload.tooBig.${why}-request`]) &&
+        /cho một tệp/.test(vi[`upload.tooBig.${why}`]) && /mà một yêu cầu chịu được/.test(vi[`upload.tooBig.${why}-request`]),
+    ),
+  );
 }
 
 section('Home and End on a scatter chart reach the first and last visible point (CODE-038)');

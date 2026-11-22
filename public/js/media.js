@@ -161,6 +161,10 @@ export function mediaTools({ blob, name }) {
 /** An image already on the server, as a PNG blob (clipboards take PNG, not JPEG). */
 export async function imageUrlToPng(src) {
   const img = new Image();
+  // A picture kept in object storage arrives from there (a redirect, Task 5), and one drawn onto a
+  // canvas from another address without asking first leaves nothing to read back. Asked for this
+  // way, this app's own address still sends its cookie, and storage's answer lets it be read.
+  img.crossOrigin = 'anonymous';
   img.src = src;
   await img.decode();
   const canvas = document.createElement('canvas');

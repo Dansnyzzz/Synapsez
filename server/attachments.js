@@ -572,14 +572,17 @@ const docKey = (row, stamp = null) => `${row.id}:${stamp || contentTag(row)}`;
  * thirty times for the report that made this worth doing. Kept smaller than the
  * text cache because pictures are the expensive thing to hold.
  */
+// Keyed like the text (`docKey`), by the bytes they came out of and not the id alone (Task 4 review):
+// a rewrite keeps the id, so an instance that drew the old copy would otherwise go on handing out its
+// pictures for the new one, whichever instance did the rewrite.
 const documentMedia = new Map();
 const MEDIA_CACHE = 6;
 
-function rememberMedia(id, media) {
-  if (documentMedia.size >= MEDIA_CACHE && !documentMedia.has(id)) {
+function rememberMedia(key, media) {
+  if (documentMedia.size >= MEDIA_CACHE && !documentMedia.has(key)) {
     documentMedia.delete(documentMedia.keys().next().value);
   }
-  documentMedia.set(id, media);
+  documentMedia.set(key, media);
   return media;
 }
 
@@ -591,12 +594,13 @@ function rememberMedia(id, media) {
  * ask is from a preview this server generated.
  */
 export function mediaOf(row, index) {
-  let media = documentMedia.get(row.id);
+  if (row.kind !== 'office') return null;
+  const key = docKey(row);
+  let media = documentMedia.get(key);
   if (!media) {
-    if (row.kind !== 'office') return null;
     try {
       const read = readOffice(officeFormat(row.name, row.mime), Buffer.from(row.data, 'base64'));
-      media = rememberMedia(row.id, read.media || []);
+      media = rememberMedia(key, read.media || []);
     } catch {
       return null;
     }
@@ -1248,15 +1252,18 @@ const SVG_PREVIEW_MAX = 2 * 1024 * 1024;
 export async function previewOf(row) {
   if (row.kind === 'office') {
     const format = officeFormat(row.name, row.mime);
+    // Which bytes these are, in each picture's address too: a rewrite is new addresses, so a browser
+    // that kept the old copy's pictures never shows them in the new one (Task 4 review).
+    const tag = contentTag(row);
     const read = await readOfficeAsync(format, Buffer.from(row.data, 'base64'), {
       // The pictures are fetched one at a time from a route of their own rather
       // than inlined as data URIs. A report with thirty figures would otherwise
       // arrive as one JSON body several times the size of the document, before
       // a single word of it could be drawn.
-      mediaSrc: (index) => `/api/attachments/${encodeURIComponent(row.id)}/media/${index}`,
+      mediaSrc: (index) => `/api/attachments/${encodeURIComponent(row.id)}/media/${index}?v=${tag}`,
     });
-    remember(docKey(row), { value: { text: read.text, format, meta: read.meta }, settled: true });
-    if (read.media?.length) rememberMedia(row.id, read.media);
+    remember(docKey(row, tag), { value: { text: read.text, format, meta: read.meta }, settled: true });
+    if (read.media?.length) rememberMedia(docKey(row, tag), read.media);
     // How wide a slide is against how tall, so its place is the right shape before its picture arrives.
     if (format === 'pptx') {
       try {

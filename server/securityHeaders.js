@@ -1,3 +1,5 @@
+import { objectStoreOrigin } from './blobs/index.js';
+
 /**
  * The response headers every page and every API answer carries — one list.
  *
@@ -21,27 +23,45 @@
  * layout measurements; script-src has no such escape hatch, which is the half
  * that matters.
  */
-export const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  // Google's loader for the Drive Picker (gapi), and nothing else from elsewhere.
-  "script-src 'self' https://apis.google.com",
-  "style-src 'self' 'unsafe-inline'",
-  // The cloud browser's live screen streams from the account's own machine, at
-  // an address E2B gives it under e2b.app, or Vercel under vercel.run.
-  "img-src 'self' data: blob: https://*.e2b.app https://*.vercel.run https://qr.sepay.vn",
-  "font-src 'self'",
-  // A YouTube link in a reply plays in place, from the no-cookie domain only;
-  // the Drive Picker opens in a frame of Google's.
-  "frame-src 'self' https://www.youtube-nocookie.com https://docs.google.com",
-  // The cloud browser's live screen and a person's gestures, over one socket
-  // straight to the account's machine — never through this app's server.
-  // And a big file's way straight to the account's machine, on a link signed for one path (routes/files.js).
-  "connect-src 'self' https://*.e2b.app wss://*.e2b.app wss://*.vercel.run",
-  "frame-ancestors 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "object-src 'none'",
-].join('; ');
+// `store` is the address of the object store a deployment keeps files in, or null where they stay in
+// the database (plan 2026-11-20-r2-file-storage, Task 5). A file's bytes come from there through a
+// signed link (a picture, a PDF in its frame, a recording) and the browser sends them there, so it
+// joins img-src, frame-src and connect-src, and media gets a directive of its own, which otherwise
+// falls back to default-src. Nothing else changes with it.
+function pagePolicy(store) {
+  const and = (sources) => (store ? `${sources} ${store}` : sources);
+  return [
+    "default-src 'self'",
+    // Google's loader for the Drive Picker (gapi), and nothing else from elsewhere.
+    "script-src 'self' https://apis.google.com",
+    "style-src 'self' 'unsafe-inline'",
+    // The cloud browser's live screen streams from the account's own machine, at
+    // an address E2B gives it under e2b.app, or Vercel under vercel.run.
+    `img-src ${and("'self' data: blob: https://*.e2b.app https://*.vercel.run https://qr.sepay.vn")}`,
+    ...(store ? [`media-src 'self' ${store}`] : []),
+    "font-src 'self'",
+    // A YouTube link in a reply plays in place, from the no-cookie domain only;
+    // the Drive Picker opens in a frame of Google's.
+    `frame-src ${and("'self' https://www.youtube-nocookie.com https://docs.google.com")}`,
+    // The cloud browser's live screen and a person's gestures, over one socket
+    // straight to the account's machine — never through this app's server.
+    // And a big file's way straight to the account's machine, on a link signed for one path (routes/files.js).
+    `connect-src ${and("'self' https://*.e2b.app wss://*.e2b.app wss://*.vercel.run")}`,
+    "frame-ancestors 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join('; ');
+}
+
+// The policy with files in the database: the text it has always had, which the tests compare with.
+export const CONTENT_SECURITY_POLICY = pagePolicy(null);
+
+// The policy this deployment's pages go out under now, with its store's address when it has one.
+// Read on every call, as the store's settings are: nothing about it is kept between requests.
+export function contentSecurityPolicy(store = objectStoreOrigin()) {
+  return pagePolicy(store);
+}
 
 /** Every header but HSTS, which only belongs on a response that came over TLS. */
 export const SECURITY_HEADERS = {
@@ -52,6 +72,18 @@ export const SECURITY_HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Permissions-Policy': 'geolocation=(), microphone=(), camera=(), interest-cohort=()',
 };
+
+// The same headers, with the policy as it stands now: what Express sends with every answer.
+export function securityHeaders() {
+  return { ...SECURITY_HEADERS, 'Content-Security-Policy': contentSecurityPolicy() };
+}
+
+// What the CDN sends with the page on a deployment (vercel.json, which test/deploy.test.mjs keeps
+// equal to this). It cannot read a setting, so it names every address an account's store can have,
+// `https://<account id>.r2.cloudflarestorage.com` (server/blobs/index.js): a deployment with files in
+// the database is allowed a host it never uses, and one with a store reaches it.
+export const STORE_HOSTS = 'https://*.r2.cloudflarestorage.com';
+export const CDN_SECURITY_HEADERS = { ...SECURITY_HEADERS, 'Content-Security-Policy': pagePolicy(STORE_HOSTS) };
 
 /**
  * Two years, every subdomain, and eligible for the browsers' preload list (owner,

@@ -1337,6 +1337,50 @@ section('a file storage cannot give just now is said so, and read again the next
   }
 }
 
+// Task 4 review, carried into Task 5: the pictures out of a document are kept by the bytes they came
+// out of (`docKey`), and each picture's address says which bytes (`?v=`). A rewrite keeps the id, so
+// keyed by the id an instance that drew the old copy went on serving its pictures for the new one,
+// and a browser that kept a picture under the same address went on showing it.
+section("a rewritten document is never shown with the old copy's pictures");
+{
+  const { previewOf, mediaOf, __testing } = await import('../server/attachments.js');
+  const { writeZip } = await import('../server/office/zip.js');
+  const RED = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const BLUE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  const part = (text) => Buffer.from(text, 'utf8');
+  // A Word document with one picture in it, shaped the way Word shapes one (test/office-images.test.mjs).
+  const docxWith = (picture, words) =>
+    writeZip([
+      { name: '[Content_Types].xml', data: part('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>') },
+      { name: '_rels/.rels', data: part('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>') },
+      {
+        name: 'word/document.xml',
+        data: part(
+          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:body><w:p><w:r><w:t>${words}</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="Figure 1" descr="The chart"/><a:graphic><a:graphicData><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rId5"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>`,
+        ),
+      },
+      { name: 'word/_rels/document.xml.rels', data: part('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>') },
+      { name: 'word/media/image1.png', data: picture },
+    ]).toString('base64');
+  // The same file, before and after a rewrite: the id stays, the bytes change.
+  const copy = (picture, words) => ({ id: 'doc-rewritten', name: 'report.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', kind: 'office', origin: 'generated', data: docxWith(picture, words) });
+  const pictureAddress = (preview) => /\/api\/attachments\/doc-rewritten\/media\/0[^"\\\s]*/.exec(JSON.stringify(preview))?.[0] || null;
+  const first = copy(RED, 'The first draft');
+  const second = copy(BLUE, 'The second draft');
+
+  __testing.forgetReads();
+  const firstAddress = pictureAddress(await previewOf(first));
+  check("the first copy's preview draws its picture, and the picture is the first copy's", !!firstAddress && !!mediaOf(first, 0)?.data?.equals(RED), String(firstAddress));
+  // Rewritten on another instance: this one drew the first copy, never the second, and is now asked
+  // for picture 0 of the file as it is.
+  const served = mediaOf(second, 0)?.data;
+  check('a rewrite done elsewhere: this instance serves the new picture, not the one it kept', !!served?.equals(BLUE), !served ? 'none' : served.equals(BLUE) ? 'the new picture' : served.equals(RED) ? 'the old picture' : 'another picture');
+  const secondAddress = pictureAddress(await previewOf(second));
+  check('  the new preview points at another address, so a browser that kept the old picture never shows it', !!secondAddress && secondAddress !== firstAddress, `${firstAddress} → ${secondAddress}`);
+  check('  each address says which bytes it is a picture of', /\?v=[0-9a-f]{32}$/.test(String(firstAddress)) && /\?v=[0-9a-f]{32}$/.test(String(secondAddress)), `${firstAddress} ${secondAddress}`);
+  check('  and the first copy, asked for again, is still its own', !!mediaOf(first, 0)?.data?.equals(RED));
+}
+
 server.close();
 await new Promise((r) => server.once('close', r));
 removeTemp(process.env.DATA_DIR);

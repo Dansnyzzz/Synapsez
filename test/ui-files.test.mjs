@@ -895,10 +895,10 @@ section('a drawing among the outputs of a project is drawn, not a 400 (owner, 20
 
 // Plan 2026-11-20-r2-file-storage, Task 4: a 12 MB PDF goes from the page straight to storage through
 // a signed link, and is confirmed. The stand-in plays storage, with a CORS rule for this page's
-// address, and the app is pointed at it for this section only. The page's own policy gains the
-// store's address (connect-src) in Task 5; until then this runs in a tab that does not apply it,
-// so what is checked is the upload and what the conversation does with it.
-section('a 12 MB PDF goes straight to storage, and stays with the conversation (Task 4)');
+// address, and the app is pointed at it for this section only. Task 5: all of it under the page's
+// own policy, which names the store's address, and the file comes back out the same way: downloaded,
+// a picture drawn through a signed link, and a page the assistant made still served by the app.
+section('a 12 MB PDF goes straight to storage, and stays with the conversation (Tasks 4 and 5)');
 {
   const blobs = await import('../server/blobs/index.js');
   const { startFakeR2 } = await import('./helpers/fakeR2.mjs');
@@ -945,22 +945,37 @@ section('a 12 MB PDF goes straight to storage, and stays with the conversation (
   await store.createChat(me.id, { id: 'c-direct', title: 'Straight to storage', model: 'auto' });
   await store.appendMessage(me.id, 'c-direct', { id: 'd-u0', role: 'user', text: 'a report is coming' });
   await store.appendMessage(me.id, 'c-direct', { id: 'd-a0', role: 'assistant', text: 'Ready for it.' });
-  // Task 5 lets the page's own policy reach the store (connect-src); until then this tab is one that
-  // does not apply it. Not a page served through a route here: Chrome takes a fulfilled page for a
-  // public one, and refuses its requests to this machine's own address.
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, bypassCSP: true });
+  // A tab of its own, loaded once the store is set, so its page goes out under the policy that names
+  // the store (Task 5). Nothing bypasses that policy: whatever it refuses, Chrome says on the console.
+  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
   await context.addCookies(await page.context().cookies());
   const tab = await context.newPage();
   tab.on('pageerror', (err) => {
     failures += 1;
     realLog(`  \x1b[31m[page error]\x1b[0m ${err.message}`);
   });
+  const refusedByPolicy = [];
+  // Set aside: the page asks a worker on this machine who it is (public/js/api.js, localDeviceId),
+  // an address the policy has never named, with files in the database or not. That refusal is older
+  // than storage and says nothing about it; any other is counted. The address a refusal is about is
+  // the first one Chrome names in it.
+  const WORKER_PROBE = 'http://127.0.0.1:8765/';
+  tab.on('console', (message) => {
+    const text = message.text();
+    if (!/Content Security Policy/i.test(text)) return;
+    const blocked = /https?:\/\/[^\s'"]+/.exec(text)?.[0] || '';
+    if (!blocked.startsWith(WORKER_PROBE)) refusedByPolicy.push(text.slice(0, 240));
+  });
   await tab.route('**/api/models/news*', (route) => (route.request().method() === 'GET' ? route.fulfill({ contentType: 'application/json', body: '{"model":null}' }) : route.continue()));
   const through = [];
+  // What the page itself asked the store for: method and object key.
+  const askedStore = [];
   tab.on('request', (request) => {
     const url = request.url();
+    if (url.startsWith(fake.url)) askedStore.push(`${request.method()} ${decodeURIComponent(new URL(url).pathname).replace(`/${SETTINGS.R2_BUCKET}/`, '')}`);
     if (url.startsWith(fake.url) || /\/api\/attachments(\/uploads|$)/.test(new URL(url).pathname)) through.push(`${request.method()} ${url.startsWith(fake.url) ? 'store' : new URL(url).pathname}`);
   });
+  const keyOf = async (id) => (await store.rawQuery('SELECT blob_key FROM attachments WHERE id = $1', [id]))[0]?.blob_key || null;
   const waitFor = async (test, ms = 20000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
@@ -1013,7 +1028,87 @@ section('a 12 MB PDF goes straight to storage, and stays with the conversation (
       }, kept?.id),
     );
     check('reopening the conversation shows it, its picture read back from storage', reopened);
-    // Task 5: the download button returns the same bytes (the redirect to a signed link lands then).
+
+    // ── Task 5: under the page's own policy, and back out of storage ──
+    const served = (await context.request.get(`${origin}/`)).headers()['content-security-policy'] || '';
+    check('the page goes out under a policy that reaches the store, and the upload above passed under it', served.includes(`connect-src 'self' https://*.e2b.app wss://*.e2b.app wss://*.vercel.run ${fake.url}`) && refusedByPolicy.length === 0, `${served.slice(0, 80)}… ${refusedByPolicy.join(' | ')}`);
+
+    // The download, as the viewer's Download makes it: a link with `download` and ?download=1.
+    const pdfKey = await keyOf(kept?.id);
+    const [download] = await Promise.all([
+      tab.waitForEvent('download', { timeout: 30000 }),
+      tab.evaluate((id) => {
+        const link = document.createElement('a');
+        link.href = `/api/attachments/${encodeURIComponent(id)}?download=1`;
+        link.download = 'twelve.pdf';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }, kept?.id),
+    ]);
+    const downloaded = fs.readFileSync(await download.path());
+    check(
+      'the download returns the same bytes, fetched by the browser from the store, under its name',
+      downloaded.equals(pdf) && download.suggestedFilename() === 'twelve.pdf' && askedStore.includes(`GET ${pdfKey}`),
+      `${downloaded.length} of ${pdf.length} bytes, ${download.suggestedFilename()}, ${askedStore.filter((a) => a.startsWith('GET')).length} store read(s) by the page`,
+    );
+
+    // A picture in a message with no small copy kept: its tile falls back to the picture itself,
+    // which comes through the redirect, from the store's address.
+    const DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const dot = await saveUpload(me.id, { name: 'dot.png', mime: 'image/png', data: DOT });
+    const dotKey = await keyOf(dot.id);
+    await store.appendMessage(me.id, 'c-direct', { id: 'd-u2', role: 'user', text: 'and a picture', attachments: [{ id: dot.id, name: dot.name, kind: dot.kind, mime: dot.mime, bytes: dot.bytes }] });
+    await store.appendMessage(me.id, 'c-direct', { id: 'd-a2', role: 'assistant', text: 'Seen.' });
+    await openChat();
+    const drawn = await waitFor(() =>
+      tab.evaluate((id) => {
+        const img = /** @type {HTMLImageElement | null} */ (document.querySelector(`#messages [data-file="${id}"] img`));
+        if (img) img.loading = 'eager';
+        return !!img && img.dataset.full === '1' && img.complete && img.naturalWidth > 0;
+      }, dot.id),
+    );
+    check(
+      'a PNG in a message, kept in storage, is drawn through the redirect, and the policy refuses nothing',
+      !!dotKey && drawn && askedStore.includes(`GET ${dotKey}`) && refusedByPolicy.length === 0,
+      `${drawn} ${askedStore.includes(`GET ${dotKey}`)} ${refusedByPolicy.join(' | ')}`,
+    );
+
+    // A page the assistant made, opened from its project's shelf: served by the app, never the store.
+    await store.createProject(me.id, { id: 'p-html', name: 'Pages' });
+    await store.createChat(me.id, { id: 'c-proj-html', title: 'A page', model: 'auto', projectId: 'p-html' });
+    const made = '<!doctype html><html><head></head><body><p id="made">Made here, served here</p></body></html>';
+    await store.createAttachment(me.id, { id: 'html-out', name: 'page.html', mime: 'text/html', kind: 'text', bytes: made.length, data: Buffer.from(made).toString('base64'), origin: 'generated', source: made, chatId: 'c-proj-html' });
+    const htmlKey = await keyOf('html-out');
+    const runs = [];
+    tab.on('response', (res) => {
+      if (/\/api\/attachments\/html-out\/run$/.test(new URL(res.url()).pathname)) runs.push({ status: res.status(), redirected: !!res.request().redirectedFrom(), url: res.url() });
+    });
+    await tab.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+    await tab.click('#open-projects');
+    await tab.waitForSelector('[data-project="p-html"]');
+    await tab.click('[data-project="p-html"]');
+    await tab.waitForSelector('[data-peek="html-out"] iframe');
+    const ran = await waitFor(async () => {
+      const frame = tab.frames().find((f) => /\/api\/attachments\/html-out\/run$/.test(f.url()));
+      return !!frame && (await frame.textContent('#made').catch(() => null)) === 'Made here, served here';
+    });
+    const opened = await tab.evaluate(async () => {
+      const res = await fetch('/api/attachments/html-out');
+      return { status: res.status, redirected: res.redirected, url: res.url, type: res.headers.get('content-type'), text: await res.text() };
+    });
+    check(
+      'a page the assistant made, opened from the shelf, is served by the app, not the store',
+      !!htmlKey && ran && runs.length > 0 && runs.every((r) => r.status === 200 && !r.redirected && r.url.startsWith(origin)) &&
+        opened.status === 200 && !opened.redirected && opened.url.startsWith(origin) && opened.type === 'application/octet-stream' && opened.text === made &&
+        !askedStore.some((a) => a.endsWith(htmlKey)),
+      JSON.stringify({ ran, runs, opened: { ...opened, text: opened.text.slice(0, 40) }, asked: askedStore.filter((a) => a.endsWith(String(htmlKey))) }),
+    );
+    check('  and the page policy refused nothing along the way', refusedByPolicy.length === 0, refusedByPolicy.join(' | '));
+    // The control: an address the policy does not name is refused, and said where this listens.
+    await tab.evaluate(() => fetch('http://127.0.0.1:9/not-named').catch(() => null));
+    const heard = await waitFor(async () => refusedByPolicy.length > 0, 5000);
+    check('  (a refusal would have been heard: a fetch to an address it does not name is refused, and said)', heard, refusedByPolicy.join(' | ') || 'nothing said');
   } catch (err) {
     check('this section ran to its end', false, String(err?.stack || err).split('\n').slice(0, 3).join(' | '));
   } finally {

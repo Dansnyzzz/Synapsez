@@ -298,7 +298,9 @@ const goesAsItIs = (file, limit) => file.size <= limit && !(isImage(String(file?
  *
  * `limit` is what may go as it is (`uploadLimit`). `keep` hands a file that
  * goes as it is back as itself (`file`), unread, for a send straight to
- * storage; anything made smaller still comes as `data`.
+ * storage; anything made smaller still comes as `data`. It is set exactly when
+ * the file goes straight to storage, so it also says what a refusal's limit is
+ * of: a file, there, or one request, here.
  *
  * @param {File} file
  * @param {{ limit?: number, keep?: boolean }} [options]
@@ -322,22 +324,22 @@ export async function prepareUpload(file, { limit = MAX_UPLOAD_BYTES, keep = fal
     // One no browser here can redraw goes as it is, if it fits.
     if (file.size <= limit) return keep ? { name, mime: type, file, note: null } : { name, mime: type, data: await readAsBase64(file), note: null };
     // A photograph that is still too big after all that is a very large photo.
-    throw new Error(tooBig(name, file.size, 'image', limit));
+    throw new Error(tooBig(name, file.size, 'image', limit, keep));
   }
 
   if (isPdf(type, name)) {
     const text = await pdfToText(file).catch(() => null);
     if (text && bytesOf(text.data) <= limit) return text;
-    throw new Error(tooBig(name, file.size, text ? 'pdf-long' : 'pdf', limit));
+    throw new Error(tooBig(name, file.size, text ? 'pdf-long' : 'pdf', limit, keep));
   }
 
   if (isOffice(name)) {
     const slim = await slimOffice(file).catch(() => null);
     if (slim && bytesOf(slim.data) <= limit) return slim;
-    throw new Error(tooBig(name, file.size, slim ? 'office-long' : 'other', limit));
+    throw new Error(tooBig(name, file.size, slim ? 'office-long' : 'other', limit, keep));
   }
 
-  throw new Error(tooBig(name, file.size, 'other', limit));
+  throw new Error(tooBig(name, file.size, 'other', limit, keep));
 }
 
 /** What `prepareUpload` made, as a file again: something to draw a thumbnail from. */
@@ -372,10 +374,15 @@ export async function preparedWithThumb(file, thumbnail, options = {}) {
   return [ready, await thumbnail(source).catch(() => none)];
 }
 
+// The two sentences that say what the limit is of (Task 4 review): with files going straight to
+// storage (`toStorage`) it is what a file can be; otherwise it is what one request here can carry,
+// which is less than a file may be once it is here.
+const SAYS_WHAT_OF = new Set(['pdf', 'other']);
+
 /** Why this one could not be sent, and what would work. */
-function tooBig(name, size, why, limit = MAX_UPLOAD_BYTES) {
+function tooBig(name, size, why, limit = MAX_UPLOAD_BYTES, toStorage = false) {
   const mb = (n) => `${(n / 1024 / 1024).toFixed(1)}MB`;
-  return t(`upload.tooBig.${why}`)
+  return t(`upload.tooBig.${why}${!toStorage && SAYS_WHAT_OF.has(why) ? '-request' : ''}`)
     .replace('{name}', name)
     .replace('{size}', mb(size))
     .replace('{limit}', mb(limit));

@@ -5,6 +5,10 @@ import * as r2 from './r2.js';
 
 export { BlobMissing, BlobTooLarge, BlobChanged, BlobUnavailable } from './r2.js';
 
+// Whether a failure is one of storage's own four, each a plain sentence with a status, which a route
+// can answer with as it is.
+export const isStorageError = (err) => [r2.BlobMissing, r2.BlobTooLarge, r2.BlobChanged, r2.BlobUnavailable].some((kind) => err instanceof kind);
+
 // Where a file's bytes live (owner, 2026-11-20; docs/superpowers/specs/2026-11-20-r2-file-storage-design.md,
 // plan docs/superpowers/plans/2026-11-20-r2-file-storage.md). The only module that knows.
 //
@@ -128,9 +132,10 @@ export function isRiskyType(mime) {
   return RISKY.has(type) || type.endsWith('/xml') || type.endsWith('+xml');
 }
 
-// A Content-Disposition value, the name per RFC 6266: an ASCII stand-in in `filename` (as the
-// download route writes it) and the real name, RFC 5987-encoded, in `filename*`.
-function dispositionOf(kind, name) {
+// A Content-Disposition value, the name per RFC 6266: an ASCII stand-in in `filename` and the real
+// name, RFC 5987-encoded, in `filename*`. The routes that serve a file themselves write theirs with
+// this too, so a name says the same whichever way its file comes (Task 5).
+export function dispositionOf(kind, name) {
   const disposition = kind === 'inline' ? 'inline' : 'attachment';
   // Through UTF-8 and back, so a lone surrogate becomes U+FFFD instead of making encodeURIComponent throw.
   const text = Buffer.from(String(name ?? ''), 'utf8').toString('utf8');

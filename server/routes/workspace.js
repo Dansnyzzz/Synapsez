@@ -330,7 +330,9 @@ export function mountWorkspaceRoutes(api, { wrap, body }) {
       res.setHeader('Content-Type', picture.contentType);
       // The document itself may be rewritten, but picture *n* of the copy that
       // produced this preview never changes — and the preview is re-fetched
-      // whenever it does.
+      // whenever it does. Its addresses say which copy (`?v=`, previewOf), so a
+      // rewrite's pictures are never the old ones out of this cache. What is
+      // served is always from the bytes read just now (mediaOf).
       res.setHeader('Cache-Control', 'private, max-age=3600');
       res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self'");
       res.setHeader('X-Content-Type-Options', 'nosniff');

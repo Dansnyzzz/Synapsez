@@ -98,13 +98,21 @@ section('vercel.json');
    * frame-ancestors, no Referrer-Policy. vercel.json now declares them for every
    * non-API path; this keeps the two lists identical.
    */
-  const { SECURITY_HEADERS, HSTS } = await import('../server/securityHeaders.js');
+  const { SECURITY_HEADERS, CDN_SECURITY_HEADERS, STORE_HOSTS, CONTENT_SECURITY_POLICY, contentSecurityPolicy, HSTS } = await import('../server/securityHeaders.js');
   const staticRule = (conf.headers || []).find((h) => h.source === '/((?!api/).*)');
   const declared = Object.fromEntries((staticRule?.headers || []).map((h) => [h.key, h.value]));
   check('the static frontend has a header rule that leaves /api to Express', !!staticRule, JSON.stringify(conf.headers || []).slice(0, 120));
-  const expected = { ...SECURITY_HEADERS, 'Strict-Transport-Security': HSTS };
+  // The CDN cannot read a setting, so its page policy is Express's with every address an account's
+  // file store can have (plan 2026-11-20-r2-file-storage, Task 5); every other header is the same.
+  const expected = { ...CDN_SECURITY_HEADERS, 'Strict-Transport-Security': HSTS };
   const drift = Object.keys({ ...expected, ...declared }).filter((k) => expected[k] !== declared[k]);
-  check('  carrying exactly the headers Express sets', drift.length === 0, drift.join(', ') || 'identical');
+  check('  carrying exactly the headers Express sets, the page policy with every store address', drift.length === 0, drift.join(', ') || 'identical');
+  check(
+    '  which is the policy Express sends with a store at one of those addresses, and the same without one',
+    typeof contentSecurityPolicy === 'function' && declared['Content-Security-Policy'] === contentSecurityPolicy(STORE_HOSTS) && Object.keys(SECURITY_HEADERS).every((k) => k === 'Content-Security-Policy' || declared[k] === SECURITY_HEADERS[k]) &&
+      declared['Content-Security-Policy'].replace(/ https:\/\/\*\.r2\.cloudflarestorage\.com/g, '').replace("media-src 'self'; ", '') === CONTENT_SECURITY_POLICY,
+    declared['Content-Security-Policy'],
+  );
   // One script from elsewhere, Google's loader for the Drive Picker, and the Picker's own frame (owner, 2026-11-18).
   const directive = (csp, name) => (String(csp || '').split(/;\s*/).find((d) => d.startsWith(`${name} `)) || '').split(/\s+/).slice(1);
   const policies = [SECURITY_HEADERS['Content-Security-Policy'], declared['Content-Security-Policy']];

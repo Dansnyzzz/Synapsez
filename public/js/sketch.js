@@ -320,6 +320,9 @@ export function openSketch(src) {
       redraw();
     };
     base.onerror = () => finish(null);
+    // A picture already sent can arrive from object storage (a redirect, Task 5); asked for this way
+    // the canvas it is drawn on can still be saved (as imageUrlToPng in media.js does).
+    base.crossOrigin = 'anonymous';
     base.src = src;
     d.showModal();
   });

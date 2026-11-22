@@ -2104,6 +2104,313 @@ section('a file goes straight to storage through a signed link, and is confirmed
   }
 }
 
+// Plan 2026-11-20-r2-file-storage, Task 5: a file kept in object storage is fetched from there through
+// a short signed link, and what a browser would run is still served here, under this route's policy.
+// The store is the stand-in (test/helpers/fakeR2.mjs), whose `gets` counts every object read.
+section('a file kept in storage is fetched from there through a signed link; what a browser would run stays here (Task 5)');
+{
+  const blobs = await import('../server/blobs/index.js');
+  const { startFakeR2 } = await import('./helpers/fakeR2.mjs');
+  const { hashPassword } = await import('../server/crypto.js');
+  const { tinyPdf } = await import('./lib/pdf.mjs');
+  const { saveUpload, saveGenerated, saveMachineFile } = await import('../server/attachments.js');
+  const { CONTENT_SECURITY_POLICY } = await import('../server/securityHeaders.js');
+  const SETTINGS = { R2_ACCOUNT_ID: 'testaccount', R2_ACCESS_KEY_ID: 'test-access-key', R2_SECRET_ACCESS_KEY: 'test-secret-key', R2_BUCKET: 'test-bucket' };
+  const MB = 1024 * 1024;
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const OTHER_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const b64 = (text) => Buffer.from(text).toString('base64');
+  const fake = await startFakeR2({ bucket: SETTINGS.R2_BUCKET, accessKeyId: SETTINGS.R2_ACCESS_KEY_ID, secretAccessKey: SETTINGS.R2_SECRET_ACCESS_KEY });
+  const saved = Object.fromEntries(Object.keys(SETTINGS).map((k) => [k, process.env[k]]));
+  const useR2 = () => {
+    Object.assign(process.env, SETTINGS);
+    blobs.__testing.useEndpoint(fake.url);
+  };
+  const useDb = () => {
+    for (const k of Object.keys(SETTINGS)) delete process.env[k];
+    blobs.__testing.reset();
+  };
+  let accounts = 0;
+  const account = async (id) => {
+    const email = `${id}@example.com`;
+    const password = `${id}-long-enough-password`;
+    await store.createUser({ id, email, name: id, passwordHash: await hashPassword(password), role: 'user' });
+    const session = jar();
+    accounts += 1;
+    await session.call('POST', '/api/login', { email, password }, { headers: { 'x-real-ip': `10.71.0.${accounts}` } });
+    return { id, session };
+  };
+  // A request as a browser makes it, with the redirect left to the caller.
+  const raw = (who, url) => fetch(`${base}${url}`, { redirect: 'manual', headers: who?.session?.value ? { Cookie: who.session.value } : {} });
+  const linkOf = (res) => (res.headers.get('location') ? new URL(res.headers.get('location'), base) : null);
+  // Null where there is nothing to follow, so one missing redirect fails its own check and no other.
+  const follow = async (res) => (linkOf(res) ? fetch(linkOf(res)) : null);
+  const bytesOf = async (res) => (res ? Buffer.from(await res.arrayBuffer()) : Buffer.alloc(0));
+  const rowOf = async (id) => (await store.rawQuery('SELECT blob_key, data, thumb, thumb_key FROM attachments WHERE id = $1', [String(id)]))[0];
+  // A link to the store, for this object, good for 300 s, and never kept in a cache.
+  const signedFor = (res, key) => {
+    const at = linkOf(res);
+    return (
+      res.status === 302 &&
+      at?.origin === fake.url &&
+      at.searchParams.get('X-Amz-Expires') === '300' &&
+      decodeURIComponent(at.pathname) === `/${SETTINGS.R2_BUCKET}/${key}` &&
+      res.headers.get('cache-control') === 'private, no-store'
+    );
+  };
+  const said = (res) => `${res.status} ${res.headers.get('location') || ''} ${res.headers.get('cache-control') || ''}`;
+
+  try {
+    useR2();
+    const ann = await account('u-dl-ann');
+    const ben = await account('u-dl-ben');
+
+    // ── a file kept in storage that runs nothing ──
+    const png = await saveUpload(ann.id, { name: "Ảnh (1)'s*.png", mime: 'image/png', data: PNG });
+    const pngRow = await rowOf(png.id);
+    check('a picture sent with a store set is kept there, not in its row', !!pngRow?.blob_key && pngRow.data === null && fake.objects.has(pngRow.blob_key), JSON.stringify({ k: pngRow?.blob_key, d: pngRow?.data }));
+    let gets = fake.gets;
+    const shown = await raw(ann, `/api/attachments/${png.id}`);
+    check('GET of it: 302 to the store, on a link good for 300 s, never kept in a cache', signedFor(shown, pngRow?.blob_key), said(shown));
+    check('  its bytes never read here', fake.gets === gets, `${fake.gets - gets} read(s)`);
+    const fetched = await follow(shown);
+    const fetchedBytes = await bytesOf(fetched);
+    check('  following it gives the bytes, as the picture, shown in place', fetched?.status === 200 && fetchedBytes.equals(Buffer.from(PNG, 'base64')) && fetched.headers.get('content-type') === 'image/png' && /^inline/.test(fetched.headers.get('content-disposition') || ''), `${fetched?.status} ${fetched?.headers.get('content-type')} ${fetched?.headers.get('content-disposition')}`);
+    const saving = await raw(ann, `/api/attachments/${png.id}?download=1`);
+    const savedAs = saving.status === 302 ? await follow(saving) : null;
+    check(
+      "?download=1: an attachment under its own name, in filename* with '()* escaped",
+      signedFor(saving, pngRow?.blob_key) && savedAs?.status === 200 && savedAs.headers.get('content-disposition') === `attachment; filename="_nh (1)'s*.png"; filename*=UTF-8''%E1%BA%A2nh%20%281%29%27s%2A.png`,
+      `${said(saving)} ${savedAs?.headers.get('content-disposition')}`,
+    );
+
+    // ── what a browser would run: read through the store and served here ──
+    const page = await saveUpload(ann.id, { name: 'page.html', mime: 'text/html', data: b64('<h1>an uploaded page</h1>') });
+    const drawing = await saveUpload(ann.id, { name: "it's (a)*.svg", mime: 'image/svg+xml', data: b64('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>') });
+    for (const [what, file, body] of [
+      ['an HTML page', page, '<h1>an uploaded page</h1>'],
+      ['an SVG drawing', drawing, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'],
+    ]) {
+      const row = await rowOf(file.id);
+      gets = fake.gets;
+      const res = await raw(ann, `/api/attachments/${file.id}`);
+      const text = await res.text();
+      check(
+        `${what} kept in storage: 200 from here, as a download under this route's policy`,
+        !!row?.blob_key && res.status === 200 && !res.headers.get('location') && res.headers.get('content-type') === 'application/octet-stream' && res.headers.get('content-security-policy') === "default-src 'none'; frame-ancestors 'self'" && /^attachment/.test(res.headers.get('content-disposition') || ''),
+        `${res.status} ${res.headers.get('content-type')} ${res.headers.get('content-security-policy')}`,
+      );
+      check('  its bytes read through the store, once', text === body && fake.gets === gets + 1, `${fake.gets - gets} read(s)`);
+    }
+    const drawingRes = await raw(ann, `/api/attachments/${drawing.id}?download=1`);
+    check("  its name written as the signed link writes one, '()* escaped", drawingRes.headers.get('content-disposition') === `attachment; filename="it's (a)*.svg"; filename*=UTF-8''it%27s%20%28a%29%2A.svg`, String(drawingRes.headers.get('content-disposition')));
+
+    // ── whose file it is ──
+    gets = fake.gets;
+    const theirs = await raw(ben, `/api/attachments/${png.id}`);
+    const theirsText = await theirs.text();
+    const theirsSaved = await raw(ben, `/api/attachments/${png.id}?download=1`);
+    const theirsPage = await raw(ben, `/api/attachments/${page.id}`);
+    check(
+      "another account's file: 404, with no link to it anywhere and nothing read",
+      theirs.status === 404 && theirsSaved.status === 404 && theirsPage.status === 404 && ![theirs, theirsSaved, theirsPage].some((r) => r.headers.get('location')) && !/X-Amz|127\.0\.0\.1/.test(theirsText) && fake.gets === gets,
+      `${theirs.status} ${theirsSaved.status} ${theirsPage.status} ${fake.gets - gets} read(s)`,
+    );
+    const nobody = await raw(null, `/api/attachments/${png.id}`);
+    check('  and nobody signed in: 401, no link', nobody.status === 401 && !nobody.headers.get('location'), String(nobody.status));
+
+    // ── a file the assistant rewrites ──
+    const made = await saveGenerated(ann.id, { name: 'chart.png', mime: 'image/png', data: PNG });
+    const madeKey = (await rowOf(made.id))?.blob_key;
+    const before = await raw(ann, `/api/attachments/${made.id}`);
+    await store.replaceAttachment(ann.id, made.id, { data: OTHER_PNG, bytes: Buffer.from(OTHER_PNG, 'base64').length, name: 'chart.png', mime: 'image/png' });
+    const newKey = (await rowOf(made.id))?.blob_key;
+    const after = await raw(ann, `/api/attachments/${made.id}`);
+    const afterBytes = after.status === 302 ? await bytesOf(await follow(after)) : null;
+    check(
+      'a file the assistant made: the link is never kept, and after a rewrite it is to the new bytes, at a new key',
+      signedFor(before, madeKey) && signedFor(after, newKey) && madeKey !== newKey && !!afterBytes?.equals(Buffer.from(OTHER_PNG, 'base64')),
+      `${said(before)} | ${said(after)}`,
+    );
+
+    // ── a page the assistant made, running ──
+    const app = await saveGenerated(ann.id, { name: 'quiz.html', mime: 'text/html', data: b64('<html><head></head><body><p>a quiz</p></body></html>') });
+    gets = fake.gets;
+    const run = await raw(ann, `/api/attachments/${app.id}/run`);
+    const runText = await run.text();
+    check(
+      'a page the assistant made runs from here, read through the store, never sent to it',
+      !!(await rowOf(app.id))?.blob_key && run.status === 200 && !run.headers.get('location') && /sandbox allow-scripts/.test(run.headers.get('content-security-policy') || '') && runText.includes('<p>a quiz</p>') && fake.gets === gets + 1,
+      `${run.status} ${run.headers.get('location') || ''} ${fake.gets - gets} read(s)`,
+    );
+
+    // ── a file on the cloud computer, as with files in the database ──
+    const far = await saveMachineFile(ann.id, { name: 'huge.mp4', mime: 'video/mp4', bytes: 50 * MB, path: 'out/huge.mp4' });
+    const farR2 = await raw(ann, `/api/attachments/${far.id}`);
+    useDb();
+    const farDb = await raw(ann, `/api/attachments/${far.id}`);
+    useR2();
+    check('a file on the cloud computer is answered as it is without a store, and never sent to the store', farR2.status === farDb.status && !String(farR2.headers.get('location') || '').startsWith(fake.url), `${farR2.status} vs ${farDb.status}`);
+
+    // ── a file in the database, with no store set ──
+    useDb();
+    const kept = await saveUpload(ann.id, { name: 'here.png', mime: 'image/png', data: PNG });
+    const keptRes = await raw(ann, `/api/attachments/${kept.id}`);
+    const keptBytes = await bytesOf(keptRes);
+    check(
+      'with files in the database: 200 from here, the picture, kept a year, no redirect',
+      keptRes.status === 200 && !keptRes.headers.get('location') && keptBytes.equals(Buffer.from(PNG, 'base64')) && keptRes.headers.get('content-type') === 'image/png' && keptRes.headers.get('cache-control') === 'private, max-age=31536000, immutable',
+      `${keptRes.status} ${keptRes.headers.get('cache-control')}`,
+    );
+    const keptPolicy = (await raw(null, '/')).headers.get('content-security-policy');
+    const TODAY =
+      "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.e2b.app https://*.vercel.run https://qr.sepay.vn; font-src 'self'; frame-src 'self' https://www.youtube-nocookie.com https://docs.google.com; connect-src 'self' https://*.e2b.app wss://*.e2b.app wss://*.vercel.run; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+    check('  and the page policy is the one it has always been, word for word', keptPolicy === TODAY && CONTENT_SECURITY_POLICY === TODAY, String(keptPolicy));
+    useR2();
+
+    // ── the page policy with a store ──
+    const policy = (await raw(null, '/')).headers.get('content-security-policy') || '';
+    const apiPolicy = (await raw(null, '/api/session')).headers.get('content-security-policy') || '';
+    const storeAt = blobs.objectStoreOrigin();
+    const sources = (name) => (policy.split('; ').find((d) => d.startsWith(`${name} `)) || '').split(' ').slice(1);
+    check('with a store, img-src, media-src, connect-src and frame-src each reach it', storeAt === fake.url && ['img-src', 'media-src', 'connect-src', 'frame-src'].every((name) => sources(name).includes(storeAt)), policy);
+    check('  media-src: this origin and the store, nothing more', sources('media-src').join(' ') === `'self' ${storeAt}`, sources('media-src').join(' '));
+    check(
+      '  and nothing else changed',
+      policy.split(` ${storeAt}`).join('').replace("media-src 'self'; ", '') === CONTENT_SECURITY_POLICY && !sources('script-src').includes(storeAt) && !sources('default-src').includes(storeAt),
+      policy,
+    );
+    check('  on every answer, the API too', apiPolicy === policy);
+
+    // ── previews ──
+    const THUMB = `data:image/png;base64,${PNG}`;
+    const withThumb = await saveUpload(ann.id, { name: 'scan.pdf', mime: 'application/pdf', data: tinyPdf('A scan'), thumb: THUMB });
+    const thumbRow = await rowOf(withThumb.id);
+    gets = fake.gets;
+    const thumb = await raw(ann, `/api/attachments/${withThumb.id}/thumb`);
+    const thumbBytes = await bytesOf(thumb);
+    check(
+      'a preview kept in storage: 200 from here, the picture, kept a year, read from the store, no redirect',
+      !!thumbRow?.thumb_key && thumbRow.thumb === null && thumb.status === 200 && !thumb.headers.get('location') && thumb.headers.get('content-type') === 'image/png' && thumb.headers.get('cache-control') === 'private, max-age=31536000, immutable' && thumbBytes.equals(Buffer.from(PNG, 'base64')) && fake.gets === gets + 1,
+      `${thumb.status} ${thumb.headers.get('cache-control')} ${fake.gets - gets} read(s)`,
+    );
+    const theirThumb = await raw(ben, `/api/attachments/${withThumb.id}/thumb`);
+    check("  another account's: 404", theirThumb.status === 404, String(theirThumb.status));
+
+    await store.createProject(ann.id, { id: 'p-dl-ann', name: 'Shelf' });
+    await store.addProjectFile(ann.id, 'p-dl-ann', { id: 'pf-dl-r2', name: 'scan.pdf', mime: 'application/pdf', kind: 'document', bytes: 10, text: 'words', thumb: THUMB });
+    const listed = (await ann.session.call('GET', '/api/projects/p-dl-ann')).json?.files?.find((f) => f.id === 'pf-dl-r2');
+    gets = fake.gets;
+    const shelfThumb = listed?.thumbUrl ? await raw(ann, listed.thumbUrl) : null;
+    const shelfBytes = shelfThumb ? await bytesOf(shelfThumb) : null;
+    check(
+      "a source's preview kept in storage is listed as an address, and that address serves it the same way",
+      listed?.thumb === null && listed?.thumbUrl === '/api/projects/p-dl-ann/files/pf-dl-r2/thumb' && shelfThumb?.status === 200 && !shelfThumb.headers.get('location') && shelfThumb.headers.get('content-type') === 'image/png' && shelfThumb.headers.get('cache-control') === 'private, max-age=31536000, immutable' && !!shelfBytes?.equals(Buffer.from(PNG, 'base64')) && fake.gets === gets + 1,
+      `${JSON.stringify(listed)} ${shelfThumb?.status} ${fake.gets - gets} read(s)`,
+    );
+    const shelfTheirs = await raw(ben, '/api/projects/p-dl-ann/files/pf-dl-r2/thumb');
+    const shelfNobody = await raw(null, '/api/projects/p-dl-ann/files/pf-dl-r2/thumb');
+    await store.createProject(ben.id, { id: 'p-dl-ben', name: 'Not hers' });
+    const shelfElsewhere = await raw(ann, '/api/projects/p-dl-ben/files/pf-dl-r2/thumb');
+    check("  for the owner only: another account asking is 404, nobody signed in 401, another project's address 404", shelfTheirs.status === 404 && shelfNobody.status === 401 && shelfElsewhere.status === 404, `${shelfTheirs.status} ${shelfNobody.status} ${shelfElsewhere.status}`);
+
+    useDb();
+    const dbThumbFile = await saveUpload(ann.id, { name: 'old.pdf', mime: 'application/pdf', data: tinyPdf('Old'), thumb: THUMB });
+    await store.addProjectFile(ann.id, 'p-dl-ann', { id: 'pf-dl-db', name: 'old.pdf', mime: 'application/pdf', kind: 'document', bytes: 10, text: 'words', thumb: THUMB });
+    const dbThumb = await raw(ann, `/api/attachments/${dbThumbFile.id}/thumb`);
+    const dbThumbBytes = await bytesOf(dbThumb);
+    const dbListed = (await ann.session.call('GET', '/api/projects/p-dl-ann')).json?.files?.find((f) => f.id === 'pf-dl-db');
+    const dbShelf = await raw(ann, '/api/projects/p-dl-ann/files/pf-dl-db/thumb');
+    check(
+      'a preview in the database: as today, 200 from here, and a source carries it inline (its address works too)',
+      dbThumb.status === 200 && dbThumb.headers.get('cache-control') === 'private, max-age=31536000, immutable' && dbThumbBytes.equals(Buffer.from(PNG, 'base64')) && dbListed?.thumb === THUMB && !dbListed?.thumbUrl && dbShelf.status === 200,
+      `${dbThumb.status} ${JSON.stringify(dbListed).slice(0, 120)} ${dbShelf.status}`,
+    );
+    useR2();
+
+    // ── a share link ──
+    const report = await saveGenerated(ann.id, { name: 'report.pdf', mime: 'application/pdf', data: tinyPdf('Shared by link') });
+    const notes = await saveGenerated(ann.id, { name: 'notes.md', mime: 'text/markdown', data: b64('# Notes\n\nshown as words') });
+    const pathOf = async (id) => (await ann.session.call('POST', `/api/attachments/${id}/share`)).json?.path;
+    const reportPath = await pathOf(report.id);
+    const notesPath = await pathOf(notes.id);
+    const quizPath = await pathOf(app.id);
+    const reportKey = (await rowOf(report.id))?.blob_key;
+    gets = fake.gets;
+    const visit = await raw(null, reportPath);
+    const readHere = fake.gets - gets;
+    const visited = visit.status === 302 ? await follow(visit) : null;
+    const visitBody = visited ? await bytesOf(visited) : null;
+    check(
+      'a share link to a PDF kept in storage: 302 to the store, the same rules, and the PDF opens in place',
+      !!reportPath && signedFor(visit, reportKey) && readHere === 0 && visited?.status === 200 && visited.headers.get('content-type') === 'application/pdf' && /^inline/.test(visited.headers.get('content-disposition') || '') && !!visitBody?.equals(Buffer.from(tinyPdf('Shared by link'), 'base64')),
+      `${reportPath} ${said(visit)} ${visited?.headers.get('content-disposition')}`,
+    );
+    const visitSave = await raw(null, `${reportPath}?download=1`);
+    const visitSaved = visitSave.status === 302 ? await follow(visitSave) : null;
+    check('  ?download=1 there: an attachment', signedFor(visitSave, reportKey) && /^attachment; filename="report\.pdf"; filename\*=UTF-8''report\.pdf$/.test(visitSaved?.headers.get('content-disposition') || ''), `${said(visitSave)} ${visitSaved?.headers.get('content-disposition')}`);
+    const quizVisit = await raw(null, quizPath);
+    const quizText = await quizVisit.text();
+    const notesVisit = await raw(null, notesPath);
+    const notesText = await notesVisit.text();
+    const notesSave = await raw(null, `${notesPath}?download=1`);
+    const notesKey = (await rowOf(notes.id))?.blob_key;
+    check(
+      '  a shared page still runs from here, and shared words are still shown here as text; their download goes to the store',
+      quizVisit.status === 200 && /sandbox allow-scripts/.test(quizVisit.headers.get('content-security-policy') || '') && quizText.includes('<p>a quiz</p>') &&
+        notesVisit.status === 200 && /^text\/plain/.test(notesVisit.headers.get('content-type') || '') && notesText.includes('shown as words') &&
+        signedFor(notesSave, notesKey),
+      `${quizVisit.status} ${notesVisit.status} ${notesVisit.headers.get('content-type')} ${said(notesSave)}`,
+    );
+    await ann.session.call('DELETE', `/api/attachments/${report.id}/share`);
+    gets = fake.gets;
+    const revoked = await raw(null, reportPath);
+    check('  a link taken back: 404, no link handed out, nothing read', revoked.status === 404 && !revoked.headers.get('location') && fake.gets === gets, said(revoked));
+
+    // ── a shared conversation's files ──
+    await store.createChat(ann.id, { id: 'c-dl-shared', title: 'Shared', model: null });
+    const sent = await saveUpload(ann.id, { name: 'photo.png', mime: 'image/png', data: PNG });
+    const drawn = await saveGenerated(ann.id, { name: 'drawn.png', mime: 'image/png', data: PNG, chatId: 'c-dl-shared' });
+    await store.appendMessage(ann.id, 'c-dl-shared', { id: 'dl-u1', role: 'user', text: 'see these', attachments: [sent, drawn].map((f) => ({ id: f.id, name: f.name, kind: f.kind, mime: f.mime, bytes: f.bytes })) });
+    await store.appendMessage(ann.id, 'c-dl-shared', { id: 'dl-a1', role: 'assistant', text: 'seen' });
+    const sentKey = (await rowOf(sent.id))?.blob_key;
+    const drawnKey = (await rowOf(drawn.id))?.blob_key;
+    await new Promise((r) => setTimeout(r, 20));
+    const sharedPath = (await ann.session.call('POST', '/api/chats/c-dl-shared/share')).json?.path;
+    const chatToken = new URL(sharedPath || '/', base).searchParams.get('t');
+    await new Promise((r) => setTimeout(r, 20));
+    // Rewritten after it was shared: the link shows it as it was.
+    await store.replaceAttachment(ann.id, drawn.id, { data: OTHER_PNG, bytes: Buffer.from(OTHER_PNG, 'base64').length, name: 'drawn.png', mime: 'image/png' });
+    const visitor = { session: jar() };
+    await visitor.session.call('GET', `/api/shared-chat/${chatToken}`);
+    const sentVisit = await raw(visitor, `/api/attachments/${sent.id}`);
+    const sentBytes = sentVisit.status === 302 ? await bytesOf(await follow(sentVisit)) : null;
+    const drawnVisit = await raw(visitor, `/api/attachments/${drawn.id}`);
+    const drawnBytes = drawnVisit.status === 302 ? await bytesOf(await follow(drawnVisit)) : null;
+    check(
+      "a shared conversation's file kept in storage: 302 to the store, for a visitor with no account",
+      !!chatToken && /^eph_share=/.test(visitor.session.value) && signedFor(sentVisit, sentKey) && !!sentBytes?.equals(Buffer.from(PNG, 'base64')),
+      `${chatToken} ${said(sentVisit)}`,
+    );
+    const drawnNow = (await rowOf(drawn.id))?.blob_key;
+    check('  a file rewritten since: the copy as it stood when it was shared, at its own key', signedFor(drawnVisit, drawnKey) && drawnKey !== drawnNow && !!drawnBytes?.equals(Buffer.from(PNG, 'base64')), said(drawnVisit));
+    const outside = await raw(visitor, `/api/attachments/${png.id}`);
+    check("  a file the conversation does not name: no link, it is not the visitor's", outside.status === 401 && !outside.headers.get('location'), said(outside));
+    await ann.session.call('DELETE', '/api/chats/c-dl-shared/share');
+    const afterUnshare = await raw(visitor, `/api/attachments/${sent.id}`);
+    check('  a conversation no longer shared: no link handed out', [401, 404].includes(afterUnshare.status) && !afterUnshare.headers.get('location'), said(afterUnshare));
+  } catch (err) {
+    check('this section ran to its end', false, String(err?.stack || err).split('\n').slice(0, 3).join(' | '));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    blobs.__testing.reset();
+    await fake.close();
+  }
+}
+
 // ── signing out ─────────────────────────────────────────────────────
 section('signing out');
 {

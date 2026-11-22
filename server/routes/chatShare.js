@@ -7,6 +7,7 @@ import { audit } from '../audit.js';
 import { keepNewest } from '../chatLimit.js';
 import { assertRoomFor, StorageFull } from '../storageQuota.js';
 import { clientError } from '../util/clientError.js';
+import { blobBackend, dispositionOf, isRiskyType, isStorageError, signGet } from '../blobs/index.js';
 
 /**
  * A conversation shared by link.
@@ -369,7 +370,6 @@ async function sharedScope(token) {
 
 // The same raster formats as the signed-in file route (files.js): none can carry a script.
 const INLINE_SAFE = /^(image\/(png|jpe?g|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)|application\/pdf)$/i;
-const asciiFilename = (name) => String(name).replace(/[\\"]/g, '').replace(/[^ -~]/g, '_') || 'file';
 
 /**
  * Routes that need no session: the shared page's data, and the gate that lets
@@ -439,19 +439,47 @@ export function mountPublicChatShare(app, { wrap }) {
       const scope = await visitorScope(req);
       if (!scope || !scope.files.has(req.params.id)) return next();
       const store = getStore();
+      // A file storage could not hand over is said as storage says it, never as the server failing.
+      const refused = (err) => {
+        if (!isStorageError(err)) throw err;
+        res.status(err.status).json({ error: clientError(err) });
+      };
       if (req.path.endsWith('/thumb')) {
-        const thumb = await store.getAttachmentThumb(scope.chat.user_id, req.params.id);
+        let thumb;
+        try {
+          thumb = await store.getAttachmentThumb(scope.chat.user_id, req.params.id);
+        } catch (err) {
+          return refused(err);
+        }
         const m = /^data:(image\/(?:png|jpeg|webp));base64,(.+)$/.exec(thumb || '');
         if (!m) return res.status(404).json({ error: 'Not found' });
         return sendPicture(res, { type: m[1], data: Buffer.from(m[2], 'base64') });
       }
+      const wantsDownload = req.query.download === '1';
+      // Kept in object storage and nothing a browser would run (Task 5): the visitor is sent to the
+      // copy as it stood when the link was made, through a link signed for five minutes, by the same
+      // rules as the owner's route (files.js). Only a file this conversation names gets this far.
+      if (blobBackend() === 'r2') {
+        const where = await store.blobKeyAt(scope.chat.user_id, req.params.id, scope.chat.shared_at);
+        if (!where || where.origin === 'machine') return res.status(404).json({ error: 'Not found' });
+        if (where.blobKey && !isRiskyType(where.mime)) {
+          res.setHeader('Cache-Control', 'private, no-store');
+          const download = wantsDownload || !INLINE_SAFE.test(where.mime);
+          return res.redirect(302, await signGet(where.blobKey, { download, name: where.name, type: where.mime }));
+        }
+      }
       // As it stood when the link was made, like the messages (PRV-011).
-      const file = await store.getAttachmentAt(scope.chat.user_id, req.params.id, scope.chat.shared_at);
+      let file;
+      try {
+        file = await store.getAttachmentAt(scope.chat.user_id, req.params.id, scope.chat.shared_at);
+      } catch (err) {
+        return refused(err);
+      }
       // One on the owner's cloud computer is not a visitor's to wake.
       if (!file?.data) return res.status(404).json({ error: 'Not found' });
-      const inline = req.query.download !== '1' && INLINE_SAFE.test(file.mime);
+      const inline = !wantsDownload && INLINE_SAFE.test(file.mime);
       res.setHeader('Content-Type', inline ? file.mime : 'application/octet-stream');
-      res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${asciiFilename(file.name)}"; filename*=UTF-8''${encodeURIComponent(file.name)}`);
+      res.setHeader('Content-Disposition', dispositionOf(inline ? 'inline' : 'attachment', file.name));
       res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self'");
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'private, no-cache');
