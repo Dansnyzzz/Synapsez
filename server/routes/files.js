@@ -379,18 +379,21 @@ export function mountFileRoutes(api, { wrap, body }) {
       const store = getStore();
       const wantsDownload = req.query.download === '1' || req.query.download === 'true';
 
-      // Kept in object storage and nothing a browser would run (plan 2026-11-20-r2-file-storage,
-      // Task 5): the browser fetches it from there, through a link signed for this one file for five
-      // minutes, and its bytes never pass through here. Whose file it is is settled first, by the
-      // row being this account's. The link answers with the type and disposition this route would
-      // have (`type`), whatever the object was written with. It is never kept in a cache, so a file
-      // the assistant rewrites (at a new key, every time) is what the next request is sent to.
-      // Anything else is read and served here, as below: a page or a drawing under this route's own
-      // policy, a file still in the database, and one on the cloud computer.
+      // Kept in object storage (plan 2026-11-20-r2-file-storage, Task 5): the browser fetches it from
+      // there, through a link signed for this one file (r2.js says for how long), and its bytes never
+      // pass through here. Whose file it is is settled first, by the row being this account's. The
+      // link answers with the type and disposition this route would have (`type`), whatever the
+      // object was written with. The redirect is never kept in a cache, so a file the assistant
+      // rewrites (at a new key, every time) is what the next request is sent to.
+      //   - Something a browser would run (isRiskyType) goes there only to be saved: as
+      //     application/octet-stream and an attachment, which nothing renders, on storage's address,
+      //     never this one's. That is how a large XML or SVG gets past this host's 4.5 MB answers
+      //     (Task 5 review, I-1). Viewed, it is read and served here, under this route's own policy.
+      //   - A file still in the database, and one on the cloud computer, as below.
       if (blobBackend() === 'r2') {
         const where = await store.blobKeyOf(req.user.id, req.params.id);
         if (!where) return res.status(404).json({ error: 'Not found' });
-        if (where.blobKey && where.origin !== 'machine' && !isRiskyType(where.mime)) {
+        if (where.blobKey && where.origin !== 'machine' && (wantsDownload || !isRiskyType(where.mime))) {
           res.setHeader('Cache-Control', 'private, no-store');
           return res.redirect(302, await signGet(where.blobKey, { download: wantsDownload, name: where.name, type: where.mime }));
         }

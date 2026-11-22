@@ -158,6 +158,33 @@ export function mediaTools({ blob, name }) {
   return bar;
 }
 
+// A recording kept in object storage plays from a signed link that lasts minutes (Task 5,
+// server/blobs/r2.js), so one sought into or carried on after that is refused its next piece. Its
+// first error asks this app for it again, which signs a fresh link, and it goes on from where it was,
+// playing if it was. Once per element (Task 5 review, concern 3): a second error is a real one, and
+// stays for the person to see.
+export function replayOnce(media) {
+  media.addEventListener(
+    'error',
+    () => {
+      media.dataset.replayed = '1';
+      const at = Number(media.currentTime) || 0;
+      const playing = !media.paused;
+      media.addEventListener(
+        'loadedmetadata',
+        () => {
+          if (at) media.currentTime = at;
+          if (playing) Promise.resolve(media.play()).catch(() => {});
+        },
+        { once: true },
+      );
+      // The same address: this app answers it with a link signed now.
+      media.src = media.getAttribute('src') || '';
+    },
+    { once: true },
+  );
+}
+
 /** An image already on the server, as a PNG blob (clipboards take PNG, not JPEG). */
 export async function imageUrlToPng(src) {
   const img = new Image();

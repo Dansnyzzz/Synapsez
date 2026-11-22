@@ -4,6 +4,7 @@ import { extensionOf, RUNNABLE } from '../office/index.js';
 import { blobBackend, dispositionOf, isRiskyType, isStorageError, signGet } from '../blobs/index.js';
 import { languageOf, translateMessage } from '../i18n/index.js';
 import { clientError } from '../util/clientError.js';
+import { consume } from '../ratelimit.js';
 
 /**
  * A link to something the assistant made, that opens without signing in.
@@ -150,17 +151,26 @@ export function mountPublicShare(app, { wrap }) {
         res.setHeader('Content-Security-Policy', "default-src 'none'");
         return res.status(404).type('text/plain').send('This link does not exist, or was taken back.');
       };
+      // Counted before anything is looked up, a token that is not one included: no session stands
+      // behind this route, so the address is all there is to hold a flood to (ratelimit.js).
+      const limited = await consume(req, 'share-read');
+      if (limited) {
+        res.setHeader('Content-Security-Policy', "default-src 'none'");
+        res.setHeader('Retry-After', String(limited.retryAfterSec));
+        return res.status(limited.status).type('text/plain').send(translateMessage(limited.body.error, languageOf(req)));
+      }
       const wantsDownload = req.query.download === '1';
 
       // Kept in object storage, and not a page, a drawing or words shown as text (Task 5): the
-      // visitor is sent to it through a link signed for five minutes, by the same rules as the
-      // signed-in route (files.js). The token is the only permission, so a link taken back finds no
-      // row and hands out nothing. A picture or a PDF opens in place; anything else downloads.
+      // visitor is sent to it through a signed link, by the same rules as the signed-in route
+      // (files.js), a download of something a browser would run included. The token is the only
+      // permission, so a link taken back finds no row and hands out nothing. A picture or a PDF
+      // opens in place; anything else downloads.
       if (usable && blobBackend() === 'r2') {
         const where = await store.sharedBlobKeyOf(token);
         if (!where) return gone();
         const shownHere = !wantsDownload && (RUNNABLE.has(extensionOf(where.name)) || TEXTUAL.test(where.mime));
-        if (where.blobKey && !shownHere && !isRiskyType(where.mime)) {
+        if (where.blobKey && !shownHere && (wantsDownload || !isRiskyType(where.mime))) {
           res.setHeader('Cache-Control', 'private, no-store');
           const download = wantsDownload || !INLINE_SAFE.test(where.mime);
           return res.redirect(302, await signGet(where.blobKey, { download, name: where.name, type: where.mime }));

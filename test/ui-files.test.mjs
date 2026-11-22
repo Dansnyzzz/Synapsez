@@ -302,8 +302,25 @@ section('any other file');
   await open('zip');
   const zip = await page.evaluate(() => document.getElementById('viewer-body').textContent);
   check('a zip lists what it holds', /a\/one\.txt/.test(zip) && /two\.csv/.test(zip), zip.slice(0, 120));
+  // Not really sound, so the player errs for real: it asks once more (the retry a link that ran out
+  // needs, Task 5 review), and then leaves the error be, never asking in a loop.
+  const soundAsked = [];
+  const onSound = (request) => {
+    if (new URL(request.url()).pathname === `/api/attachments/${uploads.sound.id}`) soundAsked.push(request.url());
+  };
+  page.on('request', onSound);
   await open('sound');
   check('sound has a player', await page.evaluate(() => !!document.querySelector('#viewer-body audio[controls]')));
+  let replayed = false;
+  for (let i = 0; i < 50 && !replayed; i += 1) {
+    replayed = await page.evaluate(() => /** @type {HTMLAudioElement | null} */ (document.querySelector('#viewer-body audio'))?.dataset.replayed === '1');
+    if (!replayed) await page.waitForTimeout(100);
+  }
+  const askedOnRetry = soundAsked.length;
+  await page.waitForTimeout(1500);
+  const settled = await page.evaluate(() => !!(/** @type {HTMLAudioElement | null} */ (document.querySelector('#viewer-body audio'))?.error));
+  page.off('request', onSound);
+  check('  on its first error it asks for the recording once more, and after a second it stops asking', replayed && askedOnRetry >= 2 && soundAsked.length === askedOnRetry && settled, `${replayed} ${askedOnRetry} → ${soundAsked.length}, error ${settled}`);
   await open('big');
   const big = await page.evaluate(() => document.getElementById('viewer-body').textContent);
   check('one that stayed on the cloud computer says so', /cloud computer/.test(big), big.slice(0, 120));

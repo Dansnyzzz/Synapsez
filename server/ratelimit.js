@@ -83,6 +83,11 @@ export const LIMITS = {
   'billing-promo': { limit: 10, windowMs: 3_600_000 },
   /** A receipt is drawn, an invoice is fetched from SePay: thirty PDFs a minute is a page's worth of downloads and no flood. */
   'billing-pdf': { limit: 30, windowMs: 60_000 },
+  // What a share link serves to whoever holds it, with no session (plan 2026-11-20-r2-file-storage,
+  // amended 2026-11-22, Task 5 review): a shared file, and the files and pictures of a shared
+  // conversation, 120 a minute from one address. A page of pictures is a few dozen; a script
+  // fetching one link over and over is not, and each answer is a read from storage.
+  'share-read': { limit: 120, windowMs: 60_000 },
 };
 
 /**

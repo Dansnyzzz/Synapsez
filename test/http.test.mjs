@@ -2141,19 +2141,20 @@ section('a file kept in storage is fetched from there through a signed link; wha
     return { id, session };
   };
   // A request as a browser makes it, with the redirect left to the caller.
-  const raw = (who, url) => fetch(`${base}${url}`, { redirect: 'manual', headers: who?.session?.value ? { Cookie: who.session.value } : {} });
+  const raw = (who, url, headers = {}) => fetch(`${base}${url}`, { redirect: 'manual', headers: { ...(who?.session?.value ? { Cookie: who.session.value } : {}), ...headers } });
   const linkOf = (res) => (res.headers.get('location') ? new URL(res.headers.get('location'), base) : null);
   // Null where there is nothing to follow, so one missing redirect fails its own check and no other.
   const follow = async (res) => (linkOf(res) ? fetch(linkOf(res)) : null);
   const bytesOf = async (res) => (res ? Buffer.from(await res.arrayBuffer()) : Buffer.alloc(0));
   const rowOf = async (id) => (await store.rawQuery('SELECT blob_key, data, thumb, thumb_key FROM attachments WHERE id = $1', [String(id)]))[0];
-  // A link to the store, for this object, good for 300 s, and never kept in a cache.
+  // A link to the store, for this object, good for 600 s from the start of its window (Task 5 review,
+  // M-1), and the redirect to it never kept in a cache.
   const signedFor = (res, key) => {
     const at = linkOf(res);
     return (
       res.status === 302 &&
       at?.origin === fake.url &&
-      at.searchParams.get('X-Amz-Expires') === '300' &&
+      at.searchParams.get('X-Amz-Expires') === '600' &&
       decodeURIComponent(at.pathname) === `/${SETTINGS.R2_BUCKET}/${key}` &&
       res.headers.get('cache-control') === 'private, no-store'
     );
@@ -2171,7 +2172,7 @@ section('a file kept in storage is fetched from there through a signed link; wha
     check('a picture sent with a store set is kept there, not in its row', !!pngRow?.blob_key && pngRow.data === null && fake.objects.has(pngRow.blob_key), JSON.stringify({ k: pngRow?.blob_key, d: pngRow?.data }));
     let gets = fake.gets;
     const shown = await raw(ann, `/api/attachments/${png.id}`);
-    check('GET of it: 302 to the store, on a link good for 300 s, never kept in a cache', signedFor(shown, pngRow?.blob_key), said(shown));
+    check('GET of it: 302 to the store, on a link good for 600 s from its window, the redirect never kept', signedFor(shown, pngRow?.blob_key), said(shown));
     check('  its bytes never read here', fake.gets === gets, `${fake.gets - gets} read(s)`);
     const fetched = await follow(shown);
     const fetchedBytes = await bytesOf(fetched);
@@ -2183,8 +2184,15 @@ section('a file kept in storage is fetched from there through a signed link; wha
       signedFor(saving, pngRow?.blob_key) && savedAs?.status === 200 && savedAs.headers.get('content-disposition') === `attachment; filename="_nh (1)'s*.png"; filename*=UTF-8''%E1%BA%A2nh%20%281%29%27s%2A.png`,
       `${said(saving)} ${savedAs?.headers.get('content-disposition')}`,
     );
+    // Task 5 review, M-1: one link a window, and its answer kept for the window.
+    const again = await raw(ann, `/api/attachments/${png.id}`);
+    check(
+      'asked for again in the same window: the same link, whose answer may be kept for the window',
+      shown.headers.get('location') === again.headers.get('location') && fetched?.headers.get('cache-control') === 'private, max-age=300',
+      `${again.headers.get('location') === shown.headers.get('location')} ${fetched?.headers.get('cache-control')}`,
+    );
 
-    // ── what a browser would run: read through the store and served here ──
+    // ── what a browser would run: viewed, read through the store and served here ──
     const page = await saveUpload(ann.id, { name: 'page.html', mime: 'text/html', data: b64('<h1>an uploaded page</h1>') });
     const drawing = await saveUpload(ann.id, { name: "it's (a)*.svg", mime: 'image/svg+xml', data: b64('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>') });
     for (const [what, file, body] of [
@@ -2202,8 +2210,25 @@ section('a file kept in storage is fetched from there through a signed link; wha
       );
       check('  its bytes read through the store, once', text === body && fake.gets === gets + 1, `${fake.gets - gets} read(s)`);
     }
-    const drawingRes = await raw(ann, `/api/attachments/${drawing.id}?download=1`);
+    const drawingRes = await raw(ann, `/api/attachments/${drawing.id}`);
     check("  its name written as the signed link writes one, '()* escaped", drawingRes.headers.get('content-disposition') === `attachment; filename="it's (a)*.svg"; filename*=UTF-8''it%27s%20%28a%29%2A.svg`, String(drawingRes.headers.get('content-disposition')));
+    // Task 5 review, I-1: saved, it goes to the store, as a download nothing renders, so a large one
+    // is not held to this host's 4.5 MB answers. Its bytes never pass through here.
+    for (const [what, file, body] of [
+      ['an HTML page', page, '<h1>an uploaded page</h1>'],
+      ['an SVG drawing', drawing, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'],
+    ]) {
+      gets = fake.gets;
+      const res = await raw(ann, `/api/attachments/${file.id}?download=1`);
+      const readHere = fake.gets - gets;
+      const got = await follow(res);
+      const gotBody = (await bytesOf(got)).toString('utf8');
+      check(
+        `${what} saved with ?download=1: 302 to the store, application/octet-stream as an attachment, nothing read here`,
+        signedFor(res, (await rowOf(file.id))?.blob_key) && readHere === 0 && got?.status === 200 && got.headers.get('content-type') === 'application/octet-stream' && /^attachment; /.test(got.headers.get('content-disposition') || '') && gotBody === body,
+        `${said(res)} ${readHere} read(s) ${got?.headers.get('content-type')} ${got?.headers.get('content-disposition')}`,
+      );
+    }
 
     // ── whose file it is ──
     gets = fake.gets;
@@ -2362,6 +2387,28 @@ section('a file kept in storage is fetched from there through a signed link; wha
         signedFor(notesSave, notesKey),
       `${quizVisit.status} ${notesVisit.status} ${notesVisit.headers.get('content-type')} ${said(notesSave)}`,
     );
+    gets = fake.gets;
+    const quizSave = await raw(null, `${quizPath}?download=1`);
+    const quizSaveRead = fake.gets - gets;
+    const quizSaved = await follow(quizSave);
+    check(
+      '  a shared page saved with ?download=1: to the store, as an attachment nothing renders, nothing read here',
+      signedFor(quizSave, (await rowOf(app.id))?.blob_key) && quizSaveRead === 0 && quizSaved?.headers.get('content-type') === 'application/octet-stream' && /^attachment; /.test(quizSaved?.headers.get('content-disposition') || ''),
+      `${said(quizSave)} ${quizSaved?.headers.get('content-type')}`,
+    );
+
+    // Task 5 review, concern 4: 120 a minute from one address, and the 121st refused.
+    const SHARE_ADDRESS = { 'x-real-ip': '10.72.0.1' };
+    const shareCodes = [];
+    for (let i = 0; i < 120; i += 1) shareCodes.push((await raw(null, notesPath, SHARE_ADDRESS)).status);
+    const share121 = await raw(null, notesPath, SHARE_ADDRESS);
+    const shareElsewhere = await raw(null, notesPath, { 'x-real-ip': '10.72.0.2' });
+    check(
+      'a share link: 120 a minute from one address, the 121st refused 429, saying when to try again; another address unaffected',
+      !shareCodes.includes(429) && share121.status === 429 && !!share121.headers.get('retry-after') && /Too many attempts/.test(await share121.text()) && shareElsewhere.status === 200,
+      `${[...new Set(shareCodes)].join(',')} then ${share121.status} ${share121.headers.get('retry-after')}, elsewhere ${shareElsewhere.status}`,
+    );
+
     await ann.session.call('DELETE', `/api/attachments/${report.id}/share`);
     gets = fake.gets;
     const revoked = await raw(null, reportPath);
@@ -2371,7 +2418,8 @@ section('a file kept in storage is fetched from there through a signed link; wha
     await store.createChat(ann.id, { id: 'c-dl-shared', title: 'Shared', model: null });
     const sent = await saveUpload(ann.id, { name: 'photo.png', mime: 'image/png', data: PNG });
     const drawn = await saveGenerated(ann.id, { name: 'drawn.png', mime: 'image/png', data: PNG, chatId: 'c-dl-shared' });
-    await store.appendMessage(ann.id, 'c-dl-shared', { id: 'dl-u1', role: 'user', text: 'see these', attachments: [sent, drawn].map((f) => ({ id: f.id, name: f.name, kind: f.kind, mime: f.mime, bytes: f.bytes })) });
+    const sketch = await saveUpload(ann.id, { name: 'sketch.svg', mime: 'image/svg+xml', data: b64('<svg xmlns="http://www.w3.org/2000/svg"/>') });
+    await store.appendMessage(ann.id, 'c-dl-shared', { id: 'dl-u1', role: 'user', text: 'see these', attachments: [sent, drawn, sketch].map((f) => ({ id: f.id, name: f.name, kind: f.kind, mime: f.mime, bytes: f.bytes })) });
     await store.appendMessage(ann.id, 'c-dl-shared', { id: 'dl-a1', role: 'assistant', text: 'seen' });
     const sentKey = (await rowOf(sent.id))?.blob_key;
     const drawnKey = (await rowOf(drawn.id))?.blob_key;
@@ -2394,6 +2442,32 @@ section('a file kept in storage is fetched from there through a signed link; wha
     );
     const drawnNow = (await rowOf(drawn.id))?.blob_key;
     check('  a file rewritten since: the copy as it stood when it was shared, at its own key', signedFor(drawnVisit, drawnKey) && drawnKey !== drawnNow && !!drawnBytes?.equals(Buffer.from(PNG, 'base64')), said(drawnVisit));
+    gets = fake.gets;
+    const sketchView = await raw(visitor, `/api/attachments/${sketch.id}`);
+    const sketchViewRead = fake.gets - gets;
+    gets = fake.gets;
+    const sketchSave = await raw(visitor, `/api/attachments/${sketch.id}?download=1`);
+    const sketchSaveRead = fake.gets - gets;
+    const sketchSaved = await follow(sketchSave);
+    check(
+      '  a drawing in it: viewed, served here; saved, to the store as an attachment nothing renders, nothing read here',
+      sketchView.status === 200 && !sketchView.headers.get('location') && sketchViewRead === 1 &&
+        signedFor(sketchSave, (await rowOf(sketch.id))?.blob_key) && sketchSaveRead === 0 && sketchSaved?.headers.get('content-type') === 'application/octet-stream' && /^attachment; /.test(sketchSaved?.headers.get('content-disposition') || ''),
+      `${sketchView.status} ${sketchViewRead} | ${said(sketchSave)} ${sketchSaveRead}`,
+    );
+    // Task 5 review, concern 4: the visitor's reads, 120 a minute from one address; the owner's own are
+    // not the visitor's and are never counted.
+    const VISIT_ADDRESS = { 'x-real-ip': '10.72.0.3' };
+    const visitCodes = [];
+    for (let i = 0; i < 120; i += 1) visitCodes.push((await raw(visitor, `/api/attachments/${sent.id}`, VISIT_ADDRESS)).status);
+    const visit121 = await raw(visitor, `/api/attachments/${sent.id}`, VISIT_ADDRESS);
+    const visit121Body = await visit121.text();
+    const ownerThere = await raw(ann, `/api/attachments/${sent.id}`, VISIT_ADDRESS);
+    check(
+      "  a shared conversation's files: 120 a minute from one address, the 121st refused 429; the owner's own reads from there unaffected",
+      !visitCodes.includes(429) && visit121.status === 429 && !!visit121.headers.get('retry-after') && /Too many attempts/.test(visit121Body) && ownerThere.status === 302,
+      `${[...new Set(visitCodes)].join(',')} then ${visit121.status}, owner ${ownerThere.status}`,
+    );
     const outside = await raw(visitor, `/api/attachments/${png.id}`);
     check("  a file the conversation does not name: no link, it is not the visitor's", outside.status === 401 && !outside.headers.get('location'), said(outside));
     await ann.session.call('DELETE', '/api/chats/c-dl-shared/share');

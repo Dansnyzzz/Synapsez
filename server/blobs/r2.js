@@ -18,8 +18,15 @@ import { log } from '../util/trace.js';
 
 // A deadline for each call (plan, Global Constraints: a 20 s deadline for each object).
 const DEADLINE_MS = 20_000;
-// How long a signed link lasts (plan, Global Constraints).
+// How long a signed upload link lasts (plan, Global Constraints).
 const LINK_SECONDS = 300;
+// A download link (plan, Global Constraints, amended 2026-11-22, Task 5 review M-1): signed at the start
+// of the 300 s window it falls in and good for 600 s, so every link has between 300 and 600 s left,
+// and the same file asked for twice in one window is the same link. Its answer may be kept for the
+// window (READ_CACHE), so a browser that is sent to that link again reuses what it fetched.
+const READ_WINDOW_MS = 300_000;
+const READ_LINK_SECONDS = 600;
+const READ_CACHE = 'private, max-age=300';
 // Deletes in flight at once. A delete is free on R2 and a few hundred bytes each way, so eight at a
 // time should get through a sweep's 2,000 keys without opening hundreds of sockets. How long that
 // takes against R2 has not been measured: what holds the sweep to its 20 s is the caller's budget
@@ -83,8 +90,8 @@ function keyHint(key) {
 const clientOf = (c) =>
   new AwsClient({ accessKeyId: c.accessKeyId, secretAccessKey: c.secretAccessKey, service: 's3', region: 'auto', retries: 0 });
 
-// The signing time, from the clock the tests can move.
-const amzDate = (c) => new Date(c.now()).toISOString().replace(/[:-]|\.\d{3}/g, '');
+// The signing time, from the clock the tests can move, or a time of the caller's (a window's start).
+const amzDate = (c, at = c.now()) => new Date(at).toISOString().replace(/[:-]|\.\d{3}/g, '');
 
 // Each segment encoded on its own, so a key's characters stay its own.
 const objectUrl = (c, key) => new URL(`${c.endpoint}/${encodeURIComponent(c.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
@@ -255,20 +262,28 @@ export async function removeBlobs(c, keys) {
 //   - URLSearchParams writes a space as `+`, which S3 may read as a plus sign. The signature was
 //     made over `%20`, so the query is rewritten to say that. A real plus is written `%2B`, so
 //     every `+` left is a space.
-async function signLink(c, key, method, { headers = {}, query = {} } = {}) {
+//   - `at` and `seconds`: when it is signed and for how long; an upload now, for LINK_SECONDS.
+async function signLink(c, key, method, { headers = {}, query = {}, at = c.now(), seconds = LINK_SECONDS } = {}) {
   const url = objectUrl(c, key);
-  url.searchParams.set('X-Amz-Expires', String(LINK_SECONDS));
+  url.searchParams.set('X-Amz-Expires', String(seconds));
   for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
   const request = await clientOf(c).sign(url.toString(), {
     method,
     headers,
-    aws: { signQuery: true, allHeaders: true, datetime: amzDate(c) },
+    aws: { signQuery: true, allHeaders: true, datetime: amzDate(c, at) },
   });
   const signed = new URL(request.url);
   signed.search = signed.search.replace(/\+/g, '%20');
   return signed.toString();
 }
 
+// Signed now, for 300 s, and never handed out twice: each upload has a key of its own.
 export const signPut = (c, key, headers) => signLink(c, key, 'PUT', { headers });
 
-export const signGet = (c, key, query) => signLink(c, key, 'GET', { query });
+// Signed at its window's start (READ_WINDOW_MS), so one window gives one link for one object.
+export const signGet = (c, key, query) =>
+  signLink(c, key, 'GET', {
+    query: { ...query, 'response-cache-control': READ_CACHE },
+    at: Math.floor(c.now() / READ_WINDOW_MS) * READ_WINDOW_MS,
+    seconds: READ_LINK_SECONDS,
+  });

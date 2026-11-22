@@ -10,7 +10,7 @@
 //   5. a signed upload, with the signed type and with another type
 //   6. a signed upload of exactly its signed size (accepted) and one longer (must be refused)
 //   7. a signed download that asks for other response headers
-//   8. a CORS preflight from https://www.ephapse.net
+//   8. a CORS preflight from https://www.ephapse.net, for an upload (PUT) and for a download (GET)
 //   9. delete everything it made
 //
 // Steps 6 and 7 measure two things the design depends on, and print them:
@@ -187,27 +187,40 @@ await step(7, 'a signed download with response overrides', async () => {
   const body = Buffer.from(await res.arrayBuffer());
   report(7, 'a signed download returns the bytes', res.ok && body.equals(bytes), `HTTP ${res.status}`);
   const disposition = res.headers.get('content-disposition') || '';
-  // The name has a space, so this also shows the space survived the signed query as %20.
-  const honoured = disposition.startsWith('attachment') && disposition.includes('filename="r2-check override.txt"') && res.headers.get('content-type') === 'application/octet-stream';
+  // The name has a space, so this also shows the space survived the signed query as %20. A download
+  // link also asks for its answer to be kept for its window (server/blobs/r2.js, Task 5 review M-1).
+  const honoured =
+    disposition.startsWith('attachment') && disposition.includes('filename="r2-check override.txt"') && res.headers.get('content-type') === 'application/octet-stream' &&
+    res.headers.get('cache-control') === 'private, max-age=300';
   // Measured only on an answer that carried the object; a refusal says nothing about overrides.
   console.log(`R2 honours response overrides: ${res.ok ? (honoured ? 'yes' : 'no') : 'not measured'}`);
 });
 
+// Two preflights, each its own line: an upload (PUT, with the two headers it signs), and a download
+// (GET). The page reads a stored file back with fetch() and draws one onto a canvas with
+// crossOrigin='anonymous' (public/js/pasted.js, project-page.js, media.js, sketch.js), and each of
+// those needs the bucket's CORS rule to allow GET from the site as well.
 await step(8, 'a CORS preflight from the site', async () => {
   const objectUrl = `${blobs.objectStoreOrigin()}/${encodeURIComponent(process.env.R2_BUCKET.trim())}/${key}`;
-  const res = await fetch(
-    objectUrl,
-    timed({ method: 'OPTIONS', headers: { Origin: SITE, 'Access-Control-Request-Method': 'PUT', 'Access-Control-Request-Headers': 'content-type,content-disposition' } }),
-  );
-  const origin = res.headers.get('access-control-allow-origin');
-  const methods = (res.headers.get('access-control-allow-methods') || '').toUpperCase();
-  const allowed = (res.headers.get('access-control-allow-headers') || '').toLowerCase();
-  const gaps = [
-    ...(origin === SITE || origin === '*' ? [] : ['the origin']),
-    ...(/\bPUT\b/.test(methods) ? [] : ['PUT']),
-    ...(['content-type', 'content-disposition'].every((h) => allowed.includes(h) || allowed.includes('*')) ? [] : ['content-type, content-disposition']),
-  ];
-  report(8, 'a CORS preflight from the site', res.ok && !gaps.length, res.ok && !gaps.length ? `HTTP ${res.status}` : `HTTP ${res.status}${gaps.length ? `; not allowed: ${gaps.join('; ')}` : ''}`);
+  const preflight = async (method, headers) => {
+    const res = await fetch(
+      objectUrl,
+      timed({ method: 'OPTIONS', headers: { Origin: SITE, 'Access-Control-Request-Method': method, ...(headers.length ? { 'Access-Control-Request-Headers': headers.join(',') } : {}) } }),
+    );
+    const origin = res.headers.get('access-control-allow-origin');
+    const methods = (res.headers.get('access-control-allow-methods') || '').toUpperCase();
+    const allowed = (res.headers.get('access-control-allow-headers') || '').toLowerCase();
+    const gaps = [
+      ...(origin === SITE || origin === '*' ? [] : ['the origin']),
+      ...(new RegExp(`\\b${method}\\b`).test(methods) ? [] : [method]),
+      ...(headers.every((h) => allowed.includes(h) || allowed.includes('*')) ? [] : [headers.join(', ')]),
+    ];
+    return { pass: res.ok && !gaps.length, detail: res.ok && !gaps.length ? `HTTP ${res.status}` : `HTTP ${res.status}${gaps.length ? `; not allowed: ${gaps.join('; ')}` : ''}` };
+  };
+  const upload = await preflight('PUT', ['content-type', 'content-disposition']);
+  report(8, 'a CORS preflight from the site, for an upload (PUT)', upload.pass, upload.detail);
+  const download = await preflight('GET', []);
+  report(8, 'a CORS preflight from the site, for a download (GET)', download.pass, download.detail);
 });
 
 await step(9, 'delete what it made', async () => {

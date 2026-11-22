@@ -899,6 +899,57 @@ section('a file over the limit is told what the limit is of, by where it goes');
   );
 }
 
+// Task 5 review, concern 3: a recording plays from a signed link that runs out, so its first error asks
+// this app for it again (a fresh link) and carries on where it was; a second error is left alone.
+section('a recording whose link ran out asks again once, and carries on where it was');
+{
+  const { replayOnce } = await import('../public/js/media.js');
+  // As much of an <audio> as the helper touches: its address, where it was, whether it was playing.
+  class Recording extends globalThis.EventTarget {
+    constructor(src) {
+      super();
+      this.dataset = {};
+      this.attributes = { src };
+      this.loads = 0;
+      this.plays = 0;
+      this.currentTime = 0;
+      this.paused = true;
+    }
+    getAttribute(name) {
+      return this.attributes[name] ?? null;
+    }
+    set src(value) {
+      this.attributes.src = value;
+      this.loads += 1;
+      this.currentTime = 0;
+    }
+    play() {
+      this.plays += 1;
+      this.paused = false;
+      return Promise.resolve();
+    }
+  }
+  const playing = new Recording('/api/attachments/a1?v=7');
+  replayOnce(playing);
+  playing.currentTime = 42.5;
+  playing.paused = false;
+  playing.dispatchEvent(new globalThis.Event('error'));
+  check('its first error asks for the same address again, which signs a fresh link', playing.loads === 1 && playing.getAttribute('src') === '/api/attachments/a1?v=7' && playing.dataset.replayed === '1', `${playing.loads} ${playing.getAttribute('src')}`);
+  playing.dispatchEvent(new globalThis.Event('loadedmetadata'));
+  check('  and once it is there again, it goes on from where it was, playing', playing.currentTime === 42.5 && playing.plays === 1, `${playing.currentTime} ${playing.plays}`);
+  playing.dispatchEvent(new globalThis.Event('error'));
+  check('  a second error is a real one: not asked for again', playing.loads === 1);
+
+  const paused = new Recording('/api/attachments/a2?v=1');
+  replayOnce(paused);
+  paused.currentTime = 9;
+  paused.dispatchEvent(new globalThis.Event('error'));
+  paused.dispatchEvent(new globalThis.Event('loadedmetadata'));
+  check('one that was paused comes back paused, at its place', paused.currentTime === 9 && paused.plays === 0 && paused.paused, `${paused.currentTime} ${paused.plays}`);
+  const src = fs.readFileSync(new URL('../public/js/viewer.js', import.meta.url), 'utf8');
+  check('the viewer gives every recording it draws this', /querySelectorAll\('audio, video'\)\)\) replayOnce\(media\)/.test(src));
+}
+
 section('Home and End on a scatter chart reach the first and last visible point (CODE-038)');
 {
   const { keyStep } = await import('../public/js/chart.js');

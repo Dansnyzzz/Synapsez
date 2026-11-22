@@ -7,6 +7,7 @@ import { toast } from './render.js';
 import { humanSize } from './format.js';
 import { mountWorkbook } from './workbook-view.js';
 import { svgPicture, svgToPng } from './svg-picture.js';
+import { replayOnce } from './media.js';
 
 /**
  * Paper, and nothing else: what a printed or saved document looks like. Kept
@@ -423,6 +424,8 @@ function wireKind(body, file, { revision = null, preview = null, onPlainSheets, 
   for (const img of /** @type {NodeListOf<HTMLImageElement>} */ (body.querySelectorAll('img[data-svg-view]'))) {
     drawSvg(img, preview);
   }
+  // A recording's link runs out while it is open; its first error fetches a fresh one (media.js).
+  for (const media of /** @type {NodeListOf<HTMLMediaElement>} */ (body.querySelectorAll('audio, video'))) replayOnce(media);
   return workbook;
 }
 

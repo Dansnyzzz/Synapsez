@@ -8,6 +8,7 @@ import { keepNewest } from '../chatLimit.js';
 import { assertRoomFor, StorageFull } from '../storageQuota.js';
 import { clientError } from '../util/clientError.js';
 import { blobBackend, dispositionOf, isRiskyType, isStorageError, signGet } from '../blobs/index.js';
+import { consume } from '../ratelimit.js';
 
 /**
  * A conversation shared by link.
@@ -438,6 +439,13 @@ export function mountPublicChatShare(app, { wrap }) {
     wrap(async (req, res, next) => {
       const scope = await visitorScope(req);
       if (!scope || !scope.files.has(req.params.id)) return next();
+      // A visitor's own reads only, by address: the owner, and anyone reading their own files, went
+      // on above (ratelimit.js, `share-read`).
+      const limited = await consume(req, 'share-read');
+      if (limited) {
+        res.setHeader('Retry-After', String(limited.retryAfterSec));
+        return res.status(limited.status).json(limited.body);
+      }
       const store = getStore();
       // A file storage could not hand over is said as storage says it, never as the server failing.
       const refused = (err) => {
@@ -456,13 +464,13 @@ export function mountPublicChatShare(app, { wrap }) {
         return sendPicture(res, { type: m[1], data: Buffer.from(m[2], 'base64') });
       }
       const wantsDownload = req.query.download === '1';
-      // Kept in object storage and nothing a browser would run (Task 5): the visitor is sent to the
-      // copy as it stood when the link was made, through a link signed for five minutes, by the same
-      // rules as the owner's route (files.js). Only a file this conversation names gets this far.
+      // Kept in object storage (Task 5): the visitor is sent to the copy as it stood when the link was
+      // made, through a signed link, by the same rules as the owner's route (files.js): something a
+      // browser would run only to be saved. Only a file this conversation names gets this far.
       if (blobBackend() === 'r2') {
         const where = await store.blobKeyAt(scope.chat.user_id, req.params.id, scope.chat.shared_at);
         if (!where || where.origin === 'machine') return res.status(404).json({ error: 'Not found' });
-        if (where.blobKey && !isRiskyType(where.mime)) {
+        if (where.blobKey && (wantsDownload || !isRiskyType(where.mime))) {
           res.setHeader('Cache-Control', 'private, no-store');
           const download = wantsDownload || !INLINE_SAFE.test(where.mime);
           return res.redirect(302, await signGet(where.blobKey, { download, name: where.name, type: where.mime }));

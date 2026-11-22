@@ -83,6 +83,7 @@ export function securityHeaders() {
 // `https://<account id>.r2.cloudflarestorage.com` (server/blobs/index.js): a deployment with files in
 // the database is allowed a host it never uses, and one with a store reaches it.
 export const STORE_HOSTS = 'https://*.r2.cloudflarestorage.com';
+// A ruled deviation: plan 2026-11-20-r2-file-storage, Global Constraints, "Stored type" (2026-11-22, Task 5 review, concern 1).
 export const CDN_SECURITY_HEADERS = { ...SECURITY_HEADERS, 'Content-Security-Policy': pagePolicy(STORE_HOSTS) };
 
 /**

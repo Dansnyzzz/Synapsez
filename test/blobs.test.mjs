@@ -450,16 +450,50 @@ try {
     const key = blobs.newBlobKey('u-1', 'att-signed-get');
     const bytes = crypto.randomBytes(2048);
     await blobs.putBlob(key, bytes, { ...blobs.storedTypeOf('image/png'), name: 'chart.png' });
+    // Task 5 review, M-1: signed at the start of its 300 s window, for 600 s, its answer kept for the
+    // window. A moment 250 s into a window, on both clocks.
+    const WINDOW = 300_000;
+    const windowStart = Math.floor(Date.now() / WINDOW) * WINDOW;
+    const at = (ms) => () => windowStart + ms;
+    const amzAt = (ms) => new Date(ms).toISOString().replace(/[:-]|\.\d{3}/g, '');
+    blobs.__testing.useClock(at(250_000));
+    fake.useClock(at(250_000));
     const url = await blobs.signGet(key, { download: false, name: 'chart.png' });
-    check('the link lasts 300 seconds', new URL(url).searchParams.get('X-Amz-Expires') === '300');
+    const link = new URL(url);
+    check('a download link lasts 600 seconds', link.searchParams.get('X-Amz-Expires') === '600', String(link.searchParams.get('X-Amz-Expires')));
+    check('  signed at the start of its 300 s window, not now', link.searchParams.get('X-Amz-Date') === amzAt(windowStart), `${link.searchParams.get('X-Amz-Date')} vs ${amzAt(windowStart)}`);
     const shown = await fetch(url);
     check('fetched at once: the bytes', shown.status === 200 && Buffer.from(await shown.arrayBuffer()).equals(bytes), `${shown.status}`);
     check('  with the stored type, shown inline', shown.headers.get('content-type') === 'image/png' && /^inline/.test(shown.headers.get('content-disposition') || ''), `${shown.headers.get('content-type')} ${shown.headers.get('content-disposition')}`);
-    fake.useClock(() => Date.now() + 290_000);
-    check('at 290 s: still the bytes', (await fetch(url)).status === 200);
-    fake.useClock(() => Date.now() + 301_000);
-    check('at 301 s: 403', (await fetch(url)).status === 403);
+    check('  and its answer may be kept for the window', shown.headers.get('cache-control') === 'private, max-age=300', String(shown.headers.get('cache-control')));
+    blobs.__testing.useClock(at(299_000));
+    const sameWindow = await blobs.signGet(key, { download: false, name: 'chart.png' });
+    blobs.__testing.useClock(at(300_000));
+    const nextWindow = await blobs.signGet(key, { download: false, name: 'chart.png' });
+    check('asked again in the same window: the same link, so a browser reuses what it fetched', sameWindow === url);
+    check('  in the next window: a new one, signed at that window\'s start', nextWindow !== url && new URL(nextWindow).searchParams.get('X-Amz-Date') === amzAt(windowStart + WINDOW));
+    fake.useClock(at(599_000));
+    check('the stand-in takes a link 599 s after it was signed', (await fetch(url)).status === 200);
+    fake.useClock(at(601_000));
+    const lapsed = await fetch(url);
+    check('  and refuses it at 601 s: 403 ExpiredRequest', lapsed.status === 403 && /ExpiredRequest/.test(await lapsed.text()), `${lapsed.status}`);
+    check('  while the next window\'s link, signed 301 s before, still works', (await fetch(nextWindow)).status === 200);
     fake.useClock();
+    blobs.__testing.useClock();
+
+    // An upload link is not windowed: signed now, for 300 s.
+    blobs.__testing.useClock(at(250_000));
+    const upload = new URL((await blobs.signPut(key, { ...blobs.storedTypeOf('image/png'), bytes: bytes.length, name: 'chart.png' })).url);
+    blobs.__testing.useClock();
+    check('an upload link is still signed now, for 300 s, with no cache asked for', upload.searchParams.get('X-Amz-Date') === amzAt(windowStart + 250_000) && upload.searchParams.get('X-Amz-Expires') === '300' && !upload.searchParams.has('response-cache-control'), upload.search.slice(0, 120));
+
+    // The stand-in judges a link by its own date and lifetime, never by the 15-minute skew that holds
+    // a header-signed request (which "the stand-in is as strict as its header says" shows above).
+    const longAgo = await new AwsClient({ accessKeyId: ENV.R2_ACCESS_KEY_ID, secretAccessKey: SECRET, service: 's3', region: 'auto', retries: 0 }).sign(
+      `${fake.url}/${ENV.R2_BUCKET}/${key}?X-Amz-Expires=3600`,
+      { method: 'GET', aws: { signQuery: true, allHeaders: true, datetime: amzAt(Date.now() - 20 * 60_000) } },
+    );
+    check('a link signed 20 minutes ago for an hour is taken: no skew rule for a signed link', (await fetch(longAgo.url)).status === 200);
 
     const saved = await fetch(await blobs.signGet(key, { download: true, name: 'Biểu đồ.png' }));
     const disposition = saved.headers.get('content-disposition') || '';
@@ -543,6 +577,11 @@ try {
     check('  one of them a read pinned to another ETag, refused with 412', /^PASS {2}4\. a read pinned to another ETag is refused \(412\)$/m.test(out));
     check('  it measures the signed size', /^R2 enforces the signed size: yes$/m.test(out));
     check('  and the response overrides', /^R2 honours response overrides: yes$/m.test(out));
+    check(
+      '  step 8 asks the CORS rule for an upload and for a download, each on its own line',
+      /^PASS {2}8\. a CORS preflight from the site, for an upload \(PUT\) \(HTTP 200\)$/m.test(out) && /^PASS {2}8\. a CORS preflight from the site, for a download \(GET\) \(HTTP 200\)$/m.test(out),
+      out.split('\n').filter((l) => / 8\./.test(l)).join(' | '),
+    );
     check('  prints no secret', !out.includes(SECRET));
     check('  and leaves nothing behind', fake.objects.size === before && ![...fake.objects.keys()].some((k) => k.startsWith('r2-check/')), `${fake.objects.size} vs ${before}`);
     const bad = await run({ ...ENV, R2_SECRET_ACCESS_KEY: 'not-the-secret' });
@@ -557,6 +596,12 @@ try {
     const sizelessOut = sizeless.stdout;
     check('a store that refuses a signed size: step 6 fails and exits 1', sizeless.status === 1 && /^FAIL {2}6\. a signed upload of exactly its signed size is accepted/m.test(sizelessOut), sizelessOut.split('\n').filter((l) => / 6\./.test(l)).join(' | '));
     check('  and advises R2_SIGN_LENGTH=0, having seen the same upload go through unsized', /Set R2_SIGN_LENGTH=0/.test(sizelessOut), sizelessOut.split('\n').filter((l) => /R2_SIGN_LENGTH/.test(l)).join(' | '));
+    // Its CORS rule allows PUT and not GET: the upload line passes and the download line says why not.
+    check(
+      'a CORS rule without GET: the upload preflight passes, the download one fails, naming GET',
+      /^PASS {2}8\. a CORS preflight from the site, for an upload \(PUT\)/m.test(sizelessOut) && /^FAIL {2}8\. a CORS preflight from the site, for a download \(GET\) \(HTTP 403; not allowed: the origin; GET\)$/m.test(sizelessOut),
+      sizelessOut.split('\n').filter((l) => / 8\./.test(l)).join(' | '),
+    );
     const unset = await run({ R2_ACCOUNT_ID: '', R2_ACCESS_KEY_ID: '', R2_SECRET_ACCESS_KEY: '', R2_BUCKET: '' });
     check('no settings: it names the four and exits 1', unset.status === 1 && SETTINGS.every((name) => unset.stdout.includes(name)), unset.stdout.trim());
   }

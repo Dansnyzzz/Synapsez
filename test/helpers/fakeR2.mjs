@@ -11,13 +11,15 @@
 //   - X-Amz-Expires between 1 and 604800 seconds (400), and a query-signed link's lapse: 403
 //     ExpiredRequest after X-Amz-Expires seconds, with no CORS headers, as R2 answers.
 //   - A header-signed request more than 15 minutes from the stand-in's clock: 403 RequestTimeTooSkewed.
+//     A query-signed link is judged by its own X-Amz-Date and X-Amz-Expires only, as S3 judges one,
+//     so a link signed at the start of its window (server/blobs/r2.js) is good for its whole life.
 //   - A signed X-Amz-Content-Sha256 that is a hash has to be the body's.
 // Query values are read with URLSearchParams, so a space may come as `%20` or `+`.
 //
 // Operations:
 //   - PUT stores the object and answers `ETag: "<md5 hex>"`;
-//   - GET honours response-content-type and response-content-disposition, streams its body in
-//     64 KiB pieces, and stops when the reader goes away;
+//   - GET honours response-content-type, response-content-disposition and response-cache-control,
+//     streams its body in 64 KiB pieces, and stops when the reader goes away;
 //   - GET and HEAD honour If-Match (412 PreconditionFailed when it differs);
 //   - HEAD carries content-length, content-type and etag;
 //   - DELETE answers 204, even for a key that is not there;
@@ -299,6 +301,7 @@ export async function startFakeR2({
       if (!object) return refuse(res, req, 404, 'NoSuchKey');
       if (req.headers['if-match'] && !matches(req.headers['if-match'], object.etag)) return refuse(res, req, 412, 'PreconditionFailed');
       const disposition = (op === 'GET' && url.searchParams.get('response-content-disposition')) || object.disposition;
+      const cacheControl = op === 'GET' ? url.searchParams.get('response-cache-control') : null;
       // The body as this GET sends it (useBodyMode): compressed, or with no length said beforehand.
       const packed = op === 'GET' && bodyMode === 'gzip' ? zlib.gzipSync(object.body) : null;
       const sent = packed || object.body;
@@ -308,6 +311,7 @@ export async function startFakeR2({
         ...(packed ? { 'Content-Encoding': 'gzip' } : {}),
         ETag: `"${object.etag}"`,
         ...(disposition ? { 'Content-Disposition': disposition } : {}),
+        ...(cacheControl ? { 'Cache-Control': cacheControl } : {}),
       });
       if (op === 'HEAD') return res.end();
       return stream(res, sent);
