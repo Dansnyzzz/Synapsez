@@ -61,7 +61,9 @@
 - **Risky types are never redirected to be viewed; the server reads and serves them** (amended 2026-11-22, Task 5 review I-1): `text/html`, `application/xhtml+xml`, `image/svg+xml`, any `*/xml` or `*+xml`, `text/javascript`, `application/javascript`, `text/css`.
   - A **download** (`?download=1`) of a risky type is redirected. Storage keeps it as `application/octet-stream` with `attachment`, and `signGet(…, { download: true, type })` forces both, so nothing renders or runs, and nothing reaches the app's origin. This lets a large XML or SVG be downloaded past Vercel's 4.5 MB response limit.
   - **The CDN copy of the policy** (`vercel.json`) carries `https://*.r2.cloudflarestorage.com` for every deployment. It is a ruled deviation (2026-11-22, Task 5 review, concern 1), because `vercel.json` cannot read a setting. It matches the existing `*.e2b.app` and `*.vercel.run` entries, and the account host is visible in every redirect anyway. Express still sends the exact origin, and with `db` its policy is today's text.
-  - **The public share routes** (`/api/share/:token` and the shared-conversation file route) get a per-address limit of 120 a minute.
+  - **The public share routes** (`/api/share/:token` and the shared-conversation file route) get a per-address limit: 600 file reads a minute (`share-read`), with previews counted apart at 3,000 a minute (`share-thumb`). Amended 2026-11-22 after the Task 5 re-review; the first ruling was 120.
+  - **Deploy order (ruled 2026-11-22, Task 6 review I-1):** the four R2 settings go on Vercel **before** 1.35.0 reaches production, so the privacy notice is true from its first moment. 1.35.0 is never pushed to `main` without them.
+  - **Bucket location:** Automatic, the owner's choice on 2026-11-22. It replaces the spec's Asia-Pacific hint.
 
 **Limits:**
 - 25 MB per file;
