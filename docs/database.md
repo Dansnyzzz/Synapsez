@@ -89,11 +89,28 @@ not be typed where a shell keeps its history.
   Without the key, anything from before 1.26.0 is copied as it was, and it says so.
 - **The order, when `ENCRYPTION_REFUSE_V1` is in the plan:** copy first, then `npm run secrets:reseal`
   on the new database, and set `ENCRYPTION_REFUSE_V1=true` only when the reseal says it is safe.
+- **Files kept in object storage (1.35.0, [docs/r2.md](r2.md)).** A row whose file is in R2 carries
+  only its key, which means something only in the bucket it was written to, so both deployments must
+  read the same bucket.
+  - `--from-bucket <name>` says which bucket the old deployment uses: its `R2_BUCKET`.
+  - The copy stops before writing a row when the old database holds such rows and `R2_BUCKET` here
+    is set, unless `--from-bucket` names that same bucket. Without `--from-bucket` it stops and asks
+    for it.
+  - With `R2_BUCKET` unset here it copies, and says the new deployment needs that bucket.
+  - Whenever it copies such rows it prints one warning line: retire the old deployment, or unset its
+    R2 settings, before deleting files on either side. Each one's clean-up would delete objects the
+    other still holds.
+
+  ```bash
+  npm run db:copy -- --from "<the old DATABASE_URL>" --to "<the new DATABASE_URL>" --from-bucket ephapse-files
+  ```
 
 ## Keeping an eye on the free limits
 
-- **500 MB.** Chats are small; files are not. Pictures, PDFs and documents are stored in the database
-  itself, and those are what fill it. `DATABASE_URL=… npm run storage` shows what is using the space.
+- **500 MB.** Chats are small; files are not. Until a deployment keeps them in R2 (1.35.0,
+  [docs/r2.md](r2.md)), pictures, PDFs and documents are stored in the database itself, and those are
+  what fill it. Once they have moved, the database gives the room back only after it is compacted
+  (docs/r2.md, step 8). `DATABASE_URL=… npm run storage` shows what is using the space.
 - **Paused after 7 days without activity.** Any use of the app counts. A paused project is restored
   from the Supabase dashboard.
 

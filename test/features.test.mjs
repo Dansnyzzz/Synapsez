@@ -3550,7 +3550,14 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
     '  a file already opened can still be fetched for up to 10 minutes after it is deleted or no longer shared, in both languages',
     /Ai đã mở một tệp trước khi bạn xoá nó hoặc ngừng chia sẻ vẫn có thể tải được nó thêm tối đa 10 phút\./.test(vi) && /Someone who opened a file before you deleted it or stopped sharing it can still fetch it for up to 10 minutes after\./.test(en),
   );
-  check('  and a deleted file leaves file storage at the next clean-up, not at once', /rời kho tệp ở lần dọn dẹp tiếp theo/.test(vi) && /leaves file storage at the next clean-up/.test(en));
+  // Task 6 review: the trash run takes 2,000 keys a heartbeat, so a very large deletion is said to take days.
+  check(
+    '  and a deleted file leaves file storage at the next clean-up, usually within a day, a very large deletion in a few, in §7 and §9 of both languages',
+    vi.includes('Bản lưu của tệp bạn xoá rời kho tệp ở lần dọn dẹp tiếp theo, thường trong vòng một ngày; một lần xoá rất lớn thì mất vài ngày.') &&
+      vi.includes('tệp bị xoá rời kho tệp ở lần dọn dẹp tiếp theo, thường trong vòng một ngày (một lần xoá rất lớn thì mất vài ngày)') &&
+      en.includes('The stored copy of a file you delete leaves file storage at the next clean-up, usually within a day; a very large deletion takes a few days.') &&
+      en.includes('a deleted file leaves file storage at the next clean-up, usually within a day (a very large deletion takes a few days)'),
+  );
   check(
     '  its section 9 says what changed since privacy-2026-11-18, first, in both languages',
     vi.indexOf('So với bản privacy-2026-11-18:') > 0 && vi.indexOf('So với bản privacy-2026-11-18:') < vi.indexOf('So với bản privacy-2026-11-12:') &&
@@ -3565,8 +3572,8 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
     '## 2. Create the bucket `ephapse-files`',
     '## 3. Create a token for this bucket only',
     '## 4. Add the CORS rule',
-    '## 5. The four settings: in `.env` now, on Vercel when you switch',
-    '## 6. Run the live check, then switch',
+    '## 5. The four settings: in `.env` for the check, on Vercel before 1.35.0',
+    '## 6. Run the live check, then deploy 1.35.0',
     '## 7. Move the files already in the database',
     '## 8. Compact the database, at a quiet time',
   ];
@@ -3577,7 +3584,13 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
     return flat(guide.slice(from, to < 0 ? undefined : to));
   };
   check('  step 1 says plainly the payment method was not checked on the live dashboard', /\*\*This was not checked on the live dashboard\*\*/.test(part(1)) && /payment method/.test(part(1)));
-  check('  step 2: the bucket ephapse-files, with the Asia-Pacific location hint and no jurisdiction', /`ephapse-files`/.test(part(2)) && /location hint \*\*Asia-Pacific \(APAC\)\*\*/.test(part(2)) && /Do \*\*not\*\* choose a \*Jurisdiction\*/.test(part(2)));
+  // The owner chose Automatic on 2026-11-22, in place of the spec's Asia-Pacific hint; the trade-off is said, neither way argued.
+  check(
+    '  step 2: the bucket ephapse-files, location Automatic with its trade-off said plainly, and no jurisdiction; no Asia-Pacific hint anywhere in the guide',
+    /`ephapse-files`/.test(part(2)) && /\*\*Location:\*\* \*Automatic\*, the owner's choice on 2026-11-22\./.test(part(2)) && /Automatic places the bucket near where it was created\./.test(part(2)) &&
+      /Every read the server makes comes from the region Vercel's functions run in/.test(part(2)) && /Uploads and downloads in the browser go straight to the bucket\./.test(part(2)) &&
+      /The location is fixed when the bucket is created\./.test(part(2)) && /Do \*\*not\*\* choose a \*Jurisdiction\*/.test(part(2)) && !/Asia-Pacific|APAC/.test(guide),
+  );
   check(
     '  step 3: Object Read & Write on this bucket only, the Access Key ID and Secret Access Key, not the token value',
     /\*\*Object Read & Write\*\*/.test(part(3)) && /\*\*Apply to specific buckets only\*\*, then `ephapse-files`/.test(part(3)) && /\*\*Access Key ID\*\*, which is `R2_ACCESS_KEY_ID`/.test(part(3)) && /\*\*Secret Access Key\*\*, which is `R2_SECRET_ACCESS_KEY`/.test(part(3)) && /does \*\*not\*\* use the \*token value\*/.test(part(3)),
@@ -3601,11 +3614,18 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
   check('    its methods are GET, PUT and HEAD', same(only.AllowedMethods, ['GET', 'PUT', 'HEAD']), JSON.stringify(only.AllowedMethods));
   check('    its headers are content-type and content-disposition, written out, with no wildcard anywhere', same(only.AllowedHeaders, ['content-type', 'content-disposition']) && !cors.includes('*'), JSON.stringify(only.AllowedHeaders));
   check('    it exposes ETag and is remembered for an hour', same(only.ExposeHeaders, ['ETag']) && only.MaxAgeSeconds === 3600, `${JSON.stringify(only.ExposeHeaders)} ${only.MaxAgeSeconds}`);
-  check('    and the guide says localhost may go later, and that GET is required, for downloads, the viewer and canvas pictures', /`http:\/\/localhost:5173` is for testing on your own computer/.test(part(4)) && /You can remove it later/.test(part(4)) && /\*\*`GET` is required\.\*\* Downloads, the file viewer and pictures drawn onto a canvas/.test(part(4)));
+  check('    and the guide says localhost is a deliberate addition that may go later, and that GET is required, for downloads, the viewer and canvas pictures', /`http:\/\/localhost:5173` is a deliberate addition, for testing on your own computer/.test(part(4)) && /You can remove it later/.test(part(4)) && /\*\*`GET` is required\.\*\* Downloads, the file viewer and pictures drawn onto a canvas/.test(part(4)));
+  // Task 6 review, I-1 (ruled 2026-11-22): the settings go on Vercel before 1.35.0 reaches production,
+  // so the privacy notice it asks everyone to agree to is true from its first moment.
   check(
-    '  step 5: the four settings, in .env for the check and on Vercel for Production and Preview only when ready to switch',
+    '  step 5: the four settings, in .env for the check, and on Vercel for Production and Preview before 1.35.0 reaches production, which is safe because the version before ignores them',
     ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'].every((name) => part(5).includes(`| \`${name}\` |`)) &&
-      /\*\*In `\.env`, for the check\.\*\*/.test(part(5)) && /\*\*On Vercel, only when you are ready to switch\.\*\*/.test(part(5)) && /\*\*Production\*\* and \*\*Preview\*\*/.test(part(5)),
+      /\*\*In `\.env`, for the check\.\*\*/.test(part(5)) && /\*\*On Vercel, before 1\.35\.0 reaches production\.\*\*/.test(part(5)) && /That version ignores them, so setting them first is safe\./.test(part(5)) &&
+      /\*\*Production\*\* and \*\*Preview\*\*/.test(part(5)) && !/ready to switch|when you switch/.test(guide),
+  );
+  check(
+    '  step 6: 1.35.0 must not reach production without them, or the privacy notice is untrue from its first moment',
+    /\*\*Then deploy 1\.35\.0,\*\* with the four settings already on Vercel \(step 5\)\. \*\*1\.35\.0 must not reach production without them, or the privacy notice is untrue from its first moment\.\*\*/.test(part(6)),
   );
   check('    and names, in one sentence, the CDN policy allowing *.r2.cloudflarestorage.com as ruled', /allows any `\*\.r2\.cloudflarestorage\.com` address, not only your account's, because that file cannot read a setting\./.test(part(5)) && /ruled on purpose \(2026-11-22\)/.test(part(5)));
   // What r2-check prints is read from the script, so the guide cannot drift from it.
@@ -3626,7 +3646,28 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
   check('  step 8: compacting by hand at a quiet time, because VACUUM FULL waits behind long transactions and locks each table', part(8).includes('node --env-file="<path to .env>" scripts/storage.js --compact') && /`VACUUM FULL` waits behind any long transaction and locks each table/.test(part(8)));
   check('  after db:copy: retire the old deployment, or unset its R2 settings, before deleting files on either side', /\*\*retire the old deployment, or unset its R2 settings, before deleting files on either side\*\*/.test(flat(guide)));
   check('  and a link already opened keeps working for up to 10 minutes after a share is taken back or a file is deleted', /\*\*A link already opened keeps working for up to 10 minutes\*\* after a share is taken back or a file is deleted/.test(flat(guide)));
-  check('  and it lists what is not yet tried live', /## Not yet tried live/.test(guide) && /HTTP\/2 or HTTP\/3/.test(guide) && /`VACUUM` through Supabase's pooler/.test(guide));
+  // The owner's live check against the real bucket, 2026-11-22: all 9 steps, yes on all three lines.
+  const checkedLive = (text) =>
+    /All 9 steps of `scripts\/r2-check\.mjs` passed against the real bucket on\s+2026-11-22/.test(text) &&
+    ['R2 enforces the signed size: yes', 'R2 honours response overrides: yes', 'R2 keeps the download window cache: yes'].every((l) => text.includes(l));
+  check('  the guide says the live check passed all 9 steps against the real bucket on 2026-11-22, yes on all three lines, and never that no real bucket was used', checkedLive(flat(guide)) && !/no real bucket/i.test(guide));
+  // Task 6 review, I-2: what is still not tried live, exactly these six, in the guide and in CHANGELOG.md alike.
+  const UNTRIED = [
+    /A real browser's upload over HTTP\/2 or HTTP\/3/,
+    /`VACUUM` through Supabase's pooler/,
+    /Parse times on Vercel/,
+    /The CDN-served page/,
+    /The player's retry on a link that really expires during playback[^.]*proven only on a broken file/,
+    /The first heartbeat move on real data/,
+  ];
+  const bulletsOf = (text) => text.split(/\r?\n/).filter((l) => /^- \*\*/.test(l));
+  const untriedGuide = guide.slice(guide.indexOf('## Not yet tried live'));
+  check(
+    '  and lists what is not yet tried live, exactly the six',
+    bulletsOf(untriedGuide).length === UNTRIED.length && UNTRIED.every((re) => re.test(flat(untriedGuide))),
+    bulletsOf(untriedGuide).map((l) => l.slice(0, 50)).join(' | '),
+  );
+  check('  and documents --from-bucket in docs/database.md, which it points to, with when the copy stops and the retire warning', /see `--from-bucket` in\s+\[docs\/database\.md\]\(database\.md\)/.test(guide) && /`--from-bucket <name>` says which bucket the old deployment uses/.test(read('docs/database.md')) && /The copy stops before writing a row/.test(read('docs/database.md')) && /retire the old deployment, or unset its\s+R2 settings, before deleting files on either side/.test(read('docs/database.md')));
 
   // ── the release ──
   const log = JSON.parse(read('public/changelog.json')).entries;
@@ -3642,10 +3683,36 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
   const changelog = read('CHANGELOG.md');
   const notes = flat(changelog.slice(changelog.indexOf('(1.35.0)'), changelog.indexOf('(1.34.0)')));
   check("  CHANGELOG.md's first section is 1.35.0", /^## .*\(([\d.]+)\)\r?$/m.exec(changelog)?.[1] === '1.35.0');
+  const section135 = changelog.slice(changelog.indexOf('(1.35.0)'), changelog.indexOf('(1.34.0)'));
+  const untriedNotes = section135.slice(section135.indexOf('**Not verified live.**'), section135.indexOf('**Tests.**'));
   check(
-    '  and it lists what is not verified live: the real bucket (signed size, overrides, CORS GET, cache-control), a browser over HTTP/2 or HTTP/3, VACUUM on Supabase\'s pooler, real parse times',
-    /\*\*Not verified live\.\*\*/.test(notes) && /enforces the signed size/.test(notes) && /honours the response overrides/.test(notes) && /answers a CORS `GET`/.test(notes) && /`cache-control`/.test(notes) &&
-      /HTTP\/2 or HTTP\/3/.test(notes) && /`VACUUM` through Supabase's pooler/.test(notes) && /Real parse times/.test(notes),
+    '  and says the live check passed against the real bucket, then lists what is not verified live, exactly the six the guide lists, and never that no real bucket was used',
+    checkedLive(flat(untriedNotes)) && bulletsOf(untriedNotes).length === UNTRIED.length && UNTRIED.every((re) => re.test(flat(untriedNotes))) && !/no real bucket/i.test(section135),
+    bulletsOf(untriedNotes).map((l) => l.slice(0, 50)).join(' | '),
+  );
+  // A number in prose is a claim (1.31.0): the indexes are counted in the schema's own 54 block.
+  const schema = read('server/store/schema.sql');
+  const end54 = schema.indexOf('-- ── Schema 55');
+  const block54 = schema.slice(schema.indexOf('-- ── Schema 54'), end54 < 0 ? undefined : end54);
+  const partial = (block54.match(/^CREATE (?:UNIQUE )?INDEX[^;]*\bWHERE\b[^;]*;/gm) || []).length;
+  check('  the partial indexes it counts are the ones the schema 54 block makes: seven', partial === 7 && /seven partial indexes/.test(notes), String(partial));
+  // Task 6 review, I-2: `done` checks what HEAD says against the declaration, and neither the room nor any text.
+  const routes = read('server/routes/files.js');
+  const doneRoute = routes.slice(routes.indexOf("'/attachments/uploads/:id/done'"), routes.indexOf('const UPLOAD_PATH'));
+  const linkRoute = routes.slice(routes.indexOf("'/attachments/uploads',"), routes.indexOf("'/attachments/uploads/:id/done'"));
+  check(
+    '  it says `done` checks the size, type and ETag HEAD gives, and does not check the room again or extract text, as the route does',
+    /assertRoom\(/.test(linkRoute) && !/assertRoom|extract|documentText/.test(doneRoute) && /headBlob\(/.test(doneRoute) &&
+      /Its size must be the declared size and at most 25 MB, its type the stored type, and its ETag usable/.test(notes) && /It does not check the room again/.test(notes) && /Nothing extracts text at `done`/.test(notes) && !/checks the room again on the real size/.test(notes),
+  );
+  check(
+    '  it gives the deploy order in one line, the bucket as Automatic, and localhost:5173 as a deliberate addition',
+    /\*\*Deploy order:\*\* the four settings go on Vercel \(Production and Preview\) before 1\.35\.0 reaches production/.test(notes) && /The bucket's location is Automatic \(the owner's choice, 2026-11-22\)/.test(notes) && !/Asia-Pacific|APAC/.test(section135) &&
+      /`http:\/\/localhost:5173`, a deliberate addition/.test(notes),
+  );
+  check(
+    '  and claims only the browser test that ran, in Task 5, with the recording\'s asking again covered by unit tests',
+    /`test\/ui-files\.test\.mjs`, ran in Task 5 against the stand-in/.test(notes) && /A recording asking again after it reloads is covered by unit tests only/.test(notes) && !/A browser test uploads and downloads/.test(notes),
   );
   const readme = read('README.md');
   check('the README documents the R2 settings and links the guide, and no longer says files are 5MB each without R2', /\| `R2_ACCOUNT_ID` \+ `R2_ACCESS_KEY_ID` \+ `R2_SECRET_ACCESS_KEY` \+ `R2_BUCKET` \|/.test(readme) && /\| `R2_SIGN_LENGTH` \|/.test(readme) && readme.includes('[docs/r2.md](docs/r2.md)') && !/5MB each\./.test(readme));
