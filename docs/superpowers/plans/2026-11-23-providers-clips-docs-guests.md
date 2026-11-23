@@ -34,6 +34,10 @@
   - **Cloudflare Turnstile** plus the limits;
   - conversations are **kept 7 days from the last message and carried over on sign-up or sign-in**, then deleted.
 - **One release:** 1.36.0.
+- **Kilo is dropped** (owner, 2026-11-23: "bỏ kilo đi vì tôi không cần nó nữa").
+  - The release adds **Runcrate and CoArena** only.
+  - Remove Kilo's entry, facts, tests, ceiling and strings in Task 2's fix round, and leave it out of Tasks 4, 6 and 9: no key page, no clip, no privacy line. Its column in the table below is superseded.
+  - The six provider clips become **five**: OpenRouter, OrcaRouter, Google, Runcrate and CoArena.
 
 **The providers, from their docs on 2026-11-23.** All of this must be confirmed live, in Task 2.
 

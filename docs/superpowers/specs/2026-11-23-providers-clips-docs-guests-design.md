@@ -27,6 +27,7 @@
 | Telling guests from bots | **Cloudflare Turnstile plus the limits.** |
 | A guest's data | **Kept 7 days from the last message, carried over on sign-up**, then deleted. |
 | Parts 3 and 4 | Approved. |
+| Kilo (added 2026-11-23) | **Dropped** by the owner ("bỏ kilo đi vì tôi không cần nó nữa"). The release adds **Runcrate and CoArena** only. Every mention of Kilo below is superseded: no entry, no key page, no clip. |
 
 ## The providers, as their public docs state them (read 2026-11-23)
 
