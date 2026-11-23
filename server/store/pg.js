@@ -7353,12 +7353,15 @@ export function createPgStore(connectionString) {
            FROM shared_models`,
       );
       const r = rows[0] || {};
+      // How many each provider has: the model browser draws no tab for one with none.
+      const counts = await q(`SELECT provider, COUNT(*)::int AS n FROM shared_models WHERE expires_at IS NULL OR expires_at > NOW() GROUP BY provider`);
       return {
         total: Number(r.total || 0),
         free: Number(r.free || 0),
         // OrcaRouter free models that know nothing but their price: see LIBRARY_SHAPE.
         sparse: Number(r.sparse || 0),
         refreshedAt: r.refreshed_at ?? null,
+        byProvider: Object.fromEntries(counts.map((row) => [String(row.provider), Number(row.n || 0)])),
       };
     },
 

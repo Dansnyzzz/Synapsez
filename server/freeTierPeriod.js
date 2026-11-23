@@ -20,9 +20,9 @@ export const noDatabase = (err) => /not ready yet/.test(String(err?.message));
 export const freeTierOnly = () => !/^(0|false|no|off)$/i.test(String(process.env.FREE_TIER_ONLY || '').trim());
 
 /**
- * The period a moment falls in, in UTC — the month for monthly credit, the day for
- * daily quotas, the hour and the minute for the per-minute ones (CoinGecko, FRED) —
- * and when it ends.
+ * The period a moment falls in, in UTC — the month for monthly credit, the week (from
+ * Monday) for a weekly allowance, the day for daily quotas, the hour and the minute for the
+ * per-minute ones (CoinGecko, FRED) — and when it ends.
  */
 export function periodOf(per, now = new Date()) {
   const y = now.getUTCFullYear();
@@ -30,8 +30,14 @@ export function periodOf(per, now = new Date()) {
   const d = now.getUTCDate();
   const month = `${y}-${String(m + 1).padStart(2, '0')}`;
   if (per === 'month') return { key: month, ends: new Date(Date.UTC(y, m + 1, 1)) };
-  const day = `${month}-${String(d).padStart(2, '0')}`;
   const pad = (n) => String(n).padStart(2, '0');
+  if (per === 'week') {
+    // Named by its Monday; getUTCDay() is 0 on a Sunday, the week's last day.
+    const monday = new Date(Date.UTC(y, m, d - ((now.getUTCDay() + 6) % 7)));
+    const key = `W${monday.getUTCFullYear()}-${pad(monday.getUTCMonth() + 1)}-${pad(monday.getUTCDate())}`;
+    return { key, ends: new Date(Date.UTC(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate() + 7)) };
+  }
+  const day = `${month}-${String(d).padStart(2, '0')}`;
   if (per === 'minute') {
     const h = now.getUTCHours();
     const mi = now.getUTCMinutes();

@@ -122,7 +122,26 @@ const TIERS = {
   vietcap: { per: 'day', limit: () => num('VIETCAP_FREE_DAILY', 3_000) },
   sec: { per: 'day', limit: () => num('SEC_FREE_DAILY', 20_000) },
   fred: { per: 'minute', limit: () => num('FRED_FREE_MINUTE', 100) },
+  // Free models on a provider's deployment key (server/providers/registry.js, 1.36.0): the
+  // requests every account's turns make on that one key, counted together, a little under
+  // the figure the provider publishes. Where it publishes none, the figure is a backstop the
+  // owner can set, and the provider's own "spent" marks the period used up (`providerSpent`).
+  //   - Runcrate: a weekly allowance per account, reset Mondays, its size not stated (docs,
+  //     2026-11-23): a backstop of 1,000 a week (RUNCRATE_FREE_WEEKLY).
+  //   - CoArena: 30 requests a minute, 2 at once, and a daily limit reset at 00:00 UTC whose
+  //     size is not stated: 28 a minute (COARENA_FREE_MINUTE) and a backstop of 1,000 a day
+  //     (COARENA_FREE_DAILY). Two at once cannot be counted across instances; its 429 is.
+  //   - Kilo: 200 requests an hour per address without a key, nothing stated with one: 190
+  //     an hour (KILO_FREE_HOURLY).
+  runcrate: { per: 'week', limit: () => num('RUNCRATE_FREE_WEEKLY', 1_000) },
+  coarena_minute: { per: 'minute', limit: () => num('COARENA_FREE_MINUTE', 28) },
+  coarena: { per: 'day', limit: () => num('COARENA_FREE_DAILY', 1_000) },
+  kilo: { per: 'hour', limit: () => num('KILO_FREE_HOURLY', 190) },
 };
+
+// Each provider's ceilings above, the shortest first and its allowance — what the provider
+// itself says is spent — last. A provider not here is not counted on its deployment key.
+const PROVIDER_TIERS = { runcrate: ['runcrate'], coarena: ['coarena_minute', 'coarena'], kilo: ['kilo'] };
 
 export const FREE_SERVICES = Object.keys(TIERS);
 
@@ -336,6 +355,33 @@ export async function exhaust(service, now = new Date(), { keyId = 'env' } = {})
   } catch (err) {
     if (!noDatabase(err)) log.warn('free tier: not marked spent', { service, error: String(err?.message || err).slice(0, 160) });
   }
+}
+
+// One request on a provider's deployment key, counted against each of its ceilings before it
+// is made (`take`, so two at once near a ceiling cannot both slip through). `ok: false` says
+// which period refused and when it ends; what was counted is given back. A provider with no
+// ceilings here is not counted.
+export async function takeProviderCall(provider, now = new Date()) {
+  const tiers = PROVIDER_TIERS[provider];
+  if (!tiers) return { ok: true };
+  const taken = [];
+  for (const service of tiers) {
+    if (await take(service, 1, now)) {
+      taken.push(service);
+      continue;
+    }
+    for (const back of taken) await refund(back, 1, now);
+    const { per } = TIERS[service];
+    return { ok: false, per, until: periodOf(per, now).ends };
+  }
+  return { ok: true };
+}
+
+// The provider said its free allowance on the deployment key is spent: the period's count is
+// filled to its ceiling, so no account's turn asks it again until the period turns.
+export async function providerSpent(provider, now = new Date()) {
+  const tiers = PROVIDER_TIERS[provider];
+  if (tiers) await exhaust(tiers[tiers.length - 1], now);
 }
 
 /**

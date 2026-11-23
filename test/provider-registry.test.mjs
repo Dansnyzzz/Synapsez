@@ -6,7 +6,9 @@
  * What this pins is that nothing moved on the way: every value below is what the code
  * said before the table existed, read from the code rather than remembered — and that
  * what each module now reads from the table is what it used to say on its own. The
- * browser cannot import a server module, so its lists are held to the table here.
+ * browser cannot import a server module: what it needs is in one module both sides read
+ * (public/js/provider-facts.js), and every list it keeps is held to the table here.
+ * Runcrate, CoArena and Kilo (Task 2) are driven end to end in test/new-providers.test.mjs.
  *
  *   node test/provider-registry.test.mjs
  */
@@ -24,8 +26,7 @@ process.env.DATA_DIR = path.join(os.tmpdir(), `ai-remote-provider-registry-${pro
 delete process.env.DATABASE_URL;
 delete process.env.POSTGRES_URL;
 // Only the account's own keys below: a deployment key would be tried after them.
-delete process.env.OPENROUTER_API_KEY;
-delete process.env.ORCAROUTER_API_KEY;
+for (const name of ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY', 'KILO_API_KEY']) delete process.env[name];
 removeTemp(process.env.DATA_DIR);
 
 let failures = 0;
@@ -48,15 +49,17 @@ const orca = () => entry('orcarouter') || {};
 
 const { PROVIDERS, OFFERED_KEY_PROVIDERS, keyProviderMeta } = await import('../server/providers/catalog.js');
 const { PROVIDER_SHAPES } = await import('../public/js/key-shapes.js');
+// Tolerant too: before Task 2 the browser had no facts module of its own.
+const { PROVIDER_FACTS = [], POSTER = '' } = await import('../public/js/provider-facts.js').catch(() => ({}));
 
-section('the table: the two routers, and nothing else yet');
+section('the table: the two routers, then Runcrate, CoArena and Kilo (Task 2)');
 {
   check('it exists', !registry.missing, registry.missing ? String(registry.missing.code || registry.missing.message) : '');
-  check('its ids are OpenRouter and OrcaRouter, in that order', same(ids(), ['openrouter', 'orcarouter']), JSON.stringify(ids()));
-  check('Settings offers Google and the two routers, as it did', same(registry.offeredKeyProviders?.(), ['google', 'openrouter', 'orcarouter']), JSON.stringify(registry.offeredKeyProviders?.()));
-  check('  and OFFERED_KEY_PROVIDERS is that list', same(OFFERED_KEY_PROVIDERS, ['google', 'openrouter', 'orcarouter']) && same(OFFERED_KEY_PROVIDERS, registry.offeredKeyProviders?.()), JSON.stringify(OFFERED_KEY_PROVIDERS));
+  check('its ids: OpenRouter and OrcaRouter first, as before, then the three added', same(ids(), ['openrouter', 'orcarouter', 'runcrate', 'coarena', 'kilo']), JSON.stringify(ids()));
+  check('Settings offers Google and every provider in the table', same(registry.offeredKeyProviders?.(), ['google', 'openrouter', 'orcarouter', 'runcrate', 'coarena', 'kilo']), JSON.stringify(registry.offeredKeyProviders?.()));
+  check('  and OFFERED_KEY_PROVIDERS is that list', same(OFFERED_KEY_PROVIDERS, registry.offeredKeyProviders?.()), JSON.stringify(OFFERED_KEY_PROVIDERS));
   check('the providers with adapters of their own are not in it', ['anthropic', 'openai', 'google', 'nope', undefined, ''].every((id) => registry.providerEntry?.(id) === null));
-  check('OPENAI_COMPATIBLE holds the same entries', ids().length === 2 && same(Object.keys(registry.OPENAI_COMPATIBLE || {}), ids()) && ids().every((id) => registry.OPENAI_COMPATIBLE[id] === entry(id)));
+  check('OPENAI_COMPATIBLE holds the same entries', ids().length === 5 && same(Object.keys(registry.OPENAI_COMPATIBLE || {}), ids()) && ids().every((id) => registry.OPENAI_COMPATIBLE[id] === entry(id)));
 
   const FIELDS = {
     id: 'string', label: 'string', baseURL: 'string', envKey: 'string', keyHint: 'string', console: 'string',
@@ -65,12 +68,17 @@ section('the table: the two routers, and nothing else yet');
     isFree: 'function', readsError: 'function', headers: 'function', checkKey: 'function',
     models: 'object', limits: 'object', guide: 'object', policy: 'object', effortParam: 'string',
   };
-  for (const id of ['openrouter', 'orcarouter']) {
+  for (const id of ids()) {
     const e = entry(id);
     const wrong = Object.entries(FIELDS).filter(([name, type]) => typeof e?.[name] !== type).map(([name]) => name);
-    check(`${id}: every field of the interface, of its type`, !!e && wrong.length === 0 && e.keyShape instanceof RegExp && e.id === id, wrong.join(', '));
+    // A shape only where the provider states one (CoArena does not), and a strict box only with one.
+    const shaped = e?.keyShape instanceof RegExp || (e?.keyShape === null && e?.strictKeyShape === false);
+    check(`${id}: every field of the interface, of its type`, !!e && wrong.length === 0 && shaped && e.id === id, wrong.join(', '));
     check(`${id}:   frozen through, so no request can change what the next one reads`, !!e && Object.isFrozen(e) && Object.isFrozen(e.models) && Object.isFrozen(e.limits) && Object.isFrozen(e.guide.steps) && Object.isFrozen(e.policy));
+    check(`${id}:   its list says how it reads (models.shape) and whether it takes tools`, ['openrouter', 'openai'].includes(e?.models?.shape) && typeof e?.models?.tools === 'boolean', JSON.stringify(e?.models));
+    check(`${id}:   its policy row carries the day it was read`, /^\d{4}-\d{2}-\d{2}$/.test(e?.policy?.checked || ''), e?.policy?.checked);
   }
+  check('the routers\' policy rows were read 2026-11-06, the three added 2026-11-23', or().policy?.checked === '2026-11-06' && orca().policy?.checked === '2026-11-06' && ['runcrate', 'coarena', 'kilo'].every((id) => entry(id)?.policy?.checked === '2026-11-23'));
 }
 
 section('OpenRouter, as the code had it');
@@ -161,16 +169,27 @@ section('each refusal read in plain kinds, agreeing with how the key loop grades
     check(`${id}: ${label} reads as ${kind}${wait ? ` after ${wait / 1000}s` : ''}`, reading?.kind === kind && (wait ? reading?.retryAfterMs === wait && graded.retryAfterMs === wait : true) && agrees, `${JSON.stringify(reading)} / ${graded.kind}`);
   }
   check('a refusal neither reads is left to the caller', or().readsError?.(400, { error: { message: 'bad request' } }) === null && orca().readsError?.(500, null) === null);
+
+  // One reader of a provider's words (Task 1 review): the entry's, given the headers too, and
+  // `classify` asks it rather than reading OrcaRouter's metadata again.
+  const window = orca().readsError?.(429, { error: { code: 'free_rate_limited', metadata: { reason: 'err_free_rate' } } }, new Headers({ 'retry-after': '41' }));
+  check('an entry reads the headers it is given: OrcaRouter\'s window from Retry-After alone', window?.kind === 'busy' && window?.retryAfterMs === 41_000, JSON.stringify(window));
+  check('  and plain object headers, in any case', orca().readsError?.(429, { error: { metadata: { reason: 'err_free_rate' } } }, { 'Retry-After': '9' })?.retryAfterMs === 9_000);
+  const source = read('../server/providers/index.js');
+  check('classify reads no provider\'s own words itself: no third copy', !/err_free_|free_quota_exhausted|metadata\?\.reason/.test(source) && /readRefusal\(provider/.test(source), (source.match(/err_free_\w+|free_quota_exhausted|metadata\?\.reason/) || [''])[0]);
+  const graded = classify(failure(429, { code: 'free_rate_limited', metadata: { reason: 'err_free_rate' } }, new Headers({ 'retry-after': '41' })), 'orcarouter');
+  check('  told whose error it is, it grades by that entry', graded.kind === 'RATE_LIMITED' && graded.retryAfterMs === 41_000, JSON.stringify(graded));
+  check('  and an OrcaRouter word on another router\'s error is that router\'s to read, not OrcaRouter\'s', classify(failure(400, { code: 'free_rate_limited', metadata: { reason: 'err_free_prompt_cap' } }), 'openrouter').kind === 'FATAL');
 }
 
 section('what each module reads from the table is what it said before');
 {
-  check('PROVIDERS keeps its order', Object.keys(PROVIDERS).join() === 'anthropic,openai,google,openrouter,orcarouter', Object.keys(PROVIDERS).join());
-  for (const id of ['openrouter', 'orcarouter']) {
+  check('PROVIDERS keeps its order, the table\'s after the first-party three', Object.keys(PROVIDERS).join() === 'anthropic,openai,google,openrouter,orcarouter,runcrate,coarena,kilo', Object.keys(PROVIDERS).join());
+  for (const id of ids()) {
     const e = entry(id);
     check(`  ${id}: label, key hint and keys page, and nothing more (it goes to the browser as is)`, !!e && same(PROVIDERS[id], { label: e.label, keyHint: e.keyHint, console: e.console }), JSON.stringify(PROVIDERS[id]));
   }
-  check('Settings draws the same rows', Object.keys(keyProviderMeta({})).join() === 'google,openrouter,orcarouter');
+  check('Settings draws the same rows', Object.keys(keyProviderMeta({})).join() === 'google,openrouter,orcarouter,runcrate,coarena,kilo', Object.keys(keyProviderMeta({})).join());
 
   const { mayReceiveGoogleData } = await import('../server/googleData.js');
   check('Google data: Anthropic, OpenAI and OpenRouter, never Gemini or OrcaRouter', ['anthropic', 'openai', 'openrouter'].every(mayReceiveGoogleData) && !['google', 'orcarouter', 'nope'].some(mayReceiveGoogleData));
@@ -190,10 +209,26 @@ section('what each module reads from the table is what it said before');
   check('  and a first-party model has no route', same(routes.routesOf('anthropic/claude-opus-5'), {}) && same(routes.routesOf('google/gemini-pro-latest'), {}));
 
   const { isLibraryModel } = await import('../server/modelRetirement.js');
-  check('the library is the two routers\' models', isLibraryModel({ provider: 'openrouter' }) && isLibraryModel({ id: 'orcarouter/a/b' }) && !isLibraryModel({ provider: 'google' }) && !isLibraryModel({ id: 'anthropic/x' }));
+  check('the library is the table\'s models', isLibraryModel({ provider: 'openrouter' }) && isLibraryModel({ id: 'orcarouter/a/b' }) && isLibraryModel({ id: 'kilo/a/b:free' }) && isLibraryModel({ provider: 'runcrate' }) && !isLibraryModel({ provider: 'google' }) && !isLibraryModel({ id: 'anthropic/x' }));
 
   const { __testing: library } = await import('../server/models.js');
-  check('the catalogue is read from each router\'s /models', same(library.CATALOGUE_SOURCES, [{ provider: 'openrouter', url: 'https://openrouter.ai/api/v1/models' }, { provider: 'orcarouter', url: 'https://api.orcarouter.ai/v1/models' }]), JSON.stringify(library.CATALOGUE_SOURCES));
+  check('the catalogue is read from each provider\'s /models, the routers\' as before', same(library.CATALOGUE_SOURCES, [
+    { provider: 'openrouter', url: 'https://openrouter.ai/api/v1/models', needsKey: false },
+    { provider: 'orcarouter', url: 'https://api.orcarouter.ai/v1/models', needsKey: false },
+    { provider: 'runcrate', url: 'https://api.runcrate.ai/v1/models', needsKey: true },
+    { provider: 'coarena', url: 'https://coarena.ai/api/v1/models', needsKey: false },
+    { provider: 'kilo', url: 'https://ai-gateway.kilo.ai/api/v1/models', needsKey: false },
+  ]), JSON.stringify(library.CATALOGUE_SOURCES));
+  {
+    const before = process.env.RUNCRATE_API_KEY;
+    delete process.env.RUNCRATE_API_KEY;
+    const without = library.readableSources?.().map((s) => s.provider) || [];
+    process.env.RUNCRATE_API_KEY = 'rc_live_registry_placeholder';
+    const withKey = library.readableSources?.().find((s) => s.provider === 'runcrate');
+    if (before === undefined) delete process.env.RUNCRATE_API_KEY;
+    else process.env.RUNCRATE_API_KEY = before;
+    check('  a list that needs a key is read on the deployment\'s, and skipped without one', !without.includes('runcrate') && without.includes('kilo') && withKey?.headers?.Authorization === 'Bearer rc_live_registry_placeholder', JSON.stringify(without));
+  }
   check('  and a row is free by its price, whatever the router', library.normalise({ id: 'a/b:free', pricing: { prompt: '0.000001', completion: '0.000001' } }, 'openrouter').isFree === false && library.normalise({ id: 'a/b', pricing: { request: '0' } }, 'orcarouter').isFree === true);
 
   const intake = await import('../server/keyIntake.js');
@@ -229,7 +264,8 @@ section('what each module reads from the table is what it said before');
 
   const { tierFor, PROVIDER_POLICIES } = await import('../server/dataRoute.js');
   check('what a route promises: zero retention only as Strict on OpenRouter', tierFor({ provider: 'openrouter', model: 'a/b' }, 'strict') === 'zero_retention' && tierFor({ provider: 'orcarouter', model: 'a/b' }, 'strict') === 'unknown' && tierFor({ provider: 'openrouter', model: 'a/b' }) === 'by_endpoint');
-  check('  the policy table keeps its order, the routers\' rows from their entries', Object.keys(PROVIDER_POLICIES).join() === 'anthropic,openai,google,openrouter,orcarouter' && ids().length > 0 && ids().every((id) => same(PROVIDER_POLICIES[id], entry(id).policy)), Object.keys(PROVIDER_POLICIES).join());
+  check('  the policy table keeps its order, the table\'s rows from their entries', Object.keys(PROVIDER_POLICIES).join() === 'anthropic,openai,google,openrouter,orcarouter,runcrate,coarena,kilo' && ids().length > 0 && ids().every((id) => same(PROVIDER_POLICIES[id], entry(id).policy)), Object.keys(PROVIDER_POLICIES).join());
+  check('  each row its own day read, the table\'s the oldest of them', Object.values(PROVIDER_POLICIES).every((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.checked)) && (await import('../server/dataRoute.js')).POLICIES_CHECKED === '2026-11-06' && PROVIDER_POLICIES.kilo.checked === '2026-11-23', JSON.stringify(Object.values(PROVIDER_POLICIES).map((row) => row.checked)));
 
   const { lendableUnder } = await import('../server/vision.js');
   check('a picture is lent under Strict only through OpenRouter', lendableUnder('strict', 'openrouter') && !lendableUnder('strict', 'orcarouter') && lendableUnder('standard', 'orcarouter'));
@@ -255,8 +291,15 @@ section('what each router is actually sent');
   const { streamCompletion } = await import('../server/providers/index.js');
   const uid = 'u-registry-wire';
   await wireStore.createUser({ id: uid, email: 'wire@example.com', name: 'Wire', passwordHash: 'x', role: 'user' });
-  const KEYS = { openrouter: 'sk-or-v1-wire-suite-placeholder', orcarouter: 'sk-orca-wire-suite-placeholder' };
-  for (const [id, key] of Object.entries(KEYS)) await setApiKey(uid, id, key);
+  const KEYS = {
+    openrouter: 'sk-or-v1-wire-suite-placeholder',
+    orcarouter: 'sk-orca-wire-suite-placeholder',
+    runcrate: 'rc_live_wire_suite_placeholder',
+    coarena: 'coarena-wire-suite-placeholder',
+    kilo: 'eyJ3aXJlLXN1aXRl.eyJwbGFjZWhvbGRlcg.c2lnbmF0dXJlLXdpcmU',
+  };
+  // Said, not thrown: a provider Settings does not know fails its checks below, not the run.
+  for (const [id, key] of Object.entries(KEYS)) await setApiKey(uid, id, key).catch((err) => console.log(`  (no ${id} key kept: ${err.message})`));
 
   const chunk = (delta, finish = null) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
   // One turn through the real dispatcher: a Claude model (the one family the cache marker is
@@ -311,6 +354,17 @@ section('what each router is actually sent');
     const replayed = (r) => r.body.messages.some((m) => Array.isArray(m.reasoning_details) && m.reasoning_details.length);
     check('stored reasoning is replayed to OpenRouter only', replayed(a) && !replayed(b) && !JSON.stringify(b.body).includes('reasoning_details'));
   }
+
+  // The three added are plain OpenAI-compatible hosts: none of the routers' habits reaches them.
+  for (const id of ['runcrate', 'coarena', 'kilo']) {
+    const { caught, done } = await sentTo(id);
+    const [r] = caught;
+    const ok1 = !!r?.body && caught.length === 1 && !!done;
+    check(`${id}: one request, to its own /chat/completions, on its own key, and the turn finishes`, ok1 && r.url === `${entry(id).baseURL}/chat/completions` && r.headers.get('authorization') === `Bearer ${KEYS[id]}`, JSON.stringify(caught.map((c) => c.error || c.url)));
+    if (!ok1) continue;
+    check(`${id}:   no attribution or cost header, no cache marker, no data policy`, r.headers.get('x-title') === null && r.headers.get('http-referer') === null && r.headers.get('x-orcarouter-include-cost') === null && !JSON.stringify(r.body).includes('cache_control') && r.body.provider === undefined);
+    check(`${id}:   the standard dial for a model that reasons, and no reasoning replayed`, r.body.reasoning_effort === 'high' && !('reasoning' in r.body) && !JSON.stringify(r.body).includes('reasoning_details'), JSON.stringify([r.body.reasoning, r.body.reasoning_effort]));
+  }
 }
 
 section('the browser\'s lists follow the table');
@@ -322,17 +376,47 @@ section('the browser\'s lists follow the table');
   for (const id of ids()) {
     const e = entry(id);
     const guide = keys.GUIDES?.[id];
-    check(`${id}: the guide's hint, page, steps and name are the entry's`, !!guide && guide.hint === e.keyHint && guide.url === e.guide.page && same(guide.steps, e.guide.steps) && keys.NAMES?.[id] === e.label, JSON.stringify(guide));
-    check(`${id}:   its clip and still are where the entry says`, fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.webm`, import.meta.url)) && fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.jpg`, import.meta.url)) && /\/onboarding\/keys\/\$\{guide\.id\}/.test(read('../public/js/onboarding-keys.js')));
+    check(`${id}: the guide's hint, page, steps and name are the entry's`, !!guide && guide.hint === e.keyHint && guide.url === e.guide.page && same(guide.steps, e.guide.steps) && keys.NAMES?.[id] === e.label && guide.clip === e.guide.clip, JSON.stringify(guide));
+    // A recorded clip is held as before; one not recorded yet says so (`clip: null`) and shows the still.
+    if (e.guide.clip === null) {
+      check(`${id}:   no recording yet: its slot shows the still, and there is one`, !keys.GUIDES[id].clip && fs.existsSync(new URL(`../public${POSTER}`, import.meta.url)) && /if \(!guide\.clip\)/.test(read('../public/js/onboarding-keys.js')));
+    } else {
+      check(`${id}:   its clip and still are where the entry says`, fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.webm`, import.meta.url)) && fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.jpg`, import.meta.url)) && /\/onboarding\/keys\/\$\{guide\.id\}/.test(read('../public/js/onboarding-keys.js')));
+    }
     check(`${id}:   a model of its own is its guide's`, keys.providerOfModel(`${id}/lab/x`) === id);
   }
+  check('the recorded ones are the three that had clips: no recording went missing on the way', ['openrouter', 'orcarouter'].every((id) => entry(id).guide.clip === `keys/${id}`) && keys.GUIDES.google?.clip === 'keys/google' && fs.existsSync(new URL('../public/onboarding/keys/google.webm', import.meta.url)));
   const browser = await import('../public/js/models.js');
   check('the model browser\'s library is the table', !!browser.LIBRARY && same([...browser.LIBRARY], ids()), JSON.stringify([...(browser.LIBRARY || [])]));
   const html = read('../public/index.html');
   for (const id of ids()) {
     check(`${id}: the model browser names it as the entry does, and has a tab for it`, browser.PROVIDER_LABEL?.[id] === entry(id).label && new RegExp(`data-provider="${id}"[^>]*>${entry(id).label}<`).test(html));
   }
-  check('every router\'s key shape is in the one list both sides read', ids().length > 0 && ids().every((id) => PROVIDER_SHAPES.some(([name, shape]) => name === id && shape === entry(id).keyShape)));
+  check('  and draws no tab for a provider the library holds none of', /function showTabs\(status\)/.test(read('../public/js/models.js')) && /btn\.hidden = !counts\[/.test(read('../public/js/models.js')));
+  check('every key shape the table states is in the one list both sides read', ids().length > 0 && ids().every((id) => (entry(id).keyShape === null ? !PROVIDER_SHAPES.some(([name]) => name === id) : PROVIDER_SHAPES.some(([name, shape]) => name === id && shape === entry(id).keyShape))));
+
+  // The facts both sides read (public/js/provider-facts.js), and every list the browser keeps of them.
+  check('the facts both sides read are the table: same providers, same order', same(PROVIDER_FACTS.map((fact) => fact.id), ids()), JSON.stringify(PROVIDER_FACTS.map((fact) => fact.id)));
+  for (const fact of PROVIDER_FACTS) {
+    const e = entry(fact.id);
+    check(`${fact.id}: its entry is its facts — name, hint, shape, keys page, guide`, !!e && e.label === fact.label && e.keyHint === fact.keyHint && e.keyShape === fact.keyShape && e.console === fact.console && same(e.guide, { clip: fact.guide.clip, page: fact.guide.page, steps: fact.guide.steps }));
+    check(`${fact.id}:   its note in Settings is the one its key rule needs`, fact.note === (e?.oneAccountOneKey ? 'keys.oneAccountOneKey' : fact.id === 'orcarouter' ? 'keys.oneWorkspace' : null), String(fact.note));
+  }
+  // Each list that named providers one by one now reads the facts; none lists a table provider by hand.
+  const handListed = (text) => ids().filter((id) => new RegExp(`[{,]\\s*${id}\\s*:\\s*'`).test(text));
+  for (const file of ['public/js/app.js', 'public/js/customize.js', 'public/js/models.js', 'public/js/onboarding-keys.js', 'public/js/key-shapes.js']) {
+    const text = read(`../${file}`);
+    check(`${file} reads the facts, and lists no provider of the table by hand`, /from '\.\/provider-facts\.js'/.test(text) && handListed(text).length === 0, handListed(text).join(', '));
+  }
+  check('the Usage page\'s tabs and names reach every provider in the table', /const ORDER = \[\.\.\.new Set\(\[[^\]]*\.\.\.PROVIDER_FACTS\.map/.test(read('../public/js/usage-panel.js')) && /const ROUTER_NAMES = \{ \.\.\.Object\.fromEntries\(PROVIDER_FACTS/.test(read('../public/js/usage-panel.js')));
+  check('  the Settings card\'s site and note, and the suggestion picker\'s router name, come from them', /FACT_OF\.get\(key\)\?\.site/.test(read('../public/js/app.js')) && /FACT_OF\.get\(key\)\?\.note/.test(read('../public/js/app.js')) && /const router = Object\.fromEntries\(PROVIDER_FACTS/.test(read('../public/js/app.js')));
+  {
+    const { vi } = await import('../public/js/locales/vi.js');
+    const { en } = await import('../public/js/locales/en.js');
+    const words = (id) => [`providers.about.${id}`, `onb.keys.about.${id}`, ...entry(id).guide.steps.map((step) => `onb.keys.step.${step}.${id}`)];
+    const missing = ids().flatMap((id) => words(id)).filter((key) => !vi[key] || !en[key]);
+    check('every provider\'s card and guide has its words in both languages', missing.length === 0, missing.join(', '));
+  }
 }
 
 await wireStore?.close?.();

@@ -5,15 +5,16 @@
  * costs a request against an hourly limit the connectors share, so it must not be spent on
  * every pause in the middle of a key.
  */
+import { PROVIDER_FACTS } from './provider-facts.js';
 
 /**
- * Provider keys. The first that fits wins. The server's provider table
- * (server/providers/registry.js) takes each router's `keyShape` from here.
+ * Provider keys. The first that fits wins. The OpenAI-compatible providers' shapes are their
+ * facts' (provider-facts.js), which the server's provider table reads too; one whose keys have
+ * no stated shape has none here, rather than a guess.
  * @type {Array<[string, RegExp]>}
  */
 export const PROVIDER_SHAPES = [
-  ['openrouter', /^sk-or-(v\d+-)?\S{6,}$/],
-  ['orcarouter', /^sk-orca-\S{6,}$/],
+  ...PROVIDER_FACTS.flatMap((fact) => (fact.keyShape ? [/** @type {[string, RegExp]} */ ([fact.id, fact.keyShape])] : [])),
   ['anthropic', /^sk-ant-\S{8,}$/],
   // AI Studio issues only the AQ. kind now; the AIza kind is still in use.
   ['google', /^(AIza[0-9A-Za-z_-]{30,}|AQ\.[0-9A-Za-z_-]{30,})$/],

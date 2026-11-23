@@ -70,6 +70,7 @@ import { createTwoFactor } from './two-factor.js';
 import { createPrivacy } from './privacy.js';
 import { createFreeAllowances } from './free-allowances.js';
 import { watchSelects } from './picker.js';
+import { PROVIDER_FACTS, FACT_OF } from './provider-facts.js';
 
 // Before anything is drawn. The language is guessed from storage and the browser
 // at module load, so the first paint is already right rather than a page of
@@ -6462,8 +6463,10 @@ function fillSettings() {
         const keys = status.keys || [];
         const standing = status.own ? 'on' : status.shared ? 'shared' : 'off';
         const label = status.own ? (keys.length > 1 ? t('keys.count', { n: keys.length }) : t('keys.yours')) : status.shared ? t('keys.shared') : t('keys.notSet');
-        const site = { google: 'gemini.google.com', openrouter: 'openrouter.ai', orcarouter: 'orcarouter.ai', anthropic: 'anthropic.com', openai: 'openai.com' }[key] || '';
-        const note = key === 'openrouter' ? t('keys.oneAccountOneKey') : key === 'orcarouter' ? t('keys.oneWorkspace') : keys.length > 1 ? t('keys.triedInOrder') : keys.length ? t('keys.addFallback') : '';
+        // The table's providers by their facts (provider-facts.js), the first-party ones here.
+        const site = FACT_OF.get(key)?.site || { google: 'gemini.google.com', anthropic: 'anthropic.com', openai: 'openai.com' }[key] || '';
+        const own = FACT_OF.get(key)?.note;
+        const note = own ? t(own) : keys.length > 1 ? t('keys.triedInOrder') : keys.length ? t('keys.addFallback') : '';
         return `
         <section class="pcard pcard--${standing}" id="pcard-${escapeHtml(key)}" aria-labelledby="pcard-${escapeHtml(key)}-name">
           <header class="pcard__head">
@@ -7098,7 +7101,7 @@ async function loadRecommended() {
         if (!groups.has(family)) groups.set(family, []);
         groups.get(family).push(m);
       }
-      const router = { openrouter: 'OpenRouter', orcarouter: 'OrcaRouter' };
+      const router = Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label]));
       const option = (m) => `<option value="${escapeHtml(m.id)}"${m.id === chosen ? ' selected' : ''}>${escapeHtml(m.id === 'auto' ? t('recommend.autoOption') : router[m.provider] ? `${m.label} · ${router[m.provider]}` : m.label)}</option>`;
       return [...groups]
         .map(([family, models]) => (family ? `<optgroup label="${escapeHtml(family)}">${models.map(option).join('')}</optgroup>` : models.map(option).join('')))

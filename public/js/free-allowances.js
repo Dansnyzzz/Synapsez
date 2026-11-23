@@ -26,7 +26,7 @@ const PLAN_READ = new Set(['tavily', 'firecrawl']);
 const MAX_KEYS = { exa: 10, tavily: 10, firecrawl: 10, brave: 1, e2b: 1 };
 /** Services whose one key is the server's setting and no other: E2B's machines are made with it (server/e2b.js), so the server refuses another. */
 const ENV_ONLY = new Set(['e2b']);
-const PER_LABEL = { month: 'freetier.perMonth', day: 'freetier.perDay', hour: 'freetier.perHour', minute: 'freetier.perMinute' };
+const PER_LABEL = { month: 'freetier.perMonth', week: 'freetier.perWeek', day: 'freetier.perDay', hour: 'freetier.perHour', minute: 'freetier.perMinute' };
 /** The word for each key state; `spent` and `waiting` take a figure. */
 const STATE_WORD = { ok: 'freetier.state.ok', invalid: 'freetier.state.invalid', exhausted: 'freetier.state.exhausted', cooling: 'freetier.state.cooling' };
 

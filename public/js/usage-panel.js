@@ -4,6 +4,7 @@ import { rovingKeys } from './roving.js';
 import { weekDays, rowsFor, callsByDay, heatmap, heatmapBy, shareBy, pace, busiest, usualDay, standing, knownLimits, overviewLimits, decisiveLimits, tightest, project } from './usage-math.js';
 import { geminiDetail, orcaDetail } from './usage-detail.js';
 import { machineTime, countOf, filesSize } from './free-share.js';
+import { PROVIDER_FACTS } from './provider-facts.js';
 
 /**
  * Settings → Usage, after Claude's (owner, 2026-10-31): a page per provider the
@@ -23,7 +24,8 @@ import { machineTime, countOf, filesSize } from './free-share.js';
 /** How often an open page asks again on its own, so what it shows keeps up with the turns. */
 const LIVE_EVERY_MS = 60_000;
 
-const ORDER = ['openrouter', 'google', 'orcarouter', 'anthropic', 'openai'];
+// The order it had, with every other provider in the table (provider-facts.js) after the routers.
+const ORDER = [...new Set(['openrouter', 'google', 'orcarouter', ...PROVIDER_FACTS.map((fact) => fact.id), 'anthropic', 'openai'])];
 /** Where each provider's own figures live, for the line under a provider that reports none. */
 export const CONSOLE = {
   google: 'https://aistudio.google.com/usage',
@@ -48,7 +50,7 @@ const MORE = { free: 'https://openrouter.ai/settings/credits', cap: 'https://ope
 export const moreLink = (limit) => (firstOf(limit) === 'orcarouter' ? CONSOLE.orcarouter : firstOf(limit) === 'google' ? CONSOLE.google : MORE[limit.kind]);
 
 /** The routers by name, for the sentences that say whose limit it is. */
-const ROUTER_NAMES = { openrouter: 'OpenRouter', orcarouter: 'OrcaRouter', google: 'Google Gemini' };
+const ROUTER_NAMES = { ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label])), google: 'Google Gemini' };
 
 /**
  * An own key by its place and the last characters of it: "Key 1

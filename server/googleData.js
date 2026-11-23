@@ -18,7 +18,9 @@ import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
  *     of training — Anthropic, OpenAI, and OpenRouter asked per request for
  *     zero-retention endpoints only (`privacy: 'strict'`, which never loosens
  *     what the account set). A Gemini key on the free tier may be used and read
- *     by Google, and OrcaRouter has no per-request switch, so both are refused.
+ *     by Google, and OrcaRouter has no per-request switch, so both are refused —
+ *     as are Runcrate, CoArena and Kilo, whose free models go to providers that
+ *     may keep or learn from what they are sent, or that state nothing about it.
  *
  * Enforced in `streamCompletion`, the one door to every provider, so a turn, a
  * fold, a sub-agent, a picture read for a blind model and a research role all

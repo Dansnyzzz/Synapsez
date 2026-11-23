@@ -3,6 +3,7 @@ import { escapeHtml } from './markdown.js';
 import { looksLikeKey, looksWhole } from './key-shapes.js';
 import { hintText } from './key-hint.js';
 import { CONNECTOR_BY_ID } from './connector-catalog.js';
+import { PROVIDER_FACTS, POSTER } from './provider-facts.js';
 
 const PLAY_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M6 4.5v11l9-5.5z" fill="currentColor"/></svg>';
 const PAUSE_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5.5 4.5h3v11h-3zM11.5 4.5h3v11h-3z" fill="currentColor"/></svg>';
@@ -26,22 +27,22 @@ const PAUSE_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden=
  * Google's and OrcaRouter's were recorded in Vietnamese.
  *
  * @typedef {{ id: number, key: string, state: 'idle' | 'checking' | 'ok' | 'bad', tail: string, text: string, extra: string, timer: ReturnType<typeof setTimeout> | null }} KeyRow
- * @typedef {{ id: string, url: string, hint: string, width: number, height: number, steps: string[] }} ProviderGuide
+ * @typedef {{ id: string, url: string, hint: string, clip: string | null, width: number, height: number, steps: string[] }} ProviderGuide
  */
 
-// The browser's copy of each provider's guide and name. For the routers, the hint, page,
-// steps and name are their entries' in server/providers/registry.js, which this file
-// cannot import; test/provider-registry.test.mjs holds the two together.
+// Each provider's guide and name. The OpenAI-compatible ones are their facts
+// (provider-facts.js), which the server's provider table reads too; Google is its own.
+// `clip` is null for a provider whose recording is not made yet: its slot shows POSTER.
 /** @type {Record<string, ProviderGuide>} */
 export const GUIDES = {
-  openrouter: { id: 'openrouter', url: 'openrouter.ai/settings/keys', hint: 'sk-or-v1-…', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
-  orcarouter: { id: 'orcarouter', url: 'www.orcarouter.ai/console', hint: 'sk-orca-…', width: 1280, height: 712, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
-  google: { id: 'google', url: 'aistudio.google.com/apikey', hint: 'AIza… or AQ.…', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
+  ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, { id: fact.id, url: fact.guide.page, hint: fact.keyHint, clip: fact.guide.clip, width: fact.guide.width, height: fact.guide.height, steps: [...fact.guide.steps] }])),
+  google: { id: 'google', url: 'aistudio.google.com/apikey', hint: 'AIza… or AQ.…', clip: 'keys/google', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
 };
 /** How long a typed key may sit before it is checked: long enough to type a few more characters. */
 const TYPING_PAUSE = 900;
-const ORDER = ['openrouter', 'orcarouter', 'google'];
-export const NAMES = { openrouter: 'OpenRouter', orcarouter: 'OrcaRouter', google: 'Google Gemini' };
+// The three it offered first, then any other in the table's order.
+const ORDER = [...new Set(['openrouter', 'orcarouter', 'google', ...PROVIDER_FACTS.map((fact) => fact.id)])];
+export const NAMES = { ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label])), google: 'Google Gemini' };
 
 /** Every key in what was pasted: one a line, or separated by spaces or commas. */
 export const keysIn = (text) => [...new Set(String(text || '').split(/[\s,;]+/).map((key) => key.trim()).filter(Boolean))];
@@ -106,8 +107,14 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
 
   /** The recording of this provider's page, its still frame first; the video has its accessible name and no visible caption. */
   function clipHtml(guide) {
-    const base = `/onboarding/keys/${guide.id}`;
     const name = NAMES[guide.id];
+    // No recording yet: a still in its place, decoration only — the steps in words say everything.
+    if (!guide.clip) {
+      return `<div class="onbk__clip">
+          <div class="onbk__video"><img src="${POSTER}" alt="" width="${guide.width}" height="${guide.height}" /></div>
+        </div>`;
+    }
+    const base = `/onboarding/keys/${guide.id}`;
     return `<div class="onbk__clip">
         <div class="onbk__video">
           <video muted loop playsinline preload="metadata" poster="${base}.jpg" src="${base}.webm" width="${guide.width}" height="${guide.height}" aria-label="${escapeHtml(t('onb.keys.clipLabel', { provider: name }))}"></video>

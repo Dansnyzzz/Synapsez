@@ -99,7 +99,7 @@ export function isModelGoneError(error) {
   return /\bmodel\b|no endpoints found for /i.test(message);
 }
 
-/** Models from the shared library, the ones that are withdrawn: OpenRouter's and OrcaRouter's. */
+/** Models from the shared library, the ones that are withdrawn: those of every provider in the table (registry.js). */
 export const isLibraryModel = (entry) => LIBRARY_PROVIDERS.has(String(entry?.provider || String(entry?.id || '').split('/')[0]));
 
 /**

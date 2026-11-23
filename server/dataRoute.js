@@ -14,8 +14,9 @@ import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
  * counts: what kinds were hidden and how many, never the values (`shield.counts`).
  */
 
-/** The day the table below was read against the providers' own pages. Change it only by reading them again. */
-export const POLICIES_CHECKED = '2026-11-06';
+// The day the first-party rows below were read against the providers' own pages; each row of
+// the table carries its own day (`checked`). Change one only by reading that page again.
+const FIRST_PARTY_CHECKED = '2026-11-06';
 
 /**
  * What each provider says it does with what it is sent.
@@ -27,34 +28,41 @@ export const POLICIES_CHECKED = '2026-11-06';
  *   unknown         nothing could be read; treated as kept and used
  *   stealth         an unannounced model; treated as kept and used
  *
- * `quote` is the provider's own sentence on the day above, so a reader can check the
- * summary against it and the next person to read the page can see what has moved.
+ * `quote` is the provider's own sentence on the row's day (`checked`), so a reader can check
+ * the summary against it and the next person to read the page can see what has moved.
  */
 export const PROVIDER_POLICIES = Object.freeze({
   anthropic: {
     tier: 'no_training',
     source: 'https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data',
     quote: 'we automatically delete inputs and outputs on our backend within 30 days of receipt or generation',
+    checked: FIRST_PARTY_CHECKED,
   },
   openai: {
     tier: 'no_training',
     source: 'https://developers.openai.com/api/docs/guides/your-data',
     quote: 'data sent to the OpenAI API is not used to train or improve OpenAI models (unless you explicitly opt in',
+    checked: FIRST_PARTY_CHECKED,
   },
   google: {
     tier: 'may_train',
     source: 'https://aistudio.google.com/docs/terms',
     quote: 'human reviewers may read, annotate, and process your API input and output.',
+    checked: FIRST_PARTY_CHECKED,
   },
-  // OpenRouter's and OrcaRouter's rows are their entries' `policy` (registry.js), read the same day.
+  // Each OpenAI-compatible provider's row is its entry's `policy` (registry.js), with the day it was read.
   ...Object.fromEntries(openAiCompatibleIds().map((id) => [id, providerEntry(id).policy])),
 });
 
-/** The stealth models' page, and what it did not say on the day above. */
+// The day the table was last read in full: its oldest row's, the one most likely to have moved.
+export const POLICIES_CHECKED = Object.values(PROVIDER_POLICIES).map((policy) => policy.checked).sort()[0];
+
+/** The stealth models' page, and what it did not say on the day it was read. */
 export const STEALTH_POLICY = Object.freeze({
   tier: 'stealth',
   source: 'https://openrouter.ai/provider/stealth',
   quote: null,
+  checked: FIRST_PARTY_CHECKED,
 });
 
 const WARNS = new Set(['may_train', 'unknown', 'stealth']);

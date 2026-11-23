@@ -56,9 +56,12 @@ const check = (label, pass, detail = '') => {
 // Brands that are also English words (resend, brave, neon, bing) are matched only as the brand —
 // capitalised and not used as a verb, upper case, or the service's own address — so "resend the
 // list" and "a brave guess" are plain English, and "Resend returned 422" is not.
-const BRANDS = ['exa', 'firecrawl', 'tavily', 'duckduckgo', 'jina', 'serper', 'searxng', 'e2b', 'vercel', 'supabase', 'pglite', 'postgres', 'postgresql', 'cloudflare', 'smtp', 'overpass', 'nominatim', 'osm', 'openstreetmap', 'osrm', 'openrouter', 'orcarouter', 'openverse', 'tesseract'];
-const MIXED = ['DuckDuckGo', 'SearXNG', 'PGlite', 'PostgreSQL', 'OpenStreetMap', 'OpenRouter', 'OrcaRouter'];
+// The model providers are hidden too wherever a person did not pick them (1.36.0 adds three).
+const BRANDS = ['exa', 'firecrawl', 'tavily', 'duckduckgo', 'jina', 'serper', 'searxng', 'e2b', 'vercel', 'supabase', 'pglite', 'postgres', 'postgresql', 'cloudflare', 'smtp', 'overpass', 'nominatim', 'osm', 'openstreetmap', 'osrm', 'openrouter', 'orcarouter', 'runcrate', 'coarena', 'openverse', 'tesseract'];
+const MIXED = ['DuckDuckGo', 'SearXNG', 'PGlite', 'PostgreSQL', 'OpenStreetMap', 'OpenRouter', 'OrcaRouter', 'CoArena'];
 const ENGLISH_BRANDS = [
+  // Kilo, as the brand only: "a kilo of rice" is plain English.
+  '(?<![A-Za-z0-9])Kilo(?![a-z0-9])', 'kilo\\.ai',
   '(?<![A-Za-z0-9])Resend(?![a-z0-9])(?! (?:the|it|them|a|an|this|that|these|those|every|all|your|my|again)\\b)', 'resend\\.(?:com|dev)',
   '(?<![A-Za-z0-9])Brave(?![a-z0-9])', 'brave\\.com',
   '(?<![A-Za-z0-9])Neon(?![a-z0-9])', 'neon\\.tech',

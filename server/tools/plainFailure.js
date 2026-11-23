@@ -29,10 +29,24 @@ export function fromAService(err) {
 
 const statusOf = (err) => Number(err?.status || err?.statusCode || err?.response?.status || (Number.isInteger(err?.code) ? err.code : 0)) || 0;
 
+// A model's limit as the provider layer read it (providers/index.js): a free allowance spent
+// until a set time (`resetsAt`), or a provider that says it is overloaded — and the provider's
+// own name for either, should its refusal arrive here unread (registry.js `readsError`).
+function limitOf(err) {
+  const named = `${err?.code ?? ''} ${err?.error?.code ?? ''} ${err?.error?.type ?? ''}`;
+  if (err?.resetsAt === 'monday' || /\bfree_allowance_used\b/.test(named)) return 'week';
+  if (err?.resetsAt === '00:00Z') return 'day';
+  if (/\boverloaded\b/.test(named)) return 'overloaded';
+  return null;
+}
+
 /** What kind of failure it was, read from its status and words. A spent day is checked before busy: both are 429s. */
 function kindOf(err) {
   const status = statusOf(err);
   const said = String(err?.message || err || '');
+  const limit = limitOf(err);
+  if (limit === 'week' || limit === 'day') return 'spent';
+  if (limit === 'overloaded') return 'busy';
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timed? ?out|aborted/i.test(said)) return 'slow';
   if (status === 402 || /per.?day|daily|limit:? ?0\b|credits?|payment|billing|insufficient/i.test(said)) return 'spent';
   if (status === 429 || /rate.?limit|too many requests|resource.?exhausted/i.test(said)) return 'busy';
@@ -81,6 +95,11 @@ export function modelFailure(err) {
   if (/data from your Google account/i.test(said)) {
     return new Error("This conversation holds data from the user's Google account, which this model may not be sent. Tell the user to pick another model.");
   }
+  // A free allowance that comes back at a known time: when, so nobody tries again before then.
+  const limit = limitOf(err);
+  if (limit === 'week') return new Error("This model's free allowance for the week is used, and it comes back next Monday. Do not try it again before then; tell the user, or use another model.");
+  if (limit === 'day') return new Error("This model's free allowance for today is used, and it comes back after 00:00 UTC. Do not try it again before then; tell the user, or use another model.");
+  if (limit === 'overloaded') return new Error('The model is busy right now. Try again shortly.');
   if (err?.code === 'rate_limited' || statusOf(err) === 429 || /rate.?limit|too many requests/i.test(said)) {
     return new Error('The model is busy right now. Try again in a few minutes.');
   }

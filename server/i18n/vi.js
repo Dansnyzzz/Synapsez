@@ -685,6 +685,11 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Cuộc trò chuyện này có dữ liệu từ tài khoản Google của người dùng, không được gửi tới model này. Hãy nhờ người dùng chọn model khác.",
   "The model is busy right now. Try again in a few minutes.":
     "Model đang bận. Hãy thử lại sau vài phút.",
+  "This model's free allowance for the week is used, and it comes back next Monday. Do not try it again before then; tell the user, or use another model.":
+    "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại vào thứ Hai tới. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
+  "This model's free allowance for today is used, and it comes back after 00:00 UTC. Do not try it again before then; tell the user, or use another model.":
+    "Hạn mức miễn phí của model này hôm nay đã dùng hết, và sẽ có lại sau 00:00 UTC. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
+  'The model is busy right now. Try again shortly.': 'Model đang bận. Hãy thử lại sau giây lát.',
   "The model did not answer in time. Try once more, or with a smaller request.":
     "Model không trả lời kịp. Hãy thử thêm một lần, hoặc với yêu cầu nhỏ hơn.",
   "The model's key was refused. The user can check their keys in Settings → Providers.":
@@ -969,6 +974,12 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'Currencies are ISO codes like USD, VND, EUR, or coin symbols like USDT, BTC.': 'Tiền tệ là mã ISO như USD, VND, EUR, hoặc ký hiệu coin như USDT, BTC.',
   '{0}: every key is rate limited until {1}.':
     '{0}: mọi key đều bị giới hạn tần suất cho đến {1}.',
+  // A free allowance a provider says is spent, and when it comes back (providers/index.js); {1} is shown in the person's own time.
+  "{0}: this week's free allowance is used. It comes back next Monday, {1}.":
+    '{0}: hạn mức miễn phí của tuần này đã dùng hết. Hạn mức có lại vào thứ Hai tới, {1}.',
+  "{0}: today's free allowance is used. It comes back after 00:00 UTC, {1}.":
+    '{0}: hạn mức miễn phí của hôm nay đã dùng hết. Hạn mức có lại sau 00:00 UTC, {1}.',
+  '{0} is busy right now. Try again shortly.': '{0} đang bận. Hãy thử lại sau giây lát.',
   '{0} The provider said: {1}':
     '{0} Nhà cung cấp cho biết: {1}',
   'The local database at {0} would not start. That usually means it was left locked or a file in it is damaged. If nothing else is running, moving that folder aside starts a fresh one — it holds your accounts and conversations, so keep the copy.':

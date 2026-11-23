@@ -3,6 +3,7 @@ import { t, currentLanguage, localeTag } from './i18n.js';
 import { escapeHtml } from './markdown.js';
 import { toast, revealInStrip } from './render.js';
 import { parseQuery, familyLabel } from './search.js';
+import { PROVIDER_FACTS } from './provider-facts.js';
 
 /**
  * The model browser.
@@ -43,17 +44,16 @@ const relative = (iso) => {
 /** The library row Auto runs on; see AUTO_ROUTER in server/autoPick.js. */
 const AUTO_ROUTER_ID = 'openrouter/openrouter/free';
 
-// The shared library is the aggregators — every provider in server/providers/registry.js,
-// which the browser cannot import; test/provider-registry.test.mjs holds this set, the
-// labels below and the tabs in index.html to it. The rest are first-party keys.
-export const LIBRARY = new Set(['openrouter', 'orcarouter']);
+// The shared library is every provider in the server's provider table, whose facts the
+// browser reads from provider-facts.js; test/provider-registry.test.mjs holds this set, the
+// labels below and the tabs in index.html to the table. The rest are first-party keys.
+export const LIBRARY = new Set(PROVIDER_FACTS.map((fact) => fact.id));
 
-// Anthropic and OpenAI have no tab: their models come through the two
-// routers (owner, 2026-10-25). See OFFERED_KEY_PROVIDERS in catalog.js.
+// Anthropic and OpenAI have no tab: their models come through the routers (owner,
+// 2026-10-25). See OFFERED_KEY_PROVIDERS in catalog.js.
 export const PROVIDER_LABEL = {
   google: 'Google',
-  openrouter: 'OpenRouter',
-  orcarouter: 'OrcaRouter',
+  ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label])),
 };
 
 /**
@@ -110,6 +110,7 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
     state.builtin = data.builtin;
     renderFamilies(data.families, family);
     renderStatus(data.status, provider);
+    showTabs(data.status);
 
     // Vendor chips describe families inside the OpenRouter catalogue, so they
     // mean nothing while a first-party provider is selected.
@@ -121,7 +122,7 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
     // an ordinary row would offer the same thing twice under two names.
     let models = isLibrary(provider) ? data.models.filter((m) => m.id !== AUTO_ROUTER_ID) : [];
     // 'all' shows every aggregator's models together; a specific one shows only
-    // its own — the library holds both OpenRouter and OrcaRouter now.
+    // its own — the library holds every provider in the table now.
     if (provider !== 'all' && isLibrary(provider)) models = models.filter((m) => m.provider === provider);
     if (parsed.minContext) models = models.filter((m) => (m.context || 0) >= parsed.minContext);
     if (parsed.maxPrice != null) {
@@ -185,6 +186,17 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
         }
         load();
       });
+    }
+  }
+
+  // No tab for a library provider with no models in it — one whose list needs a key the
+  // deployment has not set, or one not read yet. An empty library keeps them all: the status
+  // line says it is empty, for every one of them at once.
+  function showTabs(status) {
+    const counts = status?.byProvider;
+    if (!counts || !status.total) return;
+    for (const btn of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#provider-filter [data-provider]'))) {
+      if (LIBRARY.has(btn.dataset.provider)) btn.hidden = !counts[btn.dataset.provider];
     }
   }
 

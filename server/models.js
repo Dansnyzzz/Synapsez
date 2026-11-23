@@ -12,7 +12,7 @@ import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
 // Where a provider in the table lists its models (registry.js `models.path`).
 const modelsUrl = (id) => `${providerEntry(id).baseURL}${providerEntry(id).models.path}`;
 const OPENROUTER_MODELS = modelsUrl('openrouter');
-// `openrouter/` or `orcarouter/` in front of a library id: the ids are plain lowercase words.
+// A table provider's id in front of a library id (`openrouter/`, `kilo/`…): the ids are plain lowercase words.
 const LIBRARY_PREFIX = new RegExp(`^(?:${openAiCompatibleIds().join('|')})/`);
 const STALE_AFTER_MS = 25 * 60 * 60 * 1000; // a day plus the cron's ±59min slop
 
@@ -34,15 +34,22 @@ export const ORCA_FREE_SETTING = 'orcarouter_free_package';
  */
 export const DAILY_REFRESH_HOUR = 6;
 
-/**
- * Where the catalogue is pulled from, and under which provider each source is
- * filed: every provider in the table whose list is public, in the table's order.
- * Both speak the OpenRouter `/models` shape closely enough for one
- * `normalise` to read either — the differences are absorbed there.
- */
-const CATALOGUE_SOURCES = openAiCompatibleIds()
-  .filter((id) => !providerEntry(id).models.needsKey)
-  .map((id) => ({ provider: id, url: modelsUrl(id) }));
+// Where the catalogue is pulled from, and under which provider each source is filed: every
+// provider in the table, in its order. How each list is read is its entry's `models.shape`
+// (`keeps`, `normalise`): OpenRouter's fields, which OrcaRouter's and Kilo's lists share, or
+// OpenAI's sparse rows. A list that needs a key is read on the deployment's key
+// (`models.needsKey`, `envKey`), and not at all without one: its provider then has no models
+// in the library, and the model browser no tab for it.
+const CATALOGUE_SOURCES = openAiCompatibleIds().map((id) => ({ provider: id, url: modelsUrl(id), needsKey: providerEntry(id).models.needsKey }));
+
+// The sources that can be read now, each with the headers to read it with. Read per refresh:
+// a deployment key set or removed is seen at the next one.
+const readableSources = () =>
+  CATALOGUE_SOURCES.flatMap((source) => {
+    if (!source.needsKey) return [{ ...source, headers: {} }];
+    const key = process.env[providerEntry(source.provider).envKey];
+    return key ? [{ ...source, headers: { Authorization: `Bearer ${key}` } }] : [];
+  });
 
 /**
  * The shared model library.
@@ -63,6 +70,9 @@ export function familyOf(openRouterId) {
     google: 'google',
     'google-vertex': 'google',
     'meta-llama': 'meta',
+    // The same makers as some lists spell them (Runcrate's).
+    'deepseek-ai': 'deepseek',
+    'zai-org': 'z-ai',
     mistralai: 'mistral',
     deepseek: 'deepseek',
     qwen: 'qwen',
@@ -128,6 +138,21 @@ function isChatModel(entry) {
   const types = entry?.supported_endpoint_types;
   if (!Array.isArray(types)) return true;
   return types.includes('openai');
+}
+
+// What a sparse list's ids give away when its rows say nothing else: a model that embeds,
+// speaks, transcribes, draws or ranks, which a chat cannot use.
+const NOT_CHAT = /(?:^|[/_.:-])(?:embed(?:ding)?s?|tts|whisper|transcri(?:be|ption)|dall-e|stable-diffusion|sdxl|flux|imagen?|rerank(?:er)?|moderation)(?:$|[/_.:-])/i;
+
+// Whether a provider's row is a model this app can offer: by the fields its list carries
+// (its entry's `models.shape`). OpenRouter's say what a model outputs and whether it takes
+// tools; OpenAI's sparse rows say neither, so a row is kept unless its id says it is not chat.
+// A provider whose Chat Completions take no tools has nothing to offer here at all.
+function keeps(entry, provider) {
+  const list = providerEntry(provider)?.models;
+  if (list?.tools === false) return false;
+  if (list?.shape === 'openai') return !NOT_CHAT.test(String(entry?.id || ''));
+  return isChatModel(entry) && isTextModel(entry) && supportsTools(entry);
 }
 
 /** What `/v1/models` says when it has no date for a model: 20 July 2021, on most of them. */
@@ -323,7 +348,8 @@ function normalise(entry, provider = 'openrouter') {
   // Free is decided by the price and only by the price. The `:free` suffix in
   // the id is a naming convention, and a naming convention is not a promise —
   // trusting it would let a rename upstream quietly bill somebody. Each provider
-  // says how it marks free (registry.js `isFree`); both routers, by the price.
+  // says how it marks free (registry.js `isFree`): the routers by the price alone, and one
+  // whose list states no price by the mark its own docs give a free model.
   const freeBy = providerEntry(provider)?.isFree || ((m) => m.priceIn === 0 && m.priceOut === 0);
   const isFree = freeBy({ id: entry.id, priceIn, priceOut });
 
@@ -357,9 +383,9 @@ export function hasExpired(model, now = Date.now()) {
   return at != null && new Date(at).getTime() <= now;
 }
 
-async function fetchCatalogue(url, label) {
+async function fetchCatalogue(url, label, headers = {}) {
   const res = await fetch(url, {
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', ...headers },
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`${label} returned HTTP ${res.status}`);
@@ -403,9 +429,10 @@ const fetchOpenRouterCatalogue = () => fetchCatalogue(OPENROUTER_MODELS, 'OpenRo
  * never collide in the upsert.
  */
 export async function refreshLibrary() {
-  const lists = await Promise.allSettled(CATALOGUE_SOURCES.map(({ provider, url }) => fetchCatalogue(url, provider)));
+  const sources = readableSources();
+  const lists = await Promise.allSettled(sources.map(({ provider, url, headers }) => fetchCatalogue(url, provider, headers)));
   const listOf = (name) => {
-    const at = CATALOGUE_SOURCES.findIndex((source) => source.provider === name);
+    const at = sources.findIndex((source) => source.provider === name);
     return lists[at]?.status === 'fulfilled' ? lists[at].value : null;
   };
   // Only asked when OrcaRouter's own list answered: there is nothing to add to otherwise.
@@ -416,7 +443,7 @@ export async function refreshLibrary() {
   /** @type {any[]} */
   const settled = lists.map((list, i) => {
     if (list.status !== 'fulfilled') return list;
-    const { provider } = CATALOGUE_SOURCES[i];
+    const { provider } = sources[i];
     // OrcaRouter's reader, for OrcaRouter's lists: their shapes are its own.
     const entries = provider === 'orcarouter' ? enrichOrcaCatalogue(list.value, { ...orca, siblings: listOf('openrouter') || [] }) : list.value;
     /*
@@ -425,7 +452,7 @@ export async function refreshLibrary() {
      * prune below, rather than lingering in the Free list.
      */
     const value = entries
-      .filter((e) => isChatModel(e) && isTextModel(e) && supportsTools(e))
+      .filter((e) => keeps(e, provider))
       .map((e) => normalise(e, provider))
       .filter((m) => m.model && !hasExpired(m));
     return { status: 'fulfilled', value };
@@ -435,7 +462,7 @@ export async function refreshLibrary() {
   /** Sources that actually answered, with everything they listed. */
   const answered = [];
   settled.forEach((result, i) => {
-    const { provider } = CATALOGUE_SOURCES[i];
+    const { provider } = sources[i];
     if (result.status === 'fulfilled') {
       models.push(...result.value);
       answered.push({ provider, ids: result.value.map((m) => m.id) });
@@ -764,4 +791,4 @@ const summarise = (entry) => ({
 });
 
 /** Exposed for the suite that pins how each aggregator's /models shape is read. */
-export const __testing = { normalise, maxOutputOf, acceptsImages, expiryOf, hasExpired, enrichOrcaCatalogue, isChatModel, readFreePackage, CATALOGUE_SOURCES };
+export const __testing = { normalise, maxOutputOf, acceptsImages, expiryOf, hasExpired, enrichOrcaCatalogue, isChatModel, readFreePackage, CATALOGUE_SOURCES, readableSources, keeps };

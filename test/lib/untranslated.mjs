@@ -11,7 +11,10 @@
  *   - `data-i18n-js` — the script owns that node's text and translates it.
  *   - brand names and sample values, which read the same in every language.
  */
-const BRANDS = new Set(['Ephapse', 'Anthropic', 'OpenAI', 'Google', 'OpenRouter', 'OrcaRouter']);
+import { PROVIDER_FACTS } from '../../public/js/provider-facts.js';
+
+// Every provider in the server's table is a brand too (public/js/provider-facts.js).
+const BRANDS = new Set(['Ephapse', 'Anthropic', 'OpenAI', 'Google', ...PROVIDER_FACTS.map((fact) => fact.label)]);
 const SAMPLES = new Set([
   'you@example.com',
   'ABCD-2K7M',

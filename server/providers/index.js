@@ -15,8 +15,8 @@ import {
   setKeyMeta,
 } from '../settings.js';
 import { resolveModel, PROVIDERS, isFreeEntry } from './catalog.js';
-import { providerEntry } from './registry.js';
-import { freeTierOnly } from '../freeTier.js';
+import { providerEntry, readRefusal, resetMoment, statedWait } from './registry.js';
+import { freeTierOnly, takeProviderCall, providerSpent } from '../freeTier.js';
 import { startChatSpan } from '../util/genaiSpan.js';
 import crypto from 'node:crypto';
 import { createShield } from '../deidentify.js';
@@ -175,9 +175,6 @@ export function contextRefusal(error) {
 /** The longest we will hold one request open waiting for a limit to lift. */
 const MAX_WAIT_MS = 60_000;
 
-/** Beyond a day, a header is lying or a clock is wrong. */
-const MAX_SANE_WAIT_MS = 24 * 3600_000;
-
 /**
  * A header off an SDK error, whichever shape the SDK chose.
  *
@@ -196,37 +193,24 @@ function headerOf(error, name) {
   return null;
 }
 
-/**
- * How long the provider says to wait, in milliseconds.
- *
- * Returned in full rather than clamped: the caller needs the difference between
- * "twenty seconds" and "tomorrow morning". One is worth waiting for inside the
- * request; the other is worth recording and saying out loud.
- */
-function waitFrom(error, now = Date.now()) {
-  const sane = (ms) => (Number.isFinite(ms) && ms > 0 && ms <= MAX_SANE_WAIT_MS ? Math.round(ms) : null);
-
-  // `Retry-After` is either a number of seconds or an HTTP date.
-  const after = headerOf(error, 'retry-after');
-  if (after != null && String(after).trim() !== '') {
-    const seconds = Number(after);
-    if (Number.isFinite(seconds)) return sane(seconds * 1000);
-    const when = Date.parse(String(after));
-    if (Number.isFinite(when)) return sane(when - now);
-  }
-
-  // `X-RateLimit-Reset` has no agreed unit. OpenRouter sends epoch
-  // milliseconds, others send epoch seconds, and a few send a plain duration —
-  // so tell them apart by magnitude rather than by trusting the name.
-  const reset = Number(headerOf(error, 'x-ratelimit-reset'));
-  if (Number.isFinite(reset) && reset > 0) {
-    if (reset > 1e12) return sane(reset - now);
-    if (reset > 1e9) return sane(reset * 1000 - now);
-    return sane(reset * 1000);
-  }
-
-  return null;
+// A refusal's body as the SDK hands it over (`.error`), with what an SDK or a caller puts
+// beside it on the error itself: its code, and OrcaRouter's metadata.
+function refusalBody(error) {
+  const inner = error?.error && typeof error.error === 'object' ? error.error : {};
+  return {
+    error: {
+      ...inner,
+      ...(inner.metadata == null && error?.metadata ? { metadata: error.metadata } : {}),
+      ...(inner.code == null && typeof error?.code === 'string' ? { code: error.code } : {}),
+    },
+  };
 }
+
+// How long the provider says to wait, in milliseconds, in full: the caller needs the
+// difference between "twenty seconds" and "tomorrow morning". One is worth waiting for
+// inside the request; the other is worth recording and saying out loud. The headers are
+// read in one place, `statedWait` (registry.js), which every entry's reader asks too.
+const waitFrom = (error, now = Date.now()) => statedWait((name) => headerOf(error, name), now);
 
 const DEAD_KEY =
   /invalid[ _-]?api[ _-]?key|incorrect api key|unauthorized|no such key|out of credit|insufficient|billing/;
@@ -265,27 +249,30 @@ const TRANSIENT =
  *                    request from this workspace, however long anybody waits.
  *                    Another key may belong to a workspace it will take it from.
  *
- * OrcaRouter says which free-tier rejection it is in `error.metadata.reason`, and
- * its docs say to read that rather than the message (localised, no numbers) or
- * the status: all of them are `free_rate_limited`, one is a 400.
+ * What a provider's own words mean — OrcaRouter's `error.metadata.reason`, which its
+ * docs say to read rather than the message or the status; Runcrate's spent week; a
+ * day spent on CoArena — is its entry's to read (registry.js `readsError`), and read
+ * nowhere else. `provider` says whose error it is; without one, only a reading that
+ * carries the provider's own code is taken. A spent free allowance is a rest until it
+ * comes back (`resetsAt`, said in the result), not a dead key.
+ *
+ * @param {any} error
+ * @param {string | null} [provider]
+ * @returns {{ kind: string, retryAfterMs: number | null, resetsAt?: 'monday' | '00:00Z', overloaded?: boolean }}
  */
-export function classify(error) {
+export function classify(error, provider = null) {
   const status = Number(error?.status || error?.statusCode || error?.response?.status) || 0;
   const message = String(error?.message || '').toLowerCase();
   const retryAfterMs = waitFrom(error);
-  const metadata = error?.error?.metadata || error?.metadata || null;
-  const code = String(error?.code || error?.error?.code || '');
 
-  if (metadata?.reason === 'err_free_prompt_cap') return { kind: 'FREE_PROMPT_CAP', retryAfterMs: null };
-  if (metadata?.reason === 'err_free_access_denied') return { kind: 'FREE_DENIED', retryAfterMs: null };
-  if (metadata?.reason === 'err_free_rate') {
-    const stated = Number(metadata.retry_after_seconds);
-    const wait = retryAfterMs ?? (stated > 0 ? stated * 1000 : null);
-    // No wait stated: the free channel is saturated, not this window. A pause, then another way.
-    return wait == null ? { kind: 'UPSTREAM', retryAfterMs: null } : { kind: 'RATE_LIMITED', retryAfterMs: wait };
+  const reading = readRefusal(provider, status, refusalBody(error), { get: (name) => headerOf(error, name) });
+  if (reading?.kind === 'refused') return { kind: reading.length ? 'FREE_PROMPT_CAP' : 'FREE_DENIED', retryAfterMs: null };
+  if (reading?.kind === 'spent' && reading.resetsAt) {
+    return { kind: 'RATE_LIMITED', retryAfterMs: Math.max(1, resetMoment(reading.resetsAt).getTime() - Date.now()), resetsAt: reading.resetsAt };
   }
-  // `orcarouter/free` found no free model able to serve this. The key is fine.
-  if (code === 'free_quota_exhausted') return { kind: 'UPSTREAM', retryAfterMs };
+  // The provider's capacity, not this key: a pause, then the same key or another way.
+  if (reading?.kind === 'busy' && reading.saturated) return { kind: 'UPSTREAM', retryAfterMs: reading.retryAfterMs ?? null, ...(reading.overloaded ? { overloaded: true } : {}) };
+  if (reading?.kind === 'busy' && reading.retryAfterMs != null) return { kind: 'RATE_LIMITED', retryAfterMs: reading.retryAfterMs };
 
   // Status first. Plenty of 429 bodies say "quota", and reading that as a spent
   // key is exactly the misgrading this function exists to stop.
@@ -474,10 +461,35 @@ async function* streamAny(opts) {
   const deadline = Math.min(Date.now() + requestBudgetMs(), Number(opts.deadline) || Infinity);
   // Failed calls to a stumbling provider so far on this request (HAR-013).
   let upstreamFailures = 0;
-  const upstreamError = (failure) =>
+  // A provider that says it is overloaded is busy, and said so in plain words: its own reply is not for a person.
+  let lastOverloaded = false;
+  const upstreamError = (failure, busy = false) =>
     Object.assign(
-      new Error(`${label} could not reach this model on any key: ${failure.message}`),
-      { status: failure.status, upstream: true },
+      new Error(busy ? `${label} is busy right now. Try again shortly.` : `${label} could not reach this model on any key: ${failure.message}`),
+      { status: failure.status, upstream: true, ...(busy ? { code: 'overloaded' } : {}) },
+    );
+  /*
+   * Until when the keys tried here are held back by a limit that comes back on its own —
+   * a free allowance the provider says is spent (Runcrate's week, CoArena's day), or the
+   * deployment key's share of a provider's limits (freeTier.js) — and whether anything
+   * else refused a key. Only when nothing else did is that what the person is told: when
+   * it comes back, as an instant their browser shows in their own time (UX-023).
+   */
+  let held = null;
+  let otherRefusal = false;
+  const hold = (until, resetsAt = null) => {
+    if (!held || until.getTime() < held.until.getTime()) held = { until, resetsAt };
+  };
+  const heldError = () =>
+    Object.assign(
+      new Error(
+        held.resetsAt === 'monday'
+          ? `${label}: this week's free allowance is used. It comes back next Monday, ${held.until.toISOString()}.`
+          : held.resetsAt === '00:00Z'
+            ? `${label}: today's free allowance is used. It comes back after 00:00 UTC, ${held.until.toISOString()}.`
+            : `${label}: every key is rate limited until ${held.until.toISOString()}.`,
+      ),
+      { code: 'rate_limited', ...(held.resetsAt ? { resetsAt: held.resetsAt } : {}) },
     );
 
   for (let round = 0; round < ROUNDS; round += 1) {
@@ -503,6 +515,8 @@ async function* streamAny(opts) {
         liftKeyRest(userId, provider, until);
         continue;
       }
+      // A spent allowance, when the soonest key back is the one it holds: said as that.
+      if (held && !otherRefusal && until != null && Math.abs(until - held.until.getTime()) < 60_000) throw heldError();
       // The moment as an ISO instant, not the server's clock face: Vercel's is
       // UTC, so "12:00:00 AM" sat beside "resets at 7:00" for the same moment.
       // The browser shows any such instant in the person's own time (UX-023).
@@ -523,6 +537,7 @@ async function* streamAny(opts) {
       // not: a dead key of one's own must not be the way round it.
       if (shared && sharedKeyAllowed && !(await sharedKeyAllowed())) {
         gaveUp.add(key);
+        otherRefusal = true;
         refused = 'the deployment key is over this account\'s monthly limit';
         continue;
       }
@@ -533,8 +548,21 @@ async function* streamAny(opts) {
       // unless the project turns billing on, and its catalogue prices are the paid tier's.
       if (shared && !freeModel && provider !== 'google' && freeTierOnly()) {
         gaveUp.add(key);
+        otherRefusal = true;
         refused = 'the deployment key serves free models only — add your own key in Settings → Providers for this one';
         continue;
+      }
+      // Everyone's turns share the deployment key's place in the provider's own limits
+      // (freeTier.js, one count for the whole deployment): past it, nobody's turn spends a
+      // request the provider would only refuse. Counted once a key, before its first attempt.
+      if (shared) {
+        const share = await takeProviderCall(provider);
+        if (!share.ok) {
+          gaveUp.add(key);
+          hold(share.until, share.per === 'week' ? 'monday' : share.per === 'day' ? '00:00Z' : null);
+          refused = 'the deployment key has used its share of the free requests for now';
+          continue;
+        }
       }
       // From here the deployment pays, and the turn's own limits for that apply (agent.js).
       if (shared) onSharedKey?.();
@@ -624,7 +652,8 @@ async function* streamAny(opts) {
           }
         }
 
-        const { kind, retryAfterMs } = classify(failure);
+        const { kind, retryAfterMs, resetsAt, overloaded } = classify(failure, provider);
+        if (kind === 'UPSTREAM') lastOverloaded = !!overloaded;
 
         // Broken in a way every key shares. Walking the rest turns one clear
         // error into five slow ones — but a reader still deserves to know the
@@ -678,7 +707,7 @@ async function* streamAny(opts) {
             timeLeft < MIN_ATTEMPT_MS ||
             upstreamFailures >= MAX_UPSTREAM_FAILURES ||
             !keys.slice(position + 1).some((next) => !gaveUp.has(next.key))
-          ) throw upstreamError(failure);
+          ) throw upstreamError(failure, lastOverloaded);
           yield { type: 'notice', text: `${label}: ${which} could not reach the model, trying the next key.` };
           if (emitted.text) {
             yield { type: 'retry', reason: `${label}: ${which} stopped mid-answer; starting that reply again.` };
@@ -692,8 +721,15 @@ async function* streamAny(opts) {
 
         if (kind === 'RATE_LIMITED') {
           markKeyLimited(userId, provider, index, Date.now() + (retryAfterMs ?? MAX_WAIT_MS), { free: freeModel });
+          if (resetsAt) {
+            // A free allowance the provider says is spent: held until it comes back, and on the
+            // deployment's key marked spent for everyone (freeTier.js), not found out per account.
+            hold(resetMoment(resetsAt), resetsAt);
+            if (shared) await providerSpent(provider).catch(() => {});
+          } else otherRefusal = true;
         } else if (kind === 'KEY_DEAD') {
           markKeyDead(userId, provider, index);
+          otherRefusal = true;
         }
 
         // Said out loud rather than swallowed: a fallback that nobody can see is
@@ -725,7 +761,9 @@ async function* streamAny(opts) {
   }
   // Some keys refused and the rest could not reach the model: the model is the
   // part worth changing, so it is reported the way that lets the turn change it.
-  if (lastUpstream) throw upstreamError(lastUpstream);
+  if (lastUpstream) throw upstreamError(lastUpstream, lastOverloaded);
+  // Every key held back by a limit that lifts on its own, and by nothing else.
+  if (held && !otherRefusal) throw heldError();
   throw new Error(`${label}: every key was refused${refused ? ` (${refused})` : ''}.`);
 }
 
@@ -790,4 +828,4 @@ function restoring(shield) {
 export { resolveModel, PROVIDERS };
 
 /** Exposed for the suite that pins which failures are worth another key. */
-export const __testing = { stallGuard, classify, waitFrom, headerOf, outputBudget, estimatePromptTokens, contextRefusal };
+export const __testing = { stallGuard, classify, waitFrom, headerOf, outputBudget, estimatePromptTokens, contextRefusal, refusalBody };
