@@ -12,7 +12,17 @@
  * to paste secrets into a chat in the first place.
  */
 
+import { PROVIDER_FACTS } from '../public/js/provider-facts.js';
+
 const REDACTED = '[redacted]';
+
+// Every OpenAI-compatible provider's own key shape (public/js/provider-facts.js), unanchored, so
+// a provider added to the table has its keys stripped the day it is added — as Runcrate's
+// rc_live_… and CoArena's coa_… were not, until 1.36.0's review. isolation.test fails any
+// provider whose keys have no shape to strip by.
+const TABLE_KEYS = PROVIDER_FACTS.filter((fact) => fact.keyShape instanceof RegExp).map(
+  (fact) => new RegExp(`\\b${fact.keyShape.source.replace(/^\^/, '').replace(/\$$/, '')}`, 'g'),
+);
 
 /**
  * Vendor-specific prefixes. These are worth matching exactly because they are
@@ -51,6 +61,7 @@ const KNOWN_KEYS = [
   /\bAKIA[0-9A-Z]{16}\b/g, // AWS access key id
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, // JWT
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  ...TABLE_KEYS,
 ];
 
 /**

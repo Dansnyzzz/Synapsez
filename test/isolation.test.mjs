@@ -576,16 +576,29 @@ section('secret redaction');
    * key shape nothing covers fails here, on the day it is added, rather than the
    * first time one of its keys is quoted back inside an error message.
    */
+  /*
+   * And no provider slips past by having nothing to test. A provider whose hint named no prefix
+   * was skipped here, silently: CoArena's keys, coa_…, and Runcrate's rc_live_… went unstripped
+   * through 1.36.0's first round (review, 2026-11-23). Now every provider must name how its keys
+   * begin, every one in the OpenAI-compatible table must state a shape, and the sample is a key
+   * as real ones are — letters and digits mixed, the length of a real one — that fits it.
+   */
+  const { PROVIDER_FACTS } = await import('../public/js/provider-facts.js');
+  const TAIL = 'Ab3dE6gH9k'.repeat(7);
   for (const [id, spec] of Object.entries(PROVIDERS)) {
     const hint = String(spec?.keyHint || '');
     // A hint may name two shapes ("AIza… or AQ.…"): every one is tested.
-    for (const part of hint.split(' or ')) {
-      const prefix = part.replace(/[…\s].*$/, '');
-      if (!prefix || !/^[A-Za-z]/.test(prefix)) continue;
-      const sample = `${prefix}${'k9'.repeat(24)}`;
-      check(`a ${id} key (${prefix}…) is stripped`, gone(sample), redactSecrets(sample).text);
+    const prefixes = hint.split(' or ').map((part) => part.replace(/[…\s].*$/, '')).filter((prefix) => prefix && /^[A-Za-z]/.test(prefix));
+    check(`a ${id} key has a prefix to strip it by (its hint)`, prefixes.length > 0, hint || '(no hint)');
+    // The table's providers state their shape (provider-facts.js): a sample must be a key of that shape.
+    const own = PROVIDER_FACTS.find((fact) => fact.id === id)?.keyShape;
+    for (const prefix of prefixes) {
+      const sample = `${prefix}${TAIL}`;
+      const fits = !own || own.test(sample);
+      check(`a ${id} key (${prefix}…) is stripped`, fits && gone(sample), `${fits ? '' : 'the sample fits no shape of its own: '}${redactSecrets(sample).text.slice(0, 60)}`);
     }
   }
+  for (const fact of PROVIDER_FACTS) check(`${fact.id}: its keys have a shape, so a leaked one can be found`, fact.keyShape instanceof RegExp);
 
   check('it says what it removed', caught('sk-ant-' + 'f'.repeat(40)));
   check('ordinary prose is untouched', redactSecrets('Remember that Alice prefers CSV exports.').found.length === 0);
