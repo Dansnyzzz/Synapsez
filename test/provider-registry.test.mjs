@@ -8,7 +8,7 @@
  * what each module now reads from the table is what it used to say on its own. The
  * browser cannot import a server module: what it needs is in one module both sides read
  * (public/js/provider-facts.js), and every list it keeps is held to the table here.
- * Runcrate, CoArena and Kilo (Task 2) are driven end to end in test/new-providers.test.mjs.
+ * Runcrate and CoArena (Task 2) are driven end to end in test/new-providers.test.mjs.
  *
  *   node test/provider-registry.test.mjs
  */
@@ -26,7 +26,7 @@ process.env.DATA_DIR = path.join(os.tmpdir(), `ai-remote-provider-registry-${pro
 delete process.env.DATABASE_URL;
 delete process.env.POSTGRES_URL;
 // Only the account's own keys below: a deployment key would be tried after them.
-for (const name of ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY', 'KILO_API_KEY']) delete process.env[name];
+for (const name of ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY']) delete process.env[name];
 removeTemp(process.env.DATA_DIR);
 
 let failures = 0;
@@ -52,14 +52,14 @@ const { PROVIDER_SHAPES } = await import('../public/js/key-shapes.js');
 // Tolerant too: before Task 2 the browser had no facts module of its own.
 const { PROVIDER_FACTS = [], POSTER = '' } = await import('../public/js/provider-facts.js').catch(() => ({}));
 
-section('the table: the two routers, then Runcrate, CoArena and Kilo (Task 2)');
+section('the table: the two routers, then Runcrate and CoArena (Task 2)');
 {
   check('it exists', !registry.missing, registry.missing ? String(registry.missing.code || registry.missing.message) : '');
-  check('its ids: OpenRouter and OrcaRouter first, as before, then the three added', same(ids(), ['openrouter', 'orcarouter', 'runcrate', 'coarena', 'kilo']), JSON.stringify(ids()));
-  check('Settings offers Google and every provider in the table', same(registry.offeredKeyProviders?.(), ['google', 'openrouter', 'orcarouter', 'runcrate', 'coarena', 'kilo']), JSON.stringify(registry.offeredKeyProviders?.()));
+  check('its ids: OpenRouter and OrcaRouter first, as before, then the two added', same(ids(), ['openrouter', 'orcarouter', 'runcrate', 'coarena']), JSON.stringify(ids()));
+  check('Settings offers Google and every provider in the table', same(registry.offeredKeyProviders?.(), ['google', 'openrouter', 'orcarouter', 'runcrate', 'coarena']), JSON.stringify(registry.offeredKeyProviders?.()));
   check('  and OFFERED_KEY_PROVIDERS is that list', same(OFFERED_KEY_PROVIDERS, registry.offeredKeyProviders?.()), JSON.stringify(OFFERED_KEY_PROVIDERS));
   check('the providers with adapters of their own are not in it', ['anthropic', 'openai', 'google', 'nope', undefined, ''].every((id) => registry.providerEntry?.(id) === null));
-  check('OPENAI_COMPATIBLE holds the same entries', ids().length === 5 && same(Object.keys(registry.OPENAI_COMPATIBLE || {}), ids()) && ids().every((id) => registry.OPENAI_COMPATIBLE[id] === entry(id)));
+  check('OPENAI_COMPATIBLE holds the same entries', ids().length === 4 && same(Object.keys(registry.OPENAI_COMPATIBLE || {}), ids()) && ids().every((id) => registry.OPENAI_COMPATIBLE[id] === entry(id)));
 
   const FIELDS = {
     id: 'string', label: 'string', baseURL: 'string', envKey: 'string', keyHint: 'string', console: 'string',
@@ -78,7 +78,7 @@ section('the table: the two routers, then Runcrate, CoArena and Kilo (Task 2)');
     check(`${id}:   its list says how it reads (models.shape) and whether it takes tools`, ['openrouter', 'openai'].includes(e?.models?.shape) && typeof e?.models?.tools === 'boolean', JSON.stringify(e?.models));
     check(`${id}:   its policy row carries the day it was read`, /^\d{4}-\d{2}-\d{2}$/.test(e?.policy?.checked || ''), e?.policy?.checked);
   }
-  check('the routers\' policy rows were read 2026-11-06, the three added 2026-11-23', or().policy?.checked === '2026-11-06' && orca().policy?.checked === '2026-11-06' && ['runcrate', 'coarena', 'kilo'].every((id) => entry(id)?.policy?.checked === '2026-11-23'));
+  check('the routers\' policy rows were read 2026-11-06, the two added 2026-11-23', or().policy?.checked === '2026-11-06' && orca().policy?.checked === '2026-11-06' && ['runcrate', 'coarena'].every((id) => entry(id)?.policy?.checked === '2026-11-23'));
 }
 
 section('OpenRouter, as the code had it');
@@ -184,12 +184,12 @@ section('each refusal read in plain kinds, agreeing with how the key loop grades
 
 section('what each module reads from the table is what it said before');
 {
-  check('PROVIDERS keeps its order, the table\'s after the first-party three', Object.keys(PROVIDERS).join() === 'anthropic,openai,google,openrouter,orcarouter,runcrate,coarena,kilo', Object.keys(PROVIDERS).join());
+  check('PROVIDERS keeps its order, the table\'s after the first-party three', Object.keys(PROVIDERS).join() === 'anthropic,openai,google,openrouter,orcarouter,runcrate,coarena', Object.keys(PROVIDERS).join());
   for (const id of ids()) {
     const e = entry(id);
     check(`  ${id}: label, key hint and keys page, and nothing more (it goes to the browser as is)`, !!e && same(PROVIDERS[id], { label: e.label, keyHint: e.keyHint, console: e.console }), JSON.stringify(PROVIDERS[id]));
   }
-  check('Settings draws the same rows', Object.keys(keyProviderMeta({})).join() === 'google,openrouter,orcarouter,runcrate,coarena,kilo', Object.keys(keyProviderMeta({})).join());
+  check('Settings draws the same rows', Object.keys(keyProviderMeta({})).join() === 'google,openrouter,orcarouter,runcrate,coarena', Object.keys(keyProviderMeta({})).join());
 
   const { mayReceiveGoogleData } = await import('../server/googleData.js');
   check('Google data: Anthropic, OpenAI and OpenRouter, never Gemini or OrcaRouter', ['anthropic', 'openai', 'openrouter'].every(mayReceiveGoogleData) && !['google', 'orcarouter', 'nope'].some(mayReceiveGoogleData));
@@ -209,7 +209,7 @@ section('what each module reads from the table is what it said before');
   check('  and a first-party model has no route', same(routes.routesOf('anthropic/claude-opus-5'), {}) && same(routes.routesOf('google/gemini-pro-latest'), {}));
 
   const { isLibraryModel } = await import('../server/modelRetirement.js');
-  check('the library is the table\'s models', isLibraryModel({ provider: 'openrouter' }) && isLibraryModel({ id: 'orcarouter/a/b' }) && isLibraryModel({ id: 'kilo/a/b:free' }) && isLibraryModel({ provider: 'runcrate' }) && !isLibraryModel({ provider: 'google' }) && !isLibraryModel({ id: 'anthropic/x' }));
+  check('the library is the table\'s models', isLibraryModel({ provider: 'openrouter' }) && isLibraryModel({ id: 'orcarouter/a/b' }) && isLibraryModel({ id: 'coarena/gpt-6-luna' }) && isLibraryModel({ provider: 'runcrate' }) && !isLibraryModel({ provider: 'google' }) && !isLibraryModel({ id: 'anthropic/x' }));
 
   const { __testing: library } = await import('../server/models.js');
   check('the catalogue is read from each provider\'s /models, the routers\' as before', same(library.CATALOGUE_SOURCES, [
@@ -217,7 +217,6 @@ section('what each module reads from the table is what it said before');
     { provider: 'orcarouter', url: 'https://api.orcarouter.ai/v1/models', needsKey: false },
     { provider: 'runcrate', url: 'https://api.runcrate.ai/v1/models', needsKey: true },
     { provider: 'coarena', url: 'https://coarena.ai/api/v1/models', needsKey: false },
-    { provider: 'kilo', url: 'https://ai-gateway.kilo.ai/api/v1/models', needsKey: false },
   ]), JSON.stringify(library.CATALOGUE_SOURCES));
   {
     const before = process.env.RUNCRATE_API_KEY;
@@ -227,7 +226,7 @@ section('what each module reads from the table is what it said before');
     const withKey = library.readableSources?.().find((s) => s.provider === 'runcrate');
     if (before === undefined) delete process.env.RUNCRATE_API_KEY;
     else process.env.RUNCRATE_API_KEY = before;
-    check('  a list that needs a key is read on the deployment\'s, and skipped without one', !without.includes('runcrate') && without.includes('kilo') && withKey?.headers?.Authorization === 'Bearer rc_live_registry_placeholder', JSON.stringify(without));
+    check('  a list that needs a key is read on the deployment\'s, and skipped without one', !without.includes('runcrate') && without.includes('coarena') && withKey?.headers?.Authorization === 'Bearer rc_live_registry_placeholder', JSON.stringify(without));
   }
   check('  and a row is free by its price, whatever the router', library.normalise({ id: 'a/b:free', pricing: { prompt: '0.000001', completion: '0.000001' } }, 'openrouter').isFree === false && library.normalise({ id: 'a/b', pricing: { request: '0' } }, 'orcarouter').isFree === true);
 
@@ -264,8 +263,8 @@ section('what each module reads from the table is what it said before');
 
   const { tierFor, PROVIDER_POLICIES } = await import('../server/dataRoute.js');
   check('what a route promises: zero retention only as Strict on OpenRouter', tierFor({ provider: 'openrouter', model: 'a/b' }, 'strict') === 'zero_retention' && tierFor({ provider: 'orcarouter', model: 'a/b' }, 'strict') === 'unknown' && tierFor({ provider: 'openrouter', model: 'a/b' }) === 'by_endpoint');
-  check('  the policy table keeps its order, the table\'s rows from their entries', Object.keys(PROVIDER_POLICIES).join() === 'anthropic,openai,google,openrouter,orcarouter,runcrate,coarena,kilo' && ids().length > 0 && ids().every((id) => same(PROVIDER_POLICIES[id], entry(id).policy)), Object.keys(PROVIDER_POLICIES).join());
-  check('  each row its own day read, the table\'s the oldest of them', Object.values(PROVIDER_POLICIES).every((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.checked)) && (await import('../server/dataRoute.js')).POLICIES_CHECKED === '2026-11-06' && PROVIDER_POLICIES.kilo.checked === '2026-11-23', JSON.stringify(Object.values(PROVIDER_POLICIES).map((row) => row.checked)));
+  check('  the policy table keeps its order, the table\'s rows from their entries', Object.keys(PROVIDER_POLICIES).join() === 'anthropic,openai,google,openrouter,orcarouter,runcrate,coarena' && ids().length > 0 && ids().every((id) => same(PROVIDER_POLICIES[id], entry(id).policy)), Object.keys(PROVIDER_POLICIES).join());
+  check('  each row its own day read, the table\'s the oldest of them', Object.values(PROVIDER_POLICIES).every((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.checked)) && (await import('../server/dataRoute.js')).POLICIES_CHECKED === '2026-11-06' && PROVIDER_POLICIES.coarena.checked === '2026-11-23', JSON.stringify(Object.values(PROVIDER_POLICIES).map((row) => row.checked)));
 
   const { lendableUnder } = await import('../server/vision.js');
   check('a picture is lent under Strict only through OpenRouter', lendableUnder('strict', 'openrouter') && !lendableUnder('strict', 'orcarouter') && lendableUnder('standard', 'orcarouter'));
@@ -296,7 +295,6 @@ section('what each router is actually sent');
     orcarouter: 'sk-orca-wire-suite-placeholder',
     runcrate: 'rc_live_wire_suite_placeholder',
     coarena: 'coarena-wire-suite-placeholder',
-    kilo: 'eyJ3aXJlLXN1aXRl.eyJwbGFjZWhvbGRlcg.c2lnbmF0dXJlLXdpcmU',
   };
   // Said, not thrown: a provider Settings does not know fails its checks below, not the run.
   for (const [id, key] of Object.entries(KEYS)) await setApiKey(uid, id, key).catch((err) => console.log(`  (no ${id} key kept: ${err.message})`));
@@ -355,8 +353,8 @@ section('what each router is actually sent');
     check('stored reasoning is replayed to OpenRouter only', replayed(a) && !replayed(b) && !JSON.stringify(b.body).includes('reasoning_details'));
   }
 
-  // The three added are plain OpenAI-compatible hosts: none of the routers' habits reaches them.
-  for (const id of ['runcrate', 'coarena', 'kilo']) {
+  // The two added are plain OpenAI-compatible hosts: none of the routers' habits reaches them.
+  for (const id of ['runcrate', 'coarena']) {
     const { caught, done } = await sentTo(id);
     const [r] = caught;
     const ok1 = !!r?.body && caught.length === 1 && !!done;

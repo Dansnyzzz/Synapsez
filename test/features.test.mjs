@@ -2126,11 +2126,11 @@ section('the getting-started guide says only what is true');
   {
     const { keyProviderMeta } = await import('../server/providers/catalog.js');
     const none = Object.keys(keyProviderMeta({}));
-    // Google and the provider table's (server/providers/registry.js): Runcrate, CoArena and Kilo since 1.36.0.
-    check('Settings offers only those keys to an account that holds no other', none.join() === 'google,openrouter,orcarouter,runcrate,coarena,kilo', none.join());
+    // Google and the provider table's (server/providers/registry.js): Runcrate and CoArena since 1.36.0.
+    check('Settings offers only those keys to an account that holds no other', none.join() === 'google,openrouter,orcarouter,runcrate,coarena', none.join());
     // An account that saved an Anthropic key before still sees it — to see it is there and to take it away.
     const held = Object.keys(keyProviderMeta({ anthropic: { own: true, keys: [{ position: 1 }] }, openai: { own: false, shared: true } }));
-    check('…and still shows a key the account already holds, but not a deployment-wide one', held.join() === 'anthropic,google,openrouter,orcarouter,runcrate,coarena,kilo', held.join());
+    check('…and still shows a key the account already holds, but not a deployment-wide one', held.join() === 'anthropic,google,openrouter,orcarouter,runcrate,coarena', held.join());
   }
   for (const [lang, dict] of [['vi', vi], ['en', en]]) {
     const many = String(dict['onb.2.many'] || '');
@@ -2774,8 +2774,8 @@ section('free tiers: one allowance per service for the whole deployment, a fair 
     check('FREE_TIER_ONLY=false: counted, not stopped', (await tiers.allowance('exa')).left === Infinity);
     delete process.env.FREE_TIER_ONLY;
     const report = await tiers.freeTierReport();
-    // 24: the 20 services, and since 1.36.0 the deployment keys' free models on Runcrate, CoArena (a day and a minute) and Kilo.
-    check("the administrators' view: each service, its use and ceiling, and when it starts again", report.enforced && report.services.length === tiers.FREE_SERVICES.length && report.services.length === 24 && report.services.find((s) => s.service === 'exa').used > 0 && report.userDaily === undefined && report.shares?.searches > 0, JSON.stringify(report.services[0]));
+    // 23: the 20 services, and since 1.36.0 the deployment keys' free models on Runcrate and CoArena (a day and a minute).
+    check("the administrators' view: each service, its use and ceiling, and when it starts again", report.enforced && report.services.length === tiers.FREE_SERVICES.length && report.services.length === 23 && report.services.find((s) => s.service === 'exa').used > 0 && report.userDaily === undefined && report.shares?.searches > 0, JSON.stringify(report.services[0]));
 
     // Exa's categories, its sense of where someone is, and the same said to the others.
     web({ 'api.exa.ai': exaAnswer });

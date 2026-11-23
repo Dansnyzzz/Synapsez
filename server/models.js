@@ -12,7 +12,7 @@ import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
 // Where a provider in the table lists its models (registry.js `models.path`).
 const modelsUrl = (id) => `${providerEntry(id).baseURL}${providerEntry(id).models.path}`;
 const OPENROUTER_MODELS = modelsUrl('openrouter');
-// A table provider's id in front of a library id (`openrouter/`, `kilo/`…): the ids are plain lowercase words.
+// A table provider's id in front of a library id (`openrouter/`, `coarena/`…): the ids are plain lowercase words.
 const LIBRARY_PREFIX = new RegExp(`^(?:${openAiCompatibleIds().join('|')})/`);
 const STALE_AFTER_MS = 25 * 60 * 60 * 1000; // a day plus the cron's ±59min slop
 
@@ -36,7 +36,7 @@ export const DAILY_REFRESH_HOUR = 6;
 
 // Where the catalogue is pulled from, and under which provider each source is filed: every
 // provider in the table, in its order. How each list is read is its entry's `models.shape`
-// (`keeps`, `normalise`): OpenRouter's fields, which OrcaRouter's and Kilo's lists share, or
+// (`keeps`, `normalise`): OpenRouter's fields, which OrcaRouter's list shares, or
 // OpenAI's sparse rows. A list that needs a key is read on the deployment's key
 // (`models.needsKey`, `envKey`), and not at all without one: its provider then has no models
 // in the library, and the model browser no tab for it.

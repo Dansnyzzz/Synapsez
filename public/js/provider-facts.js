@@ -4,9 +4,6 @@
 // the key guide, the model browser and the Usage page. A provider is added here and in the
 // table, and nowhere else; test/provider-registry.test.mjs holds the two together.
 
-// A JSON Web Token: three base64url parts, the first `{"` encoded.
-const JWT = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/;
-
 // In the table's order. `keyShape` is null where a provider's keys have no shape it states.
 // `note` is the locale key Settings shows under the provider's keys, or null. `guide.clip`
 // is null until its recording is made; the guide shows `POSTER` in its place meanwhile.
@@ -56,18 +53,6 @@ export const PROVIDER_FACTS = [
     site: 'coarena.ai',
     note: null,
     guide: { clip: null, page: 'coarena.ai/account/api', width: 1280, height: 720, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
-  },
-  {
-    id: 'kilo',
-    label: 'Kilo',
-    // from docs, unconfirmed: "Authorization: Bearer <JWT>".
-    keyHint: 'eyJ…',
-    keyShape: JWT,
-    // from docs, unconfirmed: app.kilo.ai → Your Profile (the personal account) → the key at the bottom.
-    console: 'https://app.kilo.ai/profile',
-    site: 'kilo.ai',
-    note: null,
-    guide: { clip: null, page: 'app.kilo.ai/profile', width: 1280, height: 720, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
 ];
 

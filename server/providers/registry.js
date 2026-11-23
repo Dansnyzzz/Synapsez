@@ -18,7 +18,7 @@ import { periodOf } from '../freeTierPeriod.js';
 // module can read it without a cycle. Nothing in it changes after load: the same instance
 // serves every account.
 //
-// Runcrate, CoArena and Kilo (Task 2) are built from their public docs, read 2026-11-23.
+// Runcrate and CoArena (Task 2) were built from their public docs, read 2026-11-23.
 // Every fact about them marked "from docs, unconfirmed" waits for scripts/providers-check.mjs
 // to be run against the real services with a real key from each; its output says, fact by
 // fact, what to change here.
@@ -46,7 +46,7 @@ import { periodOf } from '../freeTierPeriod.js';
  *   or OpenAI's sparse `{ id, object, owned_by }`, whose rows say nothing of what a model does.
  *   `tools`: whether its Chat Completions take tools; without them it has nothing to offer here.
  * @property {(model: { id: string, priceIn: number | null, priceOut: number | null }) => boolean} isFree
- * @property {{ kind: 'weekly' | 'daily' | 'perMinute' | null, resetsAt?: 'monday' | '00:00Z', perMinute?: number, perHour?: number, concurrent?: number }} limits
+ * @property {{ kind: 'weekly' | 'daily' | 'perMinute' | null, resetsAt?: 'monday' | '00:00Z', perMinute?: number, concurrent?: number }} limits
  * @property {(status: number, body: any, headers?: Headers | Record<string, string> | null) => ErrorReading | null} readsError
  * @property {boolean} mayReceiveGoogleData
  * @property {boolean} offeredInSettings
@@ -205,7 +205,6 @@ const ORCAROUTER_BASE = 'https://api.orcarouter.ai/v1';
 // from docs, unconfirmed: each base URL, read 2026-11-23.
 const RUNCRATE_BASE = 'https://api.runcrate.ai/v1';
 const COARENA_BASE = 'https://coarena.ai/api/v1';
-const KILO_BASE = 'https://ai-gateway.kilo.ai/api/v1';
 
 // The values below are what the code said before the table existed; test/provider-registry
 // pins each one. A limit is the provider's published figure as the app already states it
@@ -323,7 +322,7 @@ const ORCAROUTER = {
   },
 };
 
-// The habits the three below share, being plain OpenAI-compatible hosts: nothing asked of the
+// The habits the two below share, being plain OpenAI-compatible hosts: nothing asked of the
 // wire beyond Chat Completions itself, no data policy to send, nothing replayed, the standard
 // effort dial (sent only to a model the library knows reasons), and none of the routers'
 // cross-spelling. from docs, unconfirmed: that each takes the standard request as OpenAI's does.
@@ -412,29 +411,6 @@ const COARENA = {
   checkKey: listCheck(COARENA_BASE, { proves: false }),
 };
 
-const KILO = {
-  id: 'kilo',
-  ...factsOf('kilo'),
-  ...PLAIN_WIRE,
-  baseURL: KILO_BASE,
-  envKey: 'KILO_API_KEY',
-  // from docs, unconfirmed: that every key is a JWT.
-  strictKeyShape: false,
-  // from docs, unconfirmed: `GET /models` with no key; read with OpenRouter's fields, which a
-  // sparse row passes as well (models.js `keeps`). Tool calls are stated ("with automatic repair").
-  models: { path: '/models', needsKey: false, details: null, freePackage: null, shape: 'openrouter', tools: true },
-  // By the price where its list states one; where it states none, by the mark its docs say a
-  // free model carries — an id ending `:free`, and `kilo-auto/free`. from docs, unconfirmed.
-  isFree: (model) => (model?.priceIn == null && model?.priceOut == null ? /:free$/.test(String(model?.id || '')) || model?.id === 'kilo-auto/free' : pricedAtNothing(model)),
-  // from docs, unconfirmed: 200 requests an hour per address without a key; with one, not stated.
-  limits: { kind: null, perHour: 200 },
-  // from docs, unconfirmed: a limit is a 429, with nothing more said of its body.
-  readsError: (status) => byStatus(status),
-  // from docs, unconfirmed: its NVIDIA free endpoints and Auto Free may log prompts and use them.
-  policy: { tier: 'may_train', source: 'https://kilo.ai/docs/gateway/models-and-providers', quote: null, checked: '2026-11-23' },
-  checkKey: listCheck(KILO_BASE, { proves: false }),
-};
-
 // Frozen through, so nothing a request does can change what the next one reads.
 const deepFreeze = (value) => {
   if (value && typeof value === 'object' && !(value instanceof RegExp) && !Object.isFrozen(value)) {
@@ -445,7 +421,7 @@ const deepFreeze = (value) => {
 };
 
 /** @type {Readonly<Record<string, ProviderEntry>>} */
-export const OPENAI_COMPATIBLE = deepFreeze({ openrouter: OPENROUTER, orcarouter: ORCAROUTER, runcrate: RUNCRATE, coarena: COARENA, kilo: KILO });
+export const OPENAI_COMPATIBLE = deepFreeze({ openrouter: OPENROUTER, orcarouter: ORCAROUTER, runcrate: RUNCRATE, coarena: COARENA });
 
 // The entry for a provider id, or null for one that is not in the table (Anthropic, OpenAI,
 // Google, a typo).

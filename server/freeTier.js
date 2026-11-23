@@ -131,17 +131,14 @@ const TIERS = {
   //   - CoArena: 30 requests a minute, 2 at once, and a daily limit reset at 00:00 UTC whose
   //     size is not stated: 28 a minute (COARENA_FREE_MINUTE) and a backstop of 1,000 a day
   //     (COARENA_FREE_DAILY). Two at once cannot be counted across instances; its 429 is.
-  //   - Kilo: 200 requests an hour per address without a key, nothing stated with one: 190
-  //     an hour (KILO_FREE_HOURLY).
   runcrate: { per: 'week', limit: () => num('RUNCRATE_FREE_WEEKLY', 1_000) },
   coarena_minute: { per: 'minute', limit: () => num('COARENA_FREE_MINUTE', 28) },
   coarena: { per: 'day', limit: () => num('COARENA_FREE_DAILY', 1_000) },
-  kilo: { per: 'hour', limit: () => num('KILO_FREE_HOURLY', 190) },
 };
 
 // Each provider's ceilings above, the shortest first and its allowance — what the provider
 // itself says is spent — last. A provider not here is not counted on its deployment key.
-const PROVIDER_TIERS = { runcrate: ['runcrate'], coarena: ['coarena_minute', 'coarena'], kilo: ['kilo'] };
+const PROVIDER_TIERS = { runcrate: ['runcrate'], coarena: ['coarena_minute', 'coarena'] };
 
 export const FREE_SERVICES = Object.keys(TIERS);
 

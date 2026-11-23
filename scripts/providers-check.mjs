@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runcrate, CoArena and Kilo, checked against the real services (1.36.0, Task 2).
+// Runcrate and CoArena, checked against the real services (1.36.0, Task 2).
 //
 // Their entries in server/providers/registry.js (and their facts in public/js/provider-facts.js)
 // were built from their public docs, read 2026-11-23, and every fact not yet seen live is marked
@@ -11,17 +11,17 @@
 //   4. a refused request (a model that does not exist), and the shape of its error body;
 //   5. the key's shape: its length, its first three characters and its dots — never the key.
 //
-//   node --env-file="D:/AI remote/.env" scripts/providers-check.mjs           all three
-//   node --env-file="D:/AI remote/.env" scripts/providers-check.mjs kilo      one
+//   node --env-file="D:/AI remote/.env" scripts/providers-check.mjs           both
+//   node --env-file="D:/AI remote/.env" scripts/providers-check.mjs coarena   one
 //
-// Keys are read from RUNCRATE_API_KEY, COARENA_API_KEY and KILO_API_KEY. Nothing is written to
+// Keys are read from RUNCRATE_API_KEY and COARENA_API_KEY. Nothing is written to
 // disk, and nothing printed holds a key: every line passes through `clean`, which takes out the
 // key itself and anything shaped like one. A provider whose key is not set is skipped.
 
 import { providerEntry } from '../server/providers/registry.js';
 import { FACT_OF } from '../public/js/provider-facts.js';
 
-const PROVIDERS = ['runcrate', 'coarena', 'kilo'];
+const PROVIDERS = ['runcrate', 'coarena'];
 const asked = process.argv.slice(2).filter((arg) => PROVIDERS.includes(arg));
 const TIMEOUT_MS = 45_000;
 const TOOL = { type: 'function', function: { name: 'get_time', description: 'The current time in a time zone.', parameters: { type: 'object', properties: { zone: { type: 'string', description: 'An IANA zone, such as UTC' } }, required: ['zone'] } } };
@@ -195,9 +195,6 @@ async function check(id) {
     if (id === 'runcrate') {
       if (key.startsWith('rc_live_') && fits) confirmed('provider-facts.js runcrate keyShape', 'keys start rc_live_; strictKeyShape may become true in registry.js once a second key agrees');
       else change('provider-facts.js runcrate keyHint/keyShape', `this key does not start rc_live_ (starts "${key.slice(0, 3)}"): widen the shape, and keep strictKeyShape false`);
-    } else if (id === 'kilo') {
-      if (fits && dots === 2) confirmed('provider-facts.js kilo keyShape', 'the key is a JWT (three parts); strictKeyShape may become true once a second key agrees');
-      else change('provider-facts.js kilo keyHint/keyShape', `not a three-part JWT (${dots} dots): replace the JWT shape with what this key is`);
     } else {
       const prefix = /^([A-Za-z]+[_-])/.exec(key)?.[1];
       if (prefix) change('provider-facts.js coarena keyHint/keyShape', `the key begins "${prefix}" (length ${key.length}): if a second key agrees, set keyHint "${prefix}…" and keyShape /^${prefix.replace(/[-]/g, '\\-')}\\S{8,}$/`);
@@ -259,7 +256,6 @@ async function check(id) {
 
   // The free model the next two steps use: one the entry marks free, else one the provider does.
   const pick =
-    (id === 'kilo' && rows.find((row) => row.id === 'kilo-auto/free')) ||
     rows.find((row) => entry.isFree(asTheAppReads(row))) ||
     rows.find((row) => ownFreeMark(row).length) ||
     (id === 'runcrate' ? { id: 'deepseek-ai/DeepSeek-V4.1-Flash' } : null);
