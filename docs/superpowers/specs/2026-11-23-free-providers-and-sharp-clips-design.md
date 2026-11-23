@@ -1,0 +1,134 @@
+# Three free-model providers, and guide clips that can be read: design
+
+**Status:** design approved in conversation on 2026-11-23. The written spec is waiting for the owner's review.
+**Release:** 1.36.0.
+
+## Why
+
+- **More free models.** The owner wants to add providers whose free models Ephapse can use, so people get more of them.
+- **The guide clips are hard to watch.** People told the owner the clips are small and blurry and can't be read. The causes are measured, not guessed:
+  - **Too little data.** The provider clips (`public/onboarding/keys/*.webm`) are 1280×656 VP9 in 32–90 KB for 19–35 s. The step clips are VP8 capped at 600 KB each (`MAX_BYTES` in `scripts/record-onboarding.mjs`).
+  - **1× recording.** `deviceScaleFactor: 1`, `recordVideo` at 1280×800.
+  - **Shown too small.** The guide shows a step clip no wider than `42vh × 1.6`, about 600 px on a laptop, so a 1280 px wide screen shrinks to about half and its text to about 6 px.
+
+## The owner's decisions (2026-11-23)
+
+| Question | Decision |
+|---|---|
+| OpenCode | **Dropped.** Its free chat models only answer from inside OpenCode, and other clients get HTTP 403 (opencode.ai/docs/console/harnesses). |
+| Whose keys | **Both, as with OpenRouter.** A person may add their own key, and the admin may add deployment keys that everyone's free models share within the provider's limits. A person's own key is used first. |
+| How the provider clips are recorded | **A recording script plus one sign-in.** It opens its own Chrome window at 2×. The owner signs in to each provider there once, by hand; Ephapse never types a password. After that it records on its own, blurs what is personal, and writes MP4. |
+| Part 1 and part 2 of the design | Approved. |
+
+## The providers, as their public docs state them (read 2026-11-23)
+
+| | Runcrate | CoArena | Kilo |
+|---|---|---|---|
+| OpenAI base URL | `https://api.runcrate.ai/v1` | `https://coarena.ai/api/v1` | `https://ai-gateway.kilo.ai/api/v1` |
+| Chat | `POST /chat/completions` ("OpenAI-compatible") | `POST /chat/completions` (`stream: true` in its example) | `POST /chat/completions`, SSE streaming stated |
+| Model list | not stated | `GET /models`, no key needed | `GET /models`, no key needed |
+| Key | `Authorization: Bearer rc_live_…` | `Authorization: Bearer …` (shape not stated) | `Authorization: Bearer <JWT>` |
+| Where a key is made | Dashboard → Keys → API Keys → Create API Key | coarena.ai/account/api ("Free, no card") | app.kilo.ai → Your Profile (personal account) → the key at the bottom |
+| Free models | `deepseek-ai/DeepSeek-V4.1-Flash`, `zai-org/GLM-5.3-Flash`, `zai-org/GLM-5.3`, `openai/gpt-oss-120b`, `Qwen/Qwen3.8-Flash` | "free models … every day"; **which ids are free is not stated** | ids tagged `:free`, plus `kilo-auto/free` |
+| Free limits | a weekly allowance per account, reset Mondays (`free_allowance_used`); busy gives `overloaded` + `Retry-After` | 30 requests/min, 2 at once, a daily limit, reset 00:00 UTC (429) | without a key, 200 requests/hour per IP; with a key, not stated |
+| Card | GitHub sign-up (account ≥ 30 days): no; Google sign-up: card on file | none for the key | not stated |
+| Tools | not stated | not stated | "function/tool calling with automatic repair" |
+| Data | free requests go to third-party providers under their terms; Runcrate keeps no prompts | not stated | NVIDIA free endpoints and Auto Free may log prompts and use them |
+
+**What the build must confirm live, with a real key from each,** before any of it is relied on:
+- streaming;
+- tool calls;
+- the model list and how free models show in it (CoArena's free set especially);
+- the error bodies for limits;
+- the key shapes.
+
+The owner adds one key per provider to the main checkout's `.env`, as for R2, and a check script reads them through `--env-file`.
+
+## Design, part 1: one provider table
+
+Adding OrcaRouter touched about 12 server modules (`catalog.js`, `index.js`, `openaiCompatible.js`, `keyIntake.js`, `models.js`, `modelRoutes.js`, `modelRetirement.js`, `recommend.js`, `settings.js`, `usageReport.js`, `dataRoute.js`, `store/pg.js`), plus the browser (key shapes, the guide, the model browser) and the tests. Three more copied that way means about 40 more places that must agree.
+
+- **One table** (`server/providers/registry.js`) describes each OpenAI-compatible provider:
+  - `id`, label, base URL, key hint and key shape, the keys page;
+  - how its model list is read;
+  - how a free model is recognised (a fixed list, a suffix, a price of zero);
+  - its free limits and how its limit errors read;
+  - whether its free models may receive Google data;
+  - its guide clip.
+- **The modules read the table** instead of naming providers. OpenRouter and OrcaRouter move into the table **with no change in behaviour**: their tests must pass untouched, apart from where a test names the old constant. Anthropic, OpenAI and Google keep their own adapters; Google is not OpenAI-compatible in the same way.
+- **The three new entries.**
+  - Settings → Providers offers their keys (`OFFERED_KEY_PROVIDERS`), with the guide step.
+  - The model browser shows their models, the free ones marked free.
+  - Auto may pick a free model from them, within the admin's suggestion rules.
+- **Keys, both ways, as for OpenRouter:**
+  - a person's own key is used first;
+  - deployment keys (key pools) are shared under the free-tier ceilings in `server/freeTier.js`, with a ceiling per provider sized from its stated limits.
+  - The key-intake check recognises each shape. A key pasted into the wrong box moves to the right one, as today. Kilo's JWT and CoArena's unknown shape are confirmed live.
+- **Errors in plain words, never naming the provider's machinery** (the 1.33.4 rule):
+  - a used-up allowance says when it comes back: Runcrate next Monday, CoArena 00:00 UTC;
+  - busy says to try again shortly;
+  - a refused key says to check it in Settings.
+
+  `plainFailure`/`modelFailure` gain the three error shapes.
+- **Google data.** `server/googleData.js` keeps Google data away from providers that may train on prompts. Kilo's `kilo-auto/free`, and its NVIDIA free endpoints, are marked as such. Runcrate and CoArena are marked by what their policies say. CoArena states nothing, so it is treated as "may train" until it says otherwise.
+- **Privacy policy.** Runcrate, CoArena and Kilo are listed as processors when a person picks one of their models, in vi and en. The notice version moves to the release date, and everyone agrees once.
+
+## Design, part 2: clips that can be read
+
+- **Record at 2×.**
+  - App clips use `deviceScaleFactor: 2`. Frames are captured so the 2× pixels are kept: Playwright `recordVideo` at twice the viewport, or a CDP screencast at full size. The plan measures which one keeps them.
+  - They are encoded as **H.264 MP4** (yuv420p, `+faststart`) at a quality, not a byte cap: CRF about 20, which lands near 1–3 MB a clip. The poster JPG is taken at 2×.
+  - MP4 also plays on iOS Safari, where WebM is unreliable. The `<video>` lists MP4 first and keeps WebM only if a size test shows a clear gain.
+- **Zoom on what matters.** Each scene names the box it is about (a button, the key field, the model list). The recorder crops to it, or eases the camera to it, so text shows at a size that can be read in the guide's frame. The whole page is shown only for a moment, to say where we are.
+- **Bigger, and full screen on demand.**
+  - The guide's clip area may grow, while still leaving the step's words visible on a short laptop screen.
+  - A tap or click opens the clip in the existing zoom lightbox, at full size, with its controls.
+  - `prefers-reduced-motion` keeps today's poster-and-play behaviour.
+- **The provider clips** (`scripts/record-keys.mjs`, new):
+  - **Sign-in.** It opens a headed Chrome with its own profile folder (`.recordings/chrome-profile/`, ignored by git and never committed). The first time, the owner signs in to each provider in that window by hand. The script waits, and never types a password or reads the profile's cookies itself.
+  - **Recording.** On later runs it goes through each provider's key steps and records at 2×. It blurs, before encoding, every element that shows an email, a name, a picture or a key, by selector, plus a fixed rectangle where a site gives no handle. It saves `public/onboarding/keys/<id>.mp4` and `.jpg`.
+  - **The key.** A key it creates to show the step is **deleted at the end**, in the same run, where the site allows it. When it can't be deleted, the script says so, and the owner deletes it by hand.
+  - **Which providers.** All six: Runcrate, CoArena, Kilo, and again OpenRouter, OrcaRouter and Google (which replaces the blurry ones).
+  - **Re-running.** `npm run keys:record -- --provider=kilo` re-records one when a site changes. The caption keeps "recorded on <date>".
+- **The step clips** (`scripts/record-onboarding.mjs`) are re-recorded with the same 2×, MP4 and zoom rules, in vi and en.
+- **What the page names.** The guide says plainly that a provider clip shows the provider's real page on the date recorded, with personal details blurred.
+
+## Errors and wording
+- Every new sentence a person reads has vi and en: `server/i18n/vi.js`, and both browser locales.
+- Nothing a person or a model reads names a service behind a tool, except a provider whose model the person picked, and the provider in Settings → Providers, which the person chose.
+
+## Testing
+- **The table:** each entry is complete, and OpenRouter and OrcaRouter behave as before. Their existing tests pass, and a table test pins their fields.
+- **Each new provider, against a stand-in OpenAI-compatible server:**
+  - a streamed answer;
+  - a tool call (where supported);
+  - the model list and the free marking;
+  - each limit error turned into its plain sentence;
+  - the key shape at intake;
+  - a deployment key under its ceiling, and a person's own key used first.
+- **Live** (`scripts/providers-check.mjs`, with the owner's three keys in `.env`): for each provider, the model list, one short streamed answer from a free model, one tool call, the shape of an error, and the free models it lists. It prints PASS or FAIL per step and no key.
+- **Google data:** none of it goes to a provider marked "may train" (`test/` alongside the existing googleData tests).
+- **Clips:**
+  - every clip in `public/onboarding/` is MP4, at least 2× its display size in pixels, and over a minimum bitrate;
+  - the guide's `<video>` lists MP4;
+  - the click opens the lightbox.
+
+  Pinned in `test/features.test.mjs` and `test/ui-*.test.mjs`.
+- **The recorder:** a dry run against a local page proves the blur boxes cover the elements named, and that no frame before blurring is written to disk.
+- The gate and `test:ui` before release.
+
+## Out of scope
+- **OpenCode:** dropped.
+- Changing how Anthropic, OpenAI or Google are wired.
+- Paid models on the three new providers. They appear in the model list like any provider's, at their price, but none is suggested by default.
+- Re-recording the promo video.
+- Moving the clips to R2. They are static files served by Vercel, as today.
+
+## Facts checked (2026-11-23)
+These come from the providers' public docs, read on 2026-11-23:
+- **OpenCode:** opencode.ai/docs/console/harnesses ("Free-tier chat models are only available from within OpenCode. Other harnesses receive HTTP 403").
+- **Runcrate:** runcrate.ai/inference/free, runcrate.ai/docs (quickstart), runcrate.ai/privacy.
+- **CoArena:** coarena.ai, coarena.ai/docs.
+- **Kilo:** kilo.ai/docs/gateway, kilo.ai/docs/gateway/quickstart, kilo.ai/docs/gateway/models-and-providers, kilo.ai/docs/gateway/authentication, kilo.ai/docs/getting-started/setup-authentication.
+
+Every fact in the providers table above is checked live before release (see Testing).
