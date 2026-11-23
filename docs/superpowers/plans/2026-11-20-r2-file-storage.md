@@ -41,6 +41,7 @@
 - Tests point the backend at the stand-in through `blobs.__testing.useEndpoint(url)`, never through an env var.
 
 **Keys:** `u/<userId>/<attachmentId>/<writeId>`, where `writeId` is a fresh `crypto.randomUUID()` for every write.
+- **Amended 2026-11-23 (final review M-3):** keys become `f/<attachmentId>/<writeId>`, or `…-thumb` for previews, with **no account id**. Signed links given to anonymous share visitors carried the owner's account id, which linked one owner's shares together. The attachment id is already visible in shared-conversation addresses. Ownership is enforced by the row's `user_id`, never by the key. `r2-check/<uuid>` is unchanged. No production data is keyed yet, so this costs nothing now.
 - **A refinement of the spec's `u/<userId>/<fileId>` and `…/v<revision>`:** a rewrite puts the new bytes at a new key and hands the old key to the version row, so nothing is copied and nothing is overwritten in place.
 - A key is never reused.
 
@@ -64,6 +65,9 @@
   - **The public share routes** (`/api/share/:token` and the shared-conversation file route) get a per-address limit: 600 file reads a minute (`share-read`), with previews counted apart at 3,000 a minute (`share-thumb`). Amended 2026-11-22 after the Task 5 re-review; the first ruling was 120.
   - **Deploy order (ruled 2026-11-22, Task 6 review I-1):** the four R2 settings go on Vercel **before** 1.35.0 reaches production, so the privacy notice is true from its first moment. 1.35.0 is never pushed to `main` without them.
   - **Bucket location:** Automatic, the owner's choice on 2026-11-22. It replaces the spec's Asia-Pacific hint.
+  - **No rollback past 1.35.0 once a file is in R2 (final review I-5).** 1.34.0 cannot read `data`-less rows, and unsetting any of the four settings on 1.35.0 has the same effect. Fix forward. The four settings go on Vercel **Production only**: Preview deployments keep the `db` backend, and so avoid CORS for their `*.vercel.app` origins.
+  - **The trash keeps a key at least one hour** before deleting it (final review M-1).
+  - **Storage errors anywhere** reach the person as the storage sentence: the error middleware maps `isStorageError` (final review I-6).
 
 **Limits:**
 - 25 MB per file;
