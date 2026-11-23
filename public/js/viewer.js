@@ -8,6 +8,7 @@ import { humanSize } from './format.js';
 import { mountWorkbook } from './workbook-view.js';
 import { svgPicture, svgToPng } from './svg-picture.js';
 import { replayOnce } from './media.js';
+import { freshBlob } from './fresh-file.js';
 
 /**
  * Paper, and nothing else: what a printed or saved document looks like. Kept
@@ -300,7 +301,20 @@ function renderSlides(slides) {
     .join('')}</div>`;
 }
 
-function renderText(preview) {
+// A text file longer than the server hands the viewer (final review I-2): its start is shown, said to
+// be only that, with the whole file one press away.
+const textCutNote = (file) =>
+  `<p class="viewer__note" data-text-cut>${escapeHtml(t('viewer.textCut'))}${
+    file?.id
+      ? ` <a href="/api/attachments/${encodeURIComponent(file.id)}?download=1" download="${escapeHtml(file.name || '')}">${escapeHtml(t('viewer.downloadWhole'))}</a>`
+      : ''
+  }</p>`;
+
+function renderText(preview, file = null) {
+  return (preview.truncated ? textCutNote(file) : '') + renderTextBody(preview);
+}
+
+function renderTextBody(preview) {
   const format = String(preview.format || '').toLowerCase();
   if (format === 'md' || format === 'markdown') {
     return `<div class="doc prose">${renderMarkdown(preview.text)}</div>`;
@@ -385,7 +399,7 @@ function kindMarkup(file, preview, { sheetIndex = 0, plainSheets = false, plainS
       // Filled in by `wireKind`: the markup has to be put right before an <img> will draw it.
       return `<div class="viewer__image"><img alt="${escapeHtml(file.name)}" data-svg-view></div>`;
     case 'text':
-      return renderText(preview);
+      return renderText(preview, file);
     case 'unreadable':
       return (
         `<p class="viewer__empty">${escapeHtml(preview.message || t('viewer.unreadable'))}</p>` +
@@ -816,6 +830,8 @@ export function createViewer({ onChange, onOpen, onClose } = {}) {
     }
     if (opener?.launchable) return { id: 'open', label: t('viewer.open'), run: () => openOnMachine('open') };
     if (current?.preview?.kind === 'svg' && current.preview.undrawable) return { id: 'download', label: t('viewer.download'), run: download };
+    // Only its start is shown, so the whole of it is what the button gives (final review I-2).
+    if (tab === 'preview' && current?.preview?.kind === 'text' && current.preview.truncated) return { id: 'download', label: t('viewer.download'), run: download };
     if (tab === 'source' || (tab === 'text' && current?.preview?.kind === 'svg') || current?.preview?.kind === 'text') {
       return { id: 'copy', label: t('viewer.copy'), run: copyRich };
     }
@@ -939,7 +955,9 @@ export function createViewer({ onChange, onOpen, onClose } = {}) {
     if (!text && !html) return toast(t('viewer.nothingToCopy'), 'error');
 
     const wrote = await writeRich({ html, text });
-    if (wrote === 'rich') toast(t('viewer.copiedRich'), 'ok');
+    // Only the start of a long text file is here, so that is all that was copied, and it says so.
+    if (wrote && current.preview.truncated && (tab === 'preview' || tab === 'text')) toast(t('viewer.copiedPart'), 'ok');
+    else if (wrote === 'rich') toast(t('viewer.copiedRich'), 'ok');
     else if (wrote === 'plain') toast(t('viewer.copied'), 'ok');
     else toast(t('viewer.copyRefused'), 'error');
   }
@@ -950,8 +968,10 @@ export function createViewer({ onChange, onOpen, onClose } = {}) {
       // click, and fetching and repainting the picture takes longer than that.
       // Only PNG is universally accepted by `ClipboardItem`; anything else is repainted
       // through a canvas rather than refused.
+      // Fetched afresh, never from the copy the <img> above may have kept without CORS (fresh-file.js,
+      // final review I-1), and repainted from a blob: URL.
       const png = (async () => {
-        const blob = await (await fetch(bytesUrl())).blob();
+        const blob = await freshBlob(bytesUrl());
         return blob.type === 'image/png' ? blob : toPng(blob);
       })();
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);

@@ -17,6 +17,7 @@
  */
 import { t, currentLanguage } from './i18n.js';
 import { newestOnly } from './serial.js';
+import { freshBlob } from './fresh-file.js';
 
 export const PASTE_CARD_CHARS = 4000;
 /** Where `toParts` cuts a text file. A card past this is told so when it is pasted. */
@@ -54,15 +55,13 @@ export function pastedFacts(text) {
   };
 }
 
-/**
- * The words of one already sent. An upload never changes and the owner's route
- * says so (`immutable`), so reading the same card twice costs the browser nothing
- * and there is no second cache to keep here. A share visitor asks again each time.
- */
+// The words of one already sent, asked for again each time a card is opened. The file may be kept in
+// object storage, where the owner's route answers with a redirect that is never cached and a link
+// whose answer may be kept for a few minutes, so `immutable` no longer says anything here (final
+// review M-5). The read goes through fresh-file.js, as every read of a stored file by the page does
+// (final review I-1). A paste is small, and a card opened twice is two reads.
 export async function readPasted(id) {
-  const res = await fetch(`/api/attachments/${encodeURIComponent(id)}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.text();
+  return (await freshBlob(`/api/attachments/${encodeURIComponent(id)}`)).text();
 }
 
 /* ── the window that shows the whole of it ───────────────────────── */

@@ -977,8 +977,11 @@ section('a 12 MB PDF goes straight to storage, and stays with the conversation (
   // than storage and says nothing about it; any other is counted. The address a refusal is about is
   // the first one Chrome names in it.
   const WORKER_PROBE = 'http://127.0.0.1:8765/';
+  // What the browser refused for want of CORS (final review I-1), said on the console as it is.
+  const refusedByCors = [];
   tab.on('console', (message) => {
     const text = message.text();
+    if (/CORS policy|Access-Control-Allow-Origin/i.test(text)) refusedByCors.push(text.slice(0, 240));
     if (!/Content Security Policy/i.test(text)) return;
     const blocked = /https?:\/\/[^\s'"]+/.exec(text)?.[0] || '';
     if (!blocked.startsWith(WORKER_PROBE)) refusedByPolicy.push(text.slice(0, 240));
@@ -1091,6 +1094,53 @@ section('a 12 MB PDF goes straight to storage, and stays with the conversation (
       `${drawn} ${askedStore.includes(`GET ${dotKey}`)} ${refusedByPolicy.join(' | ')}`,
     );
 
+    // Final review I-1: that tile, and the viewer's picture below, are plain <img>s, which fetch the
+    // signed link without asking for CORS. Storage (and the stand-in, as S3 does) answers that with
+    // no Access-Control-Allow-Origin and no Vary, and the answer may be kept for its five-minute
+    // window. Copying the picture, or drawing it onto a canvas, within that window reads the same
+    // link with CORS: from the kept answer it is refused. Every such read is fetched afresh instead.
+    // A tab with a route has no HTTP cache at all (Playwright turns it off while it intercepts), so
+    // the one route this tab has is taken away first, and the browser keeps answers as it would.
+    await tab.unroute('**/api/models/news*');
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await tab.locator(`#messages [data-file="${dot.id}"]`).first().click();
+    const shownInViewer = await waitFor(() =>
+      tab.evaluate(() => {
+        const img = /** @type {HTMLImageElement | null} */ (document.querySelector('#viewer-body .viewer__image img'));
+        return !!img && img.complete && img.naturalWidth > 0;
+      }),
+    );
+    const readsBeforeCopy = fake.gets;
+    refusedByCors.length = 0;
+    await tab.evaluate(() => navigator.clipboard.writeText('before'));
+    await tab.click('#viewer-more');
+    await tab.getByText('Copy picture', { exact: true }).first().click();
+    const copied = await waitFor(async () => (await tab.evaluate(async () => (await navigator.clipboard.read()).map((i) => i.types.join('+')).join()).catch(() => '')) === 'image/png', 8000);
+    const toastSaid = await tab.evaluate(() => [...document.querySelectorAll('.toast')].map((n) => n.textContent).join(' | '));
+    check(
+      "the viewer's picture, shown through a plain <img>, is copied within its window: a PNG on the clipboard, read from the store afresh, nothing refused for CORS or by the policy",
+      shownInViewer && copied && fake.gets > readsBeforeCopy && refusedByCors.length === 0 && refusedByPolicy.length === 0 && !/would not allow/.test(toastSaid),
+      `shown ${shownInViewer}, copied ${copied}, store reads ${readsBeforeCopy} → ${fake.gets}, ${toastSaid} ${refusedByCors.join(' | ')} ${refusedByPolicy.join(' | ')}`,
+    );
+    await tab.evaluate(() => document.getElementById('viewer-close')?.click());
+    // The same picture drawn onto a canvas, as the media tools' and the gallery's Copy and the
+    // sketch do, and read back from it.
+    refusedByCors.length = 0;
+    const painted = await tab.evaluate(async (id) => {
+      try {
+        const { imageUrlToPng } = await import('/js/media.js');
+        const png = await imageUrlToPng(`/api/attachments/${encodeURIComponent(id)}`);
+        return { type: png.type, size: png.size };
+      } catch (err) {
+        return { failed: String(err?.message || err) };
+      }
+    }, dot.id);
+    check(
+      '  and drawn onto a canvas within the window, it is read back as a PNG, nothing refused for CORS or by the policy',
+      painted.type === 'image/png' && painted.size > 0 && refusedByCors.length === 0 && refusedByPolicy.length === 0,
+      `${JSON.stringify(painted)} ${refusedByCors.join(' | ')} ${refusedByPolicy.join(' | ')}`,
+    );
+
     // A page the assistant made, opened from its project's shelf: served by the app, never the store.
     await store.createProject(me.id, { id: 'p-html', name: 'Pages' });
     await store.createChat(me.id, { id: 'c-proj-html', title: 'A page', model: 'auto', projectId: 'p-html' });
@@ -1137,6 +1187,44 @@ section('a 12 MB PDF goes straight to storage, and stays with the conversation (
     blobs.__testing.reset();
     await fake.close();
   }
+}
+
+// Final review I-2: a deployment's answers stop at 4.5 MB and a stored text file can be 25 MB, so
+// the viewer is handed the first megabyte of a long one. It says so, and the whole file is a press away.
+section('a long text file shows its beginning, says so, and offers the whole of it');
+{
+  const lines = 'A line of a long log, the same each time.\n'.repeat(60_000);
+  const long = await saveUpload(me.id, { name: 'long-log.txt', mime: 'text/plain', data: Buffer.from(lines).toString('base64') });
+  await store.createChat(me.id, { id: 'c-long', title: 'A long log', model: 'auto' });
+  await store.appendMessage(me.id, 'c-long', { id: 'l-u1', role: 'user', text: 'the log', attachments: [{ id: long.id, name: long.name, kind: long.kind, mime: long.mime, bytes: long.bytes }] });
+  await store.appendMessage(me.id, 'c-long', { id: 'l-a1', role: 'assistant', text: 'Read.' });
+  await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(800);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => d.close()));
+  await page.click('.chat-row[data-chat="c-long"] .chat-item');
+  await page.waitForTimeout(600);
+  await page.locator(`#messages [data-file="${long.id}"]`).first().click();
+  await page.waitForSelector('#viewer-body .viewer__code');
+  const cut = await page.evaluate(() => {
+    const note = document.querySelector('#viewer-body [data-text-cut]');
+    const link = /** @type {HTMLAnchorElement | null} */ (note?.querySelector('a'));
+    return {
+      said: note?.textContent || '',
+      href: link?.getAttribute('href') || '',
+      saveAs: link?.getAttribute('download') || '',
+      shown: document.querySelector('#viewer-body .viewer__code')?.textContent?.length || 0,
+      button: document.getElementById('viewer-do')?.textContent || '',
+    };
+  });
+  check(
+    'a 2.5 MB text file: its first megabyte, a line saying only its beginning is shown, and a link to all of it',
+    /only its beginning is shown/.test(cut.said) && cut.href === `/api/attachments/${encodeURIComponent(long.id)}?download=1` && cut.saveAs === 'long-log.txt' && cut.shown > 0 && cut.shown <= 1024 * 1024 && cut.shown < lines.length,
+    JSON.stringify({ ...cut, shown: cut.shown }),
+  );
+  // Download, or opening it on the computer when one is connected: the whole file either way, never a copy of a part.
+  check('  and its button gives the whole file rather than copying a part', !!cut.button && !/^Copy/.test(cut.button), cut.button);
+  await page.evaluate(() => document.getElementById('viewer-close')?.click());
 }
 
 await browser.close();

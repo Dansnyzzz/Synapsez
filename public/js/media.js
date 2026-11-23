@@ -13,6 +13,7 @@
  * transparent PNG pasted onto a white page would lose it.
  */
 import { t } from './i18n.js';
+import { freshPicture } from './fresh-file.js';
 // A cycle (render.js imports this file), safe because `toast` is a hoisted
 // function called at click time, long after both modules have loaded.
 import { toast } from './render.js';
@@ -194,18 +195,22 @@ export function replayOnce(media, now = () => Date.now()) {
 
 /** An image already on the server, as a PNG blob (clipboards take PNG, not JPEG). */
 export async function imageUrlToPng(src) {
-  const img = new Image();
-  // A picture kept in object storage arrives from there (a redirect, Task 5), and one drawn onto a
-  // canvas from another address without asking first leaves nothing to read back. Asked for this
-  // way, this app's own address still sends its cookie, and storage's answer lets it be read.
-  img.crossOrigin = 'anonymous';
-  img.src = src;
-  await img.decode();
-  const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth;
-  canvas.height = img.naturalHeight;
-  canvas.getContext('2d').drawImage(img, 0, 0);
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('no image'))), 'image/png'),
-  );
+  // A picture kept in object storage arrives from there (a redirect, Task 5), and the one on screen
+  // may have been kept by the browser without CORS: fetched afresh and drawn from a blob: URL, the
+  // canvas can be read back whatever the browser kept (fresh-file.js, final review I-1).
+  const picture = await freshPicture(src);
+  try {
+    const img = new Image();
+    img.src = picture.src;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    return await new Promise((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('no image'))), 'image/png'),
+    );
+  } finally {
+    picture.release();
+  }
 }

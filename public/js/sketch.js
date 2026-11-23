@@ -13,6 +13,7 @@
  */
 
 import { t } from './i18n.js';
+import { freshPicture } from './fresh-file.js';
 
 /** Each colour with the name a screen reader says for it — not its hex code (ACC-016). */
 const PALETTE = [
@@ -244,11 +245,17 @@ export function openSketch(src) {
   return new Promise((resolve) => {
     const controller = new AbortController();
     const on = (target, type, fn) => target.addEventListener(type, fn, { signal: controller.signal });
+    // The picture's blob: URL, let go once the dialog is done with it.
+    let release = () => {};
+    let closed = false;
 
     const finish = (result) => {
+      if (closed) return;
+      closed = true;
       controller.abort();
       commitText();
       if (d.open) d.close();
+      release();
       resolve(result);
     };
 
@@ -320,10 +327,17 @@ export function openSketch(src) {
       redraw();
     };
     base.onerror = () => finish(null);
-    // A picture already sent can arrive from object storage (a redirect, Task 5); asked for this way
-    // the canvas it is drawn on can still be saved (as imageUrlToPng in media.js does).
-    base.crossOrigin = 'anonymous';
-    base.src = src;
+    // A picture already sent can arrive from object storage (a redirect, Task 5), and the browser may
+    // hold the copy shown on screen without CORS. Fetched afresh and drawn from a blob: URL, the canvas
+    // can still be saved (fresh-file.js, final review I-1); the URL is let go when the dialog closes.
+    freshPicture(src).then(
+      (picture) => {
+        if (closed) return picture.release();
+        release = picture.release;
+        base.src = picture.src;
+      },
+      () => finish(null),
+    );
     d.showModal();
   });
 }
