@@ -19,6 +19,7 @@
 | Whose keys | **Both, as with OpenRouter.** A person may add their own key, and the admin may add deployment keys that everyone's free models share within the provider's limits. A person's own key is used first. |
 | How the provider clips are recorded | **A recording script plus one sign-in.** It opens its own Chrome window at 2×. The owner signs in to each provider there once, by hand; Ephapse never types a password. After that it records on its own, blurs what is personal, and writes MP4. |
 | Part 1 and part 2 of the design | Approved. |
+| Pacing (added 2026-11-23) | "tôi muốn clip tua nhanh (những khúc quan trọng)": speed through the dull parts, and keep the important moments at normal speed. |
 
 ## The providers, as their public docs state them (read 2026-11-23)
 
@@ -80,6 +81,11 @@ Adding OrcaRouter touched about 12 server modules (`catalog.js`, `index.js`, `op
   - They are encoded as **H.264 MP4** (yuv420p, `+faststart`) at a quality, not a byte cap: CRF about 20, which lands near 1–3 MB a clip. The poster JPG is taken at 2×.
   - MP4 also plays on iOS Safari, where WebM is unreliable. The `<video>` lists MP4 first and keeps WebM only if a size test shows a clear gain.
 - **Zoom on what matters.** Each scene names the box it is about (a button, the key field, the model list). The recorder crops to it, or eases the camera to it, so text shows at a size that can be read in the guide's frame. The whole page is shown only for a moment, to say where we are.
+- **Fast through the dull parts, normal speed for what matters** (owner, 2026-11-23: "tôi muốn clip tua nhanh (những khúc quan trọng)", the clips sped up, with the important parts kept).
+  - Each scene marks its **key moments**: the button pressed, the menu that opens, the key appearing, the paste into Ephapse, the green tick. Each one plays at **1×**, and holds for a beat (about 0.6 s) before and after, so the eye can find it.
+  - **Everything between** plays at **4×** in the encode: page loads, waiting for an answer, scrolling, typing, the pointer travelling. Pauses longer than about 1.5 s are cut down to 0.3 s.
+  - A small **"4×"** mark shows in a corner only while a clip is sped up. It is not a caption, and no line of text goes under the clip.
+  - **Lengths:** each provider clip comes to about 8–15 s, and each step clip to about 6–12 s. The speed changes are smooth ramps, not jumps.
 - **Bigger, and full screen on demand.**
   - The guide's clip area may grow, while still leaving the step's words visible on a short laptop screen.
   - A tap or click opens the clip in the existing zoom lightbox, at full size, with its controls.
@@ -89,9 +95,9 @@ Adding OrcaRouter touched about 12 server modules (`catalog.js`, `index.js`, `op
   - **Recording.** On later runs it goes through each provider's key steps and records at 2×. It blurs, before encoding, every element that shows an email, a name, a picture or a key, by selector, plus a fixed rectangle where a site gives no handle. It saves `public/onboarding/keys/<id>.mp4` and `.jpg`.
   - **The key.** A key it creates to show the step is **deleted at the end**, in the same run, where the site allows it. When it can't be deleted, the script says so, and the owner deletes it by hand.
   - **Which providers.** All six: Runcrate, CoArena, Kilo, and again OpenRouter, OrcaRouter and Google (which replaces the blurry ones).
-  - **Re-running.** `npm run keys:record -- --provider=kilo` re-records one when a site changes. The caption keeps "recorded on <date>".
-- **The step clips** (`scripts/record-onboarding.mjs`) are re-recorded with the same 2×, MP4 and zoom rules, in vi and en.
-- **What the page names.** The guide says plainly that a provider clip shows the provider's real page on the date recorded, with personal details blurred.
+  - **Re-running.** `npm run keys:record -- --provider=kilo` re-records one when a site changes. The recording date is kept in the file's metadata and in `public/onboarding/keys/clips.json`, never as a caption.
+- **The step clips** (`scripts/record-onboarding.mjs`) are re-recorded with the same 2×, MP4, zoom and pacing rules, in vi and en.
+- **No caption under any clip.** The owner removed the line under the provider clips earlier ("Trang OrcaRouter thật, quay vào tháng 11/2026, …": redundant), and it stays removed. The step's own words say what to do.
 
 ## Errors and wording
 - Every new sentence a person reads has vi and en: `server/i18n/vi.js`, and both browser locales.
