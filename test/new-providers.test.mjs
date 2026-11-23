@@ -29,6 +29,15 @@ delete process.env.FREE_TIER_ONLY;
 for (const name of ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY', 'RUNCRATE_FREE_WEEKLY', 'COARENA_FREE_DAILY', 'COARENA_FREE_MINUTE']) delete process.env[name];
 removeTemp(process.env.DATA_DIR);
 
+// No request from this suite reaches the network. Anything a stand-in does not answer is kept
+// here and fails the run (`serve` puts this back, not the real fetch, when it is done).
+const offline = [];
+globalThis.fetch = async (input) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  offline.push(url);
+  throw new Error(`No network in this suite: ${url}`);
+};
+
 let failures = 0;
 let passed = 0;
 const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
@@ -45,7 +54,8 @@ const entry = (id) => registry.providerEntry(id) || null;
 const NEW = ['runcrate', 'coarena'];
 const BASE = { runcrate: 'https://api.runcrate.ai/v1', coarena: 'https://coarena.ai/api/v1' };
 const LABEL = { runcrate: 'Runcrate', coarena: 'CoArena' };
-const KEYS = { runcrate: 'rc_live_new_providers_suite_placeholder', coarena: 'coarena-new-providers-suite-placeholder' };
+// In the shapes measured live on 2026-11-23: rc_live_ and 64 letters and digits; coa_ and 32.
+const KEYS = { runcrate: `rc_live_${'Ab3dE6gH9k'.repeat(6)}Ab3d`, coarena: `coa_${'Pq7rS2tU5v'.repeat(3)}Pq` };
 // In every refusal the stand-ins send: never to reach what a person or a model reads.
 const VENDOR = 'VENDOR-SAYS-7f3a';
 
@@ -90,13 +100,18 @@ section('the two entries');
     check(`${id}: its base URL and deployment key are its docs'`, e.baseURL === BASE[id] && e.envKey === `${id.toUpperCase()}_API_KEY`, `${e.baseURL} ${e.envKey}`);
     check(`${id}:   frozen through, like every entry`, !!entry(id) && Object.isFrozen(e) && Object.isFrozen(e.models) && Object.isFrozen(e.limits) && Object.isFrozen(e.guide.steps) && Object.isFrozen(e.policy));
     check(`${id}:   it may not receive Google data`, e.mayReceiveGoogleData === false);
-    check(`${id}:   none of the routers' habits: no cache marker, data policy, replay, attribution or cross-spelling`, e.markCache === false && e.dataPolicy === false && e.replaysReasoning === false && same(e.headers?.(), {}) && e.spelling === null && e.freeTierGated === false && e.oneAccountOneKey === false);
+    check(`${id}:   none of the routers' habits: no cache marker, data policy, replay, attribution or cross-spelling (Runcrate's one header: keep no log)`, e.markCache === false && e.dataPolicy === false && e.replaysReasoning === false && same(e.headers?.(), id === 'runcrate' ? { 'X-Runcrate-Log': 'off' } : {}) && e.spelling === null && e.freeTierGated === false && e.oneAccountOneKey === false);
     check(`${id}:   its policy row says the day it was read`, e.policy?.checked === '2026-11-23' && /^https:\/\//.test(e.policy?.source || ''), JSON.stringify(e.policy));
-    check(`${id}:   its list says how it reads, and that it takes tools`, ['openrouter', 'openai'].includes(e.models?.shape) && e.models?.tools === true, JSON.stringify(e.models));
+    check(`${id}:   its list says how it reads, and that it takes tools`, ['openrouter', 'openai', 'features', 'capabilities'].includes(e.models?.shape) && e.models?.tools === true, JSON.stringify(e.models));
+    check(`${id}:   its list is open, and a key is checked at an address of its own`, e.models?.needsKey === false && typeof e.account?.path === 'string' && typeof e.account?.read === 'function', JSON.stringify(e.account));
   }
-  check('Runcrate: a weekly allowance, back on Mondays; its list read on a key', same(entry('runcrate')?.limits, { kind: 'weekly', resetsAt: 'monday' }) && entry('runcrate')?.models?.needsKey === true);
-  check('CoArena: 30 a minute, 2 at once, a day reset at 00:00 UTC; its list open', same(entry('coarena')?.limits, { kind: 'daily', resetsAt: '00:00Z', perMinute: 30, concurrent: 2 }) && entry('coarena')?.models?.needsKey === false);
-  check('the policy tiers: Runcrate by endpoint, CoArena unknown (nothing stated)', entry('runcrate')?.policy?.tier === 'by_endpoint' && entry('coarena')?.policy?.tier === 'unknown');
+  // Measured live on 2026-11-23 with the owner's keys (task-2-fix-1.md, section C).
+  check('Runcrate: its list is read in its own fields; its key is checked at /auth/key', entry('runcrate')?.models?.shape === 'features' && entry('runcrate')?.account?.path === '/auth/key');
+  check('  a weekly allowance, back on Mondays (not yet seen at its limit)', same(entry('runcrate')?.limits, { kind: 'weekly', resetsAt: 'monday' }));
+  check('CoArena: its list says what each model does in `capabilities`; its key is checked at /key', entry('coarena')?.models?.shape === 'capabilities' && entry('coarena')?.account?.path === '/key');
+  check('  10 a minute, 2 at once, and $1 a day at list prices, reset at 00:00 UTC', same(entry('coarena')?.limits, { kind: 'daily', resetsAt: '00:00Z', perMinute: 10, concurrent: 2, usdPerDay: 1 }), JSON.stringify(entry('coarena')?.limits));
+  check('the keys\' shapes as measured: rc_live_ and coa_', entry('runcrate')?.keyHint === 'rc_live_…' && entry('runcrate')?.keyShape?.test(KEYS.runcrate) && entry('coarena')?.keyHint === 'coa_…' && entry('coarena')?.keyShape?.test(KEYS.coarena) && !entry('coarena')?.keyShape?.test(KEYS.runcrate) && entry('runcrate')?.strictKeyShape === false && entry('coarena')?.strictKeyShape === false);
+  check('the policy rows, from their own pages: Runcrate trains on nothing it saves (by endpoint), CoArena keeps and may license all', entry('runcrate')?.policy?.tier === 'by_endpoint' && /never use saved prompts/.test(entry('runcrate')?.policy?.quote || '') && entry('coarena')?.policy?.tier === 'may_train' && entry('coarena')?.policy?.source === 'https://coarena.ai/terms');
 }
 
 section('a streamed answer, through the real dispatcher');
@@ -147,66 +162,102 @@ section('a tool call, made and answered');
   }
 }
 
-section('the model list: free as each entry says, a sparse list kept, a list that needs a key read on the deployment\'s');
+section('the model list: free by each provider\'s own word, each list read in its own vocabulary');
 {
   const { refreshLibrary, __testing: library } = await import('../server/models.js');
-  const priced = (prompt, completion) => ({ pricing: { prompt: String(prompt), completion: String(completion) } });
+  // Rows in the fields each list sent on 2026-11-23 (task-2-fix-1-addendum.md, Runcrate §5 and
+  // CoArena), with every field a row carries and made-up values.
+  const runcrateRow = (id, { free = false, tools = true, outputs = ['text'], inputs = ['text'], paused = false } = {}) => ({
+    id,
+    name: id,
+    owned_by: 'runcrate',
+    hugging_face_id: `lab/${id}`,
+    created: 1_763_856_000,
+    input_modalities: inputs,
+    output_modalities: outputs,
+    context_length: 131_072,
+    max_output_length: 32_768,
+    pricing: { prompt: '0.0000003', completion: '0.0000012', image: '0', request: '0', input_cache_read: '0', input_cache_write: '0', input: 0.3, output: 1.2 },
+    supported_sampling_parameters: ['temperature', 'top_p', 'max_tokens'],
+    supported_features: [...(tools ? ['tools'] : []), 'json_mode', 'structured_outputs', 'reasoning', 'logprobs'],
+    description: `${id}, as listed.`,
+    free_tier: free,
+    free_allowance: free ? { requires: 'github', google_signup_requires_card: true, github_account_min_age_days: 30, paid_discount_pct: 50, paid_discount_on: 'shared', paused } : null,
+  });
+  const coarenaRow = (id, { prompt = '0.18', completion = '0.72', tools = true, vision = false, efforts = ['low', 'medium', 'high'] } = {}) => ({
+    id,
+    name: id,
+    context_length: 200_000,
+    pricing: { prompt, completion, overrides: [{ min_prompt_tokens: 128_000, prompt: '0.36', completion: '1.44' }] },
+    capabilities: { vision, tools, json_schema: true, reasoning_text: true, efforts, image_url: false, image_base64: true, max_images: 4 },
+  });
   const fakes = {
     openrouter: fakeOpenAI({ base: 'https://openrouter.ai/api/v1', models: [] }),
     orcarouter: fakeOpenAI({ base: 'https://api.orcarouter.ai/v1', models: [] }),
-    // OpenAI's sparse rows: an id, and nothing about what the model does or costs.
+    // Open: a free model says so in `free_tier`, whatever its price. 119 rows live, 44 of them
+    // pictures, video, embeddings or sound — one of each kind here.
     runcrate: fakeOpenAI({
       base: BASE.runcrate,
-      needsKey: true,
       models: [
-        { id: 'deepseek-ai/DeepSeek-V4.1-Flash', object: 'model', owned_by: 'runcrate' },
-        { id: 'zai-org/GLM-5.3', object: 'model', owned_by: 'runcrate' },
-        { id: 'Qwen/Qwen3.8-Flash', object: 'model', owned_by: 'runcrate', ...priced(0, 0) },
-        { id: 'openai/gpt-oss-120b', object: 'model', owned_by: 'runcrate', ...priced(0.0000001, 0.0000004) },
-        { id: 'deepseek-ai/DeepSeek-V4.1', object: 'model', owned_by: 'runcrate' },
-        { id: 'BAAI/bge-m3-embedding', object: 'model', owned_by: 'runcrate' },
+        runcrateRow('DeepSeek-V4.1-Flash', { free: true, inputs: ['text', 'image'] }),
+        runcrateRow('GLM-5.3-Flash', { free: true, inputs: ['text', 'image'] }),
+        runcrateRow('DeepSeek-V4.1-Flash-1017', { free: true, inputs: ['text', 'image'] }),
+        runcrateRow('Qwen3.8-Flash', { free: true, paused: true }),
+        runcrateRow('DeepSeek-V4.1'),
+        runcrateRow('Free-But-No-Tools', { free: true, tools: false }),
+        runcrateRow('FLUX.2-dev', { outputs: ['image'] }),
+        runcrateRow('Wan-2.2', { outputs: ['video'] }),
+        runcrateRow('bge-m3', { outputs: ['embeddings'] }),
+        runcrateRow('Kokoro-82M', { inputs: ['text'], outputs: ['audio'] }),
       ],
     }),
+    // Open; a wrong key gets 200 too. No free marking: the three free models carry list prices.
     coarena: fakeOpenAI({
       base: BASE.coarena,
       models: [
-        { id: 'arena/free-chat', object: 'model', ...priced(0, 0) },
-        { id: 'arena/paid-chat', object: 'model', ...priced(0.000001, 0.000002) },
-        { id: 'arena/unpriced-chat', object: 'model' },
-        // Fields in a vocabulary of its own: read as nothing, rather than as OpenRouter's.
-        { id: 'arena/other-words', object: 'model', supported_endpoint_types: ['chat'], supported_parameters: ['functions'], ...priced(0, 0) },
-        { id: 'black-forest-labs/flux-1-schnell', object: 'model', ...priced(0, 0) },
+        coarenaRow('gpt-6-luna', { prompt: '0.06', completion: '0.30' }),
+        coarenaRow('gemini-3-8-flash', { prompt: '0.45', completion: '2.25', vision: true }),
+        coarenaRow('deepseek-v4-1-flash-1017', { efforts: ['none', 'high', 'max'] }),
+        coarenaRow('kimi-k3', { prompt: '0.60', completion: '2.50' }),
+        coarenaRow('no-tools-chat', { tools: false }),
       ],
     }),
   };
   const restore = serve(Object.values(fakes));
   try {
-    const free = async (id) => (await store.getSharedModel(id))?.is_free ?? null;
-    // No deployment Runcrate key: its list is not asked for, and it has no models.
+    const row = (id) => store.getSharedModel(id);
+    const free = async (id) => (await row(id))?.is_free ?? null;
     await refreshLibrary();
-    check('without a deployment Runcrate key, its list is not asked for at all', fakes.runcrate.seen.length === 0, `${fakes.runcrate.seen.length} requests`);
-    check('  while the open list is read with no key', fakes.coarena.seen.length === 1 && fakes.coarena.seen[0].headers.get('authorization') === null);
-    const before = (await store.modelLibraryStatus()).byProvider || {};
-    check('  and the library says how many each holds: none of Runcrate\'s, so the browser draws no tab for it', !before.runcrate && before.coarena > 0, JSON.stringify(before));
+    check('both lists are read, open, with no key sent to either', fakes.runcrate.seen.length === 1 && fakes.coarena.seen.length === 1 && fakes.runcrate.seen[0].headers.get('authorization') === null && fakes.coarena.seen[0].headers.get('authorization') === null, `${fakes.runcrate.seen.length} ${fakes.coarena.seen.length}`);
 
-    process.env.RUNCRATE_API_KEY = 'rc_live_deployment_list_placeholder';
-    await refreshLibrary();
-    delete process.env.RUNCRATE_API_KEY;
-    check('with one, Runcrate\'s list is read on it', fakes.runcrate.seen.length === 1 && fakes.runcrate.seen[0].headers.get('authorization') === 'Bearer rc_live_deployment_list_placeholder', fakes.runcrate.seen.map((r) => r.headers.get('authorization')).join());
-    check('Runcrate: the free models its docs name are free, by their ids alone', (await free('runcrate/deepseek-ai/DeepSeek-V4.1-Flash')) === true && (await free('runcrate/zai-org/GLM-5.3')) === true && (await free('runcrate/Qwen/Qwen3.8-Flash')) === true);
-    check('  one its list prices above nothing is not, whatever the docs said', (await free('runcrate/openai/gpt-oss-120b')) === false);
-    check('  one the docs do not name is not', (await free('runcrate/deepseek-ai/DeepSeek-V4.1')) === false);
-    check('  and an embedding model is not offered as a chat', (await store.getSharedModel('runcrate/BAAI/bge-m3-embedding')) === null);
-    check('CoArena: free when its list prices it at nothing, and only then', (await free('coarena/arena/free-chat')) === true && (await free('coarena/arena/paid-chat')) === false && (await free('coarena/arena/unpriced-chat')) === false);
-    check('  a row in words of its own is kept, not dropped for not being OpenRouter\'s', (await free('coarena/arena/other-words')) === true);
-    check('  and a picture model is not offered as a chat', (await store.getSharedModel('coarena/black-forest-labs/flux-1-schnell')) === null);
-    const after = (await store.modelLibraryStatus()).byProvider || {};
-    check('the library now holds Runcrate\'s too: its five chat models', after.runcrate === 5, JSON.stringify(after));
+    check('Runcrate: free is its own `free_tier`, at whatever price its list shows', (await free('runcrate/DeepSeek-V4.1-Flash')) === true && (await free('runcrate/GLM-5.3-Flash')) === true && (await free('runcrate/DeepSeek-V4.1-Flash-1017')) === true);
+    check('  a model without it is not free, nor one whose free tier is paused', (await free('runcrate/DeepSeek-V4.1')) === false && (await free('runcrate/Qwen3.8-Flash')) === false);
+    check('  a model without tools is not offered, read from its supported_features', (await row('runcrate/Free-But-No-Tools')) === null);
+    check('  nor one that outputs pictures, video, embeddings or sound, read from its output_modalities', (await row('runcrate/FLUX.2-dev')) === null && (await row('runcrate/Wan-2.2')) === null && (await row('runcrate/bge-m3')) === null && (await row('runcrate/Kokoro-82M')) === null);
+    const flash = await row('runcrate/DeepSeek-V4.1-Flash');
+    check('  its sight from input_modalities, its reasoning from supported_features, its output cap and its prices per million', !!flash?.vision && !(await row('runcrate/DeepSeek-V4.1'))?.vision && flash?.reasoning === true && Number(flash?.max_output) === 32_768 && Number(flash?.price_in) === 0.3 && Number(flash?.price_out) === 1.2, JSON.stringify([flash?.vision, flash?.reasoning, flash?.max_output, flash?.price_in, flash?.price_out]));
 
-    // The same sparse row read each way: OpenRouter's fields would drop it, OpenAI's keep it.
+    check('CoArena: its three free models are free by name, though its list prices them', (await free('coarena/gpt-6-luna')) === true && (await free('coarena/gemini-3-8-flash')) === true && (await free('coarena/deepseek-v4-1-flash-1017')) === true);
+    check('  and any other is not', (await free('coarena/kimi-k3')) === false);
+    check('  a model whose capabilities say no tools is not offered', (await row('coarena/no-tools-chat')) === null);
+    check('  sight is read from its capabilities', !!(await row('coarena/gemini-3-8-flash'))?.vision && !(await row('coarena/gpt-6-luna'))?.vision);
+    const kimi = await row('coarena/kimi-k3');
+    check('  its prices, per million in its list, are stored per million', Number(kimi?.price_in) === 0.6 && Number(kimi?.price_out) === 2.5, JSON.stringify([kimi?.price_in, kimi?.price_out]));
+    const deepseek = await row('coarena/deepseek-v4-1-flash-1017');
+    check('  and the effort levels each model takes, from its capabilities, "none" left out', deepseek?.efforts === 'high,max' && deepseek?.reasoning === true, JSON.stringify([deepseek?.efforts, deepseek?.reasoning]));
+
+    const counts = (await store.modelLibraryStatus()).byProvider || {};
+    check('the library says how many each holds, for the browser\'s tabs', counts.runcrate === 5 && counts.coarena === 4, JSON.stringify(counts));
+
+    // The same rows read each way: each entry reads only its own vocabulary.
     const odd = { id: 'lab/odd', supported_endpoint_types: ['chat'], supported_parameters: ['functions'] };
     check('a sparse row is kept by every entry, whichever way it reads', NEW.every((id) => library.keeps?.({ id: 'lab/plain' }, id)), JSON.stringify(NEW.map((id) => library.keeps?.({ id: 'lab/plain' }, id))));
-    check('  but fields in another vocabulary count only where the entry reads OpenRouter\'s', library.keeps?.(odd, 'coarena') === true && library.keeps?.(odd, 'runcrate') === true && library.keeps?.(odd, 'openrouter') === false);
+    check('  fields in OpenRouter\'s words count only where the entry reads them', library.keeps?.(odd, 'openrouter') === false && library.keeps?.(odd, 'runcrate') === true && library.keeps?.(odd, 'coarena') === true);
+    check('  Runcrate\'s only where it reads those', library.keeps?.({ id: 'lab/x', output_modalities: ['image'] }, 'runcrate') === false && library.keeps?.({ id: 'lab/x', output_modalities: ['image'] }, 'coarena') === true);
+    check('  and `capabilities` only where the entry reads those', library.keeps?.({ id: 'lab/x', capabilities: { tools: false } }, 'coarena') === false && library.keeps?.({ id: 'lab/x', capabilities: { tools: false } }, 'runcrate') === true);
+    // A list that needs a key: none does now, but the branch is kept, read on the deployment's key.
+    const needing = [{ provider: 'runcrate', url: `${BASE.runcrate}/models`, needsKey: true }];
+    check('a list that needs a key is read on the deployment\'s, and skipped without one', (library.readableSources?.(needing, {}) || ['x']).length === 0 && library.readableSources?.(needing, { RUNCRATE_API_KEY: 'rc_live_x' })?.[0]?.headers?.Authorization === 'Bearer rc_live_x');
   } finally {
     restore();
   }
@@ -237,15 +288,15 @@ section('each limit said in plain words, in both languages, with the wait where 
     check('  graded a rest until Monday 00:00 UTC, not a dead key', graded.kind === 'RATE_LIMITED' && graded.resetsAt === 'monday' && Math.abs(Date.now() + graded.retryAfterMs - resetMoment('monday').getTime()) < 5_000, JSON.stringify(graded));
   }
 
-  // CoArena's day, spent.
+  // CoArena's day, spent: told by its own fields (a quota code), never by the words of its message.
   {
-    const fake = fakeOpenAI({ base: BASE.coarena, turns: [refusal(429, { error: { message: `${VENDOR}: daily limit reached` } })] });
+    const fake = fakeOpenAI({ base: BASE.coarena, turns: [refusal(429, { error: { code: 'insufficient_quota', type: 'rate_limit_error', message: `${VENDOR}: Today's free usage is used up. It resets at 00:00 UTC` } }, { 'retry-after': '3600', 'x-should-retry': 'false' })] });
     const restore = serve([fake]);
     const uid = await newUser({ coarena: KEYS.coarena });
     const run = await turn({ userId: uid, entry: freeEntry('coarena') });
     restore();
     const said = run.error?.message || '';
-    check('CoArena\'s daily 429: "after 00:00 UTC", with the moment shown in local time', said === `CoArena: today's free allowance is used. It comes back after 00:00 UTC, ${iso('00:00Z')}.` && run.error?.code === 'rate_limited', said);
+    check('CoArena\'s day used (its quota code): "after 00:00 UTC", with the moment shown in local time', said === `CoArena: today's free allowance is used. It comes back after 00:00 UTC, ${iso('00:00Z')}.` && run.error?.code === 'rate_limited', said);
     check('  in Vietnamese', translateMessage(said, 'vi') === `CoArena: hạn mức miễn phí của hôm nay đã dùng hết. Hạn mức có lại sau 00:00 UTC, ${iso('00:00Z')}.`, translateMessage(said, 'vi'));
     const inTool = modelFailure(run.error).message;
     check('  inside a tool: after 00:00 UTC, with no name and none of its words', /after 00:00 UTC/.test(inTool) && !/CoArena/.test(inTool) && noVendor(said) && noVendor(inTool) && /sau 00:00 UTC/.test(translateMessage(inTool, 'vi')), inTool);
@@ -261,18 +312,38 @@ section('each limit said in plain words, in both languages, with the wait where 
     check('CoArena\'s minute: the Retry-After it gives is the wait, and then it answers', !run.error && run.text === 'Answered after the wait.' && run.waits.length === 1 && run.waits[0] > 1_000 && run.waits[0] <= 2_000, `${run.waits.join(',')} ${run.error?.message || ''}`);
     const graded = classify(Object.assign(new Error('x'), { status: 429, error: { message: 'too many' }, headers: new Headers({ 'retry-after': '2' }) }), 'coarena');
     check('  graded a 2 s rest for this key', graded.kind === 'RATE_LIMITED' && graded.retryAfterMs === 2_000, JSON.stringify(graded));
+    // A minute's 429 whose words happen to say "daily" or "today" is still a minute's.
+    const wordy = classify(Object.assign(new Error('x'), { status: 429, error: { code: 'rate_limit_exceeded', message: 'Too many requests today, try again in a minute' }, headers: new Headers({ 'x-ratelimit-limit-requests': '10', 'x-ratelimit-remaining-requests': '0', 'retry-after': '20' }) }), 'coarena');
+    check('  a minute\'s 429 is never read as a spent day, whatever its message says', wordy.kind === 'RATE_LIMITED' && wordy.retryAfterMs === 20_000 && !wordy.resetsAt, JSON.stringify(wordy));
   }
 
-  // Runcrate overloaded: busy, its Retry-After waited between tries, then said plainly.
+  // CoArena's model_off: a model it has turned off, said plainly, so the turn can move on.
   {
-    const fake = fakeOpenAI({ base: BASE.runcrate, turns: [refusal(503, { error: { code: 'overloaded', message: `${VENDOR}: overloaded` } }, { 'retry-after': '7' })] });
+    const fake = fakeOpenAI({ base: BASE.coarena, turns: [refusal(400, { error: { code: 'model_off', type: 'invalid_request_error', message: `${VENDOR}: glm-5-3-flash is off` } }), { text: 'Fine.' }] });
+    const restore = serve([fake]);
+    const uid = await newUser({ coarena: KEYS.coarena });
+    const run = await turn({ userId: uid, entry: freeEntry('coarena', 'glm-5-3-flash') });
+    const firstAsked = fake.chats().length;
+    const again = await turn({ userId: uid, entry: freeEntry('coarena') });
+    restore();
+    const said = run.error?.message || '';
+    check('CoArena\'s model_off: this model is unavailable, marked so the turn can move to the free fallback', said === 'This model is not available on CoArena right now. Pick another model.' && run.error?.upstream === true && run.error?.code === 'model_off' && firstAsked === 1, `${said} (${firstAsked} requests)`);
+    check('  in Vietnamese, and none of its words', translateMessage(said, 'vi') === 'Model này hiện không dùng được trên CoArena. Hãy chọn model khác.' && noVendor(said), translateMessage(said, 'vi'));
+    const inTool = modelFailure(run.error).message;
+    check('  inside a tool: unavailable, use another', inTool === 'This model is not available right now. Use another model.' && translateMessage(inTool, 'vi') === 'Model này hiện không dùng được. Hãy dùng model khác.', inTool);
+    check('  and the key itself is left alone', !again.error && fake.chats().length === 2, again.error?.message);
+  }
+
+  // Runcrate overloaded, as measured: a 529, `overloaded_error`, Retry-After 2–3 s. Waited between tries, then said plainly.
+  {
+    const fake = fakeOpenAI({ base: BASE.runcrate, turns: [refusal(529, { error: { code: 'overloaded', type: 'overloaded_error', message: `${VENDOR}: overloaded` } }, { 'retry-after': '3' })] });
     const restore = serve([fake]);
     const uid = await newUser({ runcrate: KEYS.runcrate });
     const run = await turn({ userId: uid, entry: freeEntry('runcrate') });
     restore();
     const said = run.error?.message || '';
     check('Runcrate overloaded: "busy, try again shortly", marked so the turn may move model', said === 'Runcrate is busy right now. Try again shortly.' && run.error?.upstream === true && run.error?.code === 'overloaded', said);
-    check('  its Retry-After was the pause between tries', run.waits.length === 2 && run.waits.every((ms) => ms === 7_000), run.waits.join(','));
+    check('  its Retry-After was the pause between tries', run.waits.length === 2 && run.waits.every((ms) => ms === 3_000), run.waits.join(','));
     check('  in Vietnamese, and none of its words', translateMessage(said, 'vi') === 'Runcrate đang bận. Hãy thử lại sau giây lát.' && noVendor(said), translateMessage(said, 'vi'));
     const inTool = modelFailure(run.error).message;
     check('  inside a tool: busy, shortly', inTool === 'The model is busy right now. Try again shortly.' && translateMessage(inTool, 'vi') === 'Model đang bận. Hãy thử lại sau giây lát.', inTool);
@@ -300,34 +371,177 @@ section('each limit said in plain words, in both languages, with the wait where 
   check('the providers\' own words are read in their entries, not again in classify', !/err_free_|free_allowance_used|free_quota_exhausted/.test(source), (source.match(/err_free_\w+|free_allowance_used|free_quota_exhausted/) || [''])[0]);
 }
 
-section('keys: each shape recognised, and a key pasted in the wrong box moved to its own');
+section('refusals of what is not the key: the model, the account, a long prompt, a paused tier — said, and the key kept');
+{
+  const refusal = (status, body, headers) => ({ refuse: { status, body, headers } });
+  const noVendor = (text) => !String(text).includes(VENDOR);
+
+  // Important 2: a paid model refused on a free account. The key is not dead for free models.
+  for (const [id, code, paid] of [['runcrate', 'insufficient_credits', 'DeepSeek-V4.1'], ['coarena', 'payment_required', 'kimi-k3']]) {
+    const fake = fakeOpenAI({ base: BASE[id], turns: [refusal(402, { error: { code, message: `${VENDOR}: add credit` } }), { text: 'Free answer.' }] });
+    const restore = serve([fake]);
+    const uid = await newUser({ [id]: KEYS[id] });
+    const paidTurn = await turn({ userId: uid, entry: { ...freeEntry(id, paid), price: { in: 0.6, out: 2.5 }, tags: [] } });
+    const freeTurn = await turn({ userId: uid, entry: freeEntry(id) });
+    restore();
+    const said = paidTurn.error?.message || '';
+    check(`${id}: a 402 on a paid model (${code}) says so plainly, in both languages`, said === `This model is not free on ${LABEL[id]}: pick one of its free models, or add credit there.` && translateMessage(said, 'vi') === `Model này không miễn phí trên ${LABEL[id]}: hãy chọn một model miễn phí của họ, hoặc nạp credit ở đó.` && noVendor(said), said);
+    check(`${id}:   and the same key answers a free model straight after — no rest, no dead key`, !freeTurn.error && freeTurn.text === 'Free answer.' && fake.chats().length === 2, freeTurn.error?.message);
+    check(`${id}:   inside a tool, without its name`, modelFailure(paidTurn.error).message === "This model is not free on the user's key. Use a free model, or tell the user it needs credit.");
+  }
+  const openrouter402 = classify(Object.assign(new Error('Insufficient credits'), { status: 402, error: { message: 'Insufficient credits' } }), 'openrouter');
+  check('OpenRouter\'s 402 is still a spent balance: the key is done', openrouter402.kind === 'KEY_DEAD', JSON.stringify(openrouter402));
+
+  // What the account must do, said with what to do.
+  const accountCases = [
+    ['runcrate', 402, 'free_tier_card_required', /GitHub account at least 30 days old, or a card on file/],
+    ['runcrate', 402, 'github_link_required', /need a GitHub account linked to yours/],
+    ['coarena', 403, 'model_api_terms_required', /needs its API terms accepted before this key works/],
+  ];
+  for (const [id, status, code, words] of accountCases) {
+    const fake = fakeOpenAI({ base: BASE[id], turns: [refusal(status, { error: { code, message: `${VENDOR}: ${code}` } })] });
+    const restore = serve([fake]);
+    const run = await turn({ userId: await newUser({ [id]: KEYS[id] }), entry: freeEntry(id) });
+    restore();
+    const said = run.error?.message || '';
+    check(`${id}: ${code} says what to do on ${LABEL[id]}, in both languages`, words.test(said) && translateMessage(said, 'vi') !== said && noVendor(said), said);
+  }
+
+  // The deployment's account refused for free models: marked, logged once, and not offered again.
+  process.env.RUNCRATE_API_KEY = `rc_live_${'Mk2nB5vC8x'.repeat(6)}Mk2n`;
+  const card = fakeOpenAI({ base: BASE.runcrate, turns: [refusal(402, { error: { code: 'free_tier_card_required', message: VENDOR } })] });
+  const restoreCard = serve([card]);
+  try {
+    await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const next = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    check('the deployment key refused for free models (card required) is not asked again, by any account', card.chats().length === 1 && /every key was refused/.test(next.error?.message || '') && noVendor(next.error?.message), `${card.chats().length} ${next.error?.message}`);
+    const refusedSetting = await store.getSetting('deployment_key_refused');
+    check('  kept against a hash of the key, never the key', refusedSetting?.runcrate?.reason === 'free_tier_card_required' && !JSON.stringify(refusedSetting).includes(process.env.RUNCRATE_API_KEY), JSON.stringify(refusedSetting));
+  } finally {
+    restoreCard();
+    delete process.env.RUNCRATE_API_KEY;
+  }
+
+  // A prompt too long for free, and a free tier paused: another model, said so.
+  {
+    const fake = fakeOpenAI({ base: BASE.runcrate, turns: [refusal(413, { error: { code: 'free_prompt_too_large', message: VENDOR } }), { text: 'Shorter now.' }] });
+    const restore = serve([fake]);
+    const uid = await newUser({ runcrate: KEYS.runcrate });
+    const run = await turn({ userId: uid, entry: freeEntry('runcrate') });
+    const after = await turn({ userId: uid, entry: freeEntry('runcrate') });
+    restore();
+    check('Runcrate free_prompt_too_large: shorten it or pick another model, marked so the turn may move', run.error?.message === "Runcrate's free models do not take a conversation this long. Shorten it, start a new one, or pick another model." && run.error?.upstream === true, run.error?.message);
+    check('  and the key is not dead', !after.error && fake.chats().length === 2, after.error?.message);
+  }
+  {
+    const fake = fakeOpenAI({ base: BASE.runcrate, turns: [refusal(503, { error: { code: 'free_tier_paused', message: VENDOR } })] });
+    const restore = serve([fake]);
+    const run = await turn({ userId: await newUser({ runcrate: KEYS.runcrate }), entry: freeEntry('runcrate') });
+    restore();
+    check('Runcrate free_tier_paused: its free models are unavailable for now, asked once', run.error?.message === 'Runcrate has paused its free models for now. Pick another model.' && run.error?.upstream === true && fake.chats().length === 1 && translateMessage(run.error.message, 'vi') === 'Runcrate đang tạm dừng các model miễn phí. Hãy chọn model khác.', `${run.error?.message} (${fake.chats().length})`);
+  }
+
+  // CoArena's expired key: said as expired.
+  {
+    const fake = fakeOpenAI({ base: BASE.coarena, turns: [refusal(401, { error: { code: 'api_key_expired', message: VENDOR } })] });
+    const restore = serve([fake]);
+    const run = await turn({ userId: await newUser({ coarena: KEYS.coarena }), entry: freeEntry('coarena') });
+    restore();
+    check('CoArena api_key_expired: your key has expired — make a new one', run.error?.message === 'CoArena: your key has expired. Make a new one on CoArena, and add it in Settings → Providers.' && /hết hạn/.test(translateMessage(run.error?.message || '', 'vi')), run.error?.message);
+  }
+
+  // A request it cannot take as asked: not retried on every key.
+  const fatal = classify(Object.assign(new Error('x'), { status: 400, error: { code: 'unsupported_parameter', message: 'reasoning_effort' } }), 'coarena');
+  check('CoArena unsupported_parameter is fatal, with its code kept for the log', fatal.kind === 'FATAL' && fatal.code === 'unsupported_parameter', JSON.stringify(fatal));
+  // CoArena's busy codes: try again shortly.
+  check('CoArena\'s 503 and 502 codes are the provider being busy', ['model_unavailable', 'upstream_capacity', 'server_busy', 'server_draining', 'quota_unavailable', 'upstream_error', 'upstream_timeout'].every((code) => classify(Object.assign(new Error('x'), { status: 503, error: { code } }), 'coarena').overloaded === true));
+  // Runcrate's own wait, to the millisecond, before its seconds.
+  const precise = classify(Object.assign(new Error('x'), { status: 529, error: { code: 'overloaded', type: 'overloaded_error' }, headers: new Headers({ 'retry-after': '5', 'retry-after-ms': '4800', 'x-should-retry': 'true' }) }), 'runcrate');
+  check('Runcrate\'s retry-after-ms is preferred to its retry-after', precise.kind === 'UPSTREAM' && precise.retryAfterMs === 4_800, JSON.stringify(precise));
+  // OpenAI's codes are its own: a provider with an adapter of its own is not read with the table's words.
+  const openaiQuota = classify(Object.assign(new Error('You exceeded your current quota'), { status: 429, error: { code: 'insufficient_quota' } }), 'openai');
+  check('OpenAI\'s insufficient_quota is not read as CoArena\'s spent day', openaiQuota.kind === 'RATE_LIMITED' && !openaiQuota.resetsAt, JSON.stringify(openaiQuota));
+}
+
+section('Runcrate\'s abuse guard: a key told its week is spent is not asked again, by any instance');
+{
+  const { clearKeyRest } = await import('../server/settings.js');
+  const resetsAt = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  const fake = fakeOpenAI({ base: BASE.runcrate, turns: [{ refuse: { status: 429, body: { error: { code: 'free_allowance_used', message: VENDOR, free_tier: { resets_at: resetsAt, upgrade: 'https://runcrate.ai/billing' } } } } }] });
+  const restore = serve([fake]);
+  try {
+    const uid = await newUser({ runcrate: KEYS.runcrate });
+    const first = await turn({ userId: uid, entry: freeEntry('runcrate') });
+    check('the week comes back when its refusal says (free_tier.resets_at)', first.error?.message === `Runcrate: this week's free allowance is used. It comes back next Monday, ${new Date(Date.parse(resetsAt)).toISOString()}.`, first.error?.message);
+    // Another instance: nothing in memory, only what is kept beside the key.
+    clearKeyRest(uid, 'runcrate');
+    const elsewhere = await turn({ userId: uid, entry: freeEntry('runcrate') });
+    check('  another instance does not ask it again, and says the same', fake.chats().length === 1 && /this week's free allowance is used/.test(elsewhere.error?.message || ''), `${fake.chats().length} ${elsewhere.error?.message}`);
+    fake.queue({ text: 'Paid answer.' });
+    const paid = await turn({ userId: uid, entry: { ...freeEntry('runcrate', 'DeepSeek-V4.1'), price: { in: 0.5, out: 2 }, tags: [] } });
+    check('  while a paid model on the same key is still asked', !paid.error && fake.chats().length === 2, paid.error?.message);
+  } finally {
+    restore();
+  }
+}
+
+section('what reaches each provider: Runcrate keeps no log, CoArena\'s answering model is the one recorded, and its levels are its own');
+{
+  const fakes = { runcrate: fakeOpenAI({ base: BASE.runcrate }), coarena: fakeOpenAI({ base: BASE.coarena, turns: [{ text: 'A cheaper model answered.', model: 'gpt-6-luna-lite' }] }) };
+  const restore = serve(Object.values(fakes));
+  try {
+    await turn({ userId: await newUser({ runcrate: KEYS.runcrate }), entry: freeEntry('runcrate') });
+    check('every Runcrate request says X-Runcrate-Log: off', fakes.runcrate.chats().length === 1 && fakes.runcrate.chats().every((r) => r.headers.get('x-runcrate-log') === 'off'));
+    const swapped = await turn({ userId: await newUser({ coarena: KEYS.coarena }), entry: freeEntry('coarena', 'gpt-6-luna') });
+    check('CoArena answering with a cheaper model: the model that answered is what the turn records', swapped.done?.servedModel === 'gpt-6-luna-lite' && fakes.coarena.chats()[0]?.body?.model === 'gpt-6-luna', JSON.stringify(swapped.done?.servedModel));
+    check('  and no CoArena request goes without a max_tokens', fakes.coarena.chats().every((r) => Number(r.body?.max_tokens) > 0), JSON.stringify(fakes.coarena.chats().map((r) => r.body?.max_tokens)));
+  } finally {
+    restore();
+  }
+  const { reasoningParams } = await import('../server/providers/openaiCompatible.js');
+  const deepseek = { reasoning: true, efforts: 'high,max' };
+  check('CoArena is asked only for a level the model lists: medium becomes high on DeepSeek, low stays low on Gemini', same(reasoningParams({ router: 'coarena', model: 'deepseek-v4-1-flash-1017', entry: deepseek, effort: 'medium' }), { reasoning_effort: 'high' }) && same(reasoningParams({ router: 'coarena', model: 'gemini-3-8-flash', entry: { reasoning: true, efforts: 'low,medium,high,max' }, effort: 'low' }), { reasoning_effort: 'low' }), JSON.stringify(reasoningParams({ router: 'coarena', model: 'deepseek-v4-1-flash-1017', entry: deepseek, effort: 'medium' })));
+}
+
+section('keys: each shape recognised, a key pasted in the wrong box moved to its own, and checked where it can be');
 {
   const intake = await import('../server/keyIntake.js');
   const { looksLikeKey, looksWhole } = await import('../public/js/key-shapes.js');
   const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJuZXctcHJvdmlkZXJzLXN1aXRlIn0.c2lnbmF0dXJlLXBsYWNlaG9sZGVy';
-  check('a Runcrate key is Runcrate\'s; a JWT is no provider\'s (none in the table takes one)', intake.recognise('rc_live_abcdef0123456789')?.id === 'runcrate' && intake.recognise(JWT) === null);
-  check('  and the guide sees a Runcrate key as one, whole when it is long enough', looksLikeKey('rc_live_abcdef0123456789') && looksWhole(`rc_live_${'a1'.repeat(16)}`));
-  check('CoArena states no shape, so nothing is taken for one of its keys', !registry.providerEntry('coarena')?.keyShape && intake.recognise(KEYS.coarena) === null);
+  const otherRuncrate = `rc_live_${'Zy8xW5vU2t'.repeat(6)}Zy8x`;
+  check('a Runcrate key is Runcrate\'s and a CoArena key CoArena\'s, by the shapes measured', intake.recognise(KEYS.runcrate)?.id === 'runcrate' && intake.recognise(KEYS.coarena)?.id === 'coarena');
+  check('  a JWT, or rc_live_ with too short a tail, is neither', intake.recognise(JWT) === null && intake.recognise('rc_live_abcdef0123456789') === null && intake.recognise('coa_short') === null);
+  check('  and the guide sees each as a key, whole', looksWhole(KEYS.runcrate) && looksWhole(KEYS.coarena) && looksLikeKey(KEYS.coarena));
   const asked = [];
   const answer = (routes) => async (url, init) => {
     asked.push(`${url} ${init?.headers?.Authorization || ''}`);
     const [status, body] = routes[String(url)] || [404, {}];
     return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   };
+  // What each key-scoped address answered on 2026-11-23, cut down.
+  const RUNCRATE_KEY = [200, { data: { label: 'ephapse', usage: 0.01, limit: null, limit_remaining: null, is_provisioning_key: false, is_free_tier: false, rate_limit: { requests: 20, interval: '1m' } }, credits: { balance: 0, currency: 'USD' } }];
+  const COARENA_KEY = [200, { data: { label: 'ephapse', is_free_tier: true, credits: null, limits: { requests_per_minute_key: 10, requests_per_minute_account: 10, requests_per_minute_model: 10, usd_per_day: 1, requests_per_day: null, concurrency: 2 }, usage_today: { requests: 6, cost_usd: 0.000085, used_usd: 0.000085, held_usd: 0, resets_at: 1764028800000, refused: { rate: 0, concurrency: 0, quota: 0, shared: 0 } }, switches: { api: 'on', models_off: ['glm-5-3-flash'] } } }];
+  const REFUSED = [401, { error: { code: 'invalid_api_key', type: 'authentication_error', message: 'Invalid or revoked API key' } }];
   const uid = await newUser();
-  const moved = await intake.intakeKey(uid, 'openrouter', 'rc_live_pasted_in_the_wrong_box', { fetchImpl: answer({ [`${BASE.runcrate}/models`]: [200, { data: [] }] }) }).catch((err) => err);
-  check('a Runcrate key in OpenRouter\'s box goes to Runcrate, checked with Runcrate on its list', moved?.id === 'runcrate' && moved?.moved === true && moved?.from === 'openrouter' && asked.includes(`${BASE.runcrate}/models Bearer rc_live_pasted_in_the_wrong_box`), moved?.message || asked.join(' | '));
+  const moved = await intake.intakeKey(uid, 'openrouter', KEYS.runcrate, { fetchImpl: answer({ [`${BASE.runcrate}/auth/key`]: RUNCRATE_KEY }) }).catch((err) => err);
+  check('a Runcrate key in OpenRouter\'s box goes to Runcrate, checked at its /auth/key', moved?.id === 'runcrate' && moved?.moved === true && moved?.from === 'openrouter' && same(asked, [`${BASE.runcrate}/auth/key Bearer ${KEYS.runcrate}`]), moved?.message || asked.join(' | '));
   asked.length = 0;
-  const fromGoogle = await intake.intakeKey(await newUser(), 'google', 'rc_live_pasted_in_googles_box', { fetchImpl: answer({ [`${BASE.runcrate}/models`]: [200, { data: [] }] }) }).catch((err) => err);
-  check('a Runcrate key in Google\'s box goes to Runcrate', fromGoogle?.id === 'runcrate' && fromGoogle?.moved === true, fromGoogle?.message || JSON.stringify(fromGoogle));
+  const toCoarena = await intake.intakeKey(await newUser(), 'google', KEYS.coarena, { fetchImpl: answer({ [`${BASE.coarena}/key`]: COARENA_KEY }) }).catch((err) => err);
+  check('a CoArena key in Google\'s box goes to CoArena, checked at its /key — never sent to its list, which answers any key', toCoarena?.id === 'coarena' && toCoarena?.moved === true && same(asked, [`${BASE.coarena}/key Bearer ${KEYS.coarena}`]), toCoarena?.message || asked.join(' | '));
   const backOut = await intake.intakeKey(uid, 'coarena', `sk-or-v1-${'a1'.repeat(32)}`, { fetchImpl: answer({ 'https://openrouter.ai/api/v1/key': [200, { data: { creator_user_id: 'someone' } }] }) }).catch((err) => err);
   check('  and an OpenRouter key in CoArena\'s box goes to OpenRouter', backOut?.id === 'openrouter' && backOut?.moved === true, backOut?.message || JSON.stringify(backOut));
-  const kept = await intake.intakeKey(uid, 'coarena', KEYS.coarena, { fetchImpl: answer({ [`${BASE.coarena}/models`]: [200, { data: [] }] }) }).catch((err) => err);
-  check('a CoArena key is kept in its own box', kept?.id === 'coarena' && kept?.moved === false, kept?.message || JSON.stringify(kept));
-  const refused = await intake.intakeKey(uid, 'runcrate', 'rc_live_revoked_key_placeholder', { fetchImpl: answer({ [`${BASE.runcrate}/models`]: [401, {}] }) }).then(() => 'kept', (err) => err.message);
-  check('a key its provider refuses is refused now, in its words', refused === 'Runcrate refused that key. Check that it was copied whole and has not been revoked.', refused);
+  for (const [id, path] of [['runcrate', '/auth/key'], ['coarena', '/key']]) {
+    const key = id === 'runcrate' ? otherRuncrate : `coa_${'Rv4wX7yZ0a'.repeat(3)}Rv`;
+    const refused = await intake.intakeKey(uid, id, key, { fetchImpl: answer({ [`${BASE[id]}${path}`]: REFUSED }) }).then(() => 'kept', (err) => err.message);
+    check(`${id}: a key it refuses at ${path} is refused now, in plain words`, refused === `${LABEL[id]} refused that key. Check that it was copied whole and has not been revoked.`, refused);
+  }
+  // What the key-scoped addresses say, read for the Usage page to come (Task 2b).
+  const runcrateFigures = entry('runcrate')?.account?.read?.(RUNCRATE_KEY[1]);
+  const coarenaFigures = entry('coarena')?.account?.read?.(COARENA_KEY[1]);
+  check('Runcrate\'s /auth/key read as figures: its minute\'s limit and its balance, and never its free-tier flag', runcrateFigures?.perMinute === 20 && runcrateFigures?.balance === 0 && !('freeTier' in (runcrateFigures || {})), JSON.stringify(runcrateFigures));
+  check('CoArena\'s /key read as figures: 10 a minute, 2 at once, $1 a day, what today used and when it resets, the models it has off', coarenaFigures?.perMinute === 10 && coarenaFigures?.concurrent === 2 && coarenaFigures?.usdPerDay === 1 && coarenaFigures?.usedUsd === 0.000085 && coarenaFigures?.resetsAt === 1764028800000 && same(coarenaFigures?.modelsOff, ['glm-5-3-flash']), JSON.stringify(coarenaFigures));
   const held = await providerStatus(uid);
-  check('Settings sees the keys it kept, by provider', held.runcrate?.own && held.coarena?.own && held.openrouter?.own);
+  check('Settings sees the keys it kept, by provider', held.runcrate?.own && held.openrouter?.own);
 }
 
 section('a person\'s own key first, the deployment\'s kept under its ceiling');
@@ -337,7 +551,7 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
     const into = Date.now() % 60_000;
     if (into > 55_000) await new Promise((resolve) => setTimeout(resolve, 60_000 - into + 50));
   };
-  const coarenaDeploy = 'coa_deploymentKeyPlaceholder0123456789';
+  const coarenaDeploy = `coa_${'Dk4mN8pQ1r'.repeat(3)}Dk`;
   process.env.COARENA_API_KEY = coarenaDeploy;
   process.env.COARENA_FREE_MINUTE = '2';
   const fake = fakeOpenAI({ base: BASE.coarena, turns: [{ text: 'Hello.' }] });
@@ -364,7 +578,7 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
     const over = await turn({ userId: await newUser(), entry: freeEntry('coarena') });
     check('CoArena\'s day: under its ceiling the deployment\'s key answers, past it the day is said spent', !fits.error && fake.chats().length === 5 && /^CoArena: today's free allowance is used\. It comes back after 00:00 UTC, /.test(over.error?.message || ''), over.error?.message);
 
-    const paid = await turn({ userId: await newUser(), entry: { ...freeEntry('coarena', 'arena/paid-chat'), price: { in: 3, out: 15 }, tags: [] } });
+    const paid = await turn({ userId: await newUser(), entry: { ...freeEntry('coarena', 'kimi-k3'), price: { in: 0.6, out: 2.5 }, tags: [] } });
     check('  and the deployment\'s key never runs a paid model', /free models only/.test(paid.error?.message || '') && fake.chats().length === 5, paid.error?.message);
   } finally {
     restore();
@@ -374,7 +588,7 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
   }
 
   // Runcrate's deployment key: own key first, and never a paid model.
-  process.env.RUNCRATE_API_KEY = 'rc_live_deploymentKeyPlaceholder0123456789abcdef';
+  process.env.RUNCRATE_API_KEY = `rc_live_${'Dp5lY2mT8w'.repeat(6)}Dp5l`;
   const runcrate = fakeOpenAI({ base: BASE.runcrate, turns: [{ text: 'Hello.' }] });
   const restoreRuncrate = serve([runcrate]);
   try {
@@ -407,7 +621,7 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
   const report = await tiers.freeTierReport();
   const rows = Object.fromEntries(report.services.map((row) => [row.service, row]));
   check('the administrators see each ceiling, with its period', rows.runcrate?.per === 'week' && rows.coarena?.per === 'day' && rows.coarena_minute?.per === 'minute', JSON.stringify(['runcrate', 'coarena', 'coarena_minute'].map((s) => rows[s]?.per)));
-  check('  sized under what each publishes: 28 of CoArena\'s 30 a minute', rows.coarena_minute?.limit === 28 && rows.runcrate?.limit === 1_000 && rows.coarena?.limit === 1_000, JSON.stringify([rows.coarena_minute?.limit, rows.runcrate?.limit, rows.coarena?.limit]));
+  check('  sized under what each allows: 9 of CoArena\'s 10 a minute', rows.coarena_minute?.limit === 9 && rows.runcrate?.limit === 1_000 && rows.coarena?.limit === 1_000, JSON.stringify([rows.coarena_minute?.limit, rows.runcrate?.limit, rows.coarena?.limit]));
   const { periodOf } = await import('../server/freeTierPeriod.js');
   const monday = periodOf('week', new Date('2026-11-25T15:00:00Z'));
   check('a week runs Monday to Monday, UTC', monday.key === 'W2026-11-23' && monday.ends.toISOString() === '2026-11-30T00:00:00.000Z' && periodOf('week', new Date('2026-11-29T23:59:59Z')).key === 'W2026-11-23', JSON.stringify(monday));
@@ -437,8 +651,8 @@ section('Settings offers them, and Auto\'s suggestion may land on their free mod
   check('each is a provider with its name, hint and keys page', NEW.every((id) => same(PROVIDERS[id], { label: LABEL[id], keyHint: entry(id)?.keyHint, console: entry(id)?.console })), JSON.stringify(NEW.map((id) => PROVIDERS[id])));
   check('  offered in Settings to an account that holds no key', NEW.every((id) => OFFERED_KEY_PROVIDERS.includes(id)) && same(Object.keys(keyProviderMeta({})), ['google', 'openrouter', 'orcarouter', ...NEW]), Object.keys(keyProviderMeta({})).join());
   const { setRecommended, suggestionFor, freeFallbackFor } = await import('../server/recommend.js');
-  const FIRST = 'coarena/arena/free-chat';
-  const SECOND = 'runcrate/deepseek-ai/DeepSeek-V4.1-Flash';
+  const FIRST = 'coarena/gpt-6-luna';
+  const SECOND = 'runcrate/DeepSeek-V4.1-Flash';
   const chosen = await setRecommended({ free: FIRST, freeSecond: SECOND }).then(() => 'set', (err) => err.message);
   check('an administrator may choose their free models as the suggestion', chosen === 'set', chosen);
   const withCoarena = await suggestionFor(await providerStatus(await newUser({ coarena: KEYS.coarena })));
@@ -446,7 +660,7 @@ section('Settings offers them, and Auto\'s suggestion may land on their free mod
   const withRuncrate = await suggestionFor(await providerStatus(await newUser({ runcrate: KEYS.runcrate })));
   check('  and the second, on Runcrate, to one with a Runcrate key', withRuncrate?.id === SECOND, JSON.stringify(withRuncrate));
   check('  and is the free fallback when the first stops answering', (await freeFallbackFor(await providerStatus(await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate })), FIRST)) === SECOND);
-  const refusedPaid = await setRecommended({ free: 'coarena/arena/paid-chat' }).then(() => 'set', (err) => err.message);
+  const refusedPaid = await setRecommended({ free: 'coarena/kimi-k3' }).then(() => 'set', (err) => err.message);
   check('  while a model its list prices is never a free suggestion', refusedPaid === 'The free suggestion has to be a free model.', refusedPaid);
   await setRecommended({ free: 'auto' });
 }
@@ -483,6 +697,8 @@ section('the guide: a slot for each clip, a still until it is recorded');
     return NEW.every((id) => entry(id)?.guide.steps.every((step) => vi[`onb.keys.step.${step}.${id}`] && en[`onb.keys.step.${step}.${id}`]) && vi[`onb.keys.about.${id}`] && en[`onb.keys.about.${id}`] && vi[`providers.about.${id}`] && en[`providers.about.${id}`]);
   })());
 }
+
+check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));
 
 await store.close?.();
 removeTemp(process.env.DATA_DIR);

@@ -36,18 +36,20 @@ export const DAILY_REFRESH_HOUR = 6;
 
 // Where the catalogue is pulled from, and under which provider each source is filed: every
 // provider in the table, in its order. How each list is read is its entry's `models.shape`
-// (`keeps`, `normalise`): OpenRouter's fields, which OrcaRouter's list shares, or
+// (`rowFacts`): OpenRouter's fields, which OrcaRouter's list shares, Runcrate's, CoArena's, or
 // OpenAI's sparse rows. A list that needs a key is read on the deployment's key
 // (`models.needsKey`, `envKey`), and not at all without one: its provider then has no models
 // in the library, and the model browser no tab for it.
 const CATALOGUE_SOURCES = openAiCompatibleIds().map((id) => ({ provider: id, url: modelsUrl(id), needsKey: providerEntry(id).models.needsKey }));
 
-// The sources that can be read now, each with the headers to read it with. Read per refresh:
-// a deployment key set or removed is seen at the next one.
-const readableSources = () =>
-  CATALOGUE_SOURCES.flatMap((source) => {
+// The sources that can be read now, each with the headers to read it with. Read per refresh, so
+// a deployment key set is used at the next one. No list needs a key today (both of the newer
+// ones are open, checked 2026-11-23); the branch stays, tested, for one that will. A list that
+// can no longer be read keeps the rows it had: only a list that answered prunes.
+const readableSources = (sources = CATALOGUE_SOURCES, env = process.env) =>
+  sources.flatMap((source) => {
     if (!source.needsKey) return [{ ...source, headers: {} }];
-    const key = process.env[providerEntry(source.provider).envKey];
+    const key = env[providerEntry(source.provider).envKey];
     return key ? [{ ...source, headers: { Authorization: `Bearer ${key}` } }] : [];
   });
 
@@ -144,15 +146,81 @@ function isChatModel(entry) {
 // speaks, transcribes, draws or ranks, which a chat cannot use.
 const NOT_CHAT = /(?:^|[/_.:-])(?:embed(?:ding)?s?|tts|whisper|transcri(?:be|ption)|dall-e|stable-diffusion|sdxl|flux|imagen?|rerank(?:er)?|moderation)(?:$|[/_.:-])/i;
 
-// Whether a provider's row is a model this app can offer: by the fields its list carries
-// (its entry's `models.shape`). OpenRouter's say what a model outputs and whether it takes
-// tools; OpenAI's sparse rows say neither, so a row is kept unless its id says it is not chat.
-// A provider whose Chat Completions take no tools has nothing to offer here at all.
-function keeps(entry, provider) {
+const positive = (value) => (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null);
+const asNumber = (value) => (value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value));
+
+// What one row of a provider's list says a model does, in that list's own words (its entry's
+// `models.shape`): whether it is a chat model, takes tools, sees, hears or watches, reasons and
+// at which levels, how much it writes, what it costs per million, and whether the list itself
+// calls it free. Every reader of a row asks this, so no list is read in another list's words.
+//   - 'openrouter' (OpenRouter, OrcaRouter): architecture, supported_parameters, pricing per token.
+//   - 'openai': an id and little else; kept unless the id says it is not a chat model.
+//   - 'features' (Runcrate, live 2026-11-23): input_modalities, output_modalities,
+//     supported_features, max_output_length, pricing.input/output per million, free_tier.
+//   - 'capabilities' (CoArena, live 2026-11-23): capabilities { tools, vision, efforts },
+//     prices per million as strings.
+function rowFacts(entry, provider) {
   const list = providerEntry(provider)?.models;
-  if (list?.tools === false) return false;
-  if (list?.shape === 'openai') return !NOT_CHAT.test(String(entry?.id || ''));
-  return isChatModel(entry) && isTextModel(entry) && supportsTools(entry);
+  const id = String(entry?.id || '');
+  const pricing = entry?.pricing || {};
+  const perToken = { priceIn: perMillion(pricing.prompt), priceOut: perMillion(pricing.completion) };
+  if (list?.shape === 'features') {
+    const outputs = Array.isArray(entry.output_modalities) ? entry.output_modalities : null;
+    const inputs = Array.isArray(entry.input_modalities) ? entry.input_modalities : [];
+    const features = Array.isArray(entry.supported_features) ? entry.supported_features : null;
+    const perMillionStated = typeof pricing.input === 'number' || typeof pricing.output === 'number';
+    return {
+      chat: outputs ? outputs.length === 1 && outputs[0] === 'text' : !NOT_CHAT.test(id),
+      tools: features ? features.includes('tools') : true,
+      vision: inputs.includes('image'),
+      hears: inputs.includes('audio'),
+      watches: inputs.includes('video'),
+      reasoning: features ? features.includes('reasoning') : null,
+      efforts: null,
+      maxOutput: positive(entry.max_output_length),
+      ...(perMillionStated ? { priceIn: asNumber(pricing.input), priceOut: asNumber(pricing.output) } : perToken),
+      // Free in its own word, and not while its free tier is paused.
+      freeTier: entry.free_tier === true && entry.free_allowance?.paused !== true,
+    };
+  }
+  if (list?.shape === 'capabilities') {
+    const caps = entry.capabilities && typeof entry.capabilities === 'object' ? entry.capabilities : null;
+    // The levels it takes, "none" left out: never asked of a model, which answered worse for it (2026-11-12).
+    const efforts = Array.isArray(caps?.efforts) ? caps.efforts.map(String).filter((level) => /^[a-z]+$/.test(level) && level !== 'none') : null;
+    const perMillionHere = list.pricePer === 'million';
+    return {
+      chat: !NOT_CHAT.test(id),
+      tools: typeof caps?.tools === 'boolean' ? caps.tools : true,
+      vision: caps?.vision === true,
+      hears: false,
+      watches: false,
+      reasoning: efforts ? efforts.length > 0 : caps?.reasoning_text === true ? true : null,
+      efforts: efforts ? efforts.join(',') : null,
+      maxOutput: positive(entry.max_output_tokens ?? caps?.max_output_tokens),
+      ...(perMillionHere ? { priceIn: asNumber(pricing.prompt), priceOut: asNumber(pricing.completion) } : perToken),
+    };
+  }
+  const sparse = list?.shape === 'openai';
+  return {
+    chat: sparse ? !NOT_CHAT.test(id) : isChatModel(entry) && isTextModel(entry),
+    tools: sparse ? true : supportsTools(entry),
+    vision: acceptsImages(entry),
+    hears: takes(entry, 'audio'),
+    watches: takes(entry, 'video'),
+    reasoning: reasonsFor(entry),
+    efforts: effortsOf(entry),
+    maxOutput: maxOutputOf(entry),
+    ...perToken,
+  };
+}
+
+// Whether a provider's row is a model this app can offer: a chat model that takes tools, as its
+// own list says (`rowFacts`). A provider whose Chat Completions take no tools has nothing to offer
+// here at all.
+function keeps(entry, provider) {
+  if (providerEntry(provider)?.models?.tools === false) return false;
+  const facts = rowFacts(entry, provider);
+  return facts.chat && facts.tools;
 }
 
 /** What `/v1/models` says when it has no date for a model: 20 July 2021, on most of them. */
@@ -334,8 +402,8 @@ const takes = (entry, kind) => {
 };
 
 function normalise(entry, provider = 'openrouter') {
-  let priceIn = perMillion(entry.pricing?.prompt);
-  let priceOut = perMillion(entry.pricing?.completion);
+  const facts = rowFacts(entry, provider);
+  let { priceIn, priceOut } = facts;
   // OrcaRouter prices a free model as `{request:"0"}` with no per-token cost,
   // where OpenRouter uses prompt/completion = 0. Read the request form as free
   // and as zero price, so it badges and sorts like any other free model instead
@@ -348,10 +416,10 @@ function normalise(entry, provider = 'openrouter') {
   // Free is decided by the price and only by the price. The `:free` suffix in
   // the id is a naming convention, and a naming convention is not a promise —
   // trusting it would let a rename upstream quietly bill somebody. Each provider
-  // says how it marks free (registry.js `isFree`): the routers by the price alone, and one
-  // whose list states no price by the mark its own docs give a free model.
+  // says how it marks free (registry.js `isFree`): the routers by the price alone, Runcrate by
+  // its list's own `free_tier`, CoArena by the three it names.
   const freeBy = providerEntry(provider)?.isFree || ((m) => m.priceIn === 0 && m.priceOut === 0);
-  const isFree = freeBy({ id: entry.id, priceIn, priceOut });
+  const isFree = freeBy({ id: entry.id, priceIn, priceOut, ...('freeTier' in facts ? { freeTier: facts.freeTier } : {}) });
 
   return {
     id: `${provider}/${entry.id}`,
@@ -361,15 +429,15 @@ function normalise(entry, provider = 'openrouter') {
     label: entry.name || entry.id,
     description: entry.description ? String(entry.description).slice(0, 600) : null,
     context: entry.context_length ?? entry.top_provider?.context_length ?? null,
-    maxOutput: maxOutputOf(entry),
+    maxOutput: facts.maxOutput,
     priceIn,
     priceOut,
     isFree,
-    vision: acceptsImages(entry),
-    hears: takes(entry, 'audio'),
-    watches: takes(entry, 'video'),
-    reasoning: reasonsFor(entry),
-    efforts: effortsOf(entry),
+    vision: facts.vision,
+    hears: facts.hears,
+    watches: facts.watches,
+    reasoning: facts.reasoning,
+    efforts: facts.efforts,
     reasoningMandatory: typeof entry.reasoning?.mandatory === 'boolean' ? entry.reasoning.mandatory : null,
     // `created` is a unix timestamp of when the model was published.
     releasedAt: entry.created ? new Date(entry.created * 1000).toISOString() : null,
@@ -791,4 +859,4 @@ const summarise = (entry) => ({
 });
 
 /** Exposed for the suite that pins how each aggregator's /models shape is read. */
-export const __testing = { normalise, maxOutputOf, acceptsImages, expiryOf, hasExpired, enrichOrcaCatalogue, isChatModel, readFreePackage, CATALOGUE_SOURCES, readableSources, keeps };
+export const __testing = { normalise, maxOutputOf, acceptsImages, expiryOf, hasExpired, enrichOrcaCatalogue, isChatModel, readFreePackage, CATALOGUE_SOURCES, readableSources, keeps, rowFacts };

@@ -219,6 +219,13 @@ export function reasoningParams({ router, model, entry, effort }) {
    * (minimal 110 tokens, low 162, unset 136, high 196). So Low turns it off, Extra high and
    * Max ask "high" for the little more it gives, and the rest leave it as it is.
    */
+  // A list that names each model's levels in its own rows (CoArena's `capabilities.efforts`, read
+  // live 2026-11-23: DeepSeek takes high and max, Gemini low to max): only one of those is asked,
+  // the nearest, never "none" — an unlisted level would be refused and cost a request to step down.
+  if (wire?.models?.shape === 'capabilities' && typeof entry?.efforts === 'string' && entry.efforts && entry.efforts !== 'any') {
+    const pick = effortFor(level, entry.efforts.split(','));
+    return pick ? { reasoning_effort: pick } : {};
+  }
   if (wire?.thinkingSwitch?.test(id)) {
     if (level === 'low') return { thinking: { type: 'disabled' } };
     return level === 'xhigh' || level === 'max' ? { reasoning_effort: 'high' } : {};

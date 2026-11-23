@@ -18,20 +18,23 @@ import { periodOf } from '../freeTierPeriod.js';
 // module can read it without a cycle. Nothing in it changes after load: the same instance
 // serves every account.
 //
-// Runcrate and CoArena (Task 2) were built from their public docs, read 2026-11-23.
-// Every fact about them marked "from docs, unconfirmed" waits for scripts/providers-check.mjs
-// to be run against the real services with a real key from each; its output says, fact by
-// fact, what to change here.
+// Runcrate and CoArena (Task 2) are built from their docs, read in full on 2026-11-23, and from
+// what their real services answered that day with the owner's keys. A fact seen live says
+// "checked 2026-11-23"; one still marked "from docs, unconfirmed" waits for
+// scripts/providers-check.mjs, whose output says, fact by fact, what to change here.
 
 /**
  * @typedef {{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string }} KeyCheck
  * @typedef {(url: string, headers: Record<string, string>) => Promise<Response>} KeyGet
- * @typedef {{ kind: 'spent' | 'busy' | 'key' | 'refused', retryAfterMs?: number, resetsAt?: 'monday' | '00:00Z', saturated?: boolean, overloaded?: boolean, length?: boolean, code?: string }} ErrorReading
- *   `resetsAt`: a spent free allowance, and when it comes back. `saturated`: the provider's
- *   capacity, not this key's window. `overloaded`: the provider says it is overloaded.
- *   `length`: refused for the request's length. `code`: the provider's own name for the
- *   refusal, when its body gave one — only a reading with one is taken from an error whose
- *   provider is not known (providers/index.js `classify`).
+ * @typedef {{ kind: 'spent' | 'busy' | 'key' | 'refused' | 'unavailable' | 'fatal', retryAfterMs?: number, resetsAt?: 'monday' | '00:00Z', until?: number, saturated?: boolean, overloaded?: boolean, length?: boolean, why?: string, expired?: boolean, code?: string, unique?: boolean }} ErrorReading
+ *   `resetsAt`: a spent free allowance, and when it comes back (`until`, epoch ms, when the
+ *   provider said). `saturated`: the provider's capacity, not this key's window. `overloaded`:
+ *   the provider says it is busy. `length`: refused for the request's length. `why`: a refusal
+ *   said in plain words — of this model ('model'), of this account until it does something
+ *   ('card', 'github', 'terms'), of a prompt too long for free ('too_long'); for `unavailable`,
+ *   a model turned off ('off') or a free tier paused ('paused'). `expired`: a key past its date.
+ *   `code`: the provider's own name for it. `unique`: a name no one else uses — only such a
+ *   reading is taken from an error whose provider is not known (providers/index.js `classify`).
  * @typedef {object} ProviderEntry
  * @property {string} id                 as stored: the part before the first slash of a model id
  * @property {string} label
@@ -41,12 +44,16 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {RegExp | null} keyShape    from public/js/provider-facts.js, which the browser reads too; null when not stated
  * @property {boolean} strictKeyShape    a secret without the shape, pasted here, is refused
  * @property {string} console            where a person makes a key
- * @property {{ path: string, needsKey: boolean, details: string | null, freePackage: string | null, shape: 'openrouter' | 'openai', tools: boolean }} models
- *   `shape`: how its list reads — OpenRouter's fields (pricing, architecture, supported_parameters),
- *   or OpenAI's sparse `{ id, object, owned_by }`, whose rows say nothing of what a model does.
- *   `tools`: whether its Chat Completions take tools; without them it has nothing to offer here.
- * @property {(model: { id: string, priceIn: number | null, priceOut: number | null }) => boolean} isFree
- * @property {{ kind: 'weekly' | 'daily' | 'perMinute' | null, resetsAt?: 'monday' | '00:00Z', perMinute?: number, concurrent?: number }} limits
+ * @property {{ path: string, needsKey: boolean, details: string | null, freePackage: string | null, shape: 'openrouter' | 'openai' | 'features' | 'capabilities', tools: boolean, pricePer?: 'token' | 'million' }} models
+ *   `shape`: how its list reads (models.js `rowFacts`) — OpenRouter's fields (pricing, architecture,
+ *   supported_parameters); OpenAI's sparse `{ id, object, owned_by }`, which say nothing of what a
+ *   model does; Runcrate's (input_modalities, output_modalities, supported_features, free_tier);
+ *   or CoArena's (`capabilities`). `tools`: whether its Chat Completions take tools; without them
+ *   it has nothing to offer here. `pricePer`: what its prices are per, a token unless it says.
+ * @property {(model: { id: string, priceIn: number | null, priceOut: number | null, freeTier?: boolean }) => boolean} isFree
+ *   `freeTier`: the list's own word that a model is free, where its rows carry one.
+ * @property {{ kind: 'weekly' | 'daily' | 'perMinute' | null, resetsAt?: 'monday' | '00:00Z', perMinute?: number, concurrent?: number, usdPerDay?: number }} limits
+ * @property {{ path: string, read: (body: any) => Record<string, any> }} [account]  a key-scoped address and how its answer reads
  * @property {(status: number, body: any, headers?: Headers | Record<string, string> | null) => ErrorReading | null} readsError
  * @property {boolean} mayReceiveGoogleData
  * @property {boolean} offeredInSettings
@@ -83,8 +90,6 @@ const attribution = () => ({ 'HTTP-Referer': process.env.PUBLIC_URL || 'https://
 // Free by the price and only by the price (models.js `normalise`): a `:free` or `-free` in
 // the id is a naming convention, and trusting it would let a rename upstream bill somebody.
 const pricedAtNothing = (model) => model?.priceIn === 0 && model?.priceOut === 0;
-// A price the list states, above nothing: whatever a provider's docs call free, that bills.
-const pricedAboveNothing = (model) => Number(model?.priceIn) > 0 || Number(model?.priceOut) > 0;
 
 // What a status says on its own, in the words plainFailure uses: a spent allowance, a
 // limit to wait out, a key refused. Anything else is not this table's to read.
@@ -93,6 +98,25 @@ function byStatus(status) {
   if (status === 429) return { kind: 'busy' };
   if (status === 401 || status === 403) return { kind: 'key' };
   return null;
+}
+
+// A duration as a rate-limit header writes one ("60s", "1m0s", "500ms"), in milliseconds, or null.
+function durationMs(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return null;
+  if (/^\d+(?:\.\d+)?$/.test(text)) return Number(text) * 1000;
+  let total = 0;
+  let rest = text;
+  /** @type {Array<[string, number]>} */
+  const units = [['h', 3_600_000], ['m', 60_000], ['s', 1000], ['ms', 1]];
+  for (const [unit, ms] of units) {
+    const match = new RegExp(`^(\\d+(?:\\.\\d+)?)${unit}(?![a-z])`).exec(rest);
+    if (match) {
+      total += Number(match[1]) * ms;
+      rest = rest.slice(match[0].length);
+    }
+  }
+  return rest === '' && total > 0 ? Math.round(total) : null;
 }
 
 // The refusal itself, from a body as the OpenAI SDK hands it over (`{ error }`) or as it came.
@@ -120,6 +144,10 @@ const MAX_SANE_WAIT_MS = 24 * 3600_000;
  */
 export function statedWait(header, now = Date.now()) {
   const sane = (ms) => (Number.isFinite(ms) && ms > 0 && ms <= MAX_SANE_WAIT_MS ? Math.round(ms) : null);
+
+  // `retry-after-ms`, where a provider sends it beside `Retry-After`: the finer of the two (Runcrate's 529).
+  const exact = header('retry-after-ms');
+  if (exact != null && String(exact).trim() !== '' && Number.isFinite(Number(exact))) return sane(Number(exact));
 
   // `Retry-After` is either a number of seconds or an HTTP date.
   const after = header('retry-after');
@@ -190,19 +218,9 @@ export function orcaStanding(balance, rung = 20) {
   return { paid: balance > 0, freeTier: balance >= rung ? 'high' : null };
 }
 
-// A key asked about by listing the models with it. A list anyone may read proves nothing
-// by answering, so only a refusal counts there; a list that needs a key proves it works.
-const listCheck = (base, { proves }) =>
-  async function checkKey(key, get) {
-    const res = await get(`${base}/models`, { Authorization: `Bearer ${key}` });
-    if (res.status === 401 || res.status === 403) return { ok: false };
-    if (!res.ok) return { ok: null };
-    return proves ? { ok: true, paid: null } : { ok: null };
-  };
-
 const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
 const ORCAROUTER_BASE = 'https://api.orcarouter.ai/v1';
-// from docs, unconfirmed: each base URL, read 2026-11-23.
+// Each answered at these addresses (checked 2026-11-23).
 const RUNCRATE_BASE = 'https://api.runcrate.ai/v1';
 const COARENA_BASE = 'https://coarena.ai/api/v1';
 
@@ -276,19 +294,19 @@ const ORCAROUTER = {
   readsError(status, body, headers) {
     const error = errorOf(body);
     const reason = error?.metadata?.reason;
-    if (reason === 'err_free_prompt_cap') return { kind: 'refused', length: true, code: reason };
-    if (reason === 'err_free_access_denied') return { kind: 'refused', code: reason };
+    if (reason === 'err_free_prompt_cap') return { kind: 'refused', length: true, code: reason, unique: true };
+    if (reason === 'err_free_access_denied') return { kind: 'refused', code: reason, unique: true };
     if (reason === 'err_free_rate') {
       // The header's wait first, then the body's own figure. Neither: the free channel is
       // saturated, not this window — a pause, then another way.
       const stated = Number(error.metadata.retry_after_seconds);
       const wait = waitIn(headers) ?? (stated > 0 ? stated * 1000 : null);
-      return wait == null ? { kind: 'busy', saturated: true, code: reason } : { kind: 'busy', retryAfterMs: wait, code: reason };
+      return wait == null ? { kind: 'busy', saturated: true, code: reason, unique: true } : { kind: 'busy', retryAfterMs: wait, code: reason, unique: true };
     }
     // `orcarouter/free` found no free model able to serve this: the key is fine.
     if (error?.code === 'free_quota_exhausted') {
       const wait = waitIn(headers);
-      return { kind: 'busy', saturated: true, code: 'free_quota_exhausted', ...(wait != null ? { retryAfterMs: wait } : {}) };
+      return { kind: 'busy', saturated: true, code: 'free_quota_exhausted', unique: true, ...(wait != null ? { retryAfterMs: wait } : {}) };
     }
     return byStatus(status);
   },
@@ -325,7 +343,7 @@ const ORCAROUTER = {
 // The habits the two below share, being plain OpenAI-compatible hosts: nothing asked of the
 // wire beyond Chat Completions itself, no data policy to send, nothing replayed, the standard
 // effort dial (sent only to a model the library knows reasons), and none of the routers'
-// cross-spelling. from docs, unconfirmed: that each takes the standard request as OpenAI's does.
+// cross-spelling. Both took the standard request live (checked 2026-11-23).
 const PLAIN_WIRE = {
   headers: () => ({}),
   markCache: false,
@@ -341,8 +359,64 @@ const PLAIN_WIRE = {
   mayReceiveGoogleData: false,
 };
 
-// from docs, unconfirmed: the five its free page names (runcrate.ai/inference/free), as written there.
-const RUNCRATE_FREE = new Set(['deepseek-ai/DeepSeek-V4.1-Flash', 'zai-org/GLM-5.3-Flash', 'zai-org/GLM-5.3', 'openai/gpt-oss-120b', 'Qwen/Qwen3.8-Flash'].map((id) => id.toLowerCase()));
+// What a key-scoped address says about a key, read as the figures the Usage page will show
+// (Task 2b): never the key, and never a field the provider sets wrongly. Each reads its own
+// provider's answer, as it came live (checked 2026-11-23).
+const figure = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+const text = (value) => (typeof value === 'string' ? value.slice(0, 80) : null);
+
+// Runcrate's `GET /v1/auth/key`. Undocumented, but it answered live, and a wrong key gets 401
+// there — as it does on the list, the fallback if it ever goes. Its `is_free_tier` is false on a
+// GitHub-signup key that does answer free models, so nothing here is read from it.
+const runcrateAccount = (body) => {
+  const data = body?.data || {};
+  return {
+    label: text(data.label),
+    used: figure(data.usage),
+    limit: figure(data.limit),
+    left: figure(data.limit_remaining),
+    perMinute: data.rate_limit?.interval === '1m' ? figure(data.rate_limit?.requests) : null,
+    balance: figure(body?.credits?.balance),
+  };
+};
+
+// CoArena's `GET /api/v1/key`: its limits, what today has used, when the day resets, and the
+// models it has turned off. (`/limits` says the same; the POST beside it asks CoArena to raise
+// the account's limits, and is never called.)
+const coarenaAccount = (body) => {
+  const data = body?.data || {};
+  const limits = data.limits || {};
+  const today = data.usage_today || {};
+  return {
+    label: text(data.label),
+    perMinute: figure(limits.requests_per_minute_key),
+    concurrent: figure(limits.concurrency),
+    usdPerDay: figure(limits.usd_per_day),
+    usedUsd: figure(today.used_usd ?? today.cost_usd),
+    requestsToday: figure(today.requests),
+    resetsAt: figure(today.resets_at),
+    modelsOff: Array.isArray(data.switches?.models_off) ? data.switches.models_off.map(String).slice(0, 100) : [],
+  };
+};
+
+// A key checked at its provider's key-scoped address: a refusal is a refusal, an answer proves
+// the key works, and anything else is "could not ask". A credit balance above nothing is the one
+// thing taken to mean the account has paid.
+const accountCheck = (base, account, headers) =>
+  async function checkKey(key, get) {
+    const res = await get(`${base}${account.path}`, { ...headers(), Authorization: `Bearer ${key}` });
+    if (res.status === 401 || res.status === 403) return { ok: false };
+    if (!res.ok) return { ok: null };
+    const figures = account.read(await res.json().catch(() => null));
+    return { ok: true, paid: figures.balance > 0 ? true : null };
+  };
+
+// The wait a refusal states: Retry-After (or its -ms), else a rate-limit header's duration.
+const waitOf = (headers) => waitIn(headers) ?? durationMs(headerIn(headers, 'x-ratelimit-reset-requests'));
+
+const RUNCRATE_ACCOUNT = { path: '/auth/key', read: runcrateAccount };
+// "A request sent with the header X-Runcrate-Log: off is not kept" (its docs): on every request.
+const runcrateHeaders = () => ({ 'X-Runcrate-Log': 'off' });
 
 const RUNCRATE = {
   id: 'runcrate',
@@ -350,33 +424,80 @@ const RUNCRATE = {
   ...PLAIN_WIRE,
   baseURL: RUNCRATE_BASE,
   envKey: 'RUNCRATE_API_KEY',
-  // from docs, unconfirmed: whether every key has the rc_live_ prefix. Until a live key shows
-  // it, a key without it is asked about rather than refused.
+  headers: runcrateHeaders,
+  // Every key seen live is rc_live_ and 64 letters and digits (checked 2026-11-23); a key
+  // without that shape is still asked about rather than refused, until a second key agrees.
   strictKeyShape: false,
-  // from docs, unconfirmed: its docs state no list endpoint. Taken as OpenAI's `/models`, which
-  // a key may be needed for — the refresh then reads it on the deployment's key, or not at all.
-  models: { path: '/models', needsKey: true, details: null, freePackage: null, shape: 'openai', tools: true },
-  // The five named, and never one whose list states a price above nothing.
-  isFree: (model) => RUNCRATE_FREE.has(String(model?.id || '').toLowerCase()) && !pricedAboveNothing(model),
-  // from docs, unconfirmed: a weekly allowance per account, reset Mondays (taken as 00:00 UTC).
+  // checked 2026-11-23: `GET /v1/models` is open (a wrong key gets 401), 119 rows, in fields of
+  // its own: input_modalities, output_modalities, supported_features, max_output_length,
+  // free_tier (models.js `rowFacts`). That its free models take tools in a stream is not yet
+  // confirmed: three 529s on the day.
+  models: { path: '/models', needsKey: false, details: null, freePackage: null, shape: 'features', tools: true },
+  // Free is its own word, `free_tier: true`, and not paused (checked 2026-11-23): its free models
+  // are listed at their paid price, so the price says nothing about them. Past the week's
+  // allowance a free model bills an account with credit or a card, at half price (its docs):
+  // the deployment's account keeps neither, and Settings tells a person so (keys.runcrateBills).
+  isFree: (model) => model?.freeTier === true,
+  // Its docs: "resets every Monday", no zone named; a refusal says when (`free_tier.resets_at`).
   limits: { kind: 'weekly', resetsAt: 'monday' },
-  // from docs, unconfirmed: `free_allowance_used` when the week's allowance is spent, and
-  // `overloaded` with a Retry-After when it is busy — read in the error's code or type.
+  // Every refusal is read by `error.code` (its docs and its OpenAPI, read 2026-11-23; nesting
+  // under `error` and the 529 checked live that day), never by its words.
   readsError(status, body, headers) {
     const error = errorOf(body);
-    const named = `${error?.code ?? ''} ${error?.type ?? ''}`;
-    const said = `${named} ${error?.message ?? ''}`;
-    if (/\bfree_allowance_used\b/.test(said)) return { kind: 'spent', resetsAt: 'monday', ...(/\bfree_allowance_used\b/.test(named) ? { code: 'free_allowance_used' } : {}) };
-    if (/\boverloaded\b/i.test(said)) {
-      const wait = waitIn(headers);
-      return { kind: 'busy', saturated: true, overloaded: true, ...(wait != null ? { retryAfterMs: wait } : {}), ...(/\boverloaded\b/.test(named) ? { code: 'overloaded' } : {}) };
+    const code = String(error?.code ?? '');
+    const wait = waitOf(headers);
+    const waited = wait != null ? { retryAfterMs: wait } : {};
+    switch (code) {
+      case 'free_allowance_used': {
+        // When it comes back, where the refusal says; else the next Monday, 00:00 UTC.
+        const at = Date.parse(String(error?.free_tier?.resets_at ?? body?.free_tier?.resets_at ?? ''));
+        return { kind: 'spent', resetsAt: 'monday', ...(Number.isFinite(at) && at > Date.now() ? { until: at } : {}), code, unique: true };
+      }
+      case 'free_tier_paused':
+        return { kind: 'unavailable', why: 'paused', code, unique: true };
+      case 'free_prompt_too_large':
+        return { kind: 'refused', why: 'too_long', code, unique: true };
+      case 'free_tier_card_required':
+        return { kind: 'refused', why: 'card', code, unique: true };
+      case 'github_link_required':
+        return { kind: 'refused', why: 'github', code, unique: true };
+      case 'insufficient_credits':
+      case 'insufficient_balance':
+      case 'budget_exceeded':
+      case 'key_limit_reached':
+      case 'model_not_allowed':
+        return { kind: 'refused', why: 'model', code };
+      case 'invalid_api_key':
+      case 'missing_api_key':
+        return { kind: 'key', code };
+      case 'rate_limit_exceeded':
+      case 'key_rate_limited':
+      case 'in_flight_budget_exhausted':
+      case 'too_many_failed_auth':
+        return { kind: 'busy', ...waited, code };
+      case 'overloaded':
+      case 'model_unavailable':
+      case 'spend_check_unavailable':
+        return { kind: 'busy', saturated: true, overloaded: true, ...waited, code };
+      default:
+        // A 402 it gives no name: a refusal of this model, never of the key.
+        return status === 402 ? { kind: 'refused', why: 'model' } : byStatus(status);
     }
-    return byStatus(status);
   },
-  // from docs, unconfirmed: free requests go to third-party providers under their terms; it keeps no prompts.
-  policy: { tier: 'by_endpoint', source: 'https://runcrate.ai/privacy', quote: null, checked: '2026-11-23' },
-  checkKey: listCheck(RUNCRATE_BASE, { proves: true }),
+  // Its privacy policy (read 2026-11-23): saved prompts are never used to train; upstream
+  // providers handle them under their own terms. With X-Runcrate-Log: off nothing is kept.
+  policy: { tier: 'by_endpoint', source: 'https://www.runcrate.ai/privacy', quote: 'We never use saved prompts or answers to train models.', checked: '2026-11-23' },
+  account: RUNCRATE_ACCOUNT,
+  checkKey: accountCheck(RUNCRATE_BASE, RUNCRATE_ACCOUNT, runcrateHeaders),
 };
+
+// CoArena's free models, as its list spells them (checked 2026-11-23: all three listed, and all
+// three answered). Its list marks none as free and prices all three, so they are named. Safe by
+// name: an account with no credit is refused a paid model with a 402, never billed for it — and
+// the deployment's account holds none.
+const COARENA_FREE = new Set(['gpt-6-luna', 'gemini-3-8-flash', 'deepseek-v4-1-flash-1017']);
+
+const COARENA_ACCOUNT = { path: '/key', read: coarenaAccount };
 
 const COARENA = {
   id: 'coarena',
@@ -384,31 +505,69 @@ const COARENA = {
   ...PLAIN_WIRE,
   baseURL: COARENA_BASE,
   envKey: 'COARENA_API_KEY',
-  // Its keys' shape is not stated, so there is none to hold one to.
+  // Every key seen live is coa_ and 32 letters and digits (checked 2026-11-23); asked about, not
+  // refused, without it, until a second key agrees.
   strictKeyShape: false,
-  // from docs, unconfirmed: `GET /models` with no key; its fields are not stated, so it is read
-  // as OpenAI's sparse list until the live check shows more.
-  models: { path: '/models', needsKey: false, details: null, freePackage: null, shape: 'openai', tools: true },
-  // from docs, unconfirmed: "free models … every day", with no list of which. Assumed: those
-  // its list prices at nothing — the live check prints every row's price fields to confirm.
-  isFree: pricedAtNothing,
-  // from docs, unconfirmed: 30 requests a minute, 2 at once, and a daily limit reset at 00:00 UTC.
-  limits: { kind: 'daily', resetsAt: '00:00Z', perMinute: 30, concurrent: 2 },
-  // from docs, unconfirmed: every limit is a 429. The day's is told from the minute's by its
-  // words, or by a wait longer than an hour; two at once, by its words.
+  // checked 2026-11-23: `GET /models` is open, and answers a wrong key too. Its rows say what a
+  // model does in `capabilities` (tools, vision, efforts) and price it per million, as strings
+  // (0.18 and 0.72 for DeepSeek V4.1 Flash 1017). A streamed tool call on gpt-6-luna came back whole.
+  models: { path: '/models', needsKey: false, details: null, freePackage: null, shape: 'capabilities', tools: true, pricePer: 'million' },
+  isFree: (model) => COARENA_FREE.has(String(model?.id || '')),
+  // checked 2026-11-23: 10 requests a minute per key, per account and per model on this account
+  // (its docs say 30), 2 at once, and $1 of use a day at list prices — held and billed by each
+  // call's max_tokens — reset at 00:00 UTC. No count of requests a day.
+  limits: { kind: 'daily', resetsAt: '00:00Z', perMinute: 10, concurrent: 2, usdPerDay: 1 },
+  // Every refusal is read by `error.code` (its docs and OpenAPI, read 2026-11-23), never by its
+  // words: a minute's 429 and a spent day are both 429s, told apart by their codes alone.
   readsError(status, body, headers) {
-    if (status !== 429) return byStatus(status);
     const error = errorOf(body);
-    const said = `${error?.code ?? ''} ${error?.type ?? ''} ${error?.message ?? ''}`;
-    const wait = waitIn(headers);
-    if (/\bdaily\b|per[ _-]?day|\btoday\b/i.test(said) || (wait != null && wait > 3600_000)) return { kind: 'spent', resetsAt: '00:00Z' };
-    // Another request still running: a moment, not a minute.
-    if (/concurren|at once|in parallel|simultaneous/i.test(said)) return { kind: 'busy', retryAfterMs: wait ?? 3_000 };
-    return wait != null ? { kind: 'busy', retryAfterMs: wait } : { kind: 'busy' };
+    const code = String(error?.code ?? '');
+    const wait = waitOf(headers);
+    const waited = wait != null ? { retryAfterMs: wait } : {};
+    switch (code) {
+      case 'insufficient_quota':
+        // "Today's free usage is used up. It resets at 00:00 UTC" — its limit_increase.ask is never followed.
+        return { kind: 'spent', resetsAt: '00:00Z', code };
+      case 'rate_limit_exceeded':
+        return { kind: 'busy', ...waited, code };
+      case 'concurrency_limit_exceeded':
+        // Another request still running: a moment, not a minute.
+        return { kind: 'busy', retryAfterMs: wait ?? 3_000, code, unique: true };
+      case 'payment_required':
+      case 'insufficient_balance':
+        return { kind: 'refused', why: 'model', code };
+      case 'model_api_terms_required':
+        return { kind: 'refused', why: 'terms', code, unique: true };
+      case 'invalid_api_key':
+      case 'api_key_revoked':
+      case 'insufficient_scope':
+      case 'account_blocked':
+      case 'billing_suspended':
+        return { kind: 'key', code };
+      case 'api_key_expired':
+        return { kind: 'key', expired: true, code, unique: true };
+      case 'model_off':
+        return { kind: 'unavailable', why: 'off', code, unique: true };
+      case 'unsupported_parameter':
+      case 'unsupported_value':
+        return { kind: 'fatal', code };
+      case 'model_unavailable':
+      case 'upstream_capacity':
+      case 'server_busy':
+      case 'server_draining':
+      case 'quota_unavailable':
+      case 'upstream_error':
+      case 'upstream_timeout':
+        return { kind: 'busy', saturated: true, overloaded: true, ...waited, code };
+      default:
+        return status === 402 ? { kind: 'refused', why: 'model' } : byStatus(status);
+    }
   },
-  // Nothing stated, so treated as kept and used until it says otherwise (spec, Google data).
-  policy: { tier: 'unknown', source: 'https://coarena.ai/docs', quote: null, checked: '2026-11-23' },
-  checkKey: listCheck(COARENA_BASE, { proves: false }),
+  // Its terms (read 2026-11-23): "Coarena stores every prompt you send and every reply you
+  // receive through the Model API … may use them, including in datasets it licenses to others."
+  policy: { tier: 'may_train', source: 'https://coarena.ai/terms', quote: 'stores every prompt you send and every reply you receive through the Model API', checked: '2026-11-23' },
+  account: COARENA_ACCOUNT,
+  checkKey: accountCheck(COARENA_BASE, COARENA_ACCOUNT, () => ({})),
 };
 
 // Frozen through, so nothing a request does can change what the next one reads.
@@ -434,15 +593,18 @@ export const openAiCompatibleIds = () => Object.keys(OPENAI_COMPATIBLE);
 // The providers Settings offers a key for: Google, then the table's own.
 export const offeredKeyProviders = () => ['google', ...openAiCompatibleIds().filter((id) => OPENAI_COMPATIBLE[id].offeredInSettings)];
 
-// What a provider's refusal says, as its entry reads it: the one reader of these words.
-// With no provider (or one outside the table), each entry is asked in turn and only a
-// reading carrying the provider's own code counts — a status or a sentence names nobody.
+// What a provider's refusal says, as its entry reads it: the one reader of these words. A
+// provider with an adapter of its own (Anthropic, OpenAI, Google) is read by none of them:
+// `rate_limit_exceeded` and `insufficient_quota` are OpenAI's words too, and mean other things
+// there. With no provider named, each entry is asked in turn and only a reading in words no one
+// else uses (`unique`) counts — a status, or a sentence, names nobody.
 export function readRefusal(provider, status, body, headers) {
   const own = providerEntry(provider);
   if (own) return own.readsError(status, body, headers) ?? null;
+  if (provider) return null;
   for (const entry of Object.values(OPENAI_COMPATIBLE)) {
     const reading = entry.readsError(status, body, headers);
-    if (reading?.code) return reading;
+    if (reading?.unique) return reading;
   }
   return null;
 }

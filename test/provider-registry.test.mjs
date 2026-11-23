@@ -75,7 +75,7 @@ section('the table: the two routers, then Runcrate and CoArena (Task 2)');
     const shaped = e?.keyShape instanceof RegExp || (e?.keyShape === null && e?.strictKeyShape === false);
     check(`${id}: every field of the interface, of its type`, !!e && wrong.length === 0 && shaped && e.id === id, wrong.join(', '));
     check(`${id}:   frozen through, so no request can change what the next one reads`, !!e && Object.isFrozen(e) && Object.isFrozen(e.models) && Object.isFrozen(e.limits) && Object.isFrozen(e.guide.steps) && Object.isFrozen(e.policy));
-    check(`${id}:   its list says how it reads (models.shape) and whether it takes tools`, ['openrouter', 'openai'].includes(e?.models?.shape) && typeof e?.models?.tools === 'boolean', JSON.stringify(e?.models));
+    check(`${id}:   its list says how it reads (models.shape) and whether it takes tools`, ['openrouter', 'openai', 'features', 'capabilities'].includes(e?.models?.shape) && typeof e?.models?.tools === 'boolean', JSON.stringify(e?.models));
     check(`${id}:   its policy row carries the day it was read`, /^\d{4}-\d{2}-\d{2}$/.test(e?.policy?.checked || ''), e?.policy?.checked);
   }
   check('the routers\' policy rows were read 2026-11-06, the two added 2026-11-23', or().policy?.checked === '2026-11-06' && orca().policy?.checked === '2026-11-06' && ['runcrate', 'coarena'].every((id) => entry(id)?.policy?.checked === '2026-11-23'));
@@ -215,18 +215,16 @@ section('what each module reads from the table is what it said before');
   check('the catalogue is read from each provider\'s /models, the routers\' as before', same(library.CATALOGUE_SOURCES, [
     { provider: 'openrouter', url: 'https://openrouter.ai/api/v1/models', needsKey: false },
     { provider: 'orcarouter', url: 'https://api.orcarouter.ai/v1/models', needsKey: false },
-    { provider: 'runcrate', url: 'https://api.runcrate.ai/v1/models', needsKey: true },
+    { provider: 'runcrate', url: 'https://api.runcrate.ai/v1/models', needsKey: false },
     { provider: 'coarena', url: 'https://coarena.ai/api/v1/models', needsKey: false },
   ]), JSON.stringify(library.CATALOGUE_SOURCES));
   {
-    const before = process.env.RUNCRATE_API_KEY;
-    delete process.env.RUNCRATE_API_KEY;
-    const without = library.readableSources?.().map((s) => s.provider) || [];
-    process.env.RUNCRATE_API_KEY = 'rc_live_registry_placeholder';
-    const withKey = library.readableSources?.().find((s) => s.provider === 'runcrate');
-    if (before === undefined) delete process.env.RUNCRATE_API_KEY;
-    else process.env.RUNCRATE_API_KEY = before;
-    check('  a list that needs a key is read on the deployment\'s, and skipped without one', !without.includes('runcrate') && without.includes('coarena') && withKey?.headers?.Authorization === 'Bearer rc_live_registry_placeholder', JSON.stringify(without));
+    // Every list is open today (checked 2026-11-23); one that needs a key is read on the deployment's.
+    const open = library.readableSources?.(undefined, {}).map((s) => s.provider) || [];
+    const needing = [{ provider: 'runcrate', url: 'https://api.runcrate.ai/v1/models', needsKey: true }];
+    const without = library.readableSources?.(needing, {}) || ['x'];
+    const withKey = library.readableSources?.(needing, { RUNCRATE_API_KEY: 'rc_live_registry_placeholder' })?.[0];
+    check('  every list is read with no key, and one that needs a key on the deployment\'s, or skipped', same(open, ids()) && without.length === 0 && withKey?.headers?.Authorization === 'Bearer rc_live_registry_placeholder', JSON.stringify(open));
   }
   check('  and a row is free by its price, whatever the router', library.normalise({ id: 'a/b:free', pricing: { prompt: '0.000001', completion: '0.000001' } }, 'openrouter').isFree === false && library.normalise({ id: 'a/b', pricing: { request: '0' } }, 'orcarouter').isFree === true);
 
@@ -360,6 +358,7 @@ section('what each router is actually sent');
     const ok1 = !!r?.body && caught.length === 1 && !!done;
     check(`${id}: one request, to its own /chat/completions, on its own key, and the turn finishes`, ok1 && r.url === `${entry(id).baseURL}/chat/completions` && r.headers.get('authorization') === `Bearer ${KEYS[id]}`, JSON.stringify(caught.map((c) => c.error || c.url)));
     if (!ok1) continue;
+    check(`${id}:   Runcrate told to keep no log of it, CoArena told nothing`, r.headers.get('x-runcrate-log') === (id === 'runcrate' ? 'off' : null));
     check(`${id}:   no attribution or cost header, no cache marker, no data policy`, r.headers.get('x-title') === null && r.headers.get('http-referer') === null && r.headers.get('x-orcarouter-include-cost') === null && !JSON.stringify(r.body).includes('cache_control') && r.body.provider === undefined);
     check(`${id}:   the standard dial for a model that reasons, and no reasoning replayed`, r.body.reasoning_effort === 'high' && !('reasoning' in r.body) && !JSON.stringify(r.body).includes('reasoning_details'), JSON.stringify([r.body.reasoning, r.body.reasoning_effort]));
   }
@@ -398,7 +397,7 @@ section('the browser\'s lists follow the table');
   for (const fact of PROVIDER_FACTS) {
     const e = entry(fact.id);
     check(`${fact.id}: its entry is its facts — name, hint, shape, keys page, guide`, !!e && e.label === fact.label && e.keyHint === fact.keyHint && e.keyShape === fact.keyShape && e.console === fact.console && same(e.guide, { clip: fact.guide.clip, page: fact.guide.page, steps: fact.guide.steps }));
-    check(`${fact.id}:   its note in Settings is the one its key rule needs`, fact.note === (e?.oneAccountOneKey ? 'keys.oneAccountOneKey' : fact.id === 'orcarouter' ? 'keys.oneWorkspace' : null), String(fact.note));
+    check(`${fact.id}:   its note in Settings is the one its key rule needs`, fact.note === (e?.oneAccountOneKey ? 'keys.oneAccountOneKey' : fact.id === 'orcarouter' ? 'keys.oneWorkspace' : fact.id === 'runcrate' ? 'keys.runcrateBills' : null), String(fact.note));
   }
   // Each list that named providers one by one now reads the facts; none lists a table provider by hand.
   const handListed = (text) => ids().filter((id) => new RegExp(`[{,]\\s*${id}\\s*:\\s*'`).test(text));

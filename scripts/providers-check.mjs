@@ -2,24 +2,31 @@
 // Runcrate and CoArena, checked against the real services (1.36.0, Task 2).
 //
 // Their entries in server/providers/registry.js (and their facts in public/js/provider-facts.js)
-// were built from their public docs, read 2026-11-23, and every fact not yet seen live is marked
-// "from docs, unconfirmed". This asks each service, with a real key, the five things the docs
-// left open, and prints for each fact either CONFIRMED or exactly what to change and where:
-//   1. its model list: whether it needs a key, how its rows read, and which models it marks free;
-//   2. one streamed answer from a free model, its chunks counted, stopped at 200 tokens;
-//   3. one tool call with a trivial tool;
-//   4. a refused request (a model that does not exist), and the shape of its error body;
-//   5. the key's shape: its length, its first three characters and its dots — never the key.
+// hold what their docs say and what their services answered on 2026-11-23. A fact seen live says
+// "checked 2026-11-23" there; one still "from docs, unconfirmed" is asked about here. For each
+// fact this prints CONFIRMED, or exactly what to change and where:
+//   1. its model list, asked with no key and with a wrong one — never with the real key: which
+//      rows the app keeps, which it marks free, and which the provider marks free;
+//   2. the key, at the provider's own key address (Runcrate /v1/auth/key, CoArena /api/v1/key):
+//      whether it is taken, and the figures it reports — never the key, nor its label;
+//   3. one streamed answer from a free model, its chunks counted, stopped at 200 tokens, and the
+//      model that says it answered;
+//   4. one tool call with a trivial tool;
+//   5. a refused request (a model that does not exist), and its error code;
+//   6. the key's shape: its length, its first three characters and its dots — never the key.
 //
 //   node --env-file="D:/AI remote/.env" scripts/providers-check.mjs           both
 //   node --env-file="D:/AI remote/.env" scripts/providers-check.mjs coarena   one
 //
-// Keys are read from RUNCRATE_API_KEY and COARENA_API_KEY. Nothing is written to
-// disk, and nothing printed holds a key: every line passes through `clean`, which takes out the
-// key itself and anything shaped like one. A provider whose key is not set is skipped.
+// Keys are read from RUNCRATE_API_KEY and COARENA_API_KEY. Nothing is written to disk, and
+// nothing printed holds a key: every line passes through `clean`, which takes out the key itself
+// and anything shaped like one. A provider whose key is not set is skipped. Every Runcrate request
+// carries its X-Runcrate-Log: off, as the app's do. CoArena's POST /limits/requests, which asks it
+// to raise the account's limits, is never called.
 
 import { providerEntry } from '../server/providers/registry.js';
 import { FACT_OF } from '../public/js/provider-facts.js';
+import { __testing as library } from '../server/models.js';
 
 const PROVIDERS = ['runcrate', 'coarena'];
 const asked = process.argv.slice(2).filter((arg) => PROVIDERS.includes(arg));
@@ -32,8 +39,9 @@ const clean = (text) =>
   String(text ?? '')
     .split(keyNow || '\u0000')
     .join('[key]')
+    .replace(/\b(?:rc_live_|coa_)[A-Za-z0-9]{8,}/g, '[key-like]')
     .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, '[jwt]')
-    .replace(/\b(?:rc_live|sk-[a-z-]*|sk)_?[A-Za-z0-9_-]{12,}\b/g, '[key-like]');
+    .replace(/\b(?:sk-[a-z-]*|sk)_?[A-Za-z0-9_-]{12,}\b/g, '[key-like]');
 const say = (line = '') => console.log(clean(line));
 const results = [];
 const verdict = (id, step, ok, saw) => {
@@ -43,12 +51,12 @@ const verdict = (id, step, ok, saw) => {
 const change = (where, what) => say(`        → CHANGE ${where}: ${what}`);
 const confirmed = (where, what) => say(`        → CONFIRMED ${where}: ${what}`);
 
-// One request; the parsed body when it is JSON, and the headers worth reading for limits.
-async function ask(url, { method = 'GET', key = null, body = null } = {}) {
-  const headers = { Accept: 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) };
+// One request; the parsed body when it is JSON, and its headers.
+async function ask(url, { method = 'GET', key = null, body = null, headers = {} } = {}) {
+  const sent = { Accept: 'application/json', ...headers, ...(key ? { Authorization: `Bearer ${key}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) };
   const started = Date.now();
   try {
-    const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const res = await fetch(url, { method, headers: sent, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(TIMEOUT_MS) });
     const text = await res.text();
     let json = null;
     try {
@@ -62,8 +70,8 @@ async function ask(url, { method = 'GET', key = null, body = null } = {}) {
   }
 }
 
-// The headers a limit is read from (registry.js `statedWait`), whatever the provider sends.
-const limitHeaders = (headers) => [...headers.entries()].filter(([name]) => /ratelimit|retry-after|x-rate|quota/i.test(name)).map(([name, value]) => `${name}: ${value}`);
+// The headers a limit, a substitution or a retry is read from.
+const sayingHeaders = (headers) => [...headers.entries()].filter(([name]) => /ratelimit|retry-after|x-rate|quota|x-should-retry|x-coarena-(?:model|substitut)/i.test(name)).map(([name, value]) => `${name}: ${value}`);
 
 // A body's shape: its keys, and the values of the fields a reader branches on — never the whole body.
 function shapeOfError(json, text) {
@@ -79,16 +87,17 @@ function shapeOfError(json, text) {
   return parts.join('; ');
 }
 
-// A streamed request, read as the app reads one: content deltas, tool-call deltas, usage.
-async function stream(url, key, body) {
+// A streamed request, read as the app reads one: content deltas, reasoning, tool-call deltas,
+// usage, and the model that says it answered.
+async function stream(url, key, body, headers = {}) {
   const started = Date.now();
   let res;
   try {
-    res = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify({ ...body, stream: true }), signal: AbortSignal.timeout(TIMEOUT_MS) });
+    res = await fetch(url, { method: 'POST', headers: { ...headers, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' }, body: JSON.stringify({ ...body, stream: true }), signal: AbortSignal.timeout(TIMEOUT_MS) });
   } catch (err) {
     return { status: 0, error: String(err?.message || err) };
   }
-  const out = { status: res.status, headers: res.headers, chunks: 0, deltas: 0, text: '', tools: new Map(), finish: null, usage: null, done: false, ms: 0, errorBody: null };
+  const out = { status: res.status, headers: res.headers, chunks: 0, deltas: 0, reasoning: 0, text: '', tools: new Map(), finish: null, usage: null, done: false, ms: 0, answeredBy: null, errorBody: null };
   if (!res.ok) {
     const text = await res.text();
     try {
@@ -123,6 +132,7 @@ async function stream(url, key, body) {
         continue;
       }
       out.chunks += 1;
+      if (!out.answeredBy && typeof chunk.model === 'string') out.answeredBy = chunk.model;
       if (chunk.usage) out.usage = chunk.usage;
       if (chunk.error) out.errorBody = chunk;
       const choice = chunk.choices?.[0];
@@ -132,6 +142,7 @@ async function stream(url, key, body) {
         out.deltas += 1;
         out.text += delta.content;
       }
+      if (delta.reasoning_content || delta.reasoning) out.reasoning += 1;
       for (const call of delta.tool_calls || []) {
         const held = out.tools.get(call.index ?? 0) || { name: '', args: '' };
         if (call.function?.name) held.name = call.function.name;
@@ -144,34 +155,14 @@ async function stream(url, key, body) {
   return out;
 }
 
-// A row's price, per token as OpenRouter's lists give it, or null when the row says none.
-function priceOf(row) {
-  const p = row?.pricing;
-  if (!p || typeof p !== 'object') return null;
-  const n = (value) => (value == null || value === '' ? null : Number(value));
-  return { prompt: n(p.prompt), completion: n(p.completion), request: n(p.request) };
-}
-// What the app's normalise reads a row's price as, per million (models.js), for the entry's isFree.
-function asTheAppReads(row) {
-  const price = priceOf(row);
-  let priceIn = price?.prompt == null || !Number.isFinite(price.prompt) ? null : price.prompt * 1e6;
-  let priceOut = price?.completion == null || !Number.isFinite(price.completion) ? null : price.completion * 1e6;
-  if (priceIn == null && priceOut == null && price?.request === 0) {
-    priceIn = 0;
-    priceOut = 0;
-  }
-  return { id: row.id, priceIn, priceOut };
-}
 // What the provider's own row says about being free, in any of the ways a list might.
 const ownFreeMark = (row) => {
-  const price = priceOf(row);
   const marks = [];
-  if (price && price.prompt === 0 && price.completion === 0) marks.push('price 0');
-  if (price?.request === 0) marks.push('request price 0');
-  if (/:free$|-free$|\/free$/i.test(row.id)) marks.push('id says free');
+  if (row.free_tier === true) marks.push(`free_tier${row.free_allowance?.paused ? ' (paused)' : ''}`);
+  const p = row?.pricing || {};
+  if (Number(p.prompt) === 0 && Number(p.completion) === 0 && p.prompt != null) marks.push('price 0');
   for (const field of ['free', 'is_free', 'isFree']) if (row[field] === true) marks.push(`${field}: true`);
-  for (const field of ['tags', 'labels', 'categories']) if (Array.isArray(row[field]) && row[field].some((tag) => /free/i.test(String(tag)))) marks.push(`${field} has free`);
-  if (row.tier && /free/i.test(String(row.tier))) marks.push(`tier ${row.tier}`);
+  if (/:free$|-free$|\/free$/i.test(row.id)) marks.push('id says free');
   return marks;
 };
 
@@ -179,6 +170,7 @@ async function check(id) {
   const entry = providerEntry(id);
   const fact = FACT_OF.get(id);
   const key = String(process.env[entry.envKey] || '').trim();
+  const headers = entry.headers();
   say(`\n== ${entry.label} (${entry.baseURL}) ==`);
   if (!key) {
     say(`  SKIP  ${entry.envKey} is not set — add it to the .env this is run with.`);
@@ -187,97 +179,98 @@ async function check(id) {
   }
   keyNow = key;
 
-  // 5 first: the key's shape needs no request.
+  // 6 first: the key's shape needs no request.
   {
     const dots = (key.match(/\./g) || []).length;
     const fits = fact.keyShape ? fact.keyShape.test(key) : null;
-    verdict(id, '5. key shape', fits !== false, `length ${key.length}, starts "${key.slice(0, 3)}", ${dots} dot(s), fits the table's shape: ${fits === null ? 'no shape stated' : fits ? 'yes' : 'NO'}`);
-    if (id === 'runcrate') {
-      if (key.startsWith('rc_live_') && fits) confirmed('provider-facts.js runcrate keyShape', 'keys start rc_live_; strictKeyShape may become true in registry.js once a second key agrees');
-      else change('provider-facts.js runcrate keyHint/keyShape', `this key does not start rc_live_ (starts "${key.slice(0, 3)}"): widen the shape, and keep strictKeyShape false`);
-    } else {
-      const prefix = /^([A-Za-z]+[_-])/.exec(key)?.[1];
-      if (prefix) change('provider-facts.js coarena keyHint/keyShape', `the key begins "${prefix}" (length ${key.length}): if a second key agrees, set keyHint "${prefix}…" and keyShape /^${prefix.replace(/[-]/g, '\\-')}\\S{8,}$/`);
-      else say(`        → NOTE coarena keyShape stays null: the key has no recognisable prefix`);
+    verdict(id, '6. key shape', fits !== false, `length ${key.length}, starts "${key.slice(0, 3)}", ${dots} dot(s), fits the table's shape: ${fits === null ? 'no shape stated' : fits ? 'yes' : 'NO'}`);
+    if (fits) confirmed(`provider-facts.js ${id} keyShape`, `this key fits ${fact.keyShape}; strictKeyShape may become true once a second key agrees`);
+    else {
+      const prefix = /^([A-Za-z]{1,8}[_-])/.exec(key)?.[1];
+      change(`provider-facts.js ${id} keyHint/keyShape`, prefix ? `this key begins "${prefix}" (length ${key.length}), which ${fact.keyShape} does not take: widen the shape` : `this key has no recognisable prefix (length ${key.length})`);
     }
   }
 
-  // 1. The list: without a key, with a wrong one, with the real one.
+  // 1. The list: with no key and with a wrong one. The real key is never sent to it.
   let rows = [];
   {
     const url = `${entry.baseURL}${entry.models.path}`;
-    const open = await ask(url);
-    const wrong = await ask(url, { key: `${id}-providers-check-not-a-key-0000000000` });
-    const real = await ask(url, { key });
-    rows = Array.isArray(real.json?.data) ? real.json.data : Array.isArray(real.json) ? real.json : [];
-    verdict(id, '1. model list', real.status === 200 && rows.length > 0, `GET ${entry.models.path}: no key → ${open.status}, a wrong key → ${wrong.status}, the key → ${real.status} with ${rows.length} rows (${real.ms} ms)${real.json && !Array.isArray(real.json?.data) ? `; body keys: ${Object.keys(real.json).join(', ')}` : ''}`);
-    const needsKey = open.status === 401 || open.status === 403;
-    if (open.status === 200 && Array.isArray(open.json?.data)) (entry.models.needsKey ? change : confirmed)(`registry.js ${id} models.needsKey`, entry.models.needsKey ? 'the list answers without a key: set needsKey: false' : 'the list answers without a key');
-    else if (needsKey) (entry.models.needsKey ? confirmed : change)(`registry.js ${id} models.needsKey`, entry.models.needsKey ? `the list needs a key (${open.status})` : `the list needs a key (${open.status}): set needsKey: true`);
-    else say(`        → NOTE ${id} list without a key answered ${open.status}: look at it before changing needsKey`);
-    if (wrong.status === 401 || wrong.status === 403) confirmed(`registry.js ${id} checkKey`, `a wrong key is refused on the list (${wrong.status}), so a pasted key can be checked there${entry.models.needsKey ? '' : ': listCheck may use { proves: true }'}`);
-    else change(`registry.js ${id} checkKey`, `a wrong key got ${wrong.status} on the list, so the list proves nothing about a key: keep { proves: false } and find a key-scoped endpoint`);
-
+    const open = await ask(url, { headers });
+    const wrong = await ask(url, { key: `${id}-providers-check-not-a-key-0000000000`, headers });
+    rows = Array.isArray(open.json?.data) ? open.json.data : [];
+    verdict(id, '1. model list', open.status === 200 && rows.length > 0, `GET ${entry.models.path}: no key → ${open.status} with ${rows.length} rows, a wrong key → ${wrong.status} (${open.ms} ms)`);
+    if (open.status === 200) (entry.models.needsKey ? change : confirmed)(`registry.js ${id} models.needsKey`, entry.models.needsKey ? 'the list answers without a key: set needsKey: false' : 'the list answers without a key');
+    else if (open.status === 401 || open.status === 403) change(`registry.js ${id} models.needsKey`, `the list now needs a key (${open.status}): set needsKey: true, and the refresh reads it on the deployment's key`);
     if (rows.length) {
       const fields = [...new Set(rows.slice(0, 50).flatMap((row) => Object.keys(row)))];
       say(`        fields in its rows: ${fields.join(', ')}`);
-      const openrouterish = fields.some((field) => ['pricing', 'architecture', 'supported_parameters', 'context_length'].includes(field));
-      const shape = openrouterish ? 'openrouter' : 'openai';
-      (shape === entry.models.shape ? confirmed : change)(`registry.js ${id} models.shape`, shape === entry.models.shape ? `its rows read as ${shape}'s` : `its rows carry ${openrouterish ? "OpenRouter's fields" : "only OpenAI's"}: set shape: '${shape}'`);
+      const kept = rows.filter((row) => library.keeps(row, id));
+      say(`        rows the app keeps (chat, with tools): ${kept.length} of ${rows.length}`);
+      const ours = kept.filter((row) => library.normalise(row, id).isFree).map((row) => row.id);
       const marked = rows.filter((row) => ownFreeMark(row).length);
-      const ours = rows.filter((row) => entry.isFree(asTheAppReads(row)));
       say(`        free as the provider marks them (${marked.length}):`);
-      for (const row of marked.slice(0, 40)) say(`          ${row.id}  [${ownFreeMark(row).join(', ')}]  price ${JSON.stringify(priceOf(row))}`);
-      say(`        free as the entry's isFree reads them (${ours.length}): ${ours.map((row) => row.id).slice(0, 40).join(', ') || '(none)'}`);
-      const missed = marked.filter((row) => !ours.includes(row)).map((row) => row.id);
-      const extra = ours.filter((row) => !marked.includes(row)).map((row) => row.id);
-      if (!missed.length && !extra.length && ours.length) confirmed(`registry.js ${id} isFree`, 'the entry marks free exactly what the provider marks free');
-      else {
-        if (missed.length) change(`registry.js ${id} isFree`, `the provider marks these free and the entry does not: ${missed.slice(0, 12).join(', ')}`);
-        if (extra.length) change(`registry.js ${id} isFree`, `the entry marks these free and the provider does not say so — check each is never billed: ${extra.slice(0, 12).join(', ')}`);
-        if (!ours.length && !marked.length) change(`registry.js ${id} isFree`, 'neither the list nor the entry marks any model free: find how the provider says which are free');
-      }
+      for (const row of marked.slice(0, 40)) say(`          ${row.id}  [${ownFreeMark(row).join(', ')}]  kept: ${library.keeps(row, id) ? 'yes' : 'no'}`);
+      say(`        free as the app reads them (${ours.length}): ${ours.join(', ') || '(none)'}`);
       if (id === 'runcrate') {
-        const named = ['deepseek-ai/DeepSeek-V4.1-Flash', 'zai-org/GLM-5.3-Flash', 'zai-org/GLM-5.3', 'openai/gpt-oss-120b', 'Qwen/Qwen3.8-Flash'];
-        const listed = named.map((wanted) => ({ wanted, row: rows.find((row) => String(row.id).toLowerCase() === wanted.toLowerCase()) }));
-        for (const { wanted, row } of listed) say(`        docs' free model ${wanted}: ${row ? `listed as "${row.id}", price ${JSON.stringify(priceOf(row))}` : 'NOT LISTED'}`);
-        const gone = listed.filter((one) => !one.row).map((one) => one.wanted);
-        if (gone.length) change('registry.js RUNCRATE_FREE', `not in its list, so take them out: ${gone.join(', ')}`);
-        else confirmed('registry.js RUNCRATE_FREE', 'all five named free models are listed');
+        const theirs = marked.filter((row) => row.free_tier === true && !row.free_allowance?.paused && library.keeps(row, id)).map((row) => row.id);
+        const missed = theirs.filter((one) => !ours.includes(one));
+        const extra = ours.filter((one) => !theirs.includes(one));
+        if (!missed.length && !extra.length) confirmed('registry.js runcrate isFree', `free_tier marks exactly what the app marks free (${ours.length})`);
+        else change('registry.js runcrate isFree', `free_tier and the app disagree — the provider only: ${missed.join(', ') || '-'}; the app only: ${extra.join(', ') || '-'}`);
+        if (rows.some((row) => row.free_allowance?.paused)) say('        → NOTE runcrate: its free tier says it is paused right now');
+      } else {
+        const named = ['gpt-6-luna', 'gemini-3-8-flash', 'deepseek-v4-1-flash-1017'];
+        for (const wanted of named) {
+          const row = rows.find((one) => one.id === wanted);
+          say(`        named free model ${wanted}: ${row ? `listed, price ${JSON.stringify({ prompt: row.pricing?.prompt, completion: row.pricing?.completion })}, tools ${row.capabilities?.tools}, kept: ${library.keeps(row, id) ? 'yes' : 'no'}` : 'NOT LISTED'}`);
+        }
+        const gone = named.filter((wanted) => !rows.some((one) => one.id === wanted));
+        if (gone.length) change('registry.js COARENA_FREE', `not in its list any more, so take them out: ${gone.join(', ')}`);
+        else confirmed('registry.js COARENA_FREE', 'all three named free models are listed');
+        const prices = rows.map((row) => Number(row.pricing?.prompt)).filter((n) => n > 0);
+        if (prices.length && Math.max(...prices) < 0.0001) change('registry.js coarena models.pricePer', `its prices look per token (largest ${Math.max(...prices)}): drop pricePer: 'million'`);
+        else if (prices.length) confirmed('registry.js coarena models.pricePer', `its prices read per million (e.g. ${prices[0]})`);
       }
-      const toolsField = rows.filter((row) => Array.isArray(row.supported_parameters));
-      if (toolsField.length) say(`        rows that state supported_parameters: ${toolsField.length}; of them, taking tools: ${toolsField.filter((row) => row.supported_parameters.includes('tools')).length}`);
-      const nonChat = rows.filter((row) => Array.isArray(row.architecture?.output_modalities) && !row.architecture.output_modalities.every((m) => m === 'text')).map((row) => row.id);
-      if (nonChat.length) say(`        rows that output more than text: ${nonChat.slice(0, 10).join(', ')}`);
     }
-    const seen = limitHeaders(real.headers);
-    if (seen.length) say(`        limit headers on the list: ${seen.join(' | ')}`);
   }
 
-  // The free model the next two steps use: one the entry marks free, else one the provider does.
-  const pick =
-    rows.find((row) => entry.isFree(asTheAppReads(row))) ||
-    rows.find((row) => ownFreeMark(row).length) ||
-    (id === 'runcrate' ? { id: 'deepseek-ai/DeepSeek-V4.1-Flash' } : null);
+  // 2. The key, at its own address.
+  {
+    const url = `${entry.baseURL}${entry.account.path}`;
+    const real = await ask(url, { key, headers });
+    const wrong = await ask(url, { key: `${id}-providers-check-not-a-key-0000000000`, headers });
+    const figures = real.json ? entry.account.read(real.json) : null;
+    const shown = figures ? Object.fromEntries(Object.entries(figures).filter(([name]) => name !== 'label')) : null;
+    verdict(id, '2. key check', real.status === 200 && (wrong.status === 401 || wrong.status === 403), `GET ${entry.account.path}: the key → ${real.status}, a wrong key → ${wrong.status}${shown ? `; figures ${JSON.stringify(shown)}` : ''}`);
+    if (real.status === 200 && (wrong.status === 401 || wrong.status === 403)) confirmed(`registry.js ${id} checkKey`, `${entry.account.path} takes the key and refuses a wrong one`);
+    else change(`registry.js ${id} checkKey`, `${entry.account.path} answered the key ${real.status} and a wrong key ${wrong.status}: find another key-scoped address`);
+    if (id === 'coarena' && figures) {
+      if (figures.perMinute != null && figures.perMinute - 1 !== 9) change('freeTier.js COARENA_FREE_MINUTE', `this account allows ${figures.perMinute} a minute: the ceiling should be ${figures.perMinute - 1}`);
+      if (figures.modelsOff?.length) say(`        models it has turned off now: ${figures.modelsOff.join(', ')}`);
+    }
+  }
+
+  // The free model the next two steps use: one the app marks free and keeps.
+  const pick = rows.find((row) => library.keeps(row, id) && library.normalise(row, id).isFree);
   const model = pick?.id || null;
   say(`        the free model asked below: ${model || '(none found)'}`);
 
-  // 2. One streamed answer, stopped at 200 tokens.
+  // 3. One streamed answer, stopped at 200 tokens.
   if (model) {
-    const out = await stream(`${entry.baseURL}/chat/completions`, key, { model, max_tokens: 200, messages: [{ role: 'user', content: 'Say hello in five words.' }] });
-    const ok = out.status === 200 && out.deltas > 0;
-    verdict(id, '2. streamed answer', ok, `${out.status}; ${out.chunks} chunks, ${out.deltas} with text, finish ${out.finish ?? 'none'}, [DONE] ${out.done ? 'yes' : 'no'}, usage ${out.usage ? JSON.stringify(out.usage) : 'none'} (${out.ms} ms)${out.text ? `; said "${clean(out.text).slice(0, 80)}"` : ''}${out.errorBody ? `; error: ${shapeOfError(out.errorBody, '')}` : ''}`);
-    if (ok) confirmed(`registry.js ${id} baseURL`, `${entry.baseURL}/chat/completions streams`);
-    else change(`registry.js ${id}`, 'no streamed text came back: look at the status and error above before relying on this provider');
+    const out = await stream(`${entry.baseURL}/chat/completions`, key, { model, max_tokens: 200, messages: [{ role: 'user', content: 'Say hello in five words.' }] }, headers);
+    const ok = out.status === 200 && (out.deltas > 0 || out.reasoning > 0);
+    verdict(id, '3. streamed answer', ok, `${out.status}; ${out.chunks} chunks, ${out.deltas} with text, ${out.reasoning} with reasoning, finish ${out.finish ?? 'none'}, [DONE] ${out.done ? 'yes' : 'no'}, answered by ${out.answeredBy ?? 'not said'}, usage ${out.usage ? JSON.stringify(out.usage) : 'none'} (${out.ms} ms)${out.text ? `; said "${clean(out.text).slice(0, 80)}"` : ''}${out.errorBody ? `; error: ${shapeOfError(out.errorBody, '')}` : ''}`);
+    if (ok) confirmed(`registry.js ${id} models`, 'a free model streams');
+    else say('        → NOTE no streamed text came back: look at the status and error above before relying on this provider');
     if (out.headers) {
-      const seen = limitHeaders(out.headers);
-      if (seen.length) say(`        limit headers on a chat: ${seen.join(' | ')}`);
+      const seen = sayingHeaders(out.headers);
+      if (seen.length) say(`        headers on a chat: ${seen.join(' | ')}`);
     }
-  } else verdict(id, '2. streamed answer', false, 'no free model to ask');
+  } else verdict(id, '3. streamed answer', false, 'no free model to ask');
 
-  // 3. One tool call.
+  // 4. One tool call.
   if (model) {
-    const out = await stream(`${entry.baseURL}/chat/completions`, key, { model, max_tokens: 200, tools: [TOOL], tool_choice: 'auto', messages: [{ role: 'user', content: 'What time is it in UTC? Call the get_time tool to find out.' }] });
+    const out = await stream(`${entry.baseURL}/chat/completions`, key, { model, max_tokens: 200, tools: [TOOL], tool_choice: 'auto', messages: [{ role: 'user', content: 'What time is it in UTC? Call the get_time tool to find out.' }] }, headers);
     const call = [...(out.tools?.values?.() || [])][0];
     let args = null;
     try {
@@ -286,24 +279,23 @@ async function check(id) {
       args = null;
     }
     const ok = out.status === 200 && call?.name === 'get_time';
-    verdict(id, '3. tool call', ok, `${out.status}; ${call ? `called ${call.name}(${args ? JSON.stringify(args) : `unparsed: ${clean(call.args).slice(0, 60)}`})` : 'no tool call'}, finish ${out.finish ?? 'none'}${out.errorBody ? `; error: ${shapeOfError(out.errorBody, '')}` : ''}`);
+    verdict(id, '4. tool call', ok, `${out.status}; ${call ? `called ${call.name}(${args ? JSON.stringify(args) : `unparsed: ${clean(call.args).slice(0, 60)}`})` : 'no tool call'}, finish ${out.finish ?? 'none'}${out.errorBody ? `; error: ${shapeOfError(out.errorBody, '')}` : ''}`);
     if (ok) confirmed(`registry.js ${id} models.tools`, 'tool calls come back, streamed in pieces as the app reads them');
-    else if (out.status === 200) change(`registry.js ${id} models.tools`, `the model answered without calling the tool: try another free model before setting tools: false (a provider without tools has no models offered here)`);
+    else if (out.status === 200) say(`        → NOTE the model answered without calling the tool: try another free model before setting tools: false`);
     else change(`registry.js ${id} models.tools`, `refused with tools (${out.status}): if every model refuses them, set tools: false`);
-  } else verdict(id, '3. tool call', false, 'no free model to ask');
+  } else verdict(id, '4. tool call', false, 'no free model to ask');
 
-  // 4. A refused request, for the error body's shape.
+  // 5. A refused request, for its error code.
   {
-    const res = await ask(`${entry.baseURL}/chat/completions`, { method: 'POST', key, body: { model: 'ephapse-providers-check/no-such-model', max_tokens: 5, messages: [{ role: 'user', content: 'hi' }] } });
-    const nested = !!(res.json?.error && typeof res.json.error === 'object');
+    const res = await ask(`${entry.baseURL}/chat/completions`, { method: 'POST', key, headers, body: { model: 'ephapse-providers-check/no-such-model', max_tokens: 5, messages: [{ role: 'user', content: 'hi' }] } });
     const refusedIt = res.status >= 400 && res.status < 500;
-    verdict(id, '4. refused request', refusedIt, `${res.status}; ${shapeOfError(res.json, res.text)}`);
-    if (!refusedIt) say(`        → NOTE ${id}: a model that does not exist was not refused with a 4xx (${res.status}); its error shape is still unknown`);
-    else if (nested) confirmed(`registry.js ${id} readsError`, 'its refusals nest under `error`, where the OpenAI SDK hands them over (err.error)');
-    else change(`registry.js ${id} readsError`, 'its refusal is not under `error`: the SDK keeps none of it (the message becomes "<status> status code (no body)"), so its words cannot be read; only the status and headers can');
-    const seen = limitHeaders(res.headers);
-    if (seen.length) say(`        limit headers on a refusal: ${seen.join(' | ')}`);
-    say(`        not seen here: ${id === 'runcrate' ? 'free_allowance_used and overloaded' : id === 'coarena' ? 'the daily 429 and the per-minute 429' : 'a 429'} — those come only at a real limit; keep their readers marked unconfirmed until one is seen`);
+    verdict(id, '5. refused request', refusedIt, `${res.status}; ${shapeOfError(res.json, res.text)}`);
+    const reading = entry.readsError(res.status, res.json, res.headers);
+    say(`        the entry reads it as: ${JSON.stringify(reading)}`);
+    if (refusedIt && !(res.json?.error && typeof res.json.error === 'object')) change(`registry.js ${id} readsError`, 'its refusal is not under `error`: the SDK keeps none of it, so its code cannot be read');
+    const seen = sayingHeaders(res.headers);
+    if (seen.length) say(`        headers on a refusal: ${seen.join(' | ')}`);
+    say(`        not seen here: ${id === 'runcrate' ? 'free_allowance_used, free_tier_paused, free_prompt_too_large' : 'insufficient_quota, rate_limit_exceeded, concurrency_limit_exceeded'} — those come only at a real limit; keep their readers marked unconfirmed until one is seen`);
   }
   keyNow = '';
 }

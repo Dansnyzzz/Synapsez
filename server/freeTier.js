@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
 import { log } from './util/trace.js';
 import { periodOf, freeTierOnly, num, numIn, noDatabase } from './freeTierPeriod.js';
@@ -127,12 +128,15 @@ const TIERS = {
   // the figure the provider publishes. Where it publishes none, the figure is a backstop the
   // owner can set, and the provider's own "spent" marks the period used up (`providerSpent`).
   //   - Runcrate: a weekly allowance per account, reset Mondays, its size not stated (docs,
-  //     2026-11-23): a backstop of 1,000 a week (RUNCRATE_FREE_WEEKLY).
-  //   - CoArena: 30 requests a minute, 2 at once, and a daily limit reset at 00:00 UTC whose
-  //     size is not stated: 28 a minute (COARENA_FREE_MINUTE) and a backstop of 1,000 a day
-  //     (COARENA_FREE_DAILY). Two at once cannot be counted across instances; its 429 is.
+  //     2026-11-23): a backstop of 1,000 a week (RUNCRATE_FREE_WEEKLY). Its own
+  //     free_allowance_used marks the week used up.
+  //   - CoArena (measured 2026-11-23 on the deployment's account): 10 requests a minute per
+  //     key, per account and per model, so 9 a minute (COARENA_FREE_MINUTE); 2 at once (see
+  //     `takeProviderCall`). Its day is $1 of use at list prices, not a count: its own
+  //     insufficient_quota marks the day used up, and 1,000 a day (COARENA_FREE_DAILY) is only a
+  //     backstop. Reading the minute's figure from its /key answer is Task 2b's.
   runcrate: { per: 'week', limit: () => num('RUNCRATE_FREE_WEEKLY', 1_000) },
-  coarena_minute: { per: 'minute', limit: () => num('COARENA_FREE_MINUTE', 28) },
+  coarena_minute: { per: 'minute', limit: () => num('COARENA_FREE_MINUTE', 9) },
   coarena: { per: 'day', limit: () => num('COARENA_FREE_DAILY', 1_000) },
 };
 
@@ -358,9 +362,10 @@ export async function exhaust(service, now = new Date(), { keyId = 'env' } = {})
 // is made (`take`, so two at once near a ceiling cannot both slip through). `ok: false` says
 // which period refused and when it ends; what was counted is given back. A provider with no
 // ceilings here is not counted.
-export async function takeProviderCall(provider, now = new Date()) {
+export async function takeProviderCall(provider, now = new Date(), { key = null } = {}) {
   const tiers = PROVIDER_TIERS[provider];
   if (!tiers) return { ok: true };
+  if (key && (await keyRefused(provider, key))) return { ok: false, refused: true };
   const taken = [];
   for (const service of tiers) {
     if (await take(service, 1, now)) {
@@ -372,6 +377,35 @@ export async function takeProviderCall(provider, now = new Date()) {
     return { ok: false, per, until: periodOf(per, now).ends };
   }
   return { ok: true };
+}
+
+// The deployment key's account refused by its provider for free models until somebody acts —
+// Runcrate's free_tier_card_required or github_link_required, CoArena's terms not accepted. Kept
+// in the database, against a hash of the key (never the key), so every instance stops offering
+// that provider from it, and a new key starts afresh. Logged once, when first seen: the
+// administrators read why there, with no key text.
+const REFUSED_SETTING = 'deployment_key_refused';
+const keyHash = (key) => crypto.createHash('sha256').update(String(key)).digest('base64url').slice(0, 16);
+
+async function keyRefused(provider, key) {
+  try {
+    const held = await getStore().getSetting(REFUSED_SETTING);
+    return held?.[provider]?.hash === keyHash(key);
+  } catch {
+    return false;
+  }
+}
+
+export async function markKeyRefused(provider, key, reason) {
+  try {
+    const store = getStore();
+    const held = (await store.getSetting(REFUSED_SETTING)) || {};
+    if (held?.[provider]?.hash === keyHash(key)) return;
+    await store.setSetting(REFUSED_SETTING, { ...held, [provider]: { hash: keyHash(key), reason: String(reason).slice(0, 60), at: new Date().toISOString() } });
+    log.warn('the deployment key was refused for free models by its provider; it is not offered for them until it is changed', { provider, reason: String(reason).slice(0, 60) });
+  } catch (err) {
+    if (!noDatabase(err)) log.warn('free tier: a refused deployment key was not noted', { provider, error: String(err?.message || err).slice(0, 160) });
+  }
 }
 
 // The provider said its free allowance on the deployment key is spent: the period's count is

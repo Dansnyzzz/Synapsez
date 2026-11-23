@@ -17,21 +17,22 @@ const sse = (chunks) =>
     headers: { 'content-type': 'text/event-stream' },
   });
 
-const chunk = (delta, finish = null, extra = {}) => ({ id: 'fake-1', object: 'chat.completion.chunk', created: 1, model: 'fake', choices: [{ index: 0, delta, finish_reason: finish }], ...extra });
+const chunk = (delta, finish = null, extra = {}, model = 'fake') => ({ id: 'fake-1', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta, finish_reason: finish }], ...extra });
 
 /**
  * One turn of the conversation, as the stand-in answers it.
- * @typedef {{ text?: string, tool?: { name: string, arguments: object }, refuse?: { status: number, body: any, headers?: Record<string, string> } }} Turn
+ * @typedef {{ text?: string, model?: string, tool?: { name: string, arguments: object }, refuse?: { status: number, body: any, headers?: Record<string, string> } }} Turn
+ *   `model`: the model that says it answered, as a provider that may substitute one names it.
  */
 
 // A reply streamed in pieces, the way a provider sends one: a few words a chunk.
-function streamText(text) {
+function streamText(text, model = 'fake') {
   const pieces = String(text).match(/\S+\s*/g) || [''];
   return sse([
-    chunk({ role: 'assistant', content: '' }),
-    ...pieces.map((piece) => chunk({ content: piece })),
-    chunk({}, 'stop'),
-    { ...chunk({}), choices: [], usage: { prompt_tokens: 12, completion_tokens: pieces.length, total_tokens: 12 + pieces.length } },
+    chunk({ role: 'assistant', content: '' }, null, {}, model),
+    ...pieces.map((piece) => chunk({ content: piece }, null, {}, model)),
+    chunk({}, 'stop', {}, model),
+    { ...chunk({}, null, {}, model), choices: [], usage: { prompt_tokens: 12, completion_tokens: pieces.length, total_tokens: 12 + pieces.length } },
     '[DONE]',
   ]);
 }
@@ -87,7 +88,7 @@ export function fakeOpenAI({ base, models = [], needsKey = false, turns = [{ tex
         const turn = script.length > 1 ? script.shift() : script[0];
         if (turn?.refuse) return json(turn.refuse.status, turn.refuse.body, turn.refuse.headers || {});
         if (turn?.tool) return streamTool(turn.tool);
-        return streamText(turn?.text ?? 'Hello.');
+        return streamText(turn?.text ?? 'Hello.', turn?.model);
       }
       return json(404, { error: { message: `Nothing at ${path}.` } });
     },

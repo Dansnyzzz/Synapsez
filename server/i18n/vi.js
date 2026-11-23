@@ -690,6 +690,13 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   "This model's free allowance for today is used, and it comes back after 00:00 UTC. Do not try it again before then; tell the user, or use another model.":
     "Hạn mức miễn phí của model này hôm nay đã dùng hết, và sẽ có lại sau 00:00 UTC. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
   'The model is busy right now. Try again shortly.': 'Model đang bận. Hãy thử lại sau giây lát.',
+  'This model is not available right now. Use another model.': 'Model này hiện không dùng được. Hãy dùng model khác.',
+  "This model is not free on the user's key. Use a free model, or tell the user it needs credit.":
+    'Model này không miễn phí với key của người dùng. Hãy dùng model miễn phí, hoặc nói với người dùng là cần nạp credit.',
+  "The user's key needs a step on its provider's site before its free models answer. Tell the user to check it in Settings → Providers.":
+    'Key của người dùng cần thêm một bước trên trang của nhà cung cấp trước khi model miễn phí trả lời. Hãy nhờ người dùng kiểm tra trong Cài đặt → Nhà cung cấp.',
+  'This request is too long for the free model. Use another model, or a smaller request.':
+    'Yêu cầu này quá dài với model miễn phí. Hãy dùng model khác, hoặc yêu cầu ngắn hơn.',
   "The model did not answer in time. Try once more, or with a smaller request.":
     "Model không trả lời kịp. Hãy thử thêm một lần, hoặc với yêu cầu nhỏ hơn.",
   "The model's key was refused. The user can check their keys in Settings → Providers.":
@@ -980,6 +987,21 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   "{0}: today's free allowance is used. It comes back after 00:00 UTC, {1}.":
     '{0}: hạn mức miễn phí của hôm nay đã dùng hết. Hạn mức có lại sau 00:00 UTC, {1}.',
   '{0} is busy right now. Try again shortly.': '{0} đang bận. Hãy thử lại sau giây lát.',
+  // A provider refusing something other than the key, said with what to do (providers/index.js).
+  "{0}'s free models need an account made with a GitHub account at least 30 days old, or a card on file. Sign in to {1} with GitHub and make the key there, or add a card.":
+    'Model miễn phí của {0} cần tài khoản được tạo bằng một tài khoản GitHub đã dùng ít nhất 30 ngày, hoặc đã lưu thẻ. Hãy đăng nhập {1} bằng GitHub và tạo key ở đó, hoặc thêm thẻ.',
+  "{0}'s free models need a GitHub account linked to yours. Link one on {1}, or pick another model.":
+    'Model miễn phí của {0} cần liên kết một tài khoản GitHub với tài khoản của bạn. Hãy liên kết trên {1}, hoặc chọn model khác.',
+  '{0} needs its API terms accepted before this key works. Open its API page, accept the terms, and try again.':
+    '{0} cần bạn đồng ý điều khoản API trước khi key này dùng được. Hãy mở trang API của họ, đồng ý điều khoản rồi thử lại.',
+  "{0}'s free models do not take a conversation this long. Shorten it, start a new one, or pick another model.":
+    'Model miễn phí của {0} không nhận cuộc trò chuyện dài thế này. Hãy rút ngắn, bắt đầu cuộc mới, hoặc chọn model khác.',
+  'This model is not free on {0}: pick one of its free models, or add credit there.':
+    'Model này không miễn phí trên {0}: hãy chọn một model miễn phí của họ, hoặc nạp credit ở đó.',
+  '{0} has paused its free models for now. Pick another model.': '{0} đang tạm dừng các model miễn phí. Hãy chọn model khác.',
+  'This model is not available on {0} right now. Pick another model.': 'Model này hiện không dùng được trên {0}. Hãy chọn model khác.',
+  '{0}: your key has expired. Make a new one on {1}, and add it in Settings → Providers.':
+    '{0}: key của bạn đã hết hạn. Hãy tạo key mới trên {1} rồi thêm vào Cài đặt → Nhà cung cấp.',
   '{0} The provider said: {1}':
     '{0} Nhà cung cấp cho biết: {1}',
   'The local database at {0} would not start. That usually means it was left locked or a file in it is damaged. If nothing else is running, moving that folder aside starts a fresh one — it holds your accounts and conversations, so keep the copy.':

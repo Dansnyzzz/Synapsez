@@ -100,13 +100,18 @@ export function modelFailure(err) {
   if (limit === 'week') return new Error("This model's free allowance for the week is used, and it comes back next Monday. Do not try it again before then; tell the user, or use another model.");
   if (limit === 'day') return new Error("This model's free allowance for today is used, and it comes back after 00:00 UTC. Do not try it again before then; tell the user, or use another model.");
   if (limit === 'overloaded') return new Error('The model is busy right now. Try again shortly.');
+  // Refusals of something other than the key, by the dispatcher's own codes (providers/index.js).
+  if (err?.code === 'model_off' || err?.code === 'free_paused') return new Error('This model is not available right now. Use another model.');
+  if (err?.code === 'model_refused') return new Error("This model is not free on the user's key. Use a free model, or tell the user it needs credit.");
+  if (/^refused_(?:card|github|terms)$/.test(String(err?.code || ''))) return new Error("The user's key needs a step on its provider's site before its free models answer. Tell the user to check it in Settings → Providers.");
+  if (err?.code === 'refused_too_long') return new Error('This request is too long for the free model. Use another model, or a smaller request.');
   if (err?.code === 'rate_limited' || statusOf(err) === 429 || /rate.?limit|too many requests/i.test(said)) {
     return new Error('The model is busy right now. Try again in a few minutes.');
   }
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timed? ?out|aborted/i.test(said)) {
     return new Error('The model did not answer in time. Try once more, or with a smaller request.');
   }
-  if (/refused|invalid|unauthori[sz]ed|forbidden/i.test(said) || [401, 403].includes(statusOf(err))) {
+  if (/refused|invalid|unauthori[sz]ed|forbidden|has expired/i.test(said) || [401, 403].includes(statusOf(err))) {
     return new Error("The model's key was refused. The user can check their keys in Settings → Providers.");
   }
   return new Error('The model did not answer just now. Try again in a moment.');

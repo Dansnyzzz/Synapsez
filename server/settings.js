@@ -615,7 +615,7 @@ export async function getApiKeys(userId, provider, { includeResting = false, fre
     // OpenRouter the failed request it would earn still counts against the
     // day's allowance. `includeResting` exists so a caller can tell "no keys at
     // all" apart from "none free just now" — they need very different sentences.
-    if (!includeResting && isResting(userId, provider, index, { free })) return;
+    if (!includeResting && (isResting(userId, provider, index, { free }) || (free && freeSpent(entry)))) return;
     own.push({ key: decrypted, index, shared: false });
   });
 
@@ -666,7 +666,19 @@ const keyMeta = (meta = {}) => ({
   ...(meta.freeTier === 'low' || meta.freeTier === 'high' || meta.freeTier === null ? { freeTier: meta.freeTier } : {}),
   ...(typeof meta.freeTierAt === 'string' ? { freeTierAt: meta.freeTierAt } : {}),
   ...(Number.isInteger(meta.freePerDay) && meta.freePerDay > 0 ? { freePerDay: meta.freePerDay } : {}),
+  ...(typeof meta.freeUntil === 'string' && Number.isFinite(Date.parse(meta.freeUntil)) ? { freeUntil: meta.freeUntil } : {}),
 });
+
+// A key whose free allowance its provider said is spent, until the moment it said it comes back:
+// kept beside the key, so no instance asks it for a free model again before then (Runcrate's guard
+// answers a key refused more than 20 times a minute with a wait of 300 s or more).
+const freeSpent = (entry, now = Date.now()) => typeof entry?.freeUntil === 'string' && Date.parse(entry.freeUntil) > now;
+
+/** When the first of this account's own keys whose free allowance is spent comes back, or null. */
+export async function keyFreeUntil(userId, provider) {
+  const times = keyList(await storedKeys(userId), provider).filter((entry) => freeSpent(entry)).map((entry) => Date.parse(entry.freeUntil));
+  return times.length ? Math.min(...times) : null;
+}
 
 /** This account's own keys for a provider, readable — for the checks keyIntake.js makes, never for the browser. */
 export async function keyEntries(userId, provider) {

@@ -33,21 +33,22 @@ export const PROVIDER_FACTS = [
   {
     id: 'runcrate',
     label: 'Runcrate',
-    // from docs, unconfirmed: "Authorization: Bearer rc_live_…"; the length and the characters after it are not stated.
+    // checked 2026-11-23: rc_live_ and 64 letters and digits.
     keyHint: 'rc_live_…',
-    keyShape: /^rc_live_\S{8,}$/,
+    keyShape: /^rc_live_[A-Za-z0-9]{32,}$/,
     // from docs, unconfirmed: Dashboard → Keys → API Keys → Create API Key.
     console: 'https://runcrate.ai/dashboard',
     site: 'runcrate.ai',
-    note: null,
+    // Past the week's free allowance its free models bill an account with credit or a card.
+    note: 'keys.runcrateBills',
     guide: { clip: null, page: 'runcrate.ai/dashboard', width: 1280, height: 720, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
     id: 'coarena',
     label: 'CoArena',
-    // from docs, unconfirmed: "Authorization: Bearer …", its shape not stated — so no hint and no shape.
-    keyHint: '',
-    keyShape: null,
+    // checked 2026-11-23: coa_ and 32 letters and digits.
+    keyHint: 'coa_…',
+    keyShape: /^coa_[A-Za-z0-9]{24,}$/,
     // from docs, unconfirmed: coarena.ai/account/api ("Free, no card").
     console: 'https://coarena.ai/account/api',
     site: 'coarena.ai',
