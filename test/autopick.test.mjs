@@ -375,6 +375,32 @@ section("every price shown is the provider's own");
   check('  built-in models too', shown.builtin.every((m) => !m.price || m.price.in >= 0));
 }
 
+// An account that never chose a model lands on the newest free one *on OpenRouter* when
+// its key is OpenRouter's and the administrators' suggestion is out of its reach. The
+// library was asked without a provider, so the newest free model of any router came back —
+// an OrcaRouter one, on an account with no OrcaRouter key: "No API key" on its first message.
+section('an OpenRouter key alone lands on an OpenRouter free model');
+{
+  const { getPrefs } = await import('../server/settings.js');
+  const { setRecommended } = await import('../server/recommend.js');
+  delete process.env.ORCAROUTER_API_KEY;
+  await store.upsertModels([
+    { ...model({ id: 'orcarouter/lab/orca-only-free', family: 'lab', provider: 'orcarouter' }), releasedAt: '2099-01-02T00:00:00.000Z' },
+    { ...model({ id: 'openrouter/lab/newest-here:free', family: 'lab' }), releasedAt: '2099-01-01T00:00:00.000Z' },
+  ]);
+  // A free suggestion only OrcaRouter lists: an OpenRouter key cannot run it, nor Auto behind it.
+  await setRecommended({ free: 'orcarouter/lab/orca-only-free' });
+  const newcomer = 'u-default-openrouter';
+  await store.createUser({ id: newcomer, email: 'newcomer@example.com', name: 'Newcomer', passwordHash: await hashPassword('a-sufficiently-long-password'), role: 'user' });
+  await setApiKey(newcomer, 'openrouter', 'k-newcomer');
+  const newest = await store.listSharedModels({ tier: 'free', sort: 'new', limit: 1 });
+  check('  (the newest free model in the library is OrcaRouter\'s)', newest[0]?.id === 'orcarouter/lab/orca-only-free', newest[0]?.id);
+  const landed = (await getPrefs(newcomer)).defaultModel;
+  check('the default is the newest free model on OpenRouter', landed === 'openrouter/lab/newest-here:free', landed);
+  check('  never an OrcaRouter one', !String(landed).startsWith('orcarouter/'), landed);
+  await setRecommended({ free: 'auto' });
+}
+
 await store.close?.();
 removeTemp(process.env.DATA_DIR);
 

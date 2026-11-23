@@ -270,18 +270,12 @@ async function usableDefaultModel(userId, fallback) {
   const suggested = await suggestionFor(status).catch(() => null);
   if (suggested) return suggested.id;
 
-  if (status.openrouter?.configured) {
-    const [free] = await getStore()
-      .listSharedModels({ tier: 'free', sort: 'new', limit: 1 })
-      .catch(() => []);
-    if (free) return free.id;
-    // An OpenRouter key but an empty library — the daily refresh has not landed
-    // yet. Fall through rather than returning nothing.
-  }
-
-  // Another router's key alone (OrcaRouter's): Auto is OpenRouter's, so that router's own free tier.
+  // A router's key: the newest free model on that router, OpenRouter first, as the
+  // table orders them. Asked by provider: the newest free model of the whole library
+  // could be another router's, on an account with no key for it. A router
+  // with an empty library — the daily refresh has not landed yet — falls through.
   for (const router of openAiCompatibleIds()) {
-    if (router === 'openrouter' || !status[router]?.configured) continue;
+    if (!status[router]?.configured) continue;
     const [free] = await getStore()
       .listSharedModels({ tier: 'free', sort: 'new', limit: 1, provider: router })
       .catch(() => []);
