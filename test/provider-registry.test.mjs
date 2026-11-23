@@ -11,11 +11,22 @@
  *   node test/provider-registry.test.mjs
  */
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { removeTemp } from './lib/tmp.mjs';
 
 process.env.ENCRYPTION_KEY ||= 'provider-registry-test-encryption-key';
 process.env.SESSION_SECRET ||= 'provider-registry-test-session-secret';
 // The key checks below ask a stub, never the network; the suites that save made-up keys turn them off.
 process.env.KEY_CHECKS = 'on';
+// A store of its own, for the requests caught on their way to each router.
+process.env.DATA_DIR = path.join(os.tmpdir(), `ai-remote-provider-registry-${process.pid}`);
+delete process.env.DATABASE_URL;
+delete process.env.POSTGRES_URL;
+// Only the account's own keys below: a deployment key would be tried after them.
+delete process.env.OPENROUTER_API_KEY;
+delete process.env.ORCAROUTER_API_KEY;
+removeTemp(process.env.DATA_DIR);
 
 let failures = 0;
 let passed = 0;
@@ -65,7 +76,7 @@ section('the table: the two routers, and nothing else yet');
 section('OpenRouter, as the code had it');
 {
   const e = or();
-  check('its base URL (providers/index.js OPENROUTER_BASE)', e.baseURL === 'https://openrouter.ai/api/v1', e.baseURL);
+  check('its base URL, the one the dispatcher used before the table', e.baseURL === 'https://openrouter.ai/api/v1', e.baseURL);
   check('its deployment key (settings.js ENV_KEYS)', e.envKey === 'OPENROUTER_API_KEY', e.envKey);
   check('its key hint and keys page (catalog.js PROVIDERS)', e.keyHint === 'sk-or-v1-…' && e.console === 'https://openrouter.ai/keys', `${e.keyHint} ${e.console}`);
   const shape = PROVIDER_SHAPES.find(([id]) => id === 'openrouter')?.[1];
@@ -104,7 +115,7 @@ section('OpenRouter, as the code had it');
 section('OrcaRouter, as the code had it');
 {
   const e = orca();
-  check('its base URL (providers/index.js ORCAROUTER_BASE)', e.baseURL === 'https://api.orcarouter.ai/v1', e.baseURL);
+  check('its base URL, the one the dispatcher used before the table', e.baseURL === 'https://api.orcarouter.ai/v1', e.baseURL);
   check('its deployment key', e.envKey === 'ORCAROUTER_API_KEY', e.envKey);
   check('its key hint and keys page', e.keyHint === 'sk-orca-…' && e.console === 'https://www.orcarouter.ai/console', `${e.keyHint} ${e.console}`);
   const shape = PROVIDER_SHAPES.find(([id]) => id === 'orcarouter')?.[1];
@@ -164,6 +175,12 @@ section('what each module reads from the table is what it said before');
   const { mayReceiveGoogleData } = await import('../server/googleData.js');
   check('Google data: Anthropic, OpenAI and OpenRouter, never Gemini or OrcaRouter', ['anthropic', 'openai', 'openrouter'].every(mayReceiveGoogleData) && !['google', 'orcarouter', 'nope'].some(mayReceiveGoogleData));
   check('  each router as its entry says', ids().length > 0 && ids().every((id) => mayReceiveGoogleData(id) === entry(id).mayReceiveGoogleData));
+  // A closed set: a provider joins it only by changing this line, never by a new entry's default.
+  const receivers = ids().filter((id) => entry(id).mayReceiveGoogleData);
+  check('  and of the table, only OpenRouter may receive it', same(receivers, ['openrouter']), JSON.stringify(receivers));
+  // The Google-data path forces Strict only where `dataPolicy` is true (providers/index.js streamCompletion).
+  const unguarded = ids().filter((id) => entry(id).mayReceiveGoogleData && !entry(id).dataPolicy);
+  check('  each that may receives it as Strict, because it takes a data policy', ids().length > 0 && unguarded.length === 0, unguarded.join(', '));
 
   const routes = await import('../server/modelRoutes.js');
   check('the routers a model is reached through', same(routes.ROUTERS, ['openrouter', 'orcarouter']), JSON.stringify(routes.ROUTERS));
@@ -221,6 +238,81 @@ section('what each module reads from the table is what it said before');
   check('orcaHeaders, which the probe script uses, is the entry\'s', same(orcaHeaders(), orca().headers?.()), JSON.stringify(orcaHeaders()));
 }
 
+/*
+ * The fields above are only worth what reaches the wire. Read back from the table, a dispatcher
+ * that sent OpenRouter's headers and cache marker to every router, or replayed reasoning to
+ * any, passed every check before this one — and OrcaRouter, without its cost header, would
+ * have had every turn priced from our own table, peak hours and all. So each router's request
+ * is caught at `fetch` (the OpenAI SDK makes its client per call, and takes the global then)
+ * and read as the router would read it.
+ */
+let wireStore = null;
+section('what each router is actually sent');
+{
+  const { initStore } = await import('../server/store/index.js');
+  wireStore = await initStore();
+  const { setApiKey } = await import('../server/settings.js');
+  const { streamCompletion } = await import('../server/providers/index.js');
+  const uid = 'u-registry-wire';
+  await wireStore.createUser({ id: uid, email: 'wire@example.com', name: 'Wire', passwordHash: 'x', role: 'user' });
+  const KEYS = { openrouter: 'sk-or-v1-wire-suite-placeholder', orcarouter: 'sk-orca-wire-suite-placeholder' };
+  for (const [id, key] of Object.entries(KEYS)) await setApiKey(uid, id, key);
+
+  const chunk = (delta, finish = null) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+  // One turn through the real dispatcher: a Claude model (the one family the cache marker is
+  // for), Strict asked for, and a tool step behind it carrying OpenRouter's structured reasoning.
+  const sentTo = async (provider) => {
+    const caught = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = async (url, init = {}) => {
+      caught.push({ url: String(url), headers: new Headers(init.headers), body: JSON.parse(String(init.body || '{}')) });
+      return new Response(chunk({ role: 'assistant', content: 'Hi' }) + chunk({}, 'stop') + 'data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    let done = null;
+    try {
+      const model = 'anthropic/claude-wire-test';
+      const events = streamCompletion({
+        userId: uid,
+        entry: { id: `${provider}/${model}`, provider, model, label: 'Wire', context: 200_000, maxOutput: 8_000, reasoning: true, efforts: 'any' },
+        system: 'Be brief.',
+        messages: [
+          { role: 'user', text: 'Read the page.' },
+          { role: 'assistant', text: '', toolCalls: [{ id: 'call_1', name: 'web_fetch', input: { url: 'https://a.example' } }], raw: { openrouter: { reasoningDetails: [{ type: 'reasoning.text', text: 'Reading it first.', index: 0 }] } } },
+          { role: 'tool', results: [{ toolCallId: 'call_1', content: 'The page says hello.' }] },
+        ],
+        privacy: 'strict',
+        maskPersonal: false,
+        effort: 'high',
+      });
+      for await (const event of events) if (event.type === 'done') done = event;
+    } catch (err) {
+      caught.push({ error: String(err?.message || err) });
+    } finally {
+      globalThis.fetch = real;
+    }
+    return { caught, done };
+  };
+
+  const toOr = await sentTo('openrouter');
+  const toOrca = await sentTo('orcarouter');
+  const [a] = toOr.caught;
+  const [b] = toOrca.caught;
+  const ok = !!a?.body && !!b?.body && toOr.caught.length === 1 && toOrca.caught.length === 1;
+  check('one request each, and each turn finishes', ok && !!toOr.done && !!toOrca.done, JSON.stringify([toOr.caught.map((c) => c.error || c.url), toOrca.caught.map((c) => c.error || c.url)]));
+  if (ok) {
+    check('  to each router\'s own `/chat/completions`', a.url === `${or().baseURL}/chat/completions` && a.url === 'https://openrouter.ai/api/v1/chat/completions' && b.url === `${orca().baseURL}/chat/completions` && b.url === 'https://api.orcarouter.ai/v1/chat/completions', `${a.url} ${b.url}`);
+    check('  on each router\'s own key', a.headers.get('authorization') === `Bearer ${KEYS.openrouter}` && b.headers.get('authorization') === `Bearer ${KEYS.orcarouter}`);
+    const referer = process.env.PUBLIC_URL || 'https://github.com/';
+    check('the attribution headers go to both', [a, b].every((r) => r.headers.get('http-referer') === referer && r.headers.get('x-title') === 'Ephapse'), JSON.stringify([a.headers.get('x-title'), b.headers.get('x-title')]));
+    check('the cost header goes to OrcaRouter only', b.headers.get('x-orcarouter-include-cost') === 'true' && a.headers.get('x-orcarouter-include-cost') === null, JSON.stringify([a.headers.get('x-orcarouter-include-cost'), b.headers.get('x-orcarouter-include-cost')]));
+    check('the prompt-cache marker goes to OpenRouter only, on a Claude model', same(a.body.cache_control, { type: 'ephemeral' }) && !JSON.stringify(b.body).includes('cache_control'), JSON.stringify([a.body.cache_control, b.body.cache_control]));
+    check('under Strict, the data policy goes to OpenRouter only', same(a.body.provider, { data_collection: 'deny', zdr: true }) && b.body.provider === undefined && !JSON.stringify(b.body).includes('zdr'), JSON.stringify([a.body.provider, b.body.provider]));
+    check('OpenRouter is asked for `reasoning`, OrcaRouter for `reasoning_effort`', same(a.body.reasoning, { effort: 'high' }) && !('reasoning_effort' in a.body) && b.body.reasoning_effort === 'high' && !('reasoning' in b.body), JSON.stringify([a.body.reasoning, a.body.reasoning_effort, b.body.reasoning, b.body.reasoning_effort]));
+    const replayed = (r) => r.body.messages.some((m) => Array.isArray(m.reasoning_details) && m.reasoning_details.length);
+    check('stored reasoning is replayed to OpenRouter only', replayed(a) && !replayed(b) && !JSON.stringify(b.body).includes('reasoning_details'));
+  }
+}
+
 section('the browser\'s lists follow the table');
 {
   const keys = await import('../public/js/onboarding-keys.js');
@@ -242,6 +334,9 @@ section('the browser\'s lists follow the table');
   }
   check('every router\'s key shape is in the one list both sides read', ids().length > 0 && ids().every((id) => PROVIDER_SHAPES.some(([name, shape]) => name === id && shape === entry(id).keyShape)));
 }
+
+await wireStore?.close?.();
+removeTemp(process.env.DATA_DIR);
 
 console.log(
   failures === 0
