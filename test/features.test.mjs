@@ -3733,6 +3733,11 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
     /\*\*Deploy order:\*\* the four settings go on Vercel \(Production only\) before 1\.35\.0 reaches production/.test(notes) && /Preview deployments get none of them, so they keep files in the database, cannot open files kept in R2, and need no CORS entry/.test(notes) && /The bucket's location is Automatic \(the owner's choice, 2026-11-22\)/.test(notes) && !/Asia-Pacific|APAC|Production and Preview/.test(section135) &&
       /`http:\/\/localhost:5173`, a deliberate addition/.test(notes),
   );
+  // Final-review re-review: the README's settings row must agree with the guide (Production only).
+  check(
+    '  and the README puts the four settings on Production only, never Preview',
+    /R2_BUCKET[^\n]*Vercel \(Production only; Preview deployments get none/.test(read('README.md')) && !/R2_BUCKET[^\n]*Production and Preview/.test(read('README.md')),
+  );
   check(
     '  and says there is no rollback once a file is in R2: 1.34.0 by Instant Rollback, or unsetting a setting, makes those files fail; fix forward',
     /\*\*No rollback once a file is in R2:\*\*/.test(notes) && noRollback(notes),
