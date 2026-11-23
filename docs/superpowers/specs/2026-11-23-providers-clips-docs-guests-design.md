@@ -29,6 +29,9 @@
 | Parts 3 and 4 | Approved. |
 | Kilo (added 2026-11-23) | **Dropped** by the owner ("bỏ kilo đi vì tôi không cần nó nữa"). The release adds **Runcrate and CoArena** only. Every mention of Kilo below is superseded: no entry, no key page, no clip. |
 | Every surface, every provider (added 2026-11-23) | The owner: "đảm bảo các mục như usage, choose models,.. khác nữa đảm bảo không bỏ ots các providers mới này nhé cho đồng bộ full providers A-Z 100% perfect, accuracy, minh bạch, chính xác, thực tế, real-time". Every place that lists providers carries Runcrate and CoArena like the others: Usage, choosing a model, admin suggestions, pictures, the boot warning, log redaction and the rest. These places are built from the table. Each shows the provider's own live figures where the provider reports them, and each figure says whose it is. See *Design, part 1b*. |
+| Read the providers' docs in full (added 2026-11-23) | The owner: "bạn đảm bảo đọc các docs của các providers này để đảm bảo tận dụng full 100% A-Z", then "thêm cả 3 providers cũ luôn nhé". All five providers' docs were read and checked live; the findings are kept in the plan's workspace (`provider-docs-2026-11-23.md`). |
+| Who goes to CoArena (added 2026-11-23) | **Only someone who picks a CoArena model themselves**, with their own key or the shared one. CoArena's terms say it stores every prompt and reply, may include them in datasets it licenses, and that nothing sent can be withdrawn. So the model picker carries a one-line note saying what CoArena keeps. **Auto, guests and fallbacks never route anyone to CoArena.** |
+| The three existing providers (added 2026-11-23) | **The small, high-value improvements go in 1.36.0** (Task 2c), each checked live first. **The bigger ones go in 1.37.0**, listed under *Later*. |
 
 ## The providers, as their public docs state them (read 2026-11-23)
 
@@ -111,7 +114,55 @@ Adding OrcaRouter touched about 12 server modules (`catalog.js`, `index.js`, `op
   - Every provider's models are listed. Free models are marked as the provider itself marks them.
   - Models a provider has turned off are hidden.
   - Context, prices, tools, pictures and effort levels are read from the provider's rows.
-- **Admin suggestions and Auto** consider every provider's free models, within the admin's rules.
+- **Admin suggestions and Auto** consider every provider's free models, within the admin's rules. CoArena is the exception: Auto, guests and fallbacks never use it. Only a person's own pick sends anything there, and the picker says what CoArena keeps.
+
+## Design, part 1c: the three existing providers, to their docs (added 2026-11-23)
+
+These are small, high-value items for OpenRouter, OrcaRouter and Google, plus a few that apply to all five providers. **Each fact is checked live before it is relied on.** Where a check would cost money (a paid model), the wire test proves the request, and the fact is listed as unverified live.
+
+- **Who answered.** Every turn records and shows the model that actually answered, and the host where one is given:
+  - OpenRouter: the body's `model`, its `provider` field, and `openrouter_metadata`, which comes back when the request sends `X-OpenRouter-Metadata: enabled`.
+  - OrcaRouter: `X-Orca-Resolved-Model` and `X-Orca-Router`.
+  - CoArena: `x-coarena-model` and the substitution headers.
+  - Runcrate: the body's `model`.
+  - Google: `modelVersion`.
+
+  Aliases and routers (`openrouter/free`, `orcarouter/free`, `gemini-flash-latest`) stop hiding what served the turn.
+- **An answer cut off mid-stream is not stored as finished.** This covers an SSE chunk carrying `error` or `finish_reason: "error"` (OpenAI-compatible), and Gemini's stop reasons that are not a normal end.
+- **A free turn shows $0, not "unknown",** when the provider states the cost as 0.
+- **Plain sentences for more errors:**
+  - OpenRouter's 402 split by `error.metadata.limit_source`: key limit, balance, or in-flight budget.
+  - OrcaRouter's key quota, cycle spend limit, budget, `pre_consume_token_quota_failed`, 425 not-yet-available, and a key whose allowed list lacks `orcarouter/free`.
+  - Gemini's 429, which carries `retryDelay`: the wait is used, and the sentence says it.
+  - Rate-limit headers on a 429 are honoured.
+- **Cheaper paid turns through OrcaRouter.** `cache_control` for Claude models, and `prompt_cache_key` for OpenAI models; the docs say OrcaRouter forwards both unchanged. The stored history is untouched. OpenRouter gets `session_id` set to the chat id (an internal id, never an email), which keeps its cache sticky.
+- **Gemini:**
+  - The highest effort is sent where a model takes it (Gemini 4 Neon and Hydrogen take `xhigh`).
+  - The thinking form each model accepted is remembered, instead of being rediscovered by up to 4 retries.
+  - The copy stops promising what a free Google key lacks (Pro models, image generation, grounding). Image generation on a free key gets a plain sentence.
+  - A person whose own key has billing is told that grounding past Google's monthly allowance is billed.
+  - The free-tier figures shown carry the date they were read.
+- **OrcaRouter:**
+  - The per-model free ladders are read from the live shape (the hy4-preview ladder included).
+  - The data note says what its docs state: it does not train on prompts, logging is opt-in, the provider's terms apply per route, and the free tier's terms are not stated.
+  - Pictures sent through it reach Claude and Grok in a form they accept.
+- **OpenRouter:** the admin sees the deployment key's credits from `/credits`, with a warning before a negative balance breaks even free models.
+
+## Later (1.37.0): from the docs review, deliberately not in 1.36.0
+
+- **Exact billed cost per turn:** OpenRouter `/generation`, OrcaRouter `/v1/generation`, CoArena `/requests/{id}`. These answer late, so each needs a delayed lookup or reconciliation.
+- **Explicit context caching** on Gemini 3.x, for paid keys with large project sources. Storage is billed. Gemini 4 does not support it.
+- **Fallback chains.** OrcaRouter's paid fallback chains, capped at the primary's price; free ids go only as primary.
+- **Strict mode:** tag the models it can serve, from OpenRouter's `/endpoints/zdr`.
+- **OpenRouter routing:** `require_parameters` on tool turns, with the 503 "no provider" handled, and `max_price`.
+- **Google:**
+  - a monthly counter for grounding on a person's own Google key;
+  - the Files API for large media;
+  - URL context and code execution as server tools;
+  - the Batch API;
+  - implicit-cache-friendly prompt order (measure first).
+- **Structured outputs** where a provider enforces a schema.
+- **OpenRouter's `:exacto`** on tool-heavy turns.
 
 ## Design, part 2: clips that can be read
 

@@ -218,9 +218,81 @@ The owner, 2026-11-23: "đảm bảo các mục như usage, choose models,.. kh�
   - Effort levels per model from CoArena's `capabilities.efforts`, and Runcrate's equivalent if its rows have one, into the per-model effort facts (schema 48).
   - Context and prices from the rows, with `pricing.overrides` above `min_prompt_tokens` shown as the higher price.
   - Tools and pictures from `capabilities`.
-- [ ] **Step 4: Admin suggestions, Auto, pictures, the boot warning.** Every miss from Step 1, fixed so the table drives it.
+- [ ] **Step 4: Admin suggestions, Auto, pictures, the boot warning.** Fix every miss from Step 1, so that the table drives it.
+  - **The CoArena rule (owner, 2026-11-23).** Auto, admin-suggested defaults, fallbacks and guests never route to CoArena. Only a person's own pick sends a turn there.
+  - **How it is built.** Put a field on the registry entry (for example `onlyWhenPicked: true`, with a comment quoting the owner). Have every chooser read it.
+  - **Tests.** One test per chooser shows that CoArena is never chosen on anyone's behalf.
+  - **The picker.** It shows a one-line note on a CoArena model, in vi and en: CoArena keeps what it is sent and may include it in datasets it licenses, and nothing sent can be withdrawn.
 - [ ] **Step 5: Run the suites:** `provider-surfaces`, `new-providers`, `provider-registry`, `usage*`, `model-surface`, `autopick`, `free-shares`, `key-pool`, `confidential`, `i18n`, `server-i18n`, `features`. Then run lint and typecheck.
 - [ ] **Step 6:** Commit by path, as small commits, for example `feat(usage): Runcrate and CoArena figures live, each saying whose it is`.
+
+### Task 2c: The three existing providers, to their docs (added 2026-11-23)
+
+**The owner, 2026-11-23:**
+- "thêm cả 3 providers cũ luôn nhé" (add the three existing providers too).
+- Chose "Small ones now": the small, high-value items go into 1.36.0, the bigger ones into 1.37.0.
+
+**Where to look:**
+- The spec's *Design, part 1c* has the items.
+- The findings are in `.superpowers/sdd/2026-11-23-providers-clips-docs-guests/provider-docs-2026-11-23.md`: what was checked live, what came from the docs, and file:line pointers.
+
+**When it starts:** after Task 2b is approved.
+
+**The rule for each item:**
+1. Confirm the fact before building on it. Use a fixture copied from a live answer the controller supplies, or from the docs page quoted with its URL.
+2. Prove red first.
+3. Make one small commit.
+
+The controller runs any live call; a test never makes one. Where confirming an item would need a paid call, the wire test proves the request, and the item is marked as unverified live.
+
+- [ ] **Step 1: Who answered, for all five providers.**
+  - **One field, for every adapter:** an `answeredBy: { model, host? }` from each adapter. It is stored with the turn's usage and shown on the turn's model line.
+  - **Where each adapter reads it:**
+    - OpenRouter: the body's `model` plus its top-level `provider`. The request also sends `X-OpenRouter-Metadata: enabled`, and the adapter reads `openrouter_metadata.attempt`.
+    - OrcaRouter: `X-Orca-Resolved-Model` / `X-Orca-Router`. The controller confirms these live first.
+    - CoArena: `x-coarena-model` and `x-coarena-substituted-*`.
+    - Runcrate: the body's `model`.
+    - Google: `modelVersion`.
+  - **Display rule:** when the answering model differs from the one asked, the line says so plainly. Confidentiality (1.33.4) is unaffected: these are model and host names the person chose, not tools.
+- [ ] **Step 2: A cut-off answer is not stored as finished.**
+  - OpenAI-compatible streams: a chunk with `error`, or with `finish_reason: "error"`, ends the turn as failed with a plain sentence. Today `openaiCompatible.js:520-526` ignores it.
+  - Gemini: stop reasons other than a normal end (`SAFETY`, `RECITATION`, `MALFORMED_FUNCTION_CALL`, `OTHER` …) are read the same way.
+  - Tests use a fake stream for each provider.
+- [ ] **Step 3: $0 is free, not unknown.** A provider-stated `cost: 0` (`openaiCompatible.js:46`) is kept and shown as free.
+- [ ] **Step 4: Plain sentences, in vi and en.**
+  - **OpenRouter's 402**, split by `error.metadata.limit_source`:
+    - `openrouter_key_limit`
+    - `openrouter_credits`
+    - `openrouter_in_flight_budget`
+
+    A `reason: weight_exceeds_budget` gets no retry.
+  - **OrcaRouter's remaining errors:**
+    - key quota
+    - `access_denied` cycle limit
+    - `budget_exceeded`
+    - `pre_consume_token_quota_failed`
+    - 425 `model_not_yet_available`
+    - a key whose allowed models lack `orcarouter/free`
+  - **Gemini's 429:** the wait comes from `RetryInfo.retryDelay`.
+  - **Every 429:** `Retry-After` / `X-RateLimit-Reset` are honoured.
+  - Each one goes through `plainFailure` / `modelFailure`, with no vendor body.
+- [ ] **Step 5: Cheaper paid turns.**
+  - **Through OrcaRouter:** `cache_control` on Claude models and `prompt_cache_key` on OpenAI models. The docs say both are forwarded unchanged. Today `markCache: false` is set at `registry.js:302`.
+  - **On OpenRouter:** `session_id` = the chat id.
+  - **Tests:** wire tests (the `sentTo()` pattern) show what is sent, and that the stored history is unchanged. Live caching is unverified, because it needs a paid model.
+- [ ] **Step 6: Gemini.**
+  - **Effort:** `xhigh` is sent where the model takes it. `google.js:24-25` today sends HIGH for both xhigh and max.
+  - **Thinking form:** each model's accepted form (level, budget or none) is remembered per process, instead of up to 4 retries.
+  - **Copy, in vi and en:** `en.js:2142` "every key has Google's free tier", and its vi twin, say what a free key lacks (Pro models, image generation, grounding).
+  - **Image generation on a free key:** a plain sentence.
+  - **Grounding:** a line for a person whose own key has billing — grounding past Google's monthly allowance is billed.
+  - **Usage page:** the free-tier figures (`usage-detail.js:26-31`) carry the date they were read.
+- [ ] **Step 7: OrcaRouter.**
+  - **Free ladders:** `readFreePackage` is tested against a fixture copied from the live `/api/free-package/public`, which the controller supplies. Per-model ladders, such as hy4-preview's, are read.
+  - **Data note:** it says what the docs state, and that the free tier's terms are not stated.
+  - **Pictures to Claude and Grok:** they are sent in a form those models accept (an https URL, not base64). Fix it if not.
+- [ ] **Step 8: OpenRouter credits for the admin.** The admin sees the deployment key's `/credits` (`total_credits`, `total_usage`), with a warning before the balance goes negative. The docs say a negative balance makes even free models fail.
+- [ ] **Step 9: Run the suites.** Run every suite named in Tasks 1–2b, plus `orcarouter`, `fallback`, `fallback-live`, `usage*` and `confidential`, then lint and typecheck. Commit by path.
 
 ### Task 3: Sharp, paced clips from the app (the recorder, the player)
 
@@ -339,7 +411,7 @@ export function findFfmpeg() // Playwright's ffmpeg, or FFMPEG
   - `server/auth.js` (role `guest`; guests never take admin or billing paths);
   - `server/app.js` (`POST /api/guest`; guest-aware `requireAuth`);
   - `server/tools/definitions.js` (the withheld names for guests, through `availableTools`'s withheld parameter);
-  - `server/agent.js` (free models only for guests);
+  - `server/agent.js` (free models only for guests; never a CoArena model — the owner's rule, 2026-11-23, because CoArena keeps and may license what it is sent);
   - `server/freeTier.js` (guest caps);
   - `server/scheduler.js` (the 7-day sweep);
   - `server/store/pg.js` (guest rows, carry-over, sweep, caps);
