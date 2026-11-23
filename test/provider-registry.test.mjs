@@ -180,6 +180,12 @@ section('each refusal read in plain kinds, agreeing with how the key loop grades
   const graded = classify(failure(429, { code: 'free_rate_limited', metadata: { reason: 'err_free_rate' } }, new Headers({ 'retry-after': '41' })), 'orcarouter');
   check('  told whose error it is, it grades by that entry', graded.kind === 'RATE_LIMITED' && graded.retryAfterMs === 41_000, JSON.stringify(graded));
   check('  and an OrcaRouter word on another router\'s error is that router\'s to read, not OrcaRouter\'s', classify(failure(400, { code: 'free_rate_limited', metadata: { reason: 'err_free_prompt_cap' } }), 'openrouter').kind === 'FATAL');
+  // Review M8: metadata an SDK or a caller put on the error itself, beside no `.error`, is read too.
+  const beside = Object.assign(new Error('Free model capacity is limited right now.'), { status: 429, metadata: { reason: 'err_free_rate', retry_after_seconds: 11 } });
+  const besideGraded = classify(beside, 'orcarouter');
+  check('  OrcaRouter\'s metadata on the error itself, not under `.error`, is read as its own', besideGraded.kind === 'RATE_LIMITED' && besideGraded.retryAfterMs === 11_000, JSON.stringify(besideGraded));
+  const { __testing: dispatcher } = await import('../server/providers/index.js');
+  check('  refusalBody merges it under `error`, and keeps a code beside it', same(dispatcher.refusalBody?.(Object.assign(new Error('x'), { code: 'free_quota_exhausted', metadata: { reason: 'r' } })), { error: { metadata: { reason: 'r' }, code: 'free_quota_exhausted' } }), JSON.stringify(dispatcher.refusalBody?.(beside)));
 }
 
 section('what each module reads from the table is what it said before');
