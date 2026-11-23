@@ -176,6 +176,9 @@ export function contextRefusal(error) {
 
 /** The longest we will hold one request open waiting for a limit to lift. */
 const MAX_WAIT_MS = 60_000;
+// How long to wait for a place among a deployment key's open requests, and how many times.
+const OPEN_WAIT_MS = 2_000;
+const OPEN_TRIES = 15;
 
 /**
  * A header off an SDK error, whichever shape the SDK chose.
@@ -506,6 +509,28 @@ async function* streamAny(opts) {
     // Too long for free is the one another free model may take: the turn may move.
     return Object.assign(error, { code: why === 'card' || why === 'github' || why === 'terms' || why === 'too_long' ? `refused_${why}` : 'model_refused', ...(why === 'too_long' ? { upstream: true } : {}) });
   };
+  /*
+   * The deployment key's share, taken now — or after a wait, when its limit comes back soon and
+   * the request still has the time for it: a turn makes several requests, and on CoArena's
+   * 9 a minute it should wait for the minute, not fail on it (Important 3). Bounded by ROUNDS
+   * for a period; a place among the requests open at once is looked for again every 2 s.
+   */
+  async function* deploymentShare(key) {
+    let waited = 0;
+    for (let tries = 0; ; tries += 1) {
+      const share = await takeProviderCall(provider, new Date(), { key });
+      if (share.ok || share.refused) return share;
+      const left = share.open ? OPEN_WAIT_MS : share.until.getTime() - Date.now();
+      const fits = left > 0 && waited + left <= MAX_WAIT_MS && deadline - Date.now() - left >= MIN_ATTEMPT_MS && tries < (share.open ? OPEN_TRIES : ROUNDS - 1);
+      if (!fits) return share;
+      yield {
+        type: 'notice',
+        text: share.open ? `${label}: the deployment key has as many requests open as it may. Waiting ${Math.ceil(left / 1000)}s.` : `${label}: the deployment key's free requests are used for the moment. Waiting ${Math.ceil(left / 1000)}s.`,
+      };
+      await wait(left, signal);
+      waited += left;
+    }
+  }
   const expiredError = () => new Error(`${label}: your key has expired. Make a new one on ${label}, and add it in Settings → Providers.`);
   // The model turned off, or the free tier paused: every key would say the same, so said at once.
   const unavailableError = (why) =>
@@ -597,25 +622,6 @@ async function* streamAny(opts) {
         refused = 'the deployment key serves free models only — add your own key in Settings → Providers for this one';
         continue;
       }
-      // Everyone's turns share the deployment key's place in the provider's own limits
-      // (freeTier.js, one count for the whole deployment): past it, nobody's turn spends a
-      // request the provider would only refuse. Counted once a key, before its first attempt.
-      if (shared) {
-        const share = await takeProviderCall(provider, new Date(), { key });
-        if (share.refused) {
-          // Its account was refused for free models (markKeyRefused): not offered until the key changes.
-          gaveUp.add(key);
-          otherRefusal = true;
-          refused = 'the deployment key cannot serve this provider\'s free models just now';
-          continue;
-        }
-        if (!share.ok) {
-          gaveUp.add(key);
-          hold(share.until, share.per === 'week' ? 'monday' : share.per === 'day' ? '00:00Z' : null);
-          refused = 'the deployment key has used its share of the free requests for now';
-          continue;
-        }
-      }
       // From here the deployment pays, and the turn's own limits for that apply (agent.js).
       if (shared) onSharedKey?.();
       const which = shared ? 'the deployment key' : `key ${index + 1}`;
@@ -644,6 +650,30 @@ async function* streamAny(opts) {
         let done = null;
         const restored = shield ? restoring(shield) : (event) => [event];
 
+        // Everyone's turns share the deployment key's place in its provider's own limits
+        // (freeTier.js, one count for the whole deployment): past it, nobody's turn spends a
+        // request the provider would only refuse. Taken for every attempt — a retry, and the
+        // re-ask after a shrink, are requests too — and waited for when it comes back soon.
+        let release = null;
+        if (shared) {
+          const share = yield* deploymentShare(key);
+          if (share.refused) {
+            // Its account was refused for free models (markKeyRefused): not offered until the key changes.
+            gaveUp.add(key);
+            otherRefusal = true;
+            refused = 'the deployment key cannot serve this provider\'s free models just now';
+            break;
+          }
+          if (!share.ok) {
+            gaveUp.add(key);
+            if (share.until) hold(share.until, share.per === 'week' ? 'monday' : share.per === 'day' ? '00:00Z' : null);
+            else otherRefusal = true;
+            refused = 'the deployment key has used its share of the free requests for now';
+            break;
+          }
+          release = share.release;
+        }
+
         try {
           // No attempt waits for a first word past what is left of the request (HAR-012).
           const first = Math.max(MIN_ATTEMPT_MS, Math.min(STALL_FIRST_MS, deadline - Date.now()));
@@ -667,6 +697,8 @@ async function* streamAny(opts) {
         } finally {
           // The consumer stopped reading (a stop, a turn ending early).
           span.end({ done, aborted: true });
+          // Its place among the deployment key's open requests, given back however it ended.
+          await release?.();
         }
 
         // They pressed stop. This is not a failure to grade, and none of the

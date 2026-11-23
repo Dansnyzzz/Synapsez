@@ -144,6 +144,15 @@ const TIERS = {
 // itself says is spent — last. A provider not here is not counted on its deployment key.
 const PROVIDER_TIERS = { runcrate: ['runcrate'], coarena: ['coarena_minute', 'coarena'] };
 
+// How many requests a provider's deployment key may have open at once: CoArena's 2 a free
+// account (checked 2026-11-23; COARENA_FREE_AT_ONCE). One count for every instance, in a bucket
+// that lives two minutes from its first use, so a request an instance never gave back (it died
+// mid-call) is forgotten soon. A count lost when it lapses under requests still open costs at
+// most a refusal from the provider itself, which is waited out.
+const AT_ONCE = { coarena: () => num('COARENA_FREE_AT_ONCE', 2) };
+const OPEN_LIFE_MS = 120_000;
+const openBucket = (provider) => `open:${provider}`;
+
 export const FREE_SERVICES = Object.keys(TIERS);
 
 /** A service's bucket by period alone: a service not counted per key, or one of Firecrawl's shares, which are of every key's credits together. */
@@ -364,7 +373,7 @@ export async function exhaust(service, now = new Date(), { keyId = 'env' } = {})
 // ceilings here is not counted.
 export async function takeProviderCall(provider, now = new Date(), { key = null } = {}) {
   const tiers = PROVIDER_TIERS[provider];
-  if (!tiers) return { ok: true };
+  if (!tiers) return { ok: true, release: async () => {} };
   if (key && (await keyRefused(provider, key))) return { ok: false, refused: true };
   const taken = [];
   for (const service of tiers) {
@@ -376,7 +385,41 @@ export async function takeProviderCall(provider, now = new Date(), { key = null 
     const { per } = TIERS[service];
     return { ok: false, per, until: periodOf(per, now).ends };
   }
-  return { ok: true };
+  // Then a place among the requests open at once, given back when this one ends (`release`).
+  if (!(await openOne(provider))) {
+    for (const back of taken) await refund(back, 1, now);
+    return { ok: false, open: true };
+  }
+  let given = false;
+  const release = async () => {
+    if (given) return;
+    given = true;
+    await closeOne(provider);
+  };
+  return { ok: true, release };
+}
+
+// One more request open on a provider's deployment key, if it has room; not counted with the
+// ceilings off, and let through when the count cannot be read (the provider refuses by itself).
+async function openOne(provider) {
+  const limit = AT_ONCE[provider];
+  if (!limit || !freeTierOnly()) return true;
+  try {
+    const store = getStore();
+    const open = await store.addToCounter(openBucket(provider), 1, new Date(Date.now() + OPEN_LIFE_MS));
+    if (open <= limit()) return true;
+    await store.addToCounter(openBucket(provider), -1, new Date(Date.now() + OPEN_LIFE_MS));
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+async function closeOne(provider) {
+  if (!AT_ONCE[provider] || !freeTierOnly()) return;
+  await getStore()
+    .addToCounter(openBucket(provider), -1, new Date(Date.now() + OPEN_LIFE_MS))
+    .catch(() => {});
 }
 
 // The deployment key's account refused by its provider for free models until somebody acts —

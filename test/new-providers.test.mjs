@@ -627,6 +627,84 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
   check('a week runs Monday to Monday, UTC', monday.key === 'W2026-11-23' && monday.ends.toISOString() === '2026-11-30T00:00:00.000Z' && periodOf('week', new Date('2026-11-29T23:59:59Z')).key === 'W2026-11-23', JSON.stringify(monday));
 }
 
+section('the deployment key\'s short ceilings: waited for, counted per attempt, and two at once');
+{
+  const tiers = await import('../server/freeTier.js');
+  const { periodOf } = await import('../server/freeTierPeriod.js');
+  const minuteBucket = () => `free:coarena_minute:${periodOf('minute').key}`;
+  const counted = async () => Number((await store.readCounter(minuteBucket()).catch(() => 0)) || 0);
+  const steady = async () => {
+    const into = Date.now() % 60_000;
+    if (into > 50_000) await new Promise((resolve) => setTimeout(resolve, 60_000 - into + 50));
+  };
+  process.env.COARENA_API_KEY = `coa_${'Wt3yU6iO9p'.repeat(3)}Wt`;
+  try {
+    // A turn past the minute's ceiling waits for the minute, then answers (Important 3).
+    await steady();
+    process.env.COARENA_FREE_MINUTE = String((await counted()) + 1);
+    const fake = fakeOpenAI({ base: BASE.coarena, turns: [{ text: 'First.' }] });
+    const restore = serve([fake]);
+    const uid = await newUser();
+    const first = await turn({ userId: uid, entry: freeEntry('coarena') });
+    // Asleep while the minute turns: here, the count is taken back, as a new minute would have none.
+    const events = [];
+    const waits = [];
+    let error = null;
+    try {
+      for await (const event of streamCompletion({
+        userId: uid,
+        entry: freeEntry('coarena'),
+        system: 'Be brief.',
+        messages: [{ role: 'user', text: 'Again.' }],
+        privacy: 'standard',
+        maskPersonal: false,
+        effort: 'medium',
+        sleep: async (ms) => {
+          waits.push(ms);
+          await store.addToCounter(minuteBucket(), -(await counted()), periodOf('minute').ends);
+        },
+      })) events.push(event);
+    } catch (err) {
+      error = err;
+    }
+    restore();
+    const notice = events.find((e) => e.type === 'notice')?.text || '';
+    check('past the minute\'s ceiling, the turn waits for the minute and then answers', !first.error && !error && events.some((e) => e.type === 'text') && fake.chats().length === 2, error?.message || first.error?.message);
+    check('  one wait, no longer than what is left of the minute, said as a notice', waits.length === 1 && waits[0] > 0 && waits[0] <= 60_000 && /CoArena: the deployment key's free requests are used for the moment\. Waiting \d+s\./.test(notice), `${waits.join(',')} | ${notice}`);
+    check('  and the notice reads in Vietnamese too', translateMessage(notice, 'vi') !== notice, translateMessage(notice, 'vi'));
+
+    // Every attempt is counted: a retry after a busy reply is a request too.
+    process.env.COARENA_FREE_MINUTE = '1000';
+    const busyThenFine = fakeOpenAI({ base: BASE.coarena, turns: [{ refuse: { status: 503, body: { error: { code: 'server_busy', message: VENDOR } }, headers: { 'retry-after': '1' } } }, { text: 'Second try.' }] });
+    const restoreBusy = serve([busyThenFine]);
+    await steady();
+    const before = await counted();
+    const retried = await turn({ userId: await newUser(), entry: freeEntry('coarena') });
+    const after = await counted();
+    restoreBusy();
+    check('each attempt on the deployment key is counted: two requests, two in the minute\'s count', !retried.error && busyThenFine.chats().length === 2 && after - before === 2, `${busyThenFine.chats().length} requests, counted ${after - before}`);
+  } finally {
+    delete process.env.COARENA_API_KEY;
+    delete process.env.COARENA_FREE_MINUTE;
+  }
+
+  // Two at once: a third request waits for a place, and a place is given back when one ends.
+  const one = await tiers.takeProviderCall('coarena');
+  const two = await tiers.takeProviderCall('coarena');
+  const three = await tiers.takeProviderCall('coarena');
+  check('CoArena\'s deployment key holds two requests open at once, and refuses a third its place', one.ok && two.ok && three.ok === false && three.open === true, JSON.stringify([one.ok, two.ok, three]));
+  await one.release?.();
+  await one.release?.();
+  const four = await tiers.takeProviderCall('coarena');
+  check('  a place given back, once, is a place for the next', four.ok === true, JSON.stringify(four));
+  await two.release?.();
+  await four.release?.();
+  // Its week was marked spent above; a ceiling far off shows only the at-once count.
+  process.env.RUNCRATE_FREE_WEEKLY = '100000';
+  check('  and Runcrate, which states no such limit, is not counted that way', (await Promise.all([1, 2, 3].map(() => tiers.takeProviderCall('runcrate')))).every((share) => share.ok));
+  delete process.env.RUNCRATE_FREE_WEEKLY;
+}
+
 section('Google data is never sent to any of them');
 {
   const { mayReceiveGoogleData } = await import('../server/googleData.js');

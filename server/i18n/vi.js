@@ -987,6 +987,11 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   "{0}: today's free allowance is used. It comes back after 00:00 UTC, {1}.":
     '{0}: hạn mức miễn phí của hôm nay đã dùng hết. Hạn mức có lại sau 00:00 UTC, {1}.',
   '{0} is busy right now. Try again shortly.': '{0} đang bận. Hãy thử lại sau giây lát.',
+  // Waiting for the deployment key's place in its provider's limits (providers/index.js).
+  "{0}: the deployment key's free requests are used for the moment. Waiting {1}s.":
+    '{0}: key của bản triển khai đã dùng hết lượt miễn phí trong lúc này. Đang chờ {1} giây.',
+  '{0}: the deployment key has as many requests open as it may. Waiting {1}s.':
+    '{0}: key của bản triển khai đang mở đủ số yêu cầu cùng lúc cho phép. Đang chờ {1} giây.',
   // A provider refusing something other than the key, said with what to do (providers/index.js).
   "{0}'s free models need an account made with a GitHub account at least 30 days old, or a card on file. Sign in to {1} with GitHub and make the key there, or add a card.":
     'Model miễn phí của {0} cần tài khoản được tạo bằng một tài khoản GitHub đã dùng ít nhất 30 ngày, hoặc đã lưu thẻ. Hãy đăng nhập {1} bằng GitHub và tạo key ở đó, hoặc thêm thẻ.',
