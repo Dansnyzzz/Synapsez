@@ -3259,6 +3259,9 @@ export function createApp() {
     if (res.headersSent) return res.end();
     // A full account (owner, 2026-11-13): its own status and code, and words written for the person.
     if (err instanceof StorageFull) return res.status(422).json({ error: clientError(err), code: err.code });
+    // A file storage could not read or reach (final review I-6): its own sentence and status, from any
+    // route, never a generic 500. translateErrors puts the sentence in the reader's language.
+    if (isStorageError(err)) return res.status(err.status).json({ error: clientError(err) });
     // The request's own fault, which the body parser marks `expose` with a 4xx —
     // too large, not JSON — is said as that (CODE-078): "try again" cannot help.
     const status = Number(err?.status);

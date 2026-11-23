@@ -79,10 +79,10 @@ export class BlobUnavailable extends Error {
   }
 }
 
-// The file id's first 8 characters: the most of a key a log line may carry, and never the account.
+// The file id's first 8 characters: the most of a key a log line may carry.
 function keyHint(key) {
   const parts = String(key).split('/');
-  return parts.length === 4 && parts[0] === 'u' ? parts[2].slice(0, 8) : '';
+  return parts.length === 3 && parts[0] === 'f' ? parts[1].slice(0, 8) : '';
 }
 
 // A client per call: it holds the deployment's credentials and nothing of any account's, and

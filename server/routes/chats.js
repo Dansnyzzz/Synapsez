@@ -391,8 +391,11 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
       // The first message doubles as the title until the user renames it.
       const existing = await store.listMessages(req.user.id, chatId);
       if (existing.length === 1 || chat.title === 'New chat') {
-        // A message that is only a long paste is named from the words, not "pasted.txt".
-        const title = text || (await pastedOpening(req.user.id, files)) || files.map((f) => f.name).join(', ');
+        // A message that is only a long paste is named from the words, not "pasted.txt". The message
+        // is saved by now, so a paste that cannot be read just now (storage out of reach) names it by
+        // its files instead, and the message is never reported as failed (final review I-6).
+        const opening = text ? '' : await pastedOpening(req.user.id, files).catch(() => '');
+        const title = text || opening || files.map((f) => f.name).join(', ');
         await store.updateChat(req.user.id, chatId, { title: deriveTitle(title) });
       }
       res.status(201).json({ message });

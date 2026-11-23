@@ -63,13 +63,13 @@ const failure = (err) => String(err?.message || err).slice(0, 160);
 const KINDS = [
   {
     what: 'file',
-    list: `SELECT id, user_id FROM attachments
+    list: `SELECT id FROM attachments
             WHERE blob_key IS NULL AND data IS NOT NULL AND origin <> 'machine' AND pending_until IS NULL
               AND NOT (id = ANY($1::text[]))
          ORDER BY created_at, id LIMIT $2`,
     read: 'SELECT data AS text, mime, name FROM attachments WHERE id = $1 AND blob_key IS NULL AND data IS NOT NULL',
     bytesOf: (got) => ({ bytes: Buffer.from(got.text, 'base64'), stored: { ...storedTypeOf(got.mime), name: got.name } }),
-    keyOf: (row) => newBlobKey(row.user_id, row.id),
+    keyOf: (row) => newBlobKey(row.id),
     write: (id, key, etag, hash) => [
       'UPDATE attachments SET blob_key = $2, blob_etag = $3, data = NULL WHERE id = $1 AND blob_key IS NULL AND md5(data) = $4 RETURNING id',
       [id, key, etag, hash],
@@ -77,13 +77,13 @@ const KINDS = [
   },
   {
     what: 'version',
-    list: `SELECT id, user_id, attachment_id FROM attachment_versions
+    list: `SELECT id, attachment_id FROM attachment_versions
             WHERE blob_key IS NULL AND data IS NOT NULL AND NOT (id = ANY($1::text[]))
          ORDER BY created_at, id LIMIT $2`,
     read: 'SELECT data AS text, mime, name FROM attachment_versions WHERE id = $1 AND blob_key IS NULL AND data IS NOT NULL',
     bytesOf: (got) => ({ bytes: Buffer.from(got.text, 'base64'), stored: { ...storedTypeOf(got.mime), name: got.name } }),
     // Under the file it is a version of, at a write id of its own, as a rewrite leaves one.
-    keyOf: (row) => newBlobKey(row.user_id, row.attachment_id),
+    keyOf: (row) => newBlobKey(row.attachment_id),
     write: (id, key, etag, hash) => [
       'UPDATE attachment_versions SET blob_key = $2, blob_etag = $3, data = NULL WHERE id = $1 AND blob_key IS NULL AND md5(data) = $4 RETURNING id',
       [id, key, etag, hash],
@@ -91,7 +91,7 @@ const KINDS = [
   },
   ...['attachments', 'project_files'].map((table) => ({
     what: 'preview',
-    list: `SELECT id, user_id FROM ${table}
+    list: `SELECT id FROM ${table}
             WHERE thumb IS NOT NULL AND thumb_key IS NULL AND ${MOVABLE_PREVIEW} AND NOT (id = ANY($1::text[]))
          ORDER BY created_at, id LIMIT $2`,
     read: `SELECT thumb AS text FROM ${table} WHERE id = $1 AND thumb IS NOT NULL AND thumb_key IS NULL`,
@@ -100,7 +100,7 @@ const KINDS = [
       const picture = PICTURE.exec(got.text);
       return picture ? { bytes: Buffer.from(picture[2], 'base64'), stored: { type: picture[1], disposition: 'inline' } } : null;
     },
-    keyOf: (row) => `${newBlobKey(row.user_id, row.id)}-thumb`,
+    keyOf: (row) => `${newBlobKey(row.id)}-thumb`,
     write: (id, key, _etag, hash) => [`UPDATE ${table} SET thumb_key = $2, thumb = NULL WHERE id = $1 AND thumb_key IS NULL AND md5(thumb) = $3 RETURNING id`, [id, key, hash]],
   })),
 ];

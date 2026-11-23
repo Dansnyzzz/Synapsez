@@ -575,16 +575,35 @@ const docKey = (row, stamp = null) => `${row.id}:${stamp || contentTag(row)}`;
 // Keyed like the text (`docKey`), by the bytes they came out of and not the id alone (Task 4 review):
 // a rewrite keeps the id, so an instance that drew the old copy would otherwise go on handing out its
 // pictures for the new one, whichever instance did the rewrite.
+//
+// Bounded by what the pictures weigh, 60 MB an instance, rather than by how many documents (final
+// review M-7): six documents of 25 MB each held 150 MB, and six of a few pictures held almost nothing.
+// The oldest go first. A document whose pictures alone are past the bound is served from its read
+// and not kept. Each entry counts as at least 1 KB, so documents with no pictures cannot pile up.
 const documentMedia = new Map();
-const MEDIA_CACHE = 6;
+const MEDIA_CACHE_BYTES = 60 * 1024 * 1024;
+const MEDIA_ENTRY_MIN_BYTES = 1024;
 
 function rememberMedia(key, media) {
-  if (documentMedia.size >= MEDIA_CACHE && !documentMedia.has(key)) {
-    documentMedia.delete(documentMedia.keys().next().value);
+  const bytes = Math.max(MEDIA_ENTRY_MIN_BYTES, media.reduce((sum, picture) => sum + (picture?.data?.length || 0), 0));
+  documentMedia.delete(key);
+  if (bytes > MEDIA_CACHE_BYTES) return media;
+  let total = bytes;
+  for (const entry of documentMedia.values()) total += entry.bytes;
+  for (const [held, entry] of documentMedia) {
+    if (total <= MEDIA_CACHE_BYTES) break;
+    documentMedia.delete(held);
+    total -= entry.bytes;
   }
-  documentMedia.set(key, media);
+  documentMedia.set(key, { media, bytes });
   return media;
 }
+
+// The reads of a document under way for its pictures, one for each file and copy asked about (final
+// review I-3): a preview's thirty pictures, asked for at once, are one read and one parse.
+const mediaReads = new Map();
+// An ETag as the store records one, and as a picture's address carries it (`?v=`, previewOf).
+const CONTENT_TAG = /^[0-9a-f]{32}$/;
 
 /**
  * One picture from a document, by position.
@@ -595,17 +614,49 @@ function rememberMedia(key, media) {
  */
 export function mediaOf(row, index) {
   if (row.kind !== 'office') return null;
+  const media = mediaOfRow(row);
+  return media ? (media[Number(index)] ?? null) : null;
+}
+
+// The pictures of a document whose bytes are in hand, read out of it unless already held; null for one
+// that cannot be opened.
+function mediaOfRow(row) {
   const key = docKey(row);
-  let media = documentMedia.get(key);
-  if (!media) {
-    try {
-      const read = readOffice(officeFormat(row.name, row.mime), Buffer.from(row.data, 'base64'));
-      media = rememberMedia(key, read.media || []);
-    } catch {
-      return null;
-    }
+  const held = documentMedia.get(key);
+  if (held) return held.media;
+  try {
+    const read = readOffice(officeFormat(row.name, row.mime), Buffer.from(row.data, 'base64'));
+    return rememberMedia(key, read.media || []);
+  } catch {
+    return null;
   }
-  return media[Number(index)] ?? null;
+}
+
+// One picture out of a document, for the route its preview points at (final review I-3). `about` is
+// the file as listed, without its bytes (listAttachments), so whose it is has been settled before
+// anything is read. `tag` is the `?v=` of the picture's address: the ETag of the copy the preview was
+// drawn from. Its pictures, when this instance holds them, are served without reading the file; when
+// it does not, the file is read and opened once, however many of its pictures are asked for
+// meanwhile. Null when there is no such picture. A read storage refuses throws its own error.
+/** @param {string} userId @param {{ id: string, kind: string }} about @param {number|string} index @param {unknown} tag */
+export async function documentPicture(userId, about, index, tag) {
+  if (about?.kind !== 'office') return null;
+  const asked = CONTENT_TAG.test(String(tag ?? '')) ? `${about.id}:${tag}` : null;
+  const held = asked ? documentMedia.get(asked) : null;
+  let media = held?.media;
+  if (!media) {
+    const flight = asked || `${about.id}:live`;
+    let reading = mediaReads.get(flight);
+    if (!reading) {
+      reading = (async () => {
+        const row = await getStore().getAttachment(userId, about.id);
+        return row?.data && row.kind === 'office' ? mediaOfRow(row) : null;
+      })().finally(() => mediaReads.delete(flight));
+      mediaReads.set(flight, reading);
+    }
+    media = await reading;
+  }
+  return media ? (media[Number(index)] ?? null) : null;
 }
 
 async function readDocument(row, stamp = null) {
@@ -1241,6 +1292,37 @@ function zipListing(file) {
 const ZIP_LIST_MAX = 60;
 /** The most markup of one drawing the viewer is handed, in characters. */
 const SVG_PREVIEW_MAX = 2 * 1024 * 1024;
+// The most of a text file the viewer is handed (final review I-2): a deployment's answers stop at
+// 4.5 MB, and a file kept in storage can be 25 MB. Past 1 MB of the file, its start is shown, said
+// to be only that (`truncated`), and the rest downloads. JSON can write one byte as six (`\u0000`,
+// and a byte that is not UTF-8 as three), so the answer's own size is held to 3 MB as well.
+export const TEXT_PREVIEW_MAX = 1024 * 1024;
+const TEXT_PREVIEW_ANSWER_MAX = 3 * 1024 * 1024;
+
+// The start of a text file's bytes within those limits, cut where a character starts, and whether
+// that is all of it.
+export function textPreviewOf(bytes) {
+  let cut = Math.min(bytes.length, TEXT_PREVIEW_MAX);
+  // Back to the first byte of the character the cut falls in (a UTF-8 continuation byte is 10xxxxxx,
+  // and a character has at most three of them).
+  for (let back = 0; cut < bytes.length && back < 3 && cut > 0 && (bytes[cut] & 0xc0) === 0x80; back += 1) cut -= 1;
+  let text = bytes.subarray(0, cut).toString('utf8');
+  let truncated = cut < bytes.length;
+  while (text && Buffer.byteLength(JSON.stringify(text)) > TEXT_PREVIEW_ANSWER_MAX) {
+    text = text.slice(0, Math.floor(text.length / 2));
+    truncated = true;
+  }
+  return { text, truncated };
+}
+
+// Whether previewOf needs a file's bytes for it (final review M-2). A recording, a video, a picture and
+// a file nothing can draw are described from the row alone, and shown from their own address. A
+// drawing, a zip, and every kind with words in it are read.
+export function previewReadsBytes(row) {
+  if (/\.svg$/i.test(row?.name || '') || /^image\/svg\+xml/i.test(row?.mime || '')) return true;
+  if (row?.kind === 'binary') return /\.zip$/i.test(String(row.name || ''));
+  return !['audio', 'video', 'image'].includes(row?.kind);
+}
 
 /**
  * Everything needed to show one file: its text, and the structured preview.
@@ -1309,7 +1391,8 @@ export async function previewOf(row) {
   }
 
   if (row.kind === 'text') {
-    return { kind: 'text', format: row.name.split('.').pop().toLowerCase(), text: Buffer.from(row.data, 'base64').toString('utf8') };
+    const { text, truncated } = textPreviewOf(Buffer.from(row.data || '', 'base64'));
+    return { kind: 'text', format: row.name.split('.').pop().toLowerCase(), text, ...(truncated ? { truncated: true } : {}) };
   }
 
   if (row.kind === 'audio' || row.kind === 'video') return { kind: row.kind, format: row.name.split('.').pop().toLowerCase() };
@@ -1365,5 +1448,9 @@ export const __testing = {
   forgetReads() {
     documentText.clear();
     documentMedia.clear();
+  },
+  // What this instance holds of documents' pictures: which copies, and what they weigh (final review M-7).
+  heldMedia() {
+    return { keys: [...documentMedia.keys()], bytes: [...documentMedia.values()].reduce((sum, entry) => sum + entry.bytes, 0), ceiling: MEDIA_CACHE_BYTES };
   },
 };

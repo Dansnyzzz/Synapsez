@@ -1872,7 +1872,7 @@ section('a file goes straight to storage through a signed link, and is confirmed
     check('  never kept in a cache', big.headers.get('cache-control') === 'no-store', String(big.headers.get('cache-control')));
     check('  with the headers it was signed with: its stored type and its name', big.json?.headers?.['content-type'] === 'application/pdf' && /filename="report\.pdf"/.test(big.json?.headers?.['content-disposition'] || ''), JSON.stringify(big.json?.headers));
     const bigRow = await rowOf(big.json?.id);
-    check('  its row is in flight, at a key of its own, with no bytes', !!bigRow?.pending_until && String(bigRow?.blob_key).startsWith(`u/${pat.id}/${big.json?.id}/`) && bigRow?.data === null && Number(bigRow?.bytes) === 12 * MB, JSON.stringify({ p: bigRow?.pending_until, k: bigRow?.blob_key }));
+    check('  its row is in flight, at a key of its own, with no bytes', !!bigRow?.pending_until && String(bigRow?.blob_key).startsWith(`f/${big.json?.id}/`) && !String(bigRow?.blob_key).includes(pat.id) && bigRow?.data === null && Number(bigRow?.bytes) === 12 * MB, JSON.stringify({ p: bigRow?.pending_until, k: bigRow?.blob_key }));
     check('  it is listed nowhere and read by no getter', (await store.listAttachments(pat.id, [String(big.json?.id)])).length === 0 && !(await store.getAttachment(pat.id, String(big.json?.id))));
     check('  and it counts against the room by the size it declared', (await store.bytesOfUser(pat.id)) >= 12 * MB, String(await store.bytesOfUser(pat.id)));
 
@@ -2496,6 +2496,155 @@ section('a file kept in storage is fetched from there through a signed link; wha
     await ann.session.call('DELETE', '/api/chats/c-dl-shared/share');
     const afterUnshare = await raw(visitor, `/api/attachments/${sent.id}`);
     check('  a conversation no longer shared: no link handed out', [401, 404].includes(afterUnshare.status) && !afterUnshare.headers.get('location'), said(afterUnshare));
+  } catch (err) {
+    check('this section ran to its end', false, String(err?.stack || err).split('\n').slice(0, 3).join(' | '));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    blobs.__testing.reset();
+    await fake.close();
+  }
+}
+
+section('the final review of storage: a storage failure says so, a long text is shown in part, and what needs no bytes reads none');
+{
+  const blobs = await import('../server/blobs/index.js');
+  const { startFakeR2 } = await import('./helpers/fakeR2.mjs');
+  const { hashPassword } = await import('../server/crypto.js');
+  const { saveUpload, saveGenerated, __testing: reads } = await import('../server/attachments.js');
+  const { writeZip } = await import('../server/office/zip.js');
+  const crypto = await import('node:crypto');
+  const SETTINGS = { R2_ACCOUNT_ID: 'testaccount', R2_ACCESS_KEY_ID: 'test-access-key', R2_SECRET_ACCESS_KEY: 'test-secret-key', R2_BUCKET: 'test-bucket' };
+  const MB = 1024 * 1024;
+  const WORDING = 'File storage cannot be reached right now. Try again in a moment.';
+  const WORDING_VI = 'Không truy cập được kho tệp lúc này. Hãy thử lại sau ít phút.';
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const b64 = (text) => Buffer.from(text).toString('base64');
+  const fake = await startFakeR2({ bucket: SETTINGS.R2_BUCKET, accessKeyId: SETTINGS.R2_ACCESS_KEY_ID, secretAccessKey: SETTINGS.R2_SECRET_ACCESS_KEY });
+  const saved = Object.fromEntries(Object.keys(SETTINGS).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, SETTINGS);
+  blobs.__testing.useEndpoint(fake.url);
+  let accounts = 0;
+  const account = async (id) => {
+    const email = `${id}@example.com`;
+    const password = `${id}-long-enough-password`;
+    await store.createUser({ id, email, name: id, passwordHash: await hashPassword(password), role: 'user' });
+    const session = jar();
+    accounts += 1;
+    await session.call('POST', '/api/login', { email, password }, { headers: { 'x-real-ip': `10.73.0.${accounts}` } });
+    return { id, session };
+  };
+  const raw = (who, url, headers = {}) => fetch(`${base}${url}`, { redirect: 'manual', headers: { ...(who?.session?.value ? { Cookie: who.session.value } : {}), ...headers } });
+  // A Word document with `pictures.length` pictures, shaped the way Word shapes one (test/attachments.test.mjs).
+  const part = (text) => Buffer.from(text, 'utf8');
+  const docxWith = (pictures) =>
+    writeZip([
+      { name: '[Content_Types].xml', data: part('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>') },
+      { name: '_rels/.rels', data: part('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>') },
+      {
+        name: 'word/document.xml',
+        data: part(
+          `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:body><w:p><w:r><w:t>A report with pictures</w:t></w:r></w:p>${pictures
+            .map((_, i) => `<w:p><w:r><w:drawing><wp:inline><wp:docPr id="${i + 1}" name="Figure ${i + 1}" descr="Figure ${i + 1}"/><a:graphic><a:graphicData><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rId${i + 5}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`)
+            .join('')}</w:body></w:document>`,
+        ),
+      },
+      { name: 'word/_rels/document.xml.rels', data: part(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${pictures.map((_, i) => `<Relationship Id="rId${i + 5}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image${i + 1}.png"/>`).join('')}</Relationships>`) },
+      ...pictures.map((picture, i) => ({ name: `word/media/image${i + 1}.png`, data: picture })),
+    ]);
+
+  try {
+    const amy = await account('u-fr-amy');
+    const bo = await account('u-fr-bo');
+
+    // ── I-6: a storage failure outside the routes that catch one ──
+    const notes = await saveUpload(amy.id, { name: 'notes.txt', mime: 'text/plain', data: b64('words kept in storage') });
+    fake.failNext('GET', 503);
+    const failed = await amy.session.call('GET', `/api/attachments/${notes.id}/preview`);
+    check('a storage failure in a route that does not catch one (the preview): 503 and the storage sentence, never a 500', failed.status === 503 && failed.json?.error === WORDING, `${failed.status} ${JSON.stringify(failed.json)}`);
+    fake.failNext('GET', 503);
+    const failedVi = await amy.session.call('GET', `/api/attachments/${notes.id}/preview`, null, { headers: { 'x-language': 'vi' } });
+    check('  in the reader\'s language', failedVi.status === 503 && failedVi.json?.error === WORDING_VI, `${failedVi.status} ${JSON.stringify(failedVi.json)}`);
+    const fine = await amy.session.call('GET', `/api/attachments/${notes.id}/preview`);
+    check('  and once storage answers, the preview is there', fine.status === 200 && fine.json?.preview?.text === 'words kept in storage', `${fine.status}`);
+
+    // A message that is only a paste, sent while storage cannot be reached: the message is saved, so
+    // it is reported saved, and the conversation is named by the file.
+    await store.createChat(amy.id, { id: 'c-fr-paste', title: 'New chat', model: null });
+    const paste = await saveUpload(amy.id, { name: 'pasted.txt', mime: 'text/plain', data: b64('A long paste that would have named the conversation.') });
+    fake.failNext('GET', 503);
+    const sent = await amy.session.call('POST', '/api/chats/c-fr-paste/messages', { text: '', attachments: [paste.id] });
+    const named = (await store.getChat(amy.id, 'c-fr-paste'))?.title;
+    check('a message that is only a paste, sent while storage is out of reach: saved and said to be saved, named by its file', sent.status === 201 && !!sent.json?.message?.id && /pasted/.test(String(named)), `${sent.status} ${JSON.stringify(sent.json).slice(0, 100)} "${named}"`);
+
+    // ── I-2: a long text file ──
+    const line = 'A line of a long log, with a "quote"\tand a tab.\n';
+    const long = line.repeat(Math.ceil((6 * MB) / line.length));
+    const log = await saveUpload(amy.id, { name: 'long.log.txt', mime: 'text/plain', data: b64(long) });
+    const shown = await raw(amy, `/api/attachments/${log.id}/preview`);
+    const shownText = await shown.text();
+    const shownJson = JSON.parse(shownText);
+    check(
+      'a 6 MB text file: its preview is the first megabyte, said to be cut, and the answer is far under 4.5 MB',
+      shown.status === 200 && shownJson.preview?.truncated === true && shownJson.preview.text.length <= MB && long.startsWith(shownJson.preview.text) && Buffer.byteLength(shownText) < 3.5 * MB,
+      `${shown.status} ${Buffer.byteLength(shownText)} bytes, truncated ${shownJson.preview?.truncated}`,
+    );
+
+    // ── I-3: pictures out of a document ──
+    const pictures = [0, 1, 2].map((n) => Buffer.concat([Buffer.from(PNG, 'base64'), Buffer.from([n])]));
+    const docx = docxWith(pictures);
+    const report = await saveUpload(amy.id, { name: 'report.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', data: docx.toString('base64') });
+    const tag = crypto.createHash('md5').update(docx).digest('hex');
+    // A cold instance: nothing of the document held yet.
+    reads.forgetReads();
+    let gets = fake.gets;
+    const burst = await Promise.all([0, 1, 2, 0, 1, 2].map((n) => raw(amy, `/api/attachments/${report.id}/media/${n}?v=${tag}`)));
+    const burstBytes = await Promise.all(burst.map(async (res) => Buffer.from(await res.arrayBuffer())));
+    check(
+      "six of a document's pictures asked for at once: each the right picture, from one read of the document",
+      burst.every((res) => res.status === 200) && burstBytes.every((bytes, i) => bytes.equals(pictures[[0, 1, 2, 0, 1, 2][i]])) && fake.gets - gets === 1,
+      `${burst.map((res) => res.status).join(',')} ${fake.gets - gets} read(s)`,
+    );
+    gets = fake.gets;
+    for (const n of [2, 1, 0]) await (await raw(amy, `/api/attachments/${report.id}/media/${n}?v=${tag}`)).arrayBuffer();
+    check('  asked for again: from what is held, with no read at all', fake.gets === gets, `${fake.gets - gets} read(s)`);
+    const theirs = await raw(bo, `/api/attachments/${report.id}/media/0?v=${tag}`);
+    check("  another account asking for one: 404, and nothing read or handed over", theirs.status === 404 && fake.gets === gets && !Buffer.from(await theirs.arrayBuffer()).equals(pictures[0]), `${theirs.status} ${fake.gets - gets} read(s)`);
+    const missing = await raw(amy, `/api/attachments/${report.id}/media/9?v=${tag}`);
+    check('  a picture the document does not have: 404', missing.status === 404, String(missing.status));
+
+    // ── M-2: what needs only the row reads no bytes ──
+    const page = await saveGenerated(amy.id, { name: 'quiz.html', mime: 'text/html', data: b64('<p>a quiz</p>') });
+    gets = fake.gets;
+    const put = await amy.session.call('PUT', `/api/attachments/${page.id}/storage`, { key: 'score', value: 3 });
+    const got = await amy.session.call('GET', `/api/attachments/${page.id}/storage?key=score`);
+    const listed = await amy.session.call('GET', `/api/attachments/${page.id}/storage`);
+    const cleared = await amy.session.call('DELETE', `/api/attachments/${page.id}/storage?key=score`);
+    check(
+      "an artifact's storage, read, written and cleared, reads none of the artifact's bytes",
+      put.status === 200 && got.json?.value === 3 && listed.json?.values?.score === 3 && cleared.status === 200 && fake.gets === gets,
+      `${put.status} ${JSON.stringify(got.json)} ${cleared.status} ${fake.gets - gets} read(s)`,
+    );
+    const elsewhere = await bo.session.call('GET', `/api/attachments/${page.id}/storage`);
+    check("  and another account's is 404", elsewhere.status === 404, String(elsewhere.status));
+    gets = fake.gets;
+    const before = await amy.session.call('GET', `/api/attachments/${page.id}/share`);
+    const shared = await amy.session.call('POST', `/api/attachments/${page.id}/share`);
+    const after = await amy.session.call('GET', `/api/attachments/${page.id}/share`);
+    check('a share link, asked about and made, reads none of the bytes', before.json?.shared === false && shared.json?.shared === true && after.json?.path === shared.json?.path && fake.gets === gets, `${JSON.stringify(shared.json)} ${fake.gets - gets} read(s)`);
+    const sound = await saveUpload(amy.id, { name: 'clip.mp3', mime: 'audio/mpeg', data: b64('not really sound') });
+    const photo = await saveUpload(amy.id, { name: 'photo.png', mime: 'image/png', data: PNG });
+    gets = fake.gets;
+    const heard = await amy.session.call('GET', `/api/attachments/${sound.id}/preview`);
+    const seen = await amy.session.call('GET', `/api/attachments/${photo.id}/preview`);
+    const versions = await amy.session.call('GET', `/api/attachments/${page.id}/versions`);
+    check(
+      'the preview of a recording or a picture, and the list of a file\'s drafts, read none of the bytes',
+      heard.json?.preview?.kind === 'audio' && seen.json?.preview?.kind === 'image' && heard.json?.file?.version > 0 && versions.json?.current === 1 && fake.gets === gets,
+      `${JSON.stringify(heard.json?.preview)} ${JSON.stringify(seen.json?.preview)} ${versions.status} ${fake.gets - gets} read(s)`,
+    );
   } catch (err) {
     check('this section ran to its end', false, String(err?.stack || err).split('\n').slice(0, 3).join(' | '));
   } finally {

@@ -351,10 +351,12 @@ const READS_AT_ONCE = 4;
 const PREVIEW_MAX_BYTES = 200_000;
 const TRASH_BATCH = 2_000;
 const TRASH_REMOVE_PER_CALL = 8;
+// How long a key waits in the trash before it may be deleted (final review M-1).
+const TRASH_MIN_AGE_MS = 60 * 60_000;
 // How long a direct upload may be in flight before its row and object go (plan: 15 minutes).
 const PENDING_MINUTES = 15;
-// The columns that say where a row's bytes are. The store reads them and never hands them on: a key
-// carries the account's id, and a caller that wants one asks blobKeyOf.
+// The columns that say where a row's bytes are. The store reads them and never hands them on: a caller
+// that wants a key asks blobKeyOf, after the row has said whose file it is.
 const STORAGE_COLUMNS = ['blob_key', 'blob_etag', 'thumb_key', 'pending_until', 'words', 'words_etag'];
 // The most of a file's words kept beside it (schema 54, `attachments.words`): what a model is sent of
 // a document's words (server/attachments.js, OFFICE_MAX_CHARS).
@@ -595,10 +597,10 @@ export function createPgStore(connectionString) {
   // cloud computer (`origin: 'machine'`) has no bytes here at all and stays a row with empty `data`.
   // `etag` is what every later read is pinned to; putBlob refuses an answer without one, so a row
   // never records an empty one.
-  async function placeBytes(userId, id, { data, mime, name, origin = null }) {
+  async function placeBytes(id, { data, mime, name, origin = null }) {
     const base64 = String(data ?? '');
     if (blobBackend() !== 'r2' || origin === 'machine') return { data: base64, blobKey: null, blobEtag: null };
-    const key = newBlobKey(userId, id);
+    const key = newBlobKey(id);
     try {
       const { etag } = await putBlob(key, Buffer.from(base64, 'base64'), { ...storedTypeOf(mime), name });
       return { data: null, blobKey: key, blobEtag: etag || null };
@@ -610,12 +612,12 @@ export function createPgStore(connectionString) {
   // A preview, where this deployment keeps them (owner, 2026-11-20): a data URL in the row, or its
   // picture at the file's key with `-thumb`. A preview is a nicety, so one that cannot be kept is
   // dropped, never the reason a file is refused.
-  async function placeThumb(userId, id, thumb) {
+  async function placeThumb(id, thumb) {
     if (!thumb) return { thumb: null, thumbKey: null };
     if (blobBackend() !== 'r2') return { thumb, thumbKey: null };
     const picture = THUMB_URL.exec(String(thumb));
     if (!picture) return { thumb: null, thumbKey: null };
-    const key = `${newBlobKey(userId, id)}-thumb`;
+    const key = `${newBlobKey(id)}-thumb`;
     try {
       await putBlob(key, Buffer.from(picture[2], 'base64'), { type: picture[1], disposition: 'inline' });
       return { thumb: null, thumbKey: key };
@@ -2572,8 +2574,8 @@ export function createPgStore(connectionString) {
     // nothing, and taken back if the row does not go in.
     async createAttachment(userId, file) {
       const origin = file.origin || 'upload';
-      const placed = await placeBytes(userId, file.id, { data: file.data, mime: file.mime, name: file.name, origin });
-      const preview = await placeThumb(userId, file.id, file.thumb ?? null);
+      const placed = await placeBytes(file.id, { data: file.data, mime: file.mime, name: file.name, origin });
+      const preview = await placeThumb(file.id, file.thumb ?? null);
       try {
         const rows = await q(
           `INSERT INTO attachments (id, user_id, name, mime, kind, bytes, data, origin, source, chat_id, thumb, derived_from, blob_key, blob_etag, thumb_key)
@@ -2665,6 +2667,16 @@ export function createPgStore(connectionString) {
       );
       return withBytes(rows[0]);
     },
+    // A file as getAttachment gives it, without its bytes, for a caller that needs only what it is
+    // (final review M-2): nothing is read from storage. Null where getAttachment is null.
+    async getAttachmentMeta(userId, id) {
+      const rows = await q(
+        `SELECT id, name, mime, kind, bytes, origin, source, chat_id, derived_from, created_at
+           FROM attachments WHERE id = $1 AND user_id = $2 AND pending_until IS NULL`,
+        [id, userId],
+      );
+      return rows[0] ?? null;
+    },
     // Where a file's bytes are, for a route that hands out a signed link rather than the bytes
     // (schema 54): `blobKey` is null for a file still held in the database. Null when this account
     // has no such file, or it is a direct upload still in flight.
@@ -2676,20 +2688,21 @@ export function createPgStore(connectionString) {
     // Where a file's bytes were at `at`, chosen as getAttachmentAt chooses them (PRV-011), for the
     // shared-conversation route that hands out a signed link (Task 5): the file's own when it was
     // last written by then, otherwise the newest version written by then, with that version's key,
-    // name and type. Null where getAttachmentAt is null.
+    // name and type. Null where getAttachmentAt is null. `bytes` is that copy's size, so a fork can
+    // ask for its room before it reads any file (final review I-4).
     async blobKeyAt(userId, id, at) {
       if (!at) return null;
       const found = await q(
-        `SELECT blob_key, mime, name, origin, created_at <= $3::timestamptz AS settled
+        `SELECT blob_key, mime, name, bytes, origin, created_at <= $3::timestamptz AS settled
            FROM attachments WHERE id = $1 AND user_id = $2 AND pending_until IS NULL`,
         [id, userId, at],
       );
       const current = found[0];
       if (!current) return null;
-      const where = (row) => ({ blobKey: row.blob_key ?? null, mime: row.mime, name: row.name, origin: current.origin });
+      const where = (row) => ({ blobKey: row.blob_key ?? null, mime: row.mime, name: row.name, bytes: Number(row.bytes) || 0, origin: current.origin });
       if (current.settled) return where(current);
       const rows = await q(
-        `SELECT blob_key, mime, name
+        `SELECT blob_key, mime, name, bytes
            FROM attachment_versions
           WHERE user_id = $1 AND attachment_id = $2 AND created_at <= $3::timestamptz - interval '1 millisecond'
           ORDER BY created_at DESC, revision DESC
@@ -3142,7 +3155,7 @@ export function createPgStore(connectionString) {
       // writes the new one: both or neither, so the old key is never left held by nothing and the
       // trigger has nothing to queue. A key is never written over, so nothing is copied in storage.
       const revision = seen[0].n + 1;
-      const placed = await placeBytes(userId, id, { data, mime: mime ?? current.mime, name: name ?? current.name, origin: current.origin });
+      const placed = await placeBytes(id, { data, mime: mime ?? current.mime, name: name ?? current.name, origin: current.origin });
       let rows;
       try {
         rows = await q(
@@ -3384,9 +3397,9 @@ export function createPgStore(connectionString) {
     // declared, and 15 minutes to arrive. It is in no getter, list or shelf until it is finished,
     // and counts against the account's room from now (bytesOfUser).
     async createPendingUpload(userId, { id, name, mime, kind, bytes, chatId = null, blobKey }) {
-      // Only a key made for this account and this file (newBlobKey), so no row can point at
-      // another account's object.
-      const prefix = `u/${userId}/${id}/`;
+      // Only a key made for this file (newBlobKey, `f/<id>/<write>`), so no row can point at another
+      // file's object. The key names no account (final review M-3): the row's user_id says whose it is.
+      const prefix = `f/${id}/`;
       if (typeof blobKey !== 'string' || !blobKey.startsWith(prefix) || !/^[0-9a-f-]{36}$/.test(blobKey.slice(prefix.length))) {
         throw new Error('That upload does not belong to this account.');
       }
@@ -3413,7 +3426,7 @@ export function createPgStore(connectionString) {
     async finishPendingUpload(userId, id, { bytes, thumb = null, kind = null, etag = null }) {
       const tag = recordableEtag(etag);
       if (!tag) throw new Error('An upload cannot be finished without the ETag of the file that arrived.');
-      const preview = await placeThumb(userId, id, thumb);
+      const preview = await placeThumb(id, thumb);
       let rows;
       try {
         rows = await q(
@@ -3456,14 +3469,21 @@ export function createPgStore(connectionString) {
     // A key whose delete failed goes to the back of the queue (review, M-4), so keys that can never
     // be deleted cannot fill every run's batch and stall the rest behind them. `limit` is how many
     // keys one run takes up, at most 2,000.
-    async emptyBlobTrash({ budgetMs = 20_000, limit = TRASH_BATCH } = {}) {
+    // A key is taken up only once it has waited `minAgeMs`, an hour unless a test says less (final
+    // review M-1). A key can be queued while a row may still come to hold it: an upload in its 15
+    // minutes, or a write whose reply was lost while the database committed it. The run spares a key
+    // a row holds when it looks, and an hour is far past the last moment such a row could appear.
+    async emptyBlobTrash({ budgetMs = 20_000, limit = TRASH_BATCH, minAgeMs = TRASH_MIN_AGE_MS } = {}) {
       if (blobBackend() !== 'r2') {
         const waiting = await q('SELECT COUNT(*)::int AS n FROM blob_trash');
         return { removed: 0, kept: Number(waiting[0]?.n) || 0 };
       }
       const startedAt = Date.now();
       const take = Math.min(Math.max(Math.trunc(Number(limit)) || TRASH_BATCH, 1), TRASH_BATCH);
-      const batch = (await q('SELECT key FROM blob_trash ORDER BY queued_at, key LIMIT $1', [take])).map((r) => r.key);
+      const age = Number.isFinite(Number(minAgeMs)) ? Math.max(0, Math.trunc(Number(minAgeMs))) : TRASH_MIN_AGE_MS;
+      const batch = (
+        await q(`SELECT key FROM blob_trash WHERE queued_at <= NOW() - ($2::float8 * interval '1 millisecond') ORDER BY queued_at, key LIMIT $1`, [take, age])
+      ).map((r) => r.key);
       if (!batch.length) return { removed: 0, kept: 0 };
       const held = await q(
         `DELETE FROM blob_trash t
@@ -4166,7 +4186,7 @@ export function createPgStore(connectionString) {
     },
     async addProjectFile(userId, projectId, file) {
       // The preview first, where previews are kept, and taken back if the row does not go in.
-      const preview = await placeThumb(userId, file.id, file.thumb ?? null);
+      const preview = await placeThumb(file.id, file.thumb ?? null);
       let rows;
       try {
         rows = await q(

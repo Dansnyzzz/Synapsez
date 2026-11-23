@@ -115,7 +115,7 @@ export function mountFileRoutes(api, { wrap, body }) {
         throw err;
       }
       const id = crypto.randomUUID();
-      const blobKey = newBlobKey(req.user.id, id);
+      const blobKey = newBlobKey(id);
       // In flight for 15 minutes, and counted against the room by the size it declared until then.
       await store.createPendingUpload(req.user.id, { id, name: file.name, mime: file.mime, kind: file.kind, bytes: file.bytes, chatId: null, blobKey });
       let link;
@@ -489,7 +489,8 @@ export function mountFileRoutes(api, { wrap, body }) {
   api.get(
     '/attachments/:id/storage',
     wrap(async (req, res) => {
-      const file = await getStore().getAttachment(req.user.id, req.params.id);
+      // Whether this account has the file is all that is asked, so its bytes are not read (final review M-2).
+      const file = await getStore().getAttachmentMeta(req.user.id, req.params.id);
       if (!file) return res.status(404).json({ error: 'Not found' });
       const all = await listArtifactStorage(req.user.id, req.params.id);
       if (req.query.key == null) {
@@ -516,7 +517,7 @@ export function mountFileRoutes(api, { wrap, body }) {
   api.put(
     '/attachments/:id/storage',
     wrap(async (req, res) => {
-      const file = await getStore().getAttachment(req.user.id, req.params.id);
+      const file = await getStore().getAttachmentMeta(req.user.id, req.params.id);
       if (!file) return res.status(404).json({ error: 'Not found' });
       try {
         const count = await setArtifactValue(req.user.id, req.params.id, req.body?.key, req.body?.value);
@@ -530,7 +531,7 @@ export function mountFileRoutes(api, { wrap, body }) {
   api.delete(
     '/attachments/:id/storage',
     wrap(async (req, res) => {
-      const file = await getStore().getAttachment(req.user.id, req.params.id);
+      const file = await getStore().getAttachmentMeta(req.user.id, req.params.id);
       if (!file) return res.status(404).json({ error: 'Not found' });
       // No key means clear the artifact's whole bucket.
       const count = await deleteArtifactValue(req.user.id, req.params.id, req.query.key ?? null);
@@ -593,7 +594,8 @@ export function mountFileRoutes(api, { wrap, body }) {
     '/attachments/:id',
     wrap(async (req, res) => {
       const store = getStore();
-      const file = await store.getAttachment(req.user.id, req.params.id);
+      // What it is and what it is called: the rewrite is built from the source sent, never these bytes.
+      const file = await store.getAttachmentMeta(req.user.id, req.params.id);
       if (!file) return res.status(404).json({ error: 'Not found' });
       if (file.origin !== 'generated') {
         return res.status(400).json({ error: 'That file was uploaded, so there is no source to rewrite.' });
@@ -615,6 +617,7 @@ export function mountFileRoutes(api, { wrap, body }) {
         res.json({ file: saved });
       } catch (err) {
         if (err instanceof StorageFull) return res.status(422).json({ error: clientError(err), code: err.code });
+        if (isStorageError(err)) return storageRefused(res, err);
         res.status(400).json({ error: clientError(err) });
       }
     }),

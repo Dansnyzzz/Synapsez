@@ -95,8 +95,8 @@ const b64 = (text) => Buffer.from(text).toString('base64');
 // A real one-pixel PNG, so a preview read back can be told for what it is.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const THUMB = `data:image/png;base64,${PNG}`;
-const FILE_KEY = /^u\/[^/]+\/[^/]+\/[0-9a-f-]{36}$/;
-const THUMB_KEY = /^u\/[^/]+\/[^/]+\/[0-9a-f-]{36}-thumb$/;
+const FILE_KEY = /^f\/[^/]+\/[0-9a-f-]{36}$/;
+const THUMB_KEY = /^f\/[^/]+\/[0-9a-f-]{36}-thumb$/;
 
 const rowOf = async (id) => (await sql.query('SELECT * FROM attachments WHERE id = $1', [id]))[0];
 const versionsOf = (id) => sql.query('SELECT * FROM attachment_versions WHERE attachment_id = $1 ORDER BY revision', [id]);
@@ -163,13 +163,13 @@ try {
     const putsBefore = fake.puts;
     const up = await upload(alice, 'notes.txt', 'Plain words, kept elsewhere.', { thumb: THUMB });
     const row = await rowOf(up.id);
-    check('object storage: the row has a key', FILE_KEY.test(row?.blob_key || '') && row.blob_key.startsWith(`u/${alice}/${up.id}/`), String(row?.blob_key));
+    check('object storage: the row has a key', FILE_KEY.test(row?.blob_key || '') && row.blob_key.startsWith(`f/${up.id}/`) && !row.blob_key.includes(alice), String(row?.blob_key));
     check('  and no bytes of its own', row?.data === null);
     check('  and the ETag the store answered', row?.blob_etag === md5(Buffer.from('Plain words, kept elsewhere.')), String(row?.blob_etag));
     const object = fake.objects.get(row?.blob_key);
     check('  the stand-in has the bytes', object?.body.toString() === 'Plain words, kept elsewhere.');
     check('  stored as its stored type: text is a download', object?.type === 'application/octet-stream' && /^attachment/.test(object?.disposition || ''), `${object?.type} ${object?.disposition}`);
-    check('  its preview at its own key, and none in the row', THUMB_KEY.test(row?.thumb_key || '') && row.thumb_key.startsWith(`u/${alice}/${up.id}/`) && row?.thumb === null, `${row?.thumb_key} ${String(row?.thumb).slice(0, 30)}`);
+    check('  its preview at its own key, and none in the row', THUMB_KEY.test(row?.thumb_key || '') && row.thumb_key.startsWith(`f/${up.id}/`) && !row.thumb_key.includes(alice) && row?.thumb === null, `${row?.thumb_key} ${String(row?.thumb).slice(0, 30)}`);
     const shot = fake.objects.get(row?.thumb_key);
     check('  the preview stored as a picture, inline', shot?.type === 'image/png' && /^inline/.test(shot?.disposition || '') && shot?.body.toString('base64') === PNG, `${shot?.type} ${shot?.disposition}`);
     check('  two writes, both before the row', fake.puts - putsBefore === 2, `${fake.puts - putsBefore}`);
@@ -345,7 +345,7 @@ try {
     {
       const up = await upload(alice, 'shot.txt', 'with a preview', { thumb: THUMB });
       const old = (await rowOf(up.id)).thumb_key;
-      await queues('replacing a preview: the old one', [old], () => sql.query(`UPDATE attachments SET thumb_key = $2 WHERE id = $1`, [up.id, `${blobs.newBlobKey(alice, up.id)}-thumb`]));
+      await queues('replacing a preview: the old one', [old], () => sql.query(`UPDATE attachments SET thumb_key = $2 WHERE id = $1`, [up.id, `${blobs.newBlobKey(up.id)}-thumb`]));
     }
   });
 
@@ -359,7 +359,7 @@ try {
       await store.deleteGeneratedFile(bob, doc.id);
     }
     const deletesBefore = fake.deletes;
-    const run = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    const run = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     check('it removes the objects', victims.every((key) => !fake.objects.has(key)) && fake.deletes - deletesBefore === 3, `${fake.deletes - deletesBefore} deletes`);
     check('  clears their rows', (await trashed()).size === 0);
     check('  and says so', run?.removed === 3 && run?.kept === 0, JSON.stringify(run));
@@ -371,11 +371,11 @@ try {
       await store.deleteGeneratedFile(bob, doc.id);
     }
     fake.failNext('DELETE', 503);
-    const partly = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    const partly = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     const left = [...(await trashed())];
     check('a delete that fails keeps its key for next time', left.length === 1 && again.includes(left[0]) && fake.objects.has(left[0]), JSON.stringify(left));
     check('  and the rest go', partly?.removed === 2 && partly?.kept === 1, JSON.stringify(partly));
-    const next = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    const next = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     check('  the next run takes it', next?.removed === 1 && (await trashed()).size === 0 && !fake.objects.has(left[0]), JSON.stringify(next));
 
     // Keys a row still holds, queued by hand: the file's, its preview's, a version's, a shelf preview's.
@@ -388,7 +388,7 @@ try {
     const held = [...(await keysOf(doc.id)), (await rowOf(up.id)).thumb_key, shelfRow.thumb_key];
     for (const key of held) await sql.query('INSERT INTO blob_trash (key) VALUES ($1) ON CONFLICT DO NOTHING', [key]);
     const deletesHeld = fake.deletes;
-    const spared = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    const spared = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     check('a key a row still holds is dropped from the trash', (await trashed()).size === 0, JSON.stringify(spared));
     check('  without deleting the object', held.every((key) => fake.objects.has(key)) && fake.deletes === deletesHeld, `${fake.deletes - deletesHeld} deletes`);
     check('  and every file still reads', (await store.getAttachment(bob, doc.id))?.data === b64('held, again') && (await store.getAttachmentVersion(bob, doc.id, 1))?.data === b64('held'));
@@ -396,7 +396,7 @@ try {
     // The budget: twenty keys, the first batch slowed past it by one delete that is never answered.
     const many = [];
     for (let i = 0; i < 20; i += 1) {
-      const key = blobs.newBlobKey(bob, `budget-${i}`);
+      const key = blobs.newBlobKey(`budget-${i}`);
       await blobs.putBlob(key, Buffer.from(`b${i}`), blobs.storedTypeOf('text/plain'));
       many.push(key);
       await sql.query('INSERT INTO blob_trash (key) VALUES ($1)', [key]);
@@ -405,35 +405,35 @@ try {
     fake.hangNext('DELETE');
     const deletesBudget = fake.deletes;
     const startedAt = Date.now();
-    const short = await store.emptyBlobTrash({ budgetMs: 100 });
+    const short = await store.emptyBlobTrash({ budgetMs: 100, minAgeMs: 0 });
     const took = Date.now() - startedAt;
     blobs.__testing.useDeadline();
     check('it stops at its budget: one batch of eight, then no more', fake.deletes - deletesBudget === 8 && short?.removed === 7 && short?.kept === 13, `${fake.deletes - deletesBudget} deletes, ${JSON.stringify(short)}, ${took} ms`);
     check('  leaving the rest queued', (await trashed()).size === 13);
-    const rest = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    const rest = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     check('  which the next run takes', rest?.removed === 13 && (await trashed()).size === 0 && many.every((key) => !fake.objects.has(key)), JSON.stringify(rest));
 
     // Task 2 review, M-4: a key that can never be deleted goes to the back of the queue, so it
     // cannot stall the keys behind it. One a run takes up (`limit: 1`) makes the order matter: the
     // stuck key is the oldest, and with nothing moving it every run would take it and only it.
     const stuck = 'never-a-usable-key';
-    const behind = blobs.newBlobKey(bob, 'behind');
+    const behind = blobs.newBlobKey('behind');
     await blobs.putBlob(behind, Buffer.from('behind'), blobs.storedTypeOf('text/plain'));
     await sql.query(`INSERT INTO blob_trash (key, queued_at) VALUES ($1, NOW() - INTERVAL '1 hour'), ($2, NOW() - INTERVAL '1 minute')`, [stuck, behind]);
-    const first = await store.emptyBlobTrash({ budgetMs: 20_000, limit: 1 });
+    const first = await store.emptyBlobTrash({ budgetMs: 20_000, limit: 1, minAgeMs: 0 });
     const [{ moved }] = await sql.query(`SELECT queued_at > NOW() - INTERVAL '10 seconds' AS moved FROM blob_trash WHERE key = $1`, [stuck]);
     check('a key whose delete failed goes to the back of the queue', first?.removed === 0 && first?.kept === 1 && moved === true, `${JSON.stringify(first)} moved ${moved}`);
-    const second = await store.emptyBlobTrash({ budgetMs: 20_000, limit: 1 });
+    const second = await store.emptyBlobTrash({ budgetMs: 20_000, limit: 1, minAgeMs: 0 });
     check('  so the next run reaches the key behind it', second?.removed === 1 && !fake.objects.has(behind) && !(await trashed()).has(behind), JSON.stringify(second));
-    const third = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    const third = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     check('  and the stuck one stays queued, tried again each run', third?.removed === 0 && third?.kept === 1 && (await trashed()).has(stuck), JSON.stringify(third));
     await clearTrash();
 
     useDb();
-    const parked = blobs.newBlobKey(bob, 'parked');
+    const parked = blobs.newBlobKey('parked');
     await sql.query('INSERT INTO blob_trash (key) VALUES ($1)', [parked]);
     const deletesDb = fake.deletes;
-    const idle = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    const idle = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     check('with the database backend it deletes nothing and keeps the queue', idle?.removed === 0 && idle?.kept === 1 && (await trashed()).has(parked) && fake.deletes === deletesDb, JSON.stringify(idle));
     useR2();
     await clearTrash();
@@ -445,6 +445,8 @@ try {
     const doc = await generated(bob, 'swept.md', 'swept');
     const key = (await rowOf(doc.id)).blob_key;
     await store.deleteGeneratedFile(bob, doc.id);
+    // Queued over an hour ago, so the sweep's own run, with the hour it waits by default, takes it.
+    await sql.query(`UPDATE blob_trash SET queued_at = NOW() - INTERVAL '61 minutes' WHERE key = $1`, [key]);
     const real = store.emptyBlobTrash;
     const asked = [];
     store.emptyBlobTrash = (options) => {
@@ -457,8 +459,33 @@ try {
     } finally {
       store.emptyBlobTrash = real;
     }
-    check('sweep() runs it with a 20 s budget', asked.length === 1 && asked[0]?.budgetMs === 20_000, JSON.stringify(asked));
+    check('sweep() runs it with a 20 s budget, and the hour a key waits left as it is', asked.length === 1 && asked[0]?.budgetMs === 20_000 && asked[0]?.minAgeMs === undefined, JSON.stringify(asked));
     check('  and the object is gone', !fake.objects.has(key) && !(await trashed()).has(key));
+  });
+
+  // Final review M-1: a key waits in the trash at least an hour before it is deleted, so a row still
+  // being committed by a write whose reply was lost is never left pointing at nothing.
+  await part('the trash keeps a key at least an hour', async () => {
+    useR2();
+    await clearTrash();
+    const doc = await generated(bob, 'fresh.md', 'deleted just now');
+    const key = (await rowOf(doc.id)).blob_key;
+    await store.deleteGeneratedFile(bob, doc.id);
+    const deletesBefore = fake.deletes;
+    const fresh = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('a key queued just now is kept: not deleted, still queued', fake.objects.has(key) && (await trashed()).has(key) && fake.deletes === deletesBefore && fresh?.removed === 0, JSON.stringify(fresh));
+    await sql.query(`UPDATE blob_trash SET queued_at = NOW() - INTERVAL '59 minutes' WHERE key = $1`, [key]);
+    const nearly = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('  and so is one queued 59 minutes ago', fake.objects.has(key) && (await trashed()).has(key) && fake.deletes === deletesBefore && nearly?.removed === 0, JSON.stringify(nearly));
+    await sql.query(`UPDATE blob_trash SET queued_at = NOW() - INTERVAL '61 minutes' WHERE key = $1`, [key]);
+    const aged = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    check('  one queued over an hour ago is deleted', !fake.objects.has(key) && !(await trashed()).has(key) && aged?.removed === 1, JSON.stringify(aged));
+    const other = await generated(bob, 'other.md', 'also deleted just now');
+    const otherKey = (await rowOf(other.id)).blob_key;
+    await store.deleteGeneratedFile(bob, other.id);
+    const asked = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
+    check('  and a test may ask for less (minAgeMs)', !fake.objects.has(otherKey) && asked?.removed === 1, JSON.stringify(asked));
+    await clearTrash();
   });
 
   await part('pending uploads', async () => {
@@ -468,7 +495,7 @@ try {
     const roomBefore = await store.bytesOfUser(bob);
     const billedBefore = (await store.storageBytesByUser([bob])).get(bob);
     const id = crypto.randomUUID();
-    const key = blobs.newBlobKey(bob, id);
+    const key = blobs.newBlobKey(id);
     const pending = await store.createPendingUpload(bob, { id, name: 'big.pdf', mime: 'application/pdf', kind: 'document', bytes: 12 * MB, chatId: where, blobKey: key });
     check('createPendingUpload makes a row', !!pending && (await rowOf(id))?.pending_until !== null && (await rowOf(id))?.data === null && (await rowOf(id))?.blob_key === key);
     check('it counts in bytesOfUser, by its declared size', (await store.bytesOfUser(bob)) - roomBefore === 12 * MB, `${(await store.bytesOfUser(bob)) - roomBefore}`);
@@ -481,7 +508,7 @@ try {
     check('  and not to another account', (await store.getPendingUpload(alice, id)) === null);
 
     const office = crypto.randomUUID();
-    await store.createPendingUpload(bob, { id: office, name: 'deck.pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', kind: 'office', bytes: 1000, chatId: where, blobKey: blobs.newBlobKey(bob, office) });
+    await store.createPendingUpload(bob, { id: office, name: 'deck.pptx', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', kind: 'office', bytes: 1000, chatId: where, blobKey: blobs.newBlobKey(office) });
     const absent = {
       getAttachment: (await store.getAttachment(bob, id)) === null,
       getAttachments: (await store.getAttachments(bob, [id])).length === 0,
@@ -505,8 +532,12 @@ try {
     check('  nor is it counted among the files the report lists', report.files.count === Number((await sql.query('SELECT COUNT(*)::int AS n FROM attachments WHERE pending_until IS NULL'))[0].n), JSON.stringify(report.files));
 
     const other = crypto.randomUUID();
-    const wrong = await caught(store.createPendingUpload(bob, { id: other, name: 'x.pdf', mime: 'application/pdf', kind: 'document', bytes: 1, chatId: null, blobKey: blobs.newBlobKey(alice, other) }));
-    check('a key under another account is refused', wrong instanceof Error && !(await rowOf(other)), String(wrong?.message));
+    // A key made for another file is refused (final review M-3: keys name the file, never the
+    // account; the row's user_id says whose it is).
+    const wrong = await caught(store.createPendingUpload(bob, { id: other, name: 'x.pdf', mime: 'application/pdf', kind: 'document', bytes: 1, chatId: null, blobKey: blobs.newBlobKey(crypto.randomUUID()) }));
+    check('a key made for another file is refused', wrong instanceof Error && !(await rowOf(other)), String(wrong?.message));
+    const shaped = await caught(store.createPendingUpload(bob, { id: other, name: 'x.pdf', mime: 'application/pdf', kind: 'document', bytes: 1, chatId: null, blobKey: `u/${bob}/${other}/${crypto.randomUUID()}` }));
+    check('  and so is the old shape, with an account in it', shaped instanceof Error && !(await rowOf(other)), String(shaped?.message));
 
     // Finishing one: the browser has put the bytes at the key.
     const body = Buffer.from('%PDF-1.4 a finished upload');
@@ -526,7 +557,7 @@ try {
 
     // Expired ones go, and only those.
     const late = crypto.randomUUID();
-    const lateKey = blobs.newBlobKey(bob, late);
+    const lateKey = blobs.newBlobKey(late);
     await store.createPendingUpload(bob, { id: late, name: 'late.pdf', mime: 'application/pdf', kind: 'document', bytes: 10, chatId: null, blobKey: lateKey });
     await sql.query(`UPDATE attachments SET pending_until = NOW() - INTERVAL '1 minute' WHERE id = $1`, [late]);
     check('an expired one is not given back', (await store.getPendingUpload(bob, late)) === null && (await store.finishPendingUpload(bob, late, { bytes: 10, kind: 'document', etag: 'abc' })) === null);
@@ -537,7 +568,7 @@ try {
     check('  leaving the live one counted', (await store.countPendingUploads(bob)) === 1);
 
     const swept = crypto.randomUUID();
-    const sweptKey = blobs.newBlobKey(bob, swept);
+    const sweptKey = blobs.newBlobKey(swept);
     await store.createPendingUpload(bob, { id: swept, name: 's.pdf', mime: 'application/pdf', kind: 'document', bytes: 10, chatId: null, blobKey: sweptKey });
     await sql.query(`UPDATE attachments SET pending_until = NOW() - INTERVAL '1 minute' WHERE id = $1`, [swept]);
     await queues('pruneUnreachableFiles deletes an expired pending row too', [sweptKey], () => store.pruneUnreachableFiles());
@@ -619,7 +650,7 @@ try {
     // Task 2 review, I-1: a write that threw may have committed, so its object is queued, not removed.
     const put = [...fake.objects.keys()].filter((key) => !objectsBefore.has(key));
     check('  the object it put is queued for deletion, not removed then and there', put.length === 1 && (await trashed()).has(put[0]), `${put.length} new, queued: ${(await trashed()).has(put[0])}`);
-    const emptied = await store.emptyBlobTrash({ budgetMs: 20_000 });
+    const emptied = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     check('  and, held by no row, goes with the next trash run', emptied?.removed === 1 && !fake.objects.has(put[0]) && (await store.getAttachment(bob, taken.id))?.data === b64('an id already in use'), JSON.stringify(emptied));
     await clearTrash();
   });
@@ -631,7 +662,7 @@ try {
     await clearTrash();
     const survives = async (label, key, read) => {
       const queued = (await trashed()).has(key);
-      const run = await store.emptyBlobTrash({ budgetMs: 20_000 });
+      const run = await store.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
       check(label, queued && fake.objects.has(key) && !(await trashed()).has(key) && run?.removed === 0, `queued ${queued}, there ${fake.objects.has(key)}, ${JSON.stringify(run)}`);
       check('  and it still reads', await read());
     };
@@ -653,7 +684,7 @@ try {
     await survives('  the newest edit\'s object is queued, spared, and still there', edited.blob_key, async () => (await store.getAttachment(bob, doc.id))?.data === b64('the newest edit'));
 
     const pending = crypto.randomUUID();
-    const pendingKey = blobs.newBlobKey(bob, pending);
+    const pendingKey = blobs.newBlobKey(pending);
     await store.createPendingUpload(bob, { id: pending, name: 'p.pdf', mime: 'application/pdf', kind: 'document', bytes: 4, chatId: null, blobKey: pendingKey });
     const { etag } = await blobs.putBlob(pendingKey, Buffer.from('%PDF'), blobs.storedTypeOf('application/pdf'));
     await clearTrash();
@@ -816,6 +847,73 @@ try {
     }
   };
 
+  // Final review I-4: carrying a shared conversation on asks for the room from the rows alone, then
+  // copies its files one at a time, each read and written before the next is read, so no more than
+  // one file's bytes are held at once. A copy that fails leaves nothing of the new conversation.
+  await part('carrying a shared conversation on: the room from the rows, then one file at a time', async () => {
+    useR2();
+    const { forkSharedChat } = await import('../server/routes/chatShare.js');
+    const sharer = (await user(newId('u-sharer'))).id;
+    const reader = (await user(newId('u-reader'))).id;
+    const where = await chat(sharer);
+    const words = [0, 1, 2].map((i) => `part ${i}, `.repeat(300));
+    const sent = [];
+    for (let i = 0; i < 3; i += 1) sent.push(await upload(sharer, `part-${i}.txt`, words[i]));
+    await store.appendMessage(sharer, where, { id: newId('m'), role: 'user', text: 'three files', attachments: sent.map((f) => ({ id: f.id, name: f.name, kind: f.kind, mime: f.mime, bytes: f.bytes })) });
+    await store.appendMessage(sharer, where, { id: newId('m'), role: 'assistant', text: 'read' });
+    await pause(20);
+    const token = crypto.randomBytes(32).toString('base64url');
+    await store.setChatShare(sharer, where, token);
+    const chatsOf = async (who) => Number((await sql.query('SELECT COUNT(*)::int AS n FROM chats WHERE user_id = $1', [who]))[0].n);
+    const filesOf = async (who) => Number((await sql.query('SELECT COUNT(*)::int AS n FROM attachments WHERE user_id = $1', [who]))[0].n);
+
+    // Too little room: refused before any file is read.
+    process.env.FREE_STORAGE_BYTES = '1000';
+    let gets = fake.gets;
+    let refused;
+    try {
+      refused = await forkSharedChat(reader, token);
+    } finally {
+      delete process.env.FREE_STORAGE_BYTES;
+    }
+    check('with too little room: refused, from the rows alone, no file read', refused?.code === 'storage_full' && fake.gets === gets && (await chatsOf(reader)) === 0, `${JSON.stringify(refused).slice(0, 80)} ${fake.gets - gets} read(s)`);
+
+    // With room: each PUT of a copy comes after exactly one more read, never after all of them.
+    gets = fake.gets;
+    const readsAtEachWrite = [];
+    fake.onPut(() => {
+      readsAtEachWrite.push(fake.gets - gets);
+    });
+    let forked;
+    try {
+      forked = await forkSharedChat(reader, token);
+    } finally {
+      fake.onPut();
+    }
+    const held = readsAtEachWrite.map((reads, i) => reads - i);
+    check('with room: three files copied, each written after one more read, so one file is held at a time', forked?.files === 3 && JSON.stringify(readsAtEachWrite) === '[1,2,3]' && held.every((n) => n === 1), `${JSON.stringify(forked)} reads at each write ${JSON.stringify(readsAtEachWrite)}`);
+    const copies = (await sql.query('SELECT id, name, blob_key FROM attachments WHERE user_id = $1 ORDER BY name', [reader]));
+    const bytesBack = await Promise.all(copies.map(async (row) => Buffer.from((await store.getAttachment(reader, row.id))?.data || '', 'base64').toString('utf8')));
+    check('  the copies are the reader\'s own, at keys of their own, with the same words', copies.length === 3 && copies.every((row) => FILE_KEY.test(row.blob_key || '') && row.blob_key.startsWith(`f/${row.id}/`)) && JSON.stringify(bytesBack) === JSON.stringify(words), copies.map((row) => row.blob_key).join(' '));
+
+    // A read that fails after the first copy: nothing of the new conversation is left.
+    const otherReader = (await user(newId('u-reader'))).id;
+    let writes = 0;
+    fake.onPut(() => {
+      writes += 1;
+      if (writes === 1) fake.failNext('GET', 503);
+    });
+    let broke;
+    try {
+      broke = await caught(forkSharedChat(otherReader, token));
+    } finally {
+      fake.onPut();
+    }
+    // Whatever outage is still waiting (only if the copy read nothing after its first write) is used up here.
+    await caught(blobs.getBlob(copies[0].blob_key, { maxBytes: 1_000_000 }));
+    check('a copy whose read fails part-way: the storage error, and no conversation or file left behind', broke instanceof blobs.BlobUnavailable && (await chatsOf(otherReader)) === 0 && (await filesOf(otherReader)) === 0, `${broke?.name} chats ${await chatsOf(otherReader)} files ${await filesOf(otherReader)}`);
+  });
+
   await part('moving: the files seeded in the database', async () => {
     move = await import('../server/blobs/move.js');
     useDb();
@@ -886,7 +984,7 @@ try {
     const unchecked = await move.moveToObjectStorage({ store: store2, budgetBytes: 1 });
     const queued = [...(await trash2())].filter((key) => key !== landed);
     check('a check that threw: failed, its copy queued and not deleted', unchecked.failed === 1 && (await intact()).length === 8 && queued.length === 1 && fake2.objects.has(queued[0]) && fake2.deletes === deletesBefore, `${JSON.stringify(unchecked)} ${queued.join(', ')}`);
-    const emptied = await store2.emptyBlobTrash({ budgetMs: 20_000 });
+    const emptied = await store2.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     check('  the next trash run removes both', emptied.removed === 2 && !fake2.objects.has(landed) && !fake2.objects.has(queued[0]) && (await trash2()).size === 0, JSON.stringify(emptied));
 
     let wrong = null;
@@ -917,10 +1015,10 @@ try {
     fake2.onPut(async ({ key }) => {
       fake2.onPut();
       copied = key;
-      await sql2.query('UPDATE attachments SET data = $2 WHERE id = $1', [key.split('/')[2], changed]);
+      await sql2.query('UPDATE attachments SET data = $2 WHERE id = $1', [key.split('/')[1], changed]);
     });
     const run = await move.moveToObjectStorage({ store: store2, budgetBytes: 1 });
-    const id = String(copied).split('/')[2];
+    const id = String(copied).split('/')[1];
     const row = await row2('attachments', id);
     check('skipped, and the row holds what was written meanwhile', run.skipped === 1 && run.moved === 0 && row?.data === changed && row?.blob_key === null, `${JSON.stringify(run)} ${id}`);
     check('  and the copy of the bytes it had is removed', !!copied && !fake2.objects.has(copied));
@@ -956,7 +1054,7 @@ try {
         fake2.corruptEtag(key);
       }
       if (pictures === 2) {
-        changedId = key.split('/')[2];
+        changedId = key.split('/')[1];
         await sql2.query('UPDATE attachments SET thumb = $2 WHERE id = $1', [changedId, OTHER_THUMB]);
         await sql2.query('UPDATE project_files SET thumb = $2 WHERE id = $1', [changedId, OTHER_THUMB]);
       }
@@ -970,7 +1068,7 @@ try {
       if (!FILE_KEY.test(row?.blob_key || '') || row?.data !== null) unmoved.push(id);
     }
     check('every file is moved: a key, and no bytes in the row', unmoved.length === 0, unmoved.join(', '));
-    const badId = String(badPicture).split('/')[2];
+    const badId = String(badPicture).split('/')[1];
     const badRow = await row2(previews.get(badId)?.table || 'attachments', badId);
     check('a preview whose copy does not verify keeps its picture', badRow?.thumb === THUMB && badRow?.thumb_key === null && !fake2.objects.has(badPicture), `${badId} ${badRow?.thumb_key}`);
     const changedRow = await row2(previews.get(changedId)?.table || 'attachments', changedId);
@@ -985,7 +1083,7 @@ try {
 
   await part('moving: what the stand-in holds is what the rows held', async () => {
     useMoveStorage();
-    const emptied = await store2.emptyBlobTrash({ budgetMs: 20_000 });
+    const emptied = await store2.emptyBlobTrash({ budgetMs: 20_000, minAgeMs: 0 });
     check('(the copy whose delete failed goes with the next trash run)', emptied.removed >= 1 && (await trash2()).size === 0, JSON.stringify(emptied));
     const keys = [...fake2.objects.keys()];
     check('the stand-in has 8 files and 4 previews', keys.filter((k) => FILE_KEY.test(k)).length === 8 && keys.filter((k) => THUMB_KEY.test(k)).length === 4, `${keys.length} objects`);
@@ -1004,7 +1102,7 @@ try {
       const row = await row2(table, id);
       const object = fake2.objects.get(row?.thumb_key);
       const want = Buffer.from(thumb.split(',')[1], 'base64');
-      if (row?.thumb !== null || !THUMB_KEY.test(row?.thumb_key || '') || !row.thumb_key.startsWith(`u/m-ann/${id}/`) || !object?.body.equals(want) || object.type !== 'image/png' || !/^inline/.test(object.disposition || '')) pictures.push(id);
+      if (row?.thumb !== null || !THUMB_KEY.test(row?.thumb_key || '') || !row.thumb_key.startsWith(`f/${id}/`) || !object?.body.equals(want) || object.type !== 'image/png' || !/^inline/.test(object.disposition || '')) pictures.push(id);
     }
     check('every preview moved to its key, its picture decoded from the data URL, stored inline', pictures.length === 0, pictures.join(', '));
     const machine = await row2('attachments', 'mv-machine');

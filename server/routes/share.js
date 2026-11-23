@@ -84,7 +84,8 @@ export function mountShareRoutes(api, { wrap }) {
     '/attachments/:id/share',
     wrap(async (req, res) => {
       const store = getStore();
-      const file = await store.getAttachment(req.user.id, req.params.id);
+      // Whether it is this account's, from its row: its bytes are not read (final review M-2).
+      const file = await store.getAttachmentMeta(req.user.id, req.params.id);
       if (!file) return res.status(404).json({ error: 'Not found' });
       const token = await store.getAttachmentShare(req.user.id, req.params.id);
       res.json({ shared: !!token, path: token ? sharePath(token) : null });
@@ -116,7 +117,8 @@ export function mountShareRoutes(api, { wrap }) {
  */
 export async function shareFile(userId, id) {
   const store = getStore();
-  const file = await store.getAttachment(userId, id);
+  // What it is and what it is called, from its row: sharing reads none of its bytes (final review M-2).
+  const file = await store.getAttachmentMeta(userId, id);
   if (!file) return { status: 404, error: 'Not found' };
   // Too large for the conversation, so its bytes are on the cloud computer, not here.
   if (file.origin === 'machine') {

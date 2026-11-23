@@ -301,7 +301,7 @@ section('db:copy carries files kept in object storage only to a deployment that 
   const { PGlite } = await import('@electric-sql/pglite');
   const { createPgStore } = await import('../server/store/pg.js');
   const driverOf = (db) => ({ query: async (text, params = []) => (await db.query(text, params)).rows });
-  const KEY = 'u/u-files/a-kept/00000000-0000-4000-8000-000000000000';
+  const KEY = 'f/a-kept/00000000-0000-4000-8000-000000000000';
   const source = new PGlite();
   const old = createPgStore(driverOf(source));
   await old.init();

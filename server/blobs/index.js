@@ -87,9 +87,9 @@ function usableSegment(part) {
 }
 
 // The only shapes a key may have: a file's (newBlobKey, its preview with `-thumb`) and the live
-// check's. Anything else is refused before it becomes a path, so no caller can sign or read
-// `u/<someone>` or an object outside the app's own prefixes.
-const KEY_SHAPES = [/^u\/[^/]+\/[^/]+\/[0-9a-f-]{36}(?:-thumb)?$/, /^r2-check\/[0-9a-f-]{36}$/];
+// check's. Anything else is refused before it becomes a path, so no caller can sign or read an
+// object outside the app's own prefixes.
+const KEY_SHAPES = [/^f\/[^/]+\/[0-9a-f-]{36}(?:-thumb)?$/, /^r2-check\/[0-9a-f-]{36}$/];
 
 const usableKey = (key) =>
   typeof key === 'string' && key.length <= 1024 && KEY_SHAPES.some((shape) => shape.test(key)) && key.split('/').every(usableSegment);
@@ -99,11 +99,13 @@ function checkedKey(key) {
   return key;
 }
 
-// `u/<account>/<file>/<write>`: a fresh write id every time, so a key is never reused and a
-// rewrite never overwrites the bytes a version row still points at (plan, Global Constraints).
-export function newBlobKey(userId, attachmentId) {
-  if (!usableSegment(userId) || !usableSegment(attachmentId)) throw new Error('That is not a usable file storage key.');
-  return `u/${userId}/${attachmentId}/${crypto.randomUUID()}`;
+// `f/<file>/<write>`: a fresh write id every time, so a key is never reused and a rewrite never
+// overwrites the bytes a version row still points at (plan, Global Constraints). No account id
+// (final review M-3): a signed link handed to a share visitor carries its key, and an account id
+// there would tie one owner's shares together. Whose file it is, the row's `user_id` says.
+export function newBlobKey(attachmentId) {
+  if (!usableSegment(attachmentId)) throw new Error('That is not a usable file storage key.');
+  return `f/${attachmentId}/${crypto.randomUUID()}`;
 }
 
 // ── types ───────────────────────────────────────────────────────────────────────────────────────

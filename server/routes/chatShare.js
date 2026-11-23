@@ -602,16 +602,16 @@ export async function forkSharedChat(userId, token) {
   // transcript: carrying a conversation on must not hand a stranger the steps
   // the shared page leaves out, or the reasoning it does not show.
   const messages = await publishedTranscript(store, chat, { placeholder: LEFT_OUT });
-  // The files first, and their room asked for as a whole before anything is made, so a full
-  // account gets no half a conversation (owner, 2026-11-13: half a gigabyte with no plan).
+  // The files' room asked for as a whole before anything is made, so a full account gets no half a
+  // conversation (owner, 2026-11-13: half a gigabyte with no plan). Their sizes come from their rows,
+  // as each stood when the link was made (PRV-011), so nothing is read to ask (final review I-4).
   const found = [];
   for (const oldId of referencedFiles(messages)) {
-    // The file as it was when the link was made, not as it is now (PRV-011).
-    const file = await store.getAttachmentAt(chat.user_id, oldId, chat.shared_at);
-    if (file) found.push([oldId, file]);
+    const about = await store.blobKeyAt(chat.user_id, oldId, chat.shared_at);
+    if (about) found.push([oldId, about]);
   }
   try {
-    await assertRoomFor(userId, found.reduce((sum, [, file]) => sum + (file.origin === 'machine' ? 0 : Number(file.bytes) || 0), 0));
+    await assertRoomFor(userId, found.reduce((sum, [, about]) => sum + (about.origin === 'machine' ? 0 : about.bytes), 0));
   } catch (err) {
     if (err instanceof StorageFull) return { status: err.status, error: clientError(err), code: err.code };
     throw err;
@@ -619,35 +619,47 @@ export async function forkSharedChat(userId, token) {
 
   const newChatId = crypto.randomUUID();
   await store.createChat(userId, { id: newChatId, title: chat.title, model: null });
-  await keepNewest(userId, store);
 
+  // Then each file copied in turn, read and written before the next is read, so no more than one
+  // file's bytes are held at once (final review I-4: twenty files of 25 MB were all held together).
+  // A copy that fails takes the new conversation with it, files and all, so there is never half of
+  // one; the conversations kept are trimmed only once the copy is whole.
   const moved = new Map();
-  for (const [oldId, file] of found) {
-    const id = crypto.randomUUID();
-    await store.createAttachment(userId, {
-      id,
-      name: file.name,
-      mime: file.mime,
-      kind: file.kind,
-      bytes: file.bytes,
-      data: file.data,
-      origin: file.origin,
-      source: file.source,
-      chatId: newChatId,
-    });
-    moved.set(oldId, id);
-  }
-  const swap = (ref) => (ref?.id && moved.has(ref.id) ? { ...ref, id: moved.get(ref.id) } : ref);
-
-  for (const m of messages) {
-    const { id: _oldId, seq: _seq, createdAt: _createdAt, ...rest } = m;
-    const copy = { ...rest, id: crypto.randomUUID() };
-    if (Array.isArray(copy.attachments)) copy.attachments = copy.attachments.map(swap);
-    if (Array.isArray(copy.results)) {
-      copy.results = copy.results.map((r) => ({ ...r, ...(r.file ? { file: swap(r.file) } : {}), ...(r.shot ? { shot: swap(r.shot) } : {}) }));
+  try {
+    for (const [oldId] of found) {
+      // The file as it was when the link was made, not as it is now (PRV-011).
+      const file = await store.getAttachmentAt(chat.user_id, oldId, chat.shared_at);
+      if (!file) continue;
+      const id = crypto.randomUUID();
+      await store.createAttachment(userId, {
+        id,
+        name: file.name,
+        mime: file.mime,
+        kind: file.kind,
+        bytes: file.bytes,
+        data: file.data,
+        origin: file.origin,
+        source: file.source,
+        chatId: newChatId,
+      });
+      moved.set(oldId, id);
     }
-    await store.appendMessage(userId, newChatId, copy);
+    const swap = (ref) => (ref?.id && moved.has(ref.id) ? { ...ref, id: moved.get(ref.id) } : ref);
+
+    for (const m of messages) {
+      const { id: _oldId, seq: _seq, createdAt: _createdAt, ...rest } = m;
+      const copy = { ...rest, id: crypto.randomUUID() };
+      if (Array.isArray(copy.attachments)) copy.attachments = copy.attachments.map(swap);
+      if (Array.isArray(copy.results)) {
+        copy.results = copy.results.map((r) => ({ ...r, ...(r.file ? { file: swap(r.file) } : {}), ...(r.shot ? { shot: swap(r.shot) } : {}) }));
+      }
+      await store.appendMessage(userId, newChatId, copy);
+    }
+  } catch (err) {
+    await store.purgeChats(userId, [newChatId]).catch(() => {});
+    throw err;
   }
+  await keepNewest(userId, store);
   return { chatId: newChatId, own: false, messages: messages.length, files: moved.size };
 }
 

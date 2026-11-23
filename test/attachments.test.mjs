@@ -1379,6 +1379,47 @@ section("a rewritten document is never shown with the old copy's pictures");
   check('  the new preview points at another address, so a browser that kept the old picture never shows it', !!secondAddress && secondAddress !== firstAddress, `${firstAddress} → ${secondAddress}`);
   check('  each address says which bytes it is a picture of', /\?v=[0-9a-f]{32}$/.test(String(firstAddress)) && /\?v=[0-9a-f]{32}$/.test(String(secondAddress)), `${firstAddress} ${secondAddress}`);
   check('  and the first copy, asked for again, is still its own', !!mediaOf(first, 0)?.data?.equals(RED));
+
+  // Final review M-7: what is held is bounded by what the pictures weigh, 60 MB an instance, not by
+  // how many documents: seven documents of one small picture are all kept (six were, by count), and
+  // three of 21 MB each are not, the oldest going first.
+  __testing.forgetReads();
+  const small = Array.from({ length: 7 }, (_, i) => ({ ...copy(RED, `small ${i}`), id: `doc-small-${i}` }));
+  for (const doc of small) mediaOf(doc, 0);
+  const heldSmall = __testing.heldMedia();
+  check('seven documents of one small picture are all held', small.every((doc) => heldSmall.keys.some((key) => key.startsWith(`${doc.id}:`))) && heldSmall.ceiling === 60 * 1024 * 1024, JSON.stringify({ n: heldSmall.keys.length, bytes: heldSmall.bytes }));
+  const big = (n) => ({ ...copy(Buffer.alloc(21 * 1024 * 1024, n), `big ${n}`), id: `doc-big-${n}` });
+  const bigDocs = [big(1), big(2), big(3)];
+  for (const doc of bigDocs) mediaOf(doc, 0);
+  const heldBig = __testing.heldMedia();
+  const holds = (id) => heldBig.keys.some((key) => key.startsWith(`${id}:`));
+  check(
+    '  three of 21 MB each: the newest two held, the oldest let go, and never past 60 MB',
+    !holds('doc-big-1') && holds('doc-big-2') && holds('doc-big-3') && heldBig.bytes <= heldBig.ceiling,
+    JSON.stringify({ keys: heldBig.keys.map((key) => key.split(':')[0]), mb: Math.round(heldBig.bytes / 1024 / 1024) }),
+  );
+  check('  and a picture from one let go is still served, read from its bytes again', !!mediaOf(bigDocs[0], 0)?.data?.equals(Buffer.alloc(21 * 1024 * 1024, 1)));
+  __testing.forgetReads();
+}
+
+// Final review I-2: a deployment's answers stop at 4.5 MB and a stored text file can be 25 MB, so the
+// viewer is handed the first megabyte of one, said to be only that, and the rest downloads.
+section('a long text file is shown in part, and says so');
+{
+  const { previewOf, textPreviewOf, TEXT_PREVIEW_MAX } = await import('../server/attachments.js');
+  const MB = 1024 * 1024;
+  const line = 'Một dòng chữ có dấu, và "ngoặc kép"\tcùng tab.\n';
+  const long = Buffer.from(line.repeat(Math.ceil((5 * MB) / Buffer.byteLength(line))));
+  const shown = await previewOf({ id: 'long-text', name: 'log.txt', mime: 'text/plain', kind: 'text', data: long.toString('base64') });
+  check('a 5 MB text file: about its first megabyte, cut where a character starts, said to be cut', shown.kind === 'text' && shown.truncated === true && Buffer.byteLength(shown.text) <= TEXT_PREVIEW_MAX && Buffer.byteLength(shown.text) > TEXT_PREVIEW_MAX - 8 && !shown.text.includes('�') && long.toString('utf8').startsWith(shown.text), `${Buffer.byteLength(shown.text)} bytes, truncated ${shown.truncated}`);
+  check('  and the whole answer stays far under 4.5 MB', Buffer.byteLength(JSON.stringify(shown)) < 3.5 * MB, String(Buffer.byteLength(JSON.stringify(shown))));
+  const brief = await previewOf({ id: 'short-text', name: 'note.md', mime: 'text/markdown', kind: 'text', data: Buffer.from('# A short note').toString('base64') });
+  check('a short one is whole, and says nothing of being cut', brief.text === '# A short note' && !('truncated' in brief), JSON.stringify(brief));
+  const exact = textPreviewOf(Buffer.alloc(TEXT_PREVIEW_MAX, 'a'));
+  check('  one of exactly the limit is whole', exact.text.length === TEXT_PREVIEW_MAX && !exact.truncated);
+  // A file that JSON writes six bytes for each of (`\u0001`): its answer is held to 3 MB as well.
+  const control = textPreviewOf(Buffer.alloc(2 * MB, 1));
+  check('a file of control characters is cut until its answer is at most 3 MB', control.truncated && Buffer.byteLength(JSON.stringify(control.text)) <= 3 * MB && control.text.length > 0, `${control.text.length} chars, ${Buffer.byteLength(JSON.stringify(control.text))} bytes as JSON`);
 }
 
 server.close();

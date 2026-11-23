@@ -119,7 +119,10 @@ export async function startFakeR2({
         )
       : undefined;
 
-  // The headers an actual (not preflight) response carries for an origin a rule allows.
+  // The headers an actual (not preflight) response carries for an origin a rule allows. A request
+  // with no Origin (a plain <img>, a download) gets neither Access-Control-Allow-Origin nor Vary, as
+  // S3 answers one: a browser that keeps that answer may hand it to a later CORS read of the same
+  // link, which then fails (final review I-1; public/js/fresh-file.js is why the page never does).
   function allowOrigin(res, req) {
     const rule = ruleFor(req.headers.origin, req.method);
     if (!rule) return;

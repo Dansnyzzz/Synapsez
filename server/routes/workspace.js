@@ -1,6 +1,6 @@
 import { getStore } from '../store/index.js';
 import { executeTool } from '../tools/execute.js';
-import { previewOf, mediaOf, liveRevision, replaceWithRoom } from '../attachments.js';
+import { previewOf, previewReadsBytes, documentPicture, liveRevision, replaceWithRoom } from '../attachments.js';
 import { clientError } from '../util/clientError.js';
 import { officeView } from '../office/look.js';
 import { canRenderOffice, renderWithOffice } from '../officeRender.js';
@@ -159,7 +159,13 @@ export function mountWorkspaceRoutes(api, { wrap, body }) {
   api.get(
     '/attachments/:id/preview',
     wrap(async (req, res) => {
-      const file = await getStore().getAttachment(req.user.id, req.params.id);
+      const store = getStore();
+      // What it is first, from its row: a recording, a video or a picture is shown from its own
+      // address, so its bytes are not read here (final review M-2). A read storage refuses is
+      // answered by the error handler with storage's own sentence (final review I-6).
+      const about = await store.getAttachmentMeta(req.user.id, req.params.id);
+      if (!about) return res.status(404).json({ error: 'Not found' });
+      const file = previewReadsBytes(about) ? await store.getAttachment(req.user.id, req.params.id) : about;
       if (!file) return res.status(404).json({ error: 'Not found' });
 
       const meta = {
@@ -321,18 +327,21 @@ export function mountWorkspaceRoutes(api, { wrap, body }) {
   api.get(
     '/attachments/:id/media/:index',
     wrap(async (req, res) => {
-      const file = await getStore().getAttachment(req.user.id, req.params.id);
-      if (!file) return res.status(404).json({ error: 'Not found' });
+      // Whose file it is, from its row alone: the pictures this instance holds for the copy the
+      // address names (`?v=`) are served without reading the document, and a document not yet held
+      // is read once for all of its pictures asked for at once (final review I-3).
+      const [about] = await getStore().listAttachments(req.user.id, [String(req.params.id)]);
+      if (!about) return res.status(404).json({ error: 'Not found' });
 
-      const picture = mediaOf(file, req.params.index);
+      const picture = await documentPicture(req.user.id, about, req.params.index, req.query.v);
       if (!picture) return res.status(404).json({ error: 'No such picture in this document.' });
 
       res.setHeader('Content-Type', picture.contentType);
       // The document itself may be rewritten, but picture *n* of the copy that
       // produced this preview never changes — and the preview is re-fetched
       // whenever it does. Its addresses say which copy (`?v=`, previewOf), so a
-      // rewrite's pictures are never the old ones out of this cache. What is
-      // served is always from the bytes read just now (mediaOf).
+      // rewrite's pictures are never the old ones out of this cache: an address
+      // is answered with that copy's pictures, or with the file as it is now.
       res.setHeader('Cache-Control', 'private, max-age=3600');
       res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self'");
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -352,7 +361,8 @@ export function mountWorkspaceRoutes(api, { wrap, body }) {
     '/attachments/:id/versions',
     wrap(async (req, res) => {
       const store = getStore();
-      const file = await store.getAttachment(req.user.id, req.params.id);
+      // A list of drafts: what each is, never its bytes (final review M-2).
+      const file = await store.getAttachmentMeta(req.user.id, req.params.id);
       if (!file) return res.status(404).json({ error: 'Not found' });
 
       const past = await store.listAttachmentVersions(req.user.id, file.id);
@@ -427,7 +437,8 @@ export function mountWorkspaceRoutes(api, { wrap, body }) {
   api.get(
     '/attachments/:id/opener',
     workspaceRoute(async (req, res) => {
-      const file = await getStore().getAttachment(req.user.id, req.params.id);
+      // Its name is all that is asked about, so its bytes are not read (final review M-2).
+      const file = await getStore().getAttachmentMeta(req.user.id, req.params.id);
       if (!file) return res.status(404).json({ error: 'Not found' });
       res.json(await workspaceJson(req, 'fs_describe', { name: file.name }));
     }),

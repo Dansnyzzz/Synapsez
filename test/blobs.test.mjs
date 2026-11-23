@@ -101,11 +101,11 @@ try {
   {
     blobs.__testing.reset();
     setEnv({});
-    const put = await caught(blobs.putBlob('u/a/b/c', Buffer.from('x'), blobs.storedTypeOf('text/plain')));
+    const put = await caught(blobs.putBlob('f/a/b', Buffer.from('x'), blobs.storedTypeOf('text/plain')));
     check('putBlob refuses', put instanceof Error && !(put instanceof blobs.BlobUnavailable), String(put?.message));
-    check('getBlob, headBlob and removeBlobs refuse too', (await caught(blobs.getBlob('u/a/b/c'))) instanceof Error && (await caught(blobs.headBlob('u/a/b/c'))) instanceof Error && (await caught(blobs.removeBlobs(['u/a/b/c']))) instanceof Error);
-    const signPut = await caught(blobs.signPut('u/a/b/c', { type: 'image/png', disposition: 'inline', bytes: 1 }));
-    const signGet = await caught(blobs.signGet('u/a/b/c', { download: true, name: 'a.png' }));
+    check('getBlob, headBlob and removeBlobs refuse too', (await caught(blobs.getBlob('f/a/b'))) instanceof Error && (await caught(blobs.headBlob('f/a/b'))) instanceof Error && (await caught(blobs.removeBlobs(['f/a/b']))) instanceof Error);
+    const signPut = await caught(blobs.signPut('f/a/b', { type: 'image/png', disposition: 'inline', bytes: 1 }));
+    const signGet = await caught(blobs.signGet('f/a/b', { download: true, name: 'a.png' }));
     check('signPut says signed links need object storage', signPut?.message === 'Signed links need object storage.', String(signPut?.message));
     check('signGet says the same', signGet?.message === 'Signed links need object storage.', String(signGet?.message));
   }
@@ -118,7 +118,7 @@ try {
   {
     check('the page policy would allow the stand-in', blobs.objectStoreOrigin() === fake.url, String(blobs.objectStoreOrigin()));
     const bytes = crypto.randomBytes(3000);
-    const key = blobs.newBlobKey('u-1', 'att-round-trip');
+    const key = blobs.newBlobKey('att-round-trip');
     const { etag } = await blobs.putBlob(key, bytes, { ...blobs.storedTypeOf('image/png'), name: 'Ảnh chụp.png' });
     check('putBlob answers the MD5 of the bytes as the ETag', etag === md5(bytes), etag);
     const stored = fake.objects.get(key);
@@ -130,20 +130,20 @@ try {
     const gone = await blobs.removeBlobs([key]);
     check('removeBlobs removes it', gone.removed.length === 1 && gone.removed[0] === key && gone.failed.length === 0 && !fake.objects.has(key), JSON.stringify(gone));
     check('  and headBlob then finds nothing', (await blobs.headBlob(key)) === null);
-    const again = await blobs.removeBlobs([blobs.newBlobKey('u-1', 'never-written'), key]);
+    const again = await blobs.removeBlobs([blobs.newBlobKey('never-written'), key]);
     check('a key that is not there counts as removed', again.removed.length === 2 && again.failed.length === 0, JSON.stringify(again));
     const idle = traffic();
     const nothing = await blobs.removeBlobs([]);
     check('removing nothing asks nothing', JSON.stringify(nothing) === JSON.stringify({ removed: [], failed: [] }) && quiet(idle), JSON.stringify(traffic()));
 
-    const html = blobs.newBlobKey('u-1', 'att-html');
+    const html = blobs.newBlobKey('att-html');
     await blobs.putBlob(html, Buffer.from('<script>alert(1)</script>'), { type: 'text/html', disposition: 'inline', name: 'page.html' });
     const page = fake.objects.get(html);
     check('a type a browser would run is never stored as itself, whatever the caller passed', page?.type === 'application/octet-stream' && /^attachment;/.test(page?.disposition || ''), `${page?.type} ${page?.disposition}`);
     await blobs.removeBlobs([html]);
 
     const beforeBytes = traffic();
-    const notBytes = await caught(blobs.putBlob(blobs.newBlobKey('u-1', 'x'), /** @type {any} */ ('text'), blobs.storedTypeOf('text/plain')));
+    const notBytes = await caught(blobs.putBlob(blobs.newBlobKey('x'), /** @type {any} */ ('text'), blobs.storedTypeOf('text/plain')));
     check('bytes that are not a Buffer are refused before anything is sent', notBytes instanceof TypeError && quiet(beforeBytes), `${notBytes?.message} ${JSON.stringify(traffic())}`);
     const beforePath = traffic();
     const badKey = await caught(blobs.getBlob('u/../other/x'));
@@ -152,16 +152,19 @@ try {
     const beforeShapes = traffic();
     const victim = await caught(blobs.signGet('u/victim'));
     const elsewhere = await caught(blobs.signGet('anything/else'));
-    const shortWrite = await caught(blobs.getBlob('u/u-1/att-1/not-a-uuid'));
+    const shortWrite = await caught(blobs.getBlob('f/att-1/not-a-uuid'));
+    // The shape keys had before the final review (M-3), with an account in it, is no longer the app's.
+    const oldShape = await caught(blobs.getBlob(`u/u-1/att-1/${crypto.randomUUID()}`, { maxBytes: 1 }));
     check('signGet of `u/victim` is refused', victim?.message === 'That is not a usable file storage key.', String(victim?.message));
     check('signGet of `anything/else` is refused', elsewhere?.message === 'That is not a usable file storage key.', String(elsewhere?.message));
-    check('a file key whose write id is not a UUID is refused', shortWrite?.message === 'That is not a usable file storage key.' && quiet(beforeShapes), String(shortWrite?.message));
-    check('a preview key (`-thumb`) and a live-check key are usable', (await blobs.headBlob(`${blobs.newBlobKey('u-1', 'att-1')}-thumb`)) === null && (await blobs.headBlob(`r2-check/${crypto.randomUUID()}`)) === null);
+    check('a file key whose write id is not a UUID is refused', shortWrite?.message === 'That is not a usable file storage key.', String(shortWrite?.message));
+    check('a key with an account in it (`u/<account>/<file>/<uuid>`) is refused', oldShape?.message === 'That is not a usable file storage key.' && quiet(beforeShapes), String(oldShape?.message));
+    check('a preview key (`-thumb`) and a live-check key are usable', (await blobs.headBlob(`${blobs.newBlobKey('att-1')}-thumb`)) === null && (await blobs.headBlob(`r2-check/${crypto.randomUUID()}`)) === null);
   }
 
   section('reads, bounded and pinned to the bytes that were checked');
   {
-    const key = blobs.newBlobKey('u-1', 'att-bounded');
+    const key = blobs.newBlobKey('att-bounded');
     const first = crypto.randomBytes(4000);
     const { etag } = await blobs.putBlob(key, first, blobs.storedTypeOf('application/pdf'));
     check('within maxBytes and pinned to its ETag: the bytes', (await blobs.getBlob(key, { maxBytes: 4000, etag })).equals(first));
@@ -171,7 +174,7 @@ try {
     check('  said plainly, naming no service', over?.message === 'This file is too large to read.' && !VENDOR.test(String(over?.message)));
 
     // Big enough that no socket buffer holds it all, so a body that was streamed would show.
-    const big = blobs.newBlobKey('u-1', 'att-big');
+    const big = blobs.newBlobKey('att-big');
     const huge = crypto.randomBytes(24 * 1024 * 1024);
     await blobs.putBlob(big, huge, blobs.storedTypeOf('application/pdf'));
     const sentBefore = fake.sentBytes;
@@ -197,7 +200,7 @@ try {
     // The stand-in's hooks for the mover (Task 3).
     const seen = [];
     fake.onPut(({ key: written, etag: sum }) => seen.push([written, sum]));
-    const hooked = blobs.newBlobKey('u-1', 'att-hooked');
+    const hooked = blobs.newBlobKey('att-hooked');
     const answer = await blobs.putBlob(hooked, Buffer.from('hook'), blobs.storedTypeOf('text/plain'));
     fake.onPut();
     check('onPut sees the key and ETag before the PUT is answered', seen.length === 1 && seen[0][0] === hooked && seen[0][1] === answer.etag, JSON.stringify(seen));
@@ -211,7 +214,7 @@ try {
   // however the body comes, counted while it is read when its Content-Length says nothing true.
   section('every read has a limit, and it holds however the body comes');
   {
-    const key = blobs.newBlobKey('u-1', 'att-limit');
+    const key = blobs.newBlobKey('att-limit');
     const body = crypto.randomBytes(200 * 1024);
     const { etag } = await blobs.putBlob(key, body, blobs.storedTypeOf('application/pdf'));
     const idle = traffic();
@@ -237,7 +240,7 @@ try {
     check('  one byte over the limit, counted while it is read: BlobTooLarge', chunked instanceof blobs.BlobTooLarge, String(chunked?.name));
     check('  and at the limit, the bytes', (await blobs.getBlob(key, { maxBytes: body.length, etag })).equals(body));
 
-    const zeros = blobs.newBlobKey('u-1', 'att-gzip');
+    const zeros = blobs.newBlobKey('att-gzip');
     const plain = Buffer.alloc(200 * 1024);
     const zeroTag = (await blobs.putBlob(zeros, plain, blobs.storedTypeOf('application/pdf'))).etag;
     fake.useBodyMode('gzip');
@@ -256,7 +259,7 @@ try {
   // with none is a write that failed.
   section('a write counts only with the ETag the store answered');
   {
-    const key = blobs.newBlobKey('u-1', 'abcdef99-no-etag');
+    const key = blobs.newBlobKey('abcdef99-no-etag');
     fake.omitEtagNext();
     let none;
     const lines = await logged(async () => {
@@ -276,7 +279,7 @@ try {
 
   section('failures, said in words a person can act on');
   {
-    const key = blobs.newBlobKey('user-secret-id', 'abcdef1234567890');
+    const key = blobs.newBlobKey('abcdef1234567890');
     const missing = await caught(blobs.getBlob(key, { maxBytes: 1024 }));
     check('getBlob of a key that is not there: BlobMissing', missing instanceof blobs.BlobMissing && missing.status === 404, String(missing?.message));
 
@@ -291,14 +294,14 @@ try {
     check('  which names no service', !VENDOR.test(String(outage?.message)));
     const line = lines.join('\n');
     check('  logged with the operation, the status and the file id\'s first 8 characters', /GET/.test(line) && /503/.test(line) && /abcdef12/.test(line) && !/abcdef123/.test(line), line);
-    check('  and never the account', !line.includes('user-secret-id'), line);
+    check('  and never the rest of the key', !line.includes(key.split('/')[2]), line);
 
     fake.failNext('HEAD', 500);
     check('headBlob in an outage: BlobUnavailable', (await caught(blobs.headBlob(key))) instanceof blobs.BlobUnavailable);
     fake.failNext('PUT', 503);
     check('putBlob in an outage: BlobUnavailable', (await caught(blobs.putBlob(key, Buffer.from('x'), blobs.storedTypeOf('text/plain')))) instanceof blobs.BlobUnavailable);
 
-    const other = blobs.newBlobKey('u-1', 'att-other');
+    const other = blobs.newBlobKey('att-other');
     await blobs.putBlob(other, Buffer.from('y'), blobs.storedTypeOf('text/plain'));
     fake.failNext('DELETE', 503);
     const partly = await blobs.removeBlobs([key, other]);
@@ -346,7 +349,7 @@ try {
 
   section('the stand-in is as strict as its header says');
   {
-    const key = blobs.newBlobKey('u-1', 'att-strict');
+    const key = blobs.newBlobKey('att-strict');
     await blobs.putBlob(key, Buffer.from('strict'), blobs.storedTypeOf('text/plain'));
     const objectAt = `${fake.url}/${ENV.R2_BUCKET}/${key}`;
     const clientFor = (scope) => new AwsClient({ accessKeyId: ENV.R2_ACCESS_KEY_ID, secretAccessKey: SECRET, service: 's3', region: 'auto', retries: 0, ...scope });
@@ -383,7 +386,7 @@ try {
 
   section('signPut: a link the browser sends the file to');
   {
-    const key = blobs.newBlobKey('u-1', 'att-signed-put');
+    const key = blobs.newBlobKey('att-signed-put');
     const body = crypto.randomBytes(5000);
     const { url, headers } = await blobs.signPut(key, { ...blobs.storedTypeOf('application/pdf'), bytes: body.length, name: 'Báo cáo.pdf' });
     check('the link lasts 300 seconds', new URL(url).searchParams.get('X-Amz-Expires') === '300' && url.includes('X-Amz-Expires=300'), url.slice(0, 160));
@@ -447,7 +450,7 @@ try {
 
   section('signGet: a link the browser fetches the file from');
   {
-    const key = blobs.newBlobKey('u-1', 'att-signed-get');
+    const key = blobs.newBlobKey('att-signed-get');
     const bytes = crypto.randomBytes(2048);
     await blobs.putBlob(key, bytes, { ...blobs.storedTypeOf('image/png'), name: 'chart.png' });
     // Task 5 review, M-1: signed at the start of its 300 s window, for 600 s, its answer kept for the
@@ -466,6 +469,21 @@ try {
     check('fetched at once: the bytes', shown.status === 200 && Buffer.from(await shown.arrayBuffer()).equals(bytes), `${shown.status}`);
     check('  with the stored type, shown inline', shown.headers.get('content-type') === 'image/png' && /^inline/.test(shown.headers.get('content-disposition') || ''), `${shown.headers.get('content-type')} ${shown.headers.get('content-disposition')}`);
     check('  and its answer may be kept for the window', shown.headers.get('cache-control') === 'private, max-age=300', String(shown.headers.get('cache-control')));
+    // Final review I-1: as S3 answers, a request with no Origin (a plain <img>) carries neither
+    // Access-Control-Allow-Origin nor Vary, so a browser that kept it may hand it to a CORS read of
+    // the same link. One with an allowed Origin carries both.
+    check(
+      '  with no Origin: no Access-Control-Allow-Origin and no Vary, as S3 answers',
+      shown.headers.get('access-control-allow-origin') === null && shown.headers.get('vary') === null,
+      `${shown.headers.get('access-control-allow-origin')} ${shown.headers.get('vary')}`,
+    );
+    const asked = await fetch(url, { headers: { Origin: APP } });
+    check(
+      '  with an allowed Origin: that origin, and Vary: Origin',
+      asked.status === 200 && asked.headers.get('access-control-allow-origin') === APP && /\bOrigin\b/.test(asked.headers.get('vary') || ''),
+      `${asked.status} ${asked.headers.get('access-control-allow-origin')} ${asked.headers.get('vary')}`,
+    );
+    await asked.arrayBuffer();
     blobs.__testing.useClock(at(299_000));
     const sameWindow = await blobs.signGet(key, { download: false, name: 'chart.png' });
     blobs.__testing.useClock(at(300_000));
@@ -543,11 +561,12 @@ try {
 
   section('keys');
   {
-    const a = blobs.newBlobKey('u-7', 'att-9');
-    const b = blobs.newBlobKey('u-7', 'att-9');
-    check('u/<account>/<file>/<uuid>', /^u\/u-7\/att-9\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(a), a);
+    const a = blobs.newBlobKey('att-9');
+    const b = blobs.newBlobKey('att-9');
+    // Final review M-3: a key names the file and the write, never the account.
+    check('f/<file>/<uuid>, with no account in it', /^f\/att-9\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(a), a);
     check('a new one for every write', a !== b);
-    check('an id with a slash, or that is `..`, makes no key', (await caught(Promise.resolve().then(() => blobs.newBlobKey('u/7', 'a')))) instanceof Error && (await caught(Promise.resolve().then(() => blobs.newBlobKey('u-7', '..')))) instanceof Error);
+    check('an id with a slash, or that is `..`, makes no key', (await caught(Promise.resolve().then(() => blobs.newBlobKey('a/7')))) instanceof Error && (await caught(Promise.resolve().then(() => blobs.newBlobKey('..')))) instanceof Error);
   }
 
   section('the live check, run dry against the stand-in');
