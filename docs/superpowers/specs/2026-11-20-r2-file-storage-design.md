@@ -81,6 +81,7 @@ New methods are added for the signed paths. No caller outside the store and the 
 - A current file is at `u/<userId>/<attachmentId>`; an earlier version at `u/<userId>/<attachmentId>/v<revision>`.
 - A new revision gets a new key, so a version is never overwritten in place.
 - The account prefix lets an account's deletion be verified with one list call.
+- **Amended 2026-11-23 (final review M-3):** keys are `f/<attachmentId>/<writeId>`, and `…-thumb` for a preview, with **no account id**. A signed link given to an anonymous share visitor carries its key, and an account id there tied one owner's shares together. Ownership is the row's `user_id`, never the key. Nothing lists objects by account: deleting an account queues every key its rows held, by the triggers. No production data was keyed before the change, so nothing was migrated.
 - Ids are random UUIDs, so a key reveals nothing a person typed.
 
 ## Data model (schema 54)

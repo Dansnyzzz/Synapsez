@@ -3614,14 +3614,37 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
   check('    its methods are GET, PUT and HEAD', same(only.AllowedMethods, ['GET', 'PUT', 'HEAD']), JSON.stringify(only.AllowedMethods));
   check('    its headers are content-type and content-disposition, written out, with no wildcard anywhere', same(only.AllowedHeaders, ['content-type', 'content-disposition']) && !cors.includes('*'), JSON.stringify(only.AllowedHeaders));
   check('    it exposes ETag and is remembered for an hour', same(only.ExposeHeaders, ['ETag']) && only.MaxAgeSeconds === 3600, `${JSON.stringify(only.ExposeHeaders)} ${only.MaxAgeSeconds}`);
-  check('    and the guide says localhost is a deliberate addition that may go later, and that GET is required, for downloads, the viewer and canvas pictures', /`http:\/\/localhost:5173` is a deliberate addition, for testing on your own computer/.test(part(4)) && /You can remove it later/.test(part(4)) && /\*\*`GET` is required\.\*\* Downloads, the file viewer and pictures drawn onto a canvas/.test(part(4)));
+  check('    and the guide says localhost is a deliberate addition that may go later', /`http:\/\/localhost:5173` is a deliberate addition, for testing on your own computer/.test(part(4)) && /You can remove it later/.test(part(4)));
+  // Final review M-6: exactly which reads need CORS: the uploads (PUT) and the page's own fetch() and
+  // canvas reads; a download and the viewer's plain <img> or <iframe> do not.
+  check(
+    '    and says exactly which reads need CORS: the upload, and the page\'s fetch() and canvas reads; not downloads or the viewer\'s plain <img> and <iframe>',
+    /CORS is needed for the uploads and for the page's own reads, and for nothing else\./.test(part(4)) && /`PUT` is the upload/.test(part(4)) &&
+      /\*\*`GET` is required\*\* for the reads the page makes itself with `fetch\(\)` and draws onto a canvas: copying a picture, sketching on one, and opening a pasted text\./.test(part(4)) &&
+      /Downloads, and the viewer's plain pictures, players and frames \(`<img>`, `<audio>`, `<video>`, `<iframe>`\), need no CORS rule/.test(part(4)) &&
+      !/Downloads, the file viewer and pictures drawn onto a canvas/.test(guide),
+  );
   // Task 6 review, I-1 (ruled 2026-11-22): the settings go on Vercel before 1.35.0 reaches production,
   // so the privacy notice it asks everyone to agree to is true from its first moment.
   check(
-    '  step 5: the four settings, in .env for the check, and on Vercel for Production and Preview before 1.35.0 reaches production, which is safe because the version before ignores them',
+    '  step 5: the four settings, in .env for the check, and on Vercel for Production only before 1.35.0 reaches production, which is safe because the version before ignores them',
     ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'].every((name) => part(5).includes(`| \`${name}\` |`)) &&
       /\*\*In `\.env`, for the check\.\*\*/.test(part(5)) && /\*\*On Vercel, before 1\.35\.0 reaches production\.\*\*/.test(part(5)) && /That version ignores them, so setting them first is safe\./.test(part(5)) &&
-      /\*\*Production\*\* and \*\*Preview\*\*/.test(part(5)) && !/ready to switch|when you switch/.test(guide),
+      /ticking \*\*Production\*\* only\. Leave \*\*Preview\*\* and \*\*Development\*\* unticked\./.test(part(5)) && !/\*\*Production\*\* and \*\*Preview\*\*/.test(guide) && !/ready to switch|when you switch/.test(guide),
+  );
+  // Final review M-4 (ruled 2026-11-23): Preview deployments get none of the four, keep files in the
+  // database, cannot open files in R2 and need no CORS entry; a Preview on the live database is still a risk.
+  check(
+    '    Preview deployments get none of them: files in the database, no CORS entry, and no way to open files in the bucket; a Preview on the live database is still said to be a risk',
+    /\*\*Preview deployments get none of the four\*\*/.test(part(5)) && /need no CORS entry for their `\*\.vercel\.app` addresses/.test(part(5)) && /They cannot open a file the live site has put in the bucket/.test(part(5)) &&
+      /\*\*If your Preview deployments use the live database,\*\* that is a risk in itself/.test(part(5)),
+  );
+  // Final review I-5: once a file is in R2, rolling back to 1.34.0 or unsetting a setting makes it fail; fix forward.
+  const noRollback = (text) => /[Rr]olling back to\s+1\.34\.0 \(Vercel \*{0,2}Instant Rollback\*{0,2}\),? or unsetting any of the four settings/.test(text) && /fail to\s+open/.test(text) && /Fix forward instead/.test(text);
+  const goodToKnow = flat(guide.slice(guide.indexOf('## Good to know'), guide.indexOf('## Not yet tried live')));
+  check(
+    '  no rollback once a file is in R2, in steps 5 and 6 and in Good to know: 1.34.0 by Instant Rollback, or unsetting any setting, makes those files fail; fix forward',
+    noRollback(part(5)) && /\*\*From then on, fix forward\.\*\*/.test(part(6)) && /do not roll back to 1\.34\.0 \(Vercel \*\*Instant Rollback\*\*\) and do not unset any of the four settings/.test(part(6)) && noRollback(goodToKnow),
   );
   check(
     '  step 6: 1.35.0 must not reach production without them, or the privacy notice is untrue from its first moment',
@@ -3707,8 +3730,16 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
   );
   check(
     '  it gives the deploy order in one line, the bucket as Automatic, and localhost:5173 as a deliberate addition',
-    /\*\*Deploy order:\*\* the four settings go on Vercel \(Production and Preview\) before 1\.35\.0 reaches production/.test(notes) && /The bucket's location is Automatic \(the owner's choice, 2026-11-22\)/.test(notes) && !/Asia-Pacific|APAC/.test(section135) &&
+    /\*\*Deploy order:\*\* the four settings go on Vercel \(Production only\) before 1\.35\.0 reaches production/.test(notes) && /Preview deployments get none of them, so they keep files in the database, cannot open files kept in R2, and need no CORS entry/.test(notes) && /The bucket's location is Automatic \(the owner's choice, 2026-11-22\)/.test(notes) && !/Asia-Pacific|APAC|Production and Preview/.test(section135) &&
       /`http:\/\/localhost:5173`, a deliberate addition/.test(notes),
+  );
+  check(
+    '  and says there is no rollback once a file is in R2: 1.34.0 by Instant Rollback, or unsetting a setting, makes those files fail; fix forward',
+    /\*\*No rollback once a file is in R2:\*\*/.test(notes) && noRollback(notes),
+  );
+  check(
+    '  and gives keys as f/<file>/<uuid>, naming no account, and the trash\'s hour',
+    /`f\/<file>\/<uuid>`/.test(notes) && /A key names no account/.test(notes) && !/u\/<account>/.test(section135) && /A key waits in it at least an hour first/.test(notes),
   );
   check(
     '  and claims only the browser test that ran, in Task 5, with the recording\'s asking again covered by unit tests',

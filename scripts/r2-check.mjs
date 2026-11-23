@@ -203,9 +203,9 @@ await step(7, 'a signed download with response overrides', async () => {
 });
 
 // Two preflights, each its own line: an upload (PUT, with the two headers it signs), and a download
-// (GET). The page reads a stored file back with fetch() and draws one onto a canvas with
-// crossOrigin='anonymous' (public/js/pasted.js, project-page.js, media.js, sketch.js), and each of
-// those needs the bucket's CORS rule to allow GET from the site as well.
+// (GET). The page reads a stored file back itself with fetch(), to copy a picture, draw on one or
+// read a paste (public/js/fresh-file.js), and those reads need the bucket's CORS rule to allow GET
+// from the site as well. A download, and a plain <img> or <iframe>, do not.
 await step(8, 'a CORS preflight from the site', async () => {
   const objectUrl = `${blobs.objectStoreOrigin()}/${encodeURIComponent(process.env.R2_BUCKET.trim())}/${key}`;
   const preflight = async (method, headers) => {

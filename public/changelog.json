@@ -14,11 +14,13 @@
       "improved": {
         "vi": [
           "Tệp được giữ trong một kho tệp riêng, tách khỏi các cuộc trò chuyện, nên ứng dụng vẫn nhanh khi tệp nhiều lên. Tệp bạn đã gửi tự chuyển sang đó; bạn không cần làm gì. Cũng như giới hạn mới, việc này bắt đầu khi kho tệp được bật.",
-          "Chính sách quyền riêng tư nói tệp được giữ ở đâu, và người đã mở một tệp còn tải được nó bao lâu sau khi bạn xoá hoặc ngừng chia sẻ; bạn được hỏi đồng ý một lần."
+          "Chính sách quyền riêng tư nói tệp được giữ ở đâu, và người đã mở một tệp còn tải được nó bao lâu sau khi bạn xoá hoặc ngừng chia sẻ; bạn được hỏi đồng ý một lần.",
+          "Một tệp chữ rất dài mở ra với phần đầu của nó, kèm lời nói rõ chỉ là phần đầu và một liên kết tải về cả tệp."
         ],
         "en": [
           "Files are kept in their own file storage, separate from your conversations, so the app stays fast as files pile up. Files you have already sent move over by themselves; there is nothing for you to do. Like the larger limit, this starts once the storage is switched on.",
-          "The privacy policy says where files are kept, and how long someone who already opened a file can still fetch it after you delete it or stop sharing it; you are asked once to agree to it."
+          "The privacy policy says where files are kept, and how long someone who already opened a file can still fetch it after you delete it or stop sharing it; you are asked once to agree to it.",
+          "A very long text file opens showing its beginning, saying that is all it shows, with a link to download the whole file."
         ]
       }
     },
