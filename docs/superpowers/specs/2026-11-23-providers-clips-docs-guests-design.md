@@ -1,4 +1,4 @@
-# Three free-model providers, and guide clips that can be read: design
+# Three free-model providers, sharp guide clips, a short quick start with user docs, and trying without an account: design
 
 **Status:** design approved in conversation on 2026-11-23. The written spec is waiting for the owner's review.
 **Release:** 1.36.0.
@@ -20,6 +20,13 @@
 | How the provider clips are recorded | **A recording script plus one sign-in.** It opens its own Chrome window at 2×. The owner signs in to each provider there once, by hand; Ephapse never types a password. After that it records on its own, blurs what is personal, and writes MP4. |
 | Part 1 and part 2 of the design | Approved. |
 | Pacing (added 2026-11-23) | "tôi muốn clip tua nhanh (những khúc quan trọng)": speed through the dull parts, and keep the important moments at normal speed. |
+| A short guide and user docs (added 2026-11-23) | Feedback the owner passed on: keep the in-app guide brief, to hook people, and put the detail in user docs, like a quick start guide; the faster the set-up, the more it draws people. |
+| Try it with no account (added 2026-11-23) | The owner: drop the sign-in requirement and let anyone try without an account, within limits. |
+| One release or several | **All in one release.** |
+| What a guest may use | **Chat with free models only:** 20 messages a day per guest, a cap per IP, a daily cap for all guests together. No web search, files, cloud computer or pictures. |
+| Telling guests from bots | **Cloudflare Turnstile plus the limits.** |
+| A guest's data | **Kept 7 days from the last message, carried over on sign-up**, then deleted. |
+| Parts 3 and 4 | Approved. |
 
 ## The providers, as their public docs state them (read 2026-11-23)
 
@@ -99,6 +106,56 @@ Adding OrcaRouter touched about 12 server modules (`catalog.js`, `index.js`, `op
 - **The step clips** (`scripts/record-onboarding.mjs`) are re-recorded with the same 2×, MP4, zoom and pacing rules, in vi and en.
 - **No caption under any clip.** The owner removed the line under the provider clips earlier ("Trang OrcaRouter thật, quay vào tháng 11/2026, …": redundant), and it stays removed. The step's own words say what to do.
 
+## Design, part 3: a short quick start, and user docs
+
+- **The quick start, in the app.** Three cards replace today's 7-step getting-started guide (`public/js/onboarding.js`):
+  1. **"Just type."** A free model is ready, with no set-up and, for a guest, no account.
+  2. **"More free models in 30 seconds."** Add a free key. One sharp clip for the provider the administrators suggest now (as `onboarding-keys.js` picks it today), the key box that checks the key as it is pasted, and "Other providers →" to the docs.
+  3. **"What Ephapse can do."** Five or six short lines, each a link to its docs page.
+
+  It can be dismissed, and opened again from the account menu ("Quick start"). Its every sentence is pinned in `test/features.test.mjs`, as the old guide's were.
+- **User docs, at `/docs/`.**
+  - **Format:** static pages in `public/docs/`, in vi and en, in the style of `about.html`. No framework or build step: they load fast, need no sign-in, carry proper titles, descriptions and headings for search engines, and switch language like the other public pages.
+  - **Pages:**
+    - Quick start.
+    - **Getting free keys:** one page per provider (OpenRouter, OrcaRouter, Google, Runcrate, CoArena, Kilo), each with its sharp, paced clip and the steps in words.
+    - Features: chat and models, files, web search, the cloud computer, Word/Excel/PowerPoint files and charts, diagrams, projects, bots and automations. Each has its re-recorded step clip where one exists.
+    - Plans and limits.
+    - Privacy and data, which points to `privacy.html` for the binding text.
+    - FAQ.
+  - **Links:** from the quick start, from Settings → Providers ("How?"), from `about.html` and from the guest bar.
+  - **Claims:** every statement about a feature or a limit is read from the code or pinned by a test, as the old guide's facts were (`test/features.test.mjs`), so the docs cannot drift from what ships.
+
+## Design, part 4: try it with no account
+
+- **Arriving.** A person who isn't signed in lands in the chat, not on the sign-in page. A thin bar says they are using Ephapse as a guest, with **Sign up free** and **Sign in**.
+- **Before the first message:**
+  - one line: "By continuing you agree to the Terms and the Privacy Policy", with links;
+  - a Cloudflare Turnstile check, usually invisible.
+
+  Only then is a guest session created. A guest who doesn't agree can read the page but not send.
+- **What a guest is.**
+  - A row in `users` with role `guest`, no email and no password, created by `POST /api/guest` once Turnstile's token verifies on the server. It is held in an `HttpOnly`, `Secure`, `SameSite=Lax` session cookie, like any session.
+  - Everything that already applies per account applies unchanged: tenancy, isolation, the free-tier ceilings, the confidentiality rule.
+  - A guest never appears in admin user lists as a person, nor in billing, nor in event mail.
+- **What a guest may do:**
+  - **Allowed:** chat with **free models only** (Auto and the free models of the configured providers), on the deployment's keys.
+  - **Hidden or blocked:** a guest's tool catalogue leaves out web search, page reading, files and uploads, the cloud computer, picture making, connectors, MCP, bots, automations, projects, sharing, settings and keys. In the interface each shows "Sign up free to use this". **The server refuses them too**, so a crafted request cannot reach them.
+- **Limits:**
+  - **20 messages a day per guest;**
+  - **a cap per IP address** (for example 40 a day, so a household or classroom can share one address);
+  - **a daily cap for all guests together**, set so guests can never take more than a set share of the deployment's free capacity (for example 20 %). Signed-up users keep the rest.
+  - At a cap, the guest reads a plain sentence with **Sign up free** ("You've used today's guest messages…").
+  - The caps live in `server/freeTier.js` next to the others, and the admin can change them.
+- **Their conversations:**
+  - kept **7 days from the last message**, then deleted by the daily sweep, the guest row included;
+  - on sign-up or sign-in from the guest's browser within those 7 days, the guest's conversations **move into that account** and the guest row is deleted. That move is one store operation, tested for tenancy.
+  - A guest has no files, so nothing of theirs is in R2.
+- **The admin's switch.** `GUEST_MODE` (on by default once released) and an admin toggle turn guest mode off at once. Off, a visitor sees the sign-in page as today. Admin also shows today's guest messages and how many guests were refused by Turnstile or a cap.
+- **The privacy policy and terms** say a guest may use Ephapse without an account, what is kept and for how long (7 days), and that **Cloudflare Turnstile** receives the guest's IP address and browser signals to tell people from bots. The terms apply to guests. The notice version moves once for the whole release (part 1 adds the three providers in the same bump).
+- **CSP:** `challenges.cloudflare.com` goes in `script-src` and `frame-src`, for Turnstile only, in both the Express policy and `vercel.json`.
+- **New settings:** `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`, with Cloudflare Turnstile's free plan. Without them, guest mode stays off and the site works as today.
+
 ## Errors and wording
 - Every new sentence a person reads has vi and en: `server/i18n/vi.js`, and both browser locales.
 - Nothing a person or a model reads names a service behind a tool, except a provider whose model the person picked, and the provider in Settings → Providers, which the person chose.
@@ -121,6 +178,20 @@ Adding OrcaRouter touched about 12 server modules (`catalog.js`, `index.js`, `op
 
   Pinned in `test/features.test.mjs` and `test/ui-*.test.mjs`.
 - **The recorder:** a dry run against a local page proves the blur boxes cover the elements named, and that no frame before blurring is written to disk.
+- **The quick start and docs:**
+  - every sentence is pinned against the code;
+  - every docs page exists in vi and en;
+  - every link resolves;
+  - the pages pass the accessibility basics: headings, alt text, contrast.
+- **Guests:**
+  - **Getting in:** Turnstile verifies on the server (with a stand-in for tests). A guest chats with a free model; a paid model is refused.
+  - **Blocked:** every tool a guest is denied is refused by the server, not only hidden.
+  - **Limits:** the guest, IP and all-guests caps each hold, and their sentences read right in vi and en.
+  - **Carry-over:** sign-up and sign-in move the conversations, and no other account can see them.
+  - **Clean-up:** the 7-day sweep deletes the conversations and the guest row.
+  - **The switch:** off, it gives the sign-in page.
+  - **Admin and billing:** guests never appear as people, nor in billing or event mail.
+  - **In the browser:** a guest's first message, the cap, and the sign-up carry-over.
 - The gate and `test:ui` before release.
 
 ## Out of scope
