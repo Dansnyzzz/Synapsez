@@ -171,6 +171,57 @@ export function offeredKeyProviders() {}       // -> ['google', ...registry ids 
 - [ ] **Step 4: Run the suites:** `new-providers`, `provider-registry`, the suites from Task 1 Step 3, `confidential`, `i18n` and `server-i18n`, then lint and typecheck.
 - [ ] **Step 5:** Commit by path: `feat(providers): Runcrate, CoArena and Kilo, their free models and their limits in plain words`.
 
+### Task 2b: Every surface, every provider, with live figures (added 2026-11-23)
+
+The owner, 2026-11-23: "đảm bảo các mục như usage, choose models,.. khác nữa đảm bảo không bỏ ots các providers mới này nhé cho đồng bộ full providers A-Z 100% perfect, accuracy, minh bạch, chính xác, thực tế, real-time". The spec's *Design, part 1b* has the details. This task starts only after Task 2's fix loop is approved; it builds on Task 2's entries and its key checks.
+
+**Live facts (measured 2026-11-23 with the owner's keys; fixtures must copy these shapes):**
+- **Runcrate** `GET https://api.runcrate.ai/v1/auth/key`
+  - Right key → 200 `{ data: { label, usage, limit, limit_remaining, is_provisioning_key, is_free_tier, rate_limit: { requests, interval } }, credits: { balance, currency: 'USD' } }`.
+  - Wrong key → 401 `invalid_api_key`.
+  - `is_free_tier` is false even on a key that answers free models: ignore it.
+  - No address reports the free allowance used.
+- **CoArena** `GET https://coarena.ai/api/v1/key`
+  - Right key → 200 `{ data: { label, scopes, expires_at, is_free_tier, credits, limits: { requests_per_minute_key, requests_per_minute_account, requests_per_minute_model, usd_per_day, requests_per_day, concurrency, max_output_tokens }, usage_today: { requests, input_tokens, output_tokens, cost_usd, used_usd, held_usd, resets_at, refused: { rate, concurrency, quota, shared } }, switches: { api, models_off: [ids] } } }`.
+  - Wrong key → 401.
+  - `GET /api/v1/limits` adds `today.left_usd`.
+  - Never call `POST /api/v1/limits/requests`: it asks CoArena for higher limits.
+
+**Files:** the surfaces below. Create `test/provider-surfaces.test.mjs`, in the chain after `new-providers`.
+
+- [ ] **Step 1: The guard test, failing first.** For every entry in `OPENAI_COMPATIBLE` (registry) and every row in `PROVIDER_FACTS`, assert that each surface knows the provider:
+  - Usage:
+    - `usage-panel.js` `CONSOLE` has a link, built from `PROVIDER_FACTS[].console`, not typed by hand;
+    - the server's usage report either has a live reader for it or a declared `reportsNothing`;
+    - `usage-math.js` turns its live figures and counted free calls into limit rows.
+  - The model browser's provider tabs (`index.html` / `models.js`).
+  - `recommend.js`: the free and paid orders come from the table, not `['orcarouter','openrouter']`.
+  - `vision.js`: the free vision models from every provider in the library, and pictures sent as data URLs where a row says `image_url: false`.
+  - The boot warning, `server/index.js` `SHARED_KEYS`, built from the table's `envKey`s. Say it honestly for free-only deployment keys: they spend a free allowance, not money.
+  - `redact.js`: every provider with a key has a shape the redaction test exercises (Task 2 fix round 1 adds `rc_live_` and `coa_`; this test keeps it true for the next provider).
+  - The key guide (`onboarding-keys.js` `ORDER`) and both locales: every key named `*.<provider>` exists in vi and en.
+  - `agent.js`'s "the provider's own figure where it gave one": read cost from the new providers' `usage` if they send it, otherwise count it.
+
+  Run it red against the Task 2 head. Every miss it lists is a finding to fix in Step 2.
+- [ ] **Step 2: Usage, live.**
+  - `server/usageReport.js` reads a person's own Runcrate and CoArena keys live:
+    - the same way as OpenRouter's: shared for a few seconds, never throws, own keys only, never the deployment's;
+    - each reader is declared on the registry entry (an `account` reader beside `checkKey`), so the next provider adds one line.
+  - The page shows:
+    - **Runcrate:** usage and balance "as Runcrate reports it", and the free calls "as counted here", with a line saying Runcrate reports no free-allowance figure, plus its console link.
+    - **CoArena:** today's spend out of `usd_per_day`, requests, the minute limit, 2 at once, the reset time in local time, models turned off, and refusals by kind.
+  - **Deployment keys:** the counted free calls per provider against its ceiling, labelled as counted here.
+  - **Admin only:** the provider's live figures for the deployment key, never the key itself.
+  - The page's 60 s refresh covers it. Tests use a stubbed fetch with the shapes above, never the network.
+- [ ] **Step 3: Choosing a model.**
+  - CoArena's `switches.models_off` hides those models when a CoArena key's `/key` answer is at hand (person's own or deployment), cached with the catalogue. A `model_off` refusal hides the model until the next catalogue refresh.
+  - Effort levels per model from CoArena's `capabilities.efforts`, and Runcrate's equivalent if its rows have one, into the per-model effort facts (schema 48).
+  - Context and prices from the rows, with `pricing.overrides` above `min_prompt_tokens` shown as the higher price.
+  - Tools and pictures from `capabilities`.
+- [ ] **Step 4: Admin suggestions, Auto, pictures, the boot warning.** Every miss from Step 1, fixed so the table drives it.
+- [ ] **Step 5: Run the suites:** `provider-surfaces`, `new-providers`, `provider-registry`, `usage*`, `model-surface`, `autopick`, `free-shares`, `key-pool`, `confidential`, `i18n`, `server-i18n`, `features`. Then run lint and typecheck.
+- [ ] **Step 6:** Commit by path, as small commits, for example `feat(usage): Runcrate and CoArena figures live, each saying whose it is`.
+
 ### Task 3: Sharp, paced clips from the app (the recorder, the player)
 
 **Files:**

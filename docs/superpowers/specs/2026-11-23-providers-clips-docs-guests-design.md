@@ -28,6 +28,7 @@
 | A guest's data | **Kept 7 days from the last message, carried over on sign-up**, then deleted. |
 | Parts 3 and 4 | Approved. |
 | Kilo (added 2026-11-23) | **Dropped** by the owner ("bỏ kilo đi vì tôi không cần nó nữa"). The release adds **Runcrate and CoArena** only. Every mention of Kilo below is superseded: no entry, no key page, no clip. |
+| Every surface, every provider (added 2026-11-23) | The owner: "đảm bảo các mục như usage, choose models,.. khác nữa đảm bảo không bỏ ots các providers mới này nhé cho đồng bộ full providers A-Z 100% perfect, accuracy, minh bạch, chính xác, thực tế, real-time". Every place that lists providers carries Runcrate and CoArena like the others: Usage, choosing a model, admin suggestions, pictures, the boot warning, log redaction and the rest. These places are built from the table. Each shows the provider's own live figures where the provider reports them, and each figure says whose it is. See *Design, part 1b*. |
 
 ## The providers, as their public docs state them (read 2026-11-23)
 
@@ -81,6 +82,36 @@ Adding OrcaRouter touched about 12 server modules (`catalog.js`, `index.js`, `op
   `plainFailure`/`modelFailure` gain the three error shapes.
 - **Google data.** `server/googleData.js` keeps Google data away from providers that may train on prompts. Kilo's `kilo-auto/free`, and its NVIDIA free endpoints, are marked as such. Runcrate and CoArena are marked by what their policies say. CoArena states nothing, so it is treated as "may train" until it says otherwise.
 - **Privacy policy.** Runcrate, CoArena and Kilo are listed as processors when a person picks one of their models, in vi and en. The notice version moves to the release date, and everyone agrees once.
+
+## Design, part 1b: every surface, every provider (added 2026-11-23)
+
+**What was measured live on 2026-11-23:**
+- **Runcrate** answers `GET /v1/auth/key` with the key's usage, its limit and the credit balance.
+- **CoArena** answers `GET /api/v1/key` with today's requests, tokens and spend against its free plan, and with the models it has turned off. The free plan is $1 a day at list prices, 10 requests a minute and 2 at once, and it resets at 00:00 UTC.
+- **Both refuse a wrong key there with 401,** so these two addresses are also the key checks.
+
+**The design:**
+- **One guard test** walks every provider in the table and fails when any surface misses one. The surfaces are:
+  - the Usage page: a console link, plus either a live reader or an explicit "reports nothing";
+  - the model browser's tabs;
+  - admin suggestions and Auto;
+  - free vision models;
+  - the boot warning;
+  - log redaction;
+  - the key guide;
+  - both locales.
+- **Usage.**
+  - **A person's own keys:** the provider's live figures, refreshed as the page already refreshes (every 60 s while it is open).
+    - Runcrate: usage and balance.
+    - CoArena: today's spend out of $1, requests, the minute limit, and when the day resets.
+  - **The deployment's shared keys:** what Ephapse counted against its ceilings, labelled as counted here.
+  - **Where a provider reports nothing** (Runcrate's free allowance), the page says so and links to the provider's console.
+  - The page never shows a key. It never presents Ephapse's own count as the provider's figure.
+- **Choosing a model.**
+  - Every provider's models are listed. Free models are marked as the provider itself marks them.
+  - Models a provider has turned off are hidden.
+  - Context, prices, tools, pictures and effort levels are read from the provider's rows.
+- **Admin suggestions and Auto** consider every provider's free models, within the admin's rules.
 
 ## Design, part 2: clips that can be read
 
