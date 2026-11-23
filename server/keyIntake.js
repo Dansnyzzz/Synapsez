@@ -1,5 +1,5 @@
-import crypto from 'node:crypto';
 import { PROVIDERS, CATALOG } from './providers/catalog.js';
+import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
 import { keyEntries, setKeyMeta, addApiKey } from './settings.js';
 import { connect } from './connectors.js';
 import { PROVIDER_SHAPES, SERVICE_SHAPES } from '../public/js/key-shapes.js';
@@ -27,10 +27,10 @@ import { log } from './util/trace.js';
 /**
  * Providers whose keys always have their shape: a secret without it, pasted
  * there, is refused rather than saved to fail later. OpenAI is left out — an
- * OpenAI-compatible server behind OPENAI_BASE_URL takes any key. OrcaRouter's
- * docs: "Every key starts with `sk-orca-`".
+ * OpenAI-compatible server behind OPENAI_BASE_URL takes any key. For the
+ * providers in the table, their entry's `strictKeyShape` says (registry.js).
  */
-const STRICT = new Set(['openrouter', 'google', 'anthropic', 'orcarouter']);
+const STRICT = new Set(['google', 'anthropic', ...openAiCompatibleIds().filter((id) => providerEntry(id).strictKeyShape)]);
 
 /** What a pasted secret looks like it is, or null when it fits no shape known here. */
 export function recognise(secret) {
@@ -50,47 +50,9 @@ const GOOGLE_CHECK_MODEL = (CATALOG.find((m) => m.provider === 'google' && m.tag
 /** Off in the test suites, which save made-up keys: KEY_CHECKS=off. */
 const checksOn = () => !/^(0|false|no|off)$/i.test(String(process.env.KEY_CHECKS || '').trim());
 
-/** An account's id, kept only as a hash: enough to tell two keys of one account, nothing more. */
-const accountHash = (id) => crypto.createHash('sha256').update(String(id)).digest('base64url').slice(0, 22);
-
-/**
- * What OrcaRouter's billing summary says about a key: the credit it can draw on,
- * as a number, or null if it did not say. Live, 2026-11-04: `hard_limit_usd` is
- * the balance left — it is not what was ever paid, which no endpoint reports.
- *
- * @param {any} body  `GET /v1/dashboard/billing/subscription`
- */
-export const orcaBalance = (body) => (typeof body?.hard_limit_usd === 'number' && Number.isFinite(body.hard_limit_usd) ? body.hard_limit_usd : null);
-
-/**
- * The workspace's wallet, and what this key may spend of it, as a number or null.
- * Live, 2026-11-07: `GET /v1/tools/balance` answered a wallet of 20 and 5.83
- * spendable, where the billing summary above says 6, a key's own ceiling. The wallet
- * is what proves a top-up; reading the ceiling as the balance left an owner with $20
- * told nobody could say how much had been paid.
- *
- * @param {any} body  `GET /v1/tools/balance`
- */
-export const orcaWallet = (body) => {
-  const number = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
-  return { wallet: number(body?.data?.wallet_usd), spendable: number(body?.data?.spendable_usd) };
-};
-
-/**
- * What a balance proves. Any credit can pay for a paid model. Whether the
- * workspace has reached the free tier's upper rung is lifetime spend, unreadable,
- * except that a balance past the rung cannot have been paid for with less. No
- * credit at all reads as not paid: it could be spent, and either way a paid model
- * has nothing to draw on.
- *
- * @param {number | null} balance
- * @param {number} rung  the spend that unlocks the upper rung (`free_tier.tiers`)
- * @returns {{ paid: boolean | null, freeTier: 'high' | null }}
- */
-export function orcaStanding(balance, rung = 20) {
-  if (balance == null) return { paid: null, freeTier: null };
-  return { paid: balance > 0, freeTier: balance >= rung ? 'high' : null };
-}
+// OpenRouter's account check and OrcaRouter's wallet, and what each reading means, are
+// their entries' `checkKey` now (registry.js), beside `orcaBalance`, `orcaWallet` and
+// `orcaStanding`, which the Usage page reads too.
 
 /**
  * Ask the provider about a key. `ok` is true (it answers), false (it refuses
@@ -104,27 +66,9 @@ export async function inspectKey(provider, key, { fetchImpl = fetch } = {}) {
   if (!checksOn()) return { ok: null };
   const get = (url, headers) => fetchImpl(url, { headers, signal: AbortSignal.timeout(8_000) });
   try {
-    if (provider === 'openrouter') {
-      const res = await get('https://openrouter.ai/api/v1/key', { Authorization: `Bearer ${key}` });
-      if (res.status === 401 || res.status === 403) return { ok: false };
-      if (!res.ok) return { ok: null };
-      const data = (await res.json())?.data || {};
-      // An organisation's keys share its credit and its limits; a person's, theirs.
-      const owner = data.organization_id || data.creator_user_id || null;
-      return { ok: true, account: owner ? accountHash(owner) : null, paid: typeof data.is_free_tier === 'boolean' ? !data.is_free_tier : null };
-    }
-    if (provider === 'orcarouter') {
-      // The wallet where it can be read: a key's own ceiling proves nothing about what was paid.
-      const wallet = await get('https://api.orcarouter.ai/v1/tools/balance', { Authorization: `Bearer ${key}` }).catch(() => null);
-      if (wallet?.ok) {
-        const { wallet: held } = orcaWallet(await wallet.clone().json().catch(() => null));
-        if (held !== null) return { ok: true, ...orcaStanding(held) };
-      }
-      const res = await get('https://api.orcarouter.ai/v1/dashboard/billing/subscription', { Authorization: `Bearer ${key}` });
-      if (res.status === 401 || res.status === 403) return { ok: false };
-      if (!res.ok) return { ok: null };
-      return { ok: true, ...orcaStanding(orcaBalance(await res.json())) };
-    }
+    // A provider in the table asks in its own way (registry.js `checkKey`); awaited here, so a throw is "could not ask".
+    const entry = providerEntry(provider);
+    if (entry) return await entry.checkKey(key, get);
     if (provider === 'google') {
       // countTokens, not models.list: some AQ. keys pass the list and get 401 on generateContent
       // (AI Developers Forum, June 2026). countTokens is free and goes through the auth chat uses.
@@ -198,18 +142,19 @@ export async function intakeKey(userId, asked, value, { fetchImpl = fetch } = {}
     const held = await keyEntries(userId, provider);
     if (held.some((entry) => entry.key === secret)) throw fail('That key is already on this provider.');
 
-    // One OpenRouter account, one key — the keys kept before this rule are asked once, and remembered.
-    if (provider === 'openrouter' && check.account) {
+    // One account, one key (OpenRouter's `oneAccountOneKey`) — the keys kept before this rule are asked once, and remembered.
+    if (providerEntry(provider)?.oneAccountOneKey && check.account) {
+      const label = PROVIDERS[provider].label;
       for (const entry of held) {
         let account = entry.account;
         if (!account && entry.key) {
-          const info = await inspectKey('openrouter', entry.key, { fetchImpl });
+          const info = await inspectKey(provider, entry.key, { fetchImpl });
           account = info.account || null;
-          if (account) await setKeyMeta(userId, 'openrouter', entry.key, { account, paid: info.paid ?? null, checkedAt: new Date().toISOString() });
+          if (account) await setKeyMeta(userId, provider, entry.key, { account, paid: info.paid ?? null, checkedAt: new Date().toISOString() });
         }
         if (account && account === check.account) {
           throw fail(
-            `That key belongs to the same OpenRouter account as key ${entry.index + 1}. One account, one key: two keys of one account share its limits, so the second is no fallback. Add a key from another OpenRouter account.`,
+            `That key belongs to the same ${label} account as key ${entry.index + 1}. One account, one key: two keys of one account share its limits, so the second is no fallback. Add a key from another ${label} account.`,
           );
         }
       }

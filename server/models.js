@@ -7,12 +7,13 @@ import { markedPrice } from './pricing.js';
 import { AUTO_ROUTER } from './autoPick.js';
 import { canonicalModel } from './modelRoutes.js';
 import { isStealthModel } from './dataRoute.js';
+import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
 
-const OPENROUTER_MODELS = 'https://openrouter.ai/api/v1/models';
-const ORCAROUTER_MODELS = 'https://api.orcarouter.ai/v1/models';
-/** The two lists that say what `/v1/models` leaves out; see `enrichOrcaCatalogue`. */
-const ORCAROUTER_DETAILS = 'https://api.orcarouter.ai/api/pricing';
-const ORCAROUTER_FREE_PACKAGE = 'https://api.orcarouter.ai/api/free-package/public';
+// Where a provider in the table lists its models (registry.js `models.path`).
+const modelsUrl = (id) => `${providerEntry(id).baseURL}${providerEntry(id).models.path}`;
+const OPENROUTER_MODELS = modelsUrl('openrouter');
+// `openrouter/` or `orcarouter/` in front of a library id: the ids are plain lowercase words.
+const LIBRARY_PREFIX = new RegExp(`^(?:${openAiCompatibleIds().join('|')})/`);
 const STALE_AFTER_MS = 25 * 60 * 60 * 1000; // a day plus the cron's ±59min slop
 
 /**
@@ -35,13 +36,13 @@ export const DAILY_REFRESH_HOUR = 6;
 
 /**
  * Where the catalogue is pulled from, and under which provider each source is
- * filed. Both speak the OpenRouter `/models` shape closely enough for one
+ * filed: every provider in the table whose list is public, in the table's order.
+ * Both speak the OpenRouter `/models` shape closely enough for one
  * `normalise` to read either — the differences are absorbed there.
  */
-const CATALOGUE_SOURCES = [
-  { provider: 'openrouter', url: OPENROUTER_MODELS },
-  { provider: 'orcarouter', url: ORCAROUTER_MODELS },
-];
+const CATALOGUE_SOURCES = openAiCompatibleIds()
+  .filter((id) => !providerEntry(id).models.needsKey)
+  .map((id) => ({ provider: id, url: modelsUrl(id) }));
 
 /**
  * The shared model library.
@@ -321,8 +322,10 @@ function normalise(entry, provider = 'openrouter') {
   }
   // Free is decided by the price and only by the price. The `:free` suffix in
   // the id is a naming convention, and a naming convention is not a promise —
-  // trusting it would let a rename upstream quietly bill somebody.
-  const isFree = priceIn === 0 && priceOut === 0;
+  // trusting it would let a rename upstream quietly bill somebody. Each provider
+  // says how it marks free (registry.js `isFree`); both routers, by the price.
+  const freeBy = providerEntry(provider)?.isFree || ((m) => m.priceIn === 0 && m.priceOut === 0);
+  const isFree = freeBy({ id: entry.id, priceIn, priceOut });
 
   return {
     id: `${provider}/${entry.id}`,
@@ -366,10 +369,13 @@ async function fetchCatalogue(url, label) {
 }
 
 /**
- * OrcaRouter's two other lists. Never throws: either one failing leaves the
- * facts it held unknown for a day, and the models themselves still listed.
+ * OrcaRouter's two other lists, at the addresses its entry gives (`models.details`,
+ * `models.freePackage`). Never throws: either one failing leaves the facts it held
+ * unknown for a day, and the models themselves still listed.
+ *
+ * @param {{ details: string, freePackage: string }} lists
  */
-async function orcaSources() {
+async function orcaSources(lists) {
   const read = async (url, label) => {
     try {
       const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
@@ -380,7 +386,7 @@ async function orcaSources() {
       return null;
     }
   };
-  const [details, freePackage] = await Promise.all([read(ORCAROUTER_DETAILS, 'pricing'), read(ORCAROUTER_FREE_PACKAGE, 'free package')]);
+  const [details, freePackage] = await Promise.all([read(lists.details, 'pricing'), read(lists.freePackage, 'free package')]);
   return { details: Array.isArray(details) ? details : [], freePackage: freePackage && typeof freePackage === 'object' ? freePackage : null };
 }
 
@@ -403,7 +409,7 @@ export async function refreshLibrary() {
     return lists[at]?.status === 'fulfilled' ? lists[at].value : null;
   };
   // Only asked when OrcaRouter's own list answered: there is nothing to add to otherwise.
-  const orca = listOf('orcarouter') ? await orcaSources() : null;
+  const orca = listOf('orcarouter') ? await orcaSources(providerEntry('orcarouter').models) : null;
   const freePackage = orca?.freePackage ? readFreePackage(orca.freePackage) : null;
   if (freePackage) await getStore().setSetting(ORCA_FREE_SETTING, freePackage);
 
@@ -411,6 +417,7 @@ export async function refreshLibrary() {
   const settled = lists.map((list, i) => {
     if (list.status !== 'fulfilled') return list;
     const { provider } = CATALOGUE_SOURCES[i];
+    // OrcaRouter's reader, for OrcaRouter's lists: their shapes are its own.
     const entries = provider === 'orcarouter' ? enrichOrcaCatalogue(list.value, { ...orca, siblings: listOf('openrouter') || [] }) : list.value;
     /*
      * A model already past its end date is not imported, even if the source
@@ -574,7 +581,7 @@ export async function resolve(id) {
    * from an empty library (a first deploy) is not a withdrawal. A `:free` id is
    * taken as gone even then, as it always was — free variants are what end.
    */
-  const label = row?.label || String(id).replace(/^(openrouter|orcarouter)\//, '');
+  const label = row?.label || String(id).replace(LIBRARY_PREFIX, '');
   if (row) return { ...AUTO_ROUTER, retiredFrom: label };
   const provider = String(id).split('/')[0];
   if (provider === 'openrouter' && /:free$/.test(String(id))) return { ...AUTO_ROUTER, retiredFrom: label };
@@ -671,7 +678,7 @@ const PROBES = {
     });
   },
   async openrouter(key, model, signal) {
-    return fetch('https://openrouter.ai/api/v1/chat/completions', {
+    return fetch(`${providerEntry('openrouter').baseURL}/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }),
@@ -757,4 +764,4 @@ const summarise = (entry) => ({
 });
 
 /** Exposed for the suite that pins how each aggregator's /models shape is read. */
-export const __testing = { normalise, maxOutputOf, acceptsImages, expiryOf, hasExpired, enrichOrcaCatalogue, isChatModel, readFreePackage };
+export const __testing = { normalise, maxOutputOf, acceptsImages, expiryOf, hasExpired, enrichOrcaCatalogue, isChatModel, readFreePackage, CATALOGUE_SOURCES };

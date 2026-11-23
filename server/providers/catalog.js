@@ -1,3 +1,5 @@
+import { openAiCompatibleIds, providerEntry, offeredKeyProviders } from './registry.js';
+
 /**
  * Model catalog. IDs are `provider/model` so a conversation records exactly what
  * produced it.
@@ -218,9 +220,14 @@ export const PROVIDERS = {
   anthropic: { label: 'Anthropic', keyHint: 'sk-ant-…', console: 'https://console.anthropic.com/settings/keys' },
   openai: { label: 'OpenAI', keyHint: 'sk-…', console: 'https://platform.openai.com/api-keys' },
   google: { label: 'Google Gemini', keyHint: 'AIza… or AQ.…', console: 'https://aistudio.google.com/apikey' },
-  openrouter: { label: 'OpenRouter', keyHint: 'sk-or-v1-…', console: 'https://openrouter.ai/keys' },
-  // Keys and spend both live in the dashboard (docs: getting-started/get-api-key).
-  orcarouter: { label: 'OrcaRouter', keyHint: 'sk-orca-…', console: 'https://www.orcarouter.ai/console' },
+  // The OpenAI-compatible ones, from their table (registry.js). Only these three fields:
+  // this object goes to the browser as it is (`keyProviderMeta`).
+  ...Object.fromEntries(
+    openAiCompatibleIds().map((id) => {
+      const entry = providerEntry(id);
+      return [id, { label: entry.label, keyHint: entry.keyHint, console: entry.console }];
+    }),
+  ),
 };
 
 /**
@@ -230,9 +237,10 @@ export const PROVIDERS = {
  * Anthropic's or OpenAI's own was a second way to the same models, with tabs
  * of its own in the model browser to match (owner, 2026-10-25: removed "to
  * optimise"). The adapters stay: a deployment-wide key still works, and so does
- * a conversation already running on one of their models.
+ * a conversation already running on one of their models. Google, then each
+ * provider in the table that says `offeredInSettings` (registry.js).
  */
-export const OFFERED_KEY_PROVIDERS = ['google', 'openrouter', 'orcarouter'];
+export const OFFERED_KEY_PROVIDERS = offeredKeyProviders();
 
 /**
  * The key rows Settings draws for this account: the offered providers, and any

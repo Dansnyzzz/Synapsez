@@ -1,6 +1,7 @@
 import { getStore } from './store/index.js';
 import { CATALOG } from './providers/catalog.js';
 import { ROUTERS, routesOf } from './modelRoutes.js';
+import { providerEntry } from './providers/registry.js';
 
 /** Auto's id (autoPick.js), said here too: settings.js reads this module, and autoPick reads settings. */
 const AUTO_ID = 'auto';
@@ -124,10 +125,11 @@ export const hasPaidKey = (status = {}) => paidProviders(status).size > 0;
  * not suggested on a key OrcaRouter has refused on those grounds, or one with no
  * credit at all. A key about which nothing is known yet is given the benefit of the
  * doubt: a refusal is remembered on the first turn, and the suggestion moves on.
+ * Which routers' free tiers do this is their entry's `freeTierGated` (registry.js).
  */
 function routeWorks(router, kind, status) {
-  if (kind !== 'free' || router !== 'orcarouter') return true;
-  const held = status.orcarouter;
+  if (kind !== 'free' || !providerEntry(router)?.freeTierGated) return true;
+  const held = status[router];
   // A deployment-wide key is the deployment's to have funded.
   if (!held?.own) return !!held?.configured;
   return (held.keys || []).some((k) => k.freeTier !== 'low' && (k.freeTier === 'high' || k.paid !== false));

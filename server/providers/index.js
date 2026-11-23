@@ -15,6 +15,7 @@ import {
   setKeyMeta,
 } from '../settings.js';
 import { resolveModel, PROVIDERS, isFreeEntry } from './catalog.js';
+import { providerEntry } from './registry.js';
 import { freeTierOnly } from '../freeTier.js';
 import { startChatSpan } from '../util/genaiSpan.js';
 import crypto from 'node:crypto';
@@ -23,24 +24,8 @@ import { stealthRefusal, isStealthModel } from '../dataRoute.js';
 import { signingRoot } from '../secrets.js';
 import { learnGeminiQuota, noteOutcome } from '../providerOutcomes.js';
 
-const OPENROUTER_BASE = 'https://openrouter.ai/api/v1';
-const ORCAROUTER_BASE = 'https://api.orcarouter.ai/v1';
-
-/**
- * Both aggregators use the same attribution headers as OpenRouter — a referer
- * and a title identifying the app. Harmless where they are ignored.
- */
-function routerHeaders() {
-  const referer = process.env.PUBLIC_URL || 'https://github.com/';
-  return { 'HTTP-Referer': referer, 'X-Title': 'Ephapse' };
-}
-
-/**
- * OrcaRouter's, plus the one that makes it say what a call cost: without it
- * `usage.cost_usd` is stripped, and every turn was priced from our own table
- * (docs: operations/per-request-cost). Its peak-hour rates are not in that table.
- */
-export const orcaHeaders = () => ({ ...routerHeaders(), 'X-OrcaRouter-Include-Cost': 'true' });
+// OrcaRouter's headers, cost header and all (registry.js); scripts/orca-probe.mjs and its suite ask for them by this name.
+export const orcaHeaders = () => providerEntry('orcarouter').headers();
 
 /** One provider's stream, for one key. */
 async function* streamOne(entry, common) {
@@ -51,17 +36,15 @@ async function* streamOne(entry, common) {
     case 'openai':
       yield* streamOpenAICompatible(common);
       return;
-    case 'openrouter':
-      yield* streamOpenAICompatible({ ...common, baseURL: OPENROUTER_BASE, headers: routerHeaders(), markCache: true, router: 'openrouter' });
-      return;
-    case 'orcarouter':
-      yield* streamOpenAICompatible({ ...common, baseURL: ORCAROUTER_BASE, headers: orcaHeaders(), router: 'orcarouter' });
-      return;
     case 'google':
       yield* streamGoogle(common);
       return;
-    default:
-      throw new Error(`Unsupported provider "${entry.provider}"`);
+    default: {
+      // Every OpenAI-compatible provider in the table: its own host, headers and habits.
+      const wire = providerEntry(entry.provider);
+      if (!wire) throw new Error(`Unsupported provider "${entry.provider}"`);
+      yield* streamOpenAICompatible({ ...common, baseURL: wire.baseURL, headers: wire.headers(), markCache: wire.markCache, router: wire.id });
+    }
   }
 }
 
@@ -443,8 +426,8 @@ async function* streamAny(opts) {
   let refused = null;
   // Worked out once: the prompt does not change between keys or attempts.
   let maxTokens = opts.maxTokens ?? outputBudget(entry, estimatePromptTokens(opts));
-  // Only OpenRouter takes a per-request data policy; see `providerPrivacy`.
-  const privacy = provider === 'openrouter' ? (opts.privacy ?? (await providerPrivacyFor(userId))) : 'standard';
+  // Only a provider whose entry says `dataPolicy` (OpenRouter) takes one per request; see `providerPrivacy`.
+  const privacy = providerEntry(provider)?.dataPolicy ? (opts.privacy ?? (await providerPrivacyFor(userId))) : 'standard';
   // The account's own word, whichever provider serves it: only OpenRouter has a switch to send.
   const refusal = isStealthModel(entry) ? stealthRefusal(entry, opts.privacy ?? (await providerPrivacyFor(userId))) : null;
   if (refusal) throw new Error(refusal);
@@ -763,10 +746,12 @@ export async function* streamCompletion(opts) {
       `This conversation holds data from your Google account, and ${label} may keep what it is sent or learn from it, so it was not sent there. Pick a model on OpenRouter — Claude and GPT are there too.`,
     );
   }
+  // Strict where it reaches the wire (OpenRouter's `dataPolicy`); the others that may receive it keep nothing anyway.
+  const strictable = !!providerEntry(provider)?.dataPolicy;
   try {
-    yield* streamAny(provider === 'openrouter' ? { ...opts, privacy: 'strict' } : opts);
+    yield* streamAny(strictable ? { ...opts, privacy: 'strict' } : opts);
   } catch (err) {
-    if (provider !== 'openrouter' || !DATA_POLICY_REFUSED.test(String(err?.message ?? err))) throw err;
+    if (!strictable || !DATA_POLICY_REFUSED.test(String(err?.message ?? err))) throw err;
     throw new Error(
       `This conversation holds data from your Google account, so it goes only to providers that neither keep it nor train on it, and none serving ${opts.entry?.label || 'this model'} promises that. Pick another model.`,
     );

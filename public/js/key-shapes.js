@@ -7,7 +7,8 @@
  */
 
 /**
- * Provider keys. The first that fits wins.
+ * Provider keys. The first that fits wins. The server's provider table
+ * (server/providers/registry.js) takes each router's `keyShape` from here.
  * @type {Array<[string, RegExp]>}
  */
 export const PROVIDER_SHAPES = [

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
 
 /**
  * What is read from a person's Google account goes only to models that will not
@@ -41,7 +42,7 @@ export const GOOGLE_DATA_TOOLS = new Set([
 export const DRIVE_ORIGIN = 'google_drive';
 
 /** Providers whose API terms do not train on what they are sent. OpenRouter only as strict. */
-const MAY_RECEIVE = new Set(['anthropic', 'openai', 'openrouter']);
+const MAY_RECEIVE = new Set(['anthropic', 'openai', ...openAiCompatibleIds().filter((id) => providerEntry(id).mayReceiveGoogleData)]);
 
 export const mayReceiveGoogleData = (provider) => MAY_RECEIVE.has(String(provider || ''));
 

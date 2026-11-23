@@ -4,6 +4,7 @@ import { setPrefs } from './settings.js';
 import { hasExpired } from './models.js';
 import { AUTO_ID, isAuto, pickAutoModel } from './autoPick.js';
 import { DATA_POLICY_REFUSED as DATA_POLICY } from './providers/openaiCompatible.js';
+import { openAiCompatibleIds } from './providers/registry.js';
 
 /**
  * A model the account chose, gone from the provider — and what happens then.
@@ -28,8 +29,8 @@ import { DATA_POLICY_REFUSED as DATA_POLICY } from './providers/openaiCompatible
  * never moves anybody *to* a paid model.
  */
 
-/** The providers whose models live in the shared library, refreshed daily. */
-const LIBRARY_PROVIDERS = new Set(['openrouter', 'orcarouter']);
+/** The providers whose models live in the shared library, refreshed daily: every one in the table (registry.js). */
+const LIBRARY_PROVIDERS = new Set(openAiCompatibleIds());
 
 /** `openrouter/vendor/name:free` → `name:free`, the way the chip shows it. */
 const shortName = (id) => String(id || '').split('/').pop() || String(id || '');

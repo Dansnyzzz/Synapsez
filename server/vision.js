@@ -1,5 +1,6 @@
 import { streamCompletion } from './providers/index.js';
 import { resolveModel, priceTurn } from './providers/catalog.js';
+import { providerEntry } from './providers/registry.js';
 import { getApiKeys, maskPersonalFor, providerPrivacyFor } from './settings.js';
 import { getStore } from './store/index.js';
 import { record as recordUsage } from './usage.js';
@@ -88,7 +89,8 @@ async function freeVisionRows() {
  * pick, so under strict it stays on OpenRouter or on the local OCR.
  */
 export function lendableUnder(privacy, provider) {
-  return privacy !== 'strict' || provider === 'openrouter';
+  // `dataPolicy`: the providers Strict reaches the wire on (registry.js) — OpenRouter.
+  return privacy !== 'strict' || !!providerEntry(provider)?.dataPolicy;
 }
 
 /**

@@ -1,0 +1,251 @@
+/**
+ * One table for the OpenAI-compatible providers (1.36.0, Task 1).
+ *
+ * OpenRouter and OrcaRouter were named, one `if` at a time, in a dozen modules. They
+ * now have an entry each in server/providers/registry.js, and the modules read it.
+ * What this pins is that nothing moved on the way: every value below is what the code
+ * said before the table existed, read from the code rather than remembered — and that
+ * what each module now reads from the table is what it used to say on its own. The
+ * browser cannot import a server module, so its lists are held to the table here.
+ *
+ *   node test/provider-registry.test.mjs
+ */
+import fs from 'node:fs';
+
+process.env.ENCRYPTION_KEY ||= 'provider-registry-test-encryption-key';
+process.env.SESSION_SECRET ||= 'provider-registry-test-session-secret';
+// The key checks below ask a stub, never the network; the suites that save made-up keys turn them off.
+process.env.KEY_CHECKS = 'on';
+
+let failures = 0;
+let passed = 0;
+const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
+const check = (label, pass, detail = '') => {
+  console.log(`  ${pass ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗ FAIL\x1b[0m'}  ${label}${detail ? ` — ${detail}` : ''}`);
+  if (pass) passed += 1;
+  else failures += 1;
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const read = (path) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+
+// Tolerant of a missing table, so the red run counts what is missing rather than stopping at the import.
+const registry = await import('../server/providers/registry.js').catch((err) => ({ missing: err }));
+const entry = (id) => registry.providerEntry?.(id) ?? null;
+const ids = () => registry.openAiCompatibleIds?.() ?? [];
+const or = () => entry('openrouter') || {};
+const orca = () => entry('orcarouter') || {};
+
+const { PROVIDERS, OFFERED_KEY_PROVIDERS, keyProviderMeta } = await import('../server/providers/catalog.js');
+const { PROVIDER_SHAPES } = await import('../public/js/key-shapes.js');
+
+section('the table: the two routers, and nothing else yet');
+{
+  check('it exists', !registry.missing, registry.missing ? String(registry.missing.code || registry.missing.message) : '');
+  check('its ids are OpenRouter and OrcaRouter, in that order', same(ids(), ['openrouter', 'orcarouter']), JSON.stringify(ids()));
+  check('Settings offers Google and the two routers, as it did', same(registry.offeredKeyProviders?.(), ['google', 'openrouter', 'orcarouter']), JSON.stringify(registry.offeredKeyProviders?.()));
+  check('  and OFFERED_KEY_PROVIDERS is that list', same(OFFERED_KEY_PROVIDERS, ['google', 'openrouter', 'orcarouter']) && same(OFFERED_KEY_PROVIDERS, registry.offeredKeyProviders?.()), JSON.stringify(OFFERED_KEY_PROVIDERS));
+  check('the providers with adapters of their own are not in it', ['anthropic', 'openai', 'google', 'nope', undefined, ''].every((id) => registry.providerEntry?.(id) === null));
+  check('OPENAI_COMPATIBLE holds the same entries', ids().length === 2 && same(Object.keys(registry.OPENAI_COMPATIBLE || {}), ids()) && ids().every((id) => registry.OPENAI_COMPATIBLE[id] === entry(id)));
+
+  const FIELDS = {
+    id: 'string', label: 'string', baseURL: 'string', envKey: 'string', keyHint: 'string', console: 'string',
+    strictKeyShape: 'boolean', mayReceiveGoogleData: 'boolean', offeredInSettings: 'boolean', markCache: 'boolean',
+    dataPolicy: 'boolean', replaysReasoning: 'boolean', freeTierGated: 'boolean', oneAccountOneKey: 'boolean',
+    isFree: 'function', readsError: 'function', headers: 'function', checkKey: 'function',
+    models: 'object', limits: 'object', guide: 'object', policy: 'object', effortParam: 'string',
+  };
+  for (const id of ['openrouter', 'orcarouter']) {
+    const e = entry(id);
+    const wrong = Object.entries(FIELDS).filter(([name, type]) => typeof e?.[name] !== type).map(([name]) => name);
+    check(`${id}: every field of the interface, of its type`, !!e && wrong.length === 0 && e.keyShape instanceof RegExp && e.id === id, wrong.join(', '));
+    check(`${id}:   frozen through, so no request can change what the next one reads`, !!e && Object.isFrozen(e) && Object.isFrozen(e.models) && Object.isFrozen(e.limits) && Object.isFrozen(e.guide.steps) && Object.isFrozen(e.policy));
+  }
+}
+
+section('OpenRouter, as the code had it');
+{
+  const e = or();
+  check('its base URL (providers/index.js OPENROUTER_BASE)', e.baseURL === 'https://openrouter.ai/api/v1', e.baseURL);
+  check('its deployment key (settings.js ENV_KEYS)', e.envKey === 'OPENROUTER_API_KEY', e.envKey);
+  check('its key hint and keys page (catalog.js PROVIDERS)', e.keyHint === 'sk-or-v1-…' && e.console === 'https://openrouter.ai/keys', `${e.keyHint} ${e.console}`);
+  const shape = PROVIDER_SHAPES.find(([id]) => id === 'openrouter')?.[1];
+  check('its key shape is the one the browser reads (key-shapes.js)', !!shape && e.keyShape === shape);
+  check('  a key of its own fits it, an OrcaRouter key does not', !!e.keyShape?.test(`sk-or-v1-${'a1'.repeat(32)}`) && !e.keyShape?.test('sk-orca-abcdef0123'));
+  check('  and a key without that shape is refused in its box (keyIntake.js STRICT)', e.strictKeyShape === true);
+  check('its catalogue is /models, read without a key', e.models?.path === '/models' && e.models?.needsKey === false);
+  check('free is the price and only the price (models.js normalise)', e.isFree?.({ id: 'a/b', priceIn: 0, priceOut: 0 }) === true && e.isFree?.({ id: 'a/b:free', priceIn: 1, priceOut: 2 }) === false && e.isFree?.({ id: 'a/b:free', priceIn: null, priceOut: null }) === false);
+  check('it may receive Google data, as Strict (googleData.js MAY_RECEIVE)', e.mayReceiveGoogleData === true);
+  check('it is offered in Settings', e.offeredInSettings === true);
+  check('its free limits: daily from midnight UTC, 20 a minute', same(e.limits, { kind: 'daily', resetsAt: '00:00Z', perMinute: 20 }), JSON.stringify(e.limits));
+  {
+    const { vi } = await import('../public/js/locales/vi.js');
+    const { en } = await import('../public/js/locales/en.js');
+    const usage = read('../public/js/usage-math.js');
+    check('  which is what the app already says (the guide, usage-math.js)', /20 requests a minute/.test(en['onb.3.limits']) && /\b20\b/.test(vi['onb.3.limits']) && /next midnight UTC — when OpenRouter counts free requests from zero again/.test(usage));
+  }
+  check('its guide: the recorded clip, the keys page and five steps (onboarding-keys.js)', same(e.guide, { clip: 'keys/openrouter', page: 'openrouter.ai/settings/keys', steps: ['open', 'signin', 'create', 'copy', 'paste'] }), JSON.stringify(e.guide));
+  check('its policy row (dataRoute.js)', e.policy?.tier === 'by_endpoint' && e.policy?.source === 'https://openrouter.ai/docs/guides/features/zdr');
+  {
+    const before = process.env.PUBLIC_URL;
+    delete process.env.PUBLIC_URL;
+    const bare = e.headers?.() || {};
+    process.env.PUBLIC_URL = 'https://ephapse.example';
+    const set = e.headers?.() || {};
+    if (before === undefined) delete process.env.PUBLIC_URL;
+    else process.env.PUBLIC_URL = before;
+    check('its attribution headers, read per call', same(bare, { 'HTTP-Referer': 'https://github.com/', 'X-Title': 'Ephapse' }) && set['HTTP-Referer'] === 'https://ephapse.example', JSON.stringify(bare));
+  }
+  check('the prompt cache is marked, Strict reaches the wire, and reasoning is replayed', e.markCache === true && e.dataPolicy === true && e.replaysReasoning === true);
+  check('the effort dial is its `reasoning` object, and no family is a switch', e.effortParam === 'reasoning' && e.thinkingSwitch === null);
+  check('a free variant is spelled `:free`; x-ai and moonshotai are its makers\' names', same(e.spelling, { free: ':free', makers: { grok: 'x-ai', kimi: 'moonshotai' } }), JSON.stringify(e.spelling));
+  check('one account, one key; its free tier asks nothing of the workspace', e.oneAccountOneKey === true && e.freeTierGated === false);
+}
+
+section('OrcaRouter, as the code had it');
+{
+  const e = orca();
+  check('its base URL (providers/index.js ORCAROUTER_BASE)', e.baseURL === 'https://api.orcarouter.ai/v1', e.baseURL);
+  check('its deployment key', e.envKey === 'ORCAROUTER_API_KEY', e.envKey);
+  check('its key hint and keys page', e.keyHint === 'sk-orca-…' && e.console === 'https://www.orcarouter.ai/console', `${e.keyHint} ${e.console}`);
+  const shape = PROVIDER_SHAPES.find(([id]) => id === 'orcarouter')?.[1];
+  check('its key shape is the one the browser reads', !!shape && e.keyShape === shape);
+  check('  an sk-orca- key fits it, an OpenRouter key does not', !!e.keyShape?.test('sk-orca-abcdef0123') && !e.keyShape?.test(`sk-or-v1-${'a1'.repeat(32)}`));
+  check('  and a key without it is refused in its box', e.strictKeyShape === true);
+  check('its catalogue is /models, without a key, filled in from its two other lists (models.js)', e.models?.path === '/models' && e.models?.needsKey === false && e.models?.details === 'https://api.orcarouter.ai/api/pricing' && e.models?.freePackage === 'https://api.orcarouter.ai/api/free-package/public', JSON.stringify(e.models));
+  check('free is the price and only the price', e.isFree?.({ id: 'a/b-free', priceIn: 0, priceOut: 0 }) === true && e.isFree?.({ id: 'a/b-free', priceIn: 0.1, priceOut: 0 }) === false);
+  check('it may not receive Google data: no per-request switch', e.mayReceiveGoogleData === false);
+  check('it is offered in Settings', e.offeredInSettings === true);
+  check('its free limits: per day, from 00:00 UTC', same(e.limits, { kind: 'daily', resetsAt: '00:00Z' }), JSON.stringify(e.limits));
+  check('its guide', same(e.guide, { clip: 'keys/orcarouter', page: 'www.orcarouter.ai/console', steps: ['open', 'signin', 'create', 'copy', 'paste'] }), JSON.stringify(e.guide));
+  check('its policy row: nothing could be read', e.policy?.tier === 'unknown' && e.policy?.source === 'https://www.orcarouter.ai/privacy' && e.policy?.quote === null);
+  check('it is asked to say what a call cost, on every request', e.headers?.()['X-OrcaRouter-Include-Cost'] === 'true' && e.headers?.()['X-Title'] === 'Ephapse');
+  check('no prompt-cache marker, no data policy, nothing replayed', e.markCache === false && e.dataPolicy === false && e.replaysReasoning === false);
+  check('its dial is `reasoning_effort`, and DeepSeek and GLM are a switch', e.effortParam === 'reasoning_effort' && ['deepseek/deepseek-v4.1-flash-free', 'z-ai/glm-5.3-flash-free', 'thudm/glm-4'].every((m) => e.thinkingSwitch?.test(m)) && !e.thinkingSwitch?.test('openai/gpt-5.6-terra'));
+  check('a free variant is spelled `-free`, its makers by the canonical names', same(e.spelling, { free: '-free', makers: {} }), JSON.stringify(e.spelling));
+  check('its free tier refuses a workspace that has not paid enough; keys are not one-per-account', e.freeTierGated === true && e.oneAccountOneKey === false);
+}
+
+section('each refusal read in plain kinds, agreeing with how the key loop grades it');
+{
+  const { classify } = await import('../server/providers/index.js');
+  // As the OpenAI SDK hands them over: the status, and the body's `error` on `.error`.
+  const failure = (status, error, headers) => Object.assign(new Error(error?.message || 'refused'), { status, error, ...(error?.code ? { code: error.code } : {}), ...(headers ? { headers } : {}) });
+  const BUSY = ['RATE_LIMITED', 'UPSTREAM'];
+  const cases = [
+    ['orcarouter', 'a full free window, with its wait', failure(429, { code: 'free_rate_limited', metadata: { reason: 'err_free_rate', retry_after_seconds: 37 } }), 'busy', 37_000],
+    ['orcarouter', 'the free channel saturated', failure(429, { code: 'free_rate_limited', metadata: { reason: 'err_free_rate' } }), 'busy'],
+    ['orcarouter', 'the prompt cap', failure(400, { code: 'free_rate_limited', metadata: { reason: 'err_free_prompt_cap' } }), 'refused'],
+    ['orcarouter', 'a workspace not yet allowed', failure(429, { code: 'free_rate_limited', metadata: { reason: 'err_free_access_denied' } }), 'refused'],
+    ['orcarouter', 'orcarouter/free finding nothing', failure(402, { code: 'free_quota_exhausted' }), 'busy'],
+    ['orcarouter', 'a workspace out of credit', failure(402, { code: 'insufficient_user_quota' }), 'spent'],
+    ['orcarouter', 'a key refused', failure(401, { message: 'invalid key' }), 'key'],
+    ['openrouter', 'a limit', failure(429, { message: 'Rate limit exceeded' }), 'busy'],
+    ['openrouter', 'no credit', failure(402, { message: 'Insufficient credits' }), 'spent'],
+    ['openrouter', 'a key refused', failure(403, { message: 'forbidden' }), 'key'],
+  ];
+  for (const [id, label, err, kind, wait] of cases) {
+    const reading = entry(id)?.readsError?.(err.status, { error: err.error });
+    const graded = classify(err);
+    const agrees = kind === 'busy' ? BUSY.includes(graded.kind) : kind === 'refused' ? /^FREE_/.test(graded.kind) : graded.kind === 'KEY_DEAD';
+    check(`${id}: ${label} reads as ${kind}${wait ? ` after ${wait / 1000}s` : ''}`, reading?.kind === kind && (wait ? reading?.retryAfterMs === wait && graded.retryAfterMs === wait : true) && agrees, `${JSON.stringify(reading)} / ${graded.kind}`);
+  }
+  check('a refusal neither reads is left to the caller', or().readsError?.(400, { error: { message: 'bad request' } }) === null && orca().readsError?.(500, null) === null);
+}
+
+section('what each module reads from the table is what it said before');
+{
+  check('PROVIDERS keeps its order', Object.keys(PROVIDERS).join() === 'anthropic,openai,google,openrouter,orcarouter', Object.keys(PROVIDERS).join());
+  for (const id of ['openrouter', 'orcarouter']) {
+    const e = entry(id);
+    check(`  ${id}: label, key hint and keys page, and nothing more (it goes to the browser as is)`, !!e && same(PROVIDERS[id], { label: e.label, keyHint: e.keyHint, console: e.console }), JSON.stringify(PROVIDERS[id]));
+  }
+  check('Settings draws the same rows', Object.keys(keyProviderMeta({})).join() === 'google,openrouter,orcarouter');
+
+  const { mayReceiveGoogleData } = await import('../server/googleData.js');
+  check('Google data: Anthropic, OpenAI and OpenRouter, never Gemini or OrcaRouter', ['anthropic', 'openai', 'openrouter'].every(mayReceiveGoogleData) && !['google', 'orcarouter', 'nope'].some(mayReceiveGoogleData));
+  check('  each router as its entry says', ids().length > 0 && ids().every((id) => mayReceiveGoogleData(id) === entry(id).mayReceiveGoogleData));
+
+  const routes = await import('../server/modelRoutes.js');
+  check('the routers a model is reached through', same(routes.ROUTERS, ['openrouter', 'orcarouter']), JSON.stringify(routes.ROUTERS));
+  check('  each spelled its own way', routes.routesOf('openrouter/x-ai/grok-4:free').orcarouter === 'orcarouter/grok/grok-4-free' && routes.routesOf('orcarouter/kimi/k3').openrouter === 'openrouter/moonshotai/k3' && routes.routesOf('orcarouter/grok/grok-9').openrouter === 'openrouter/x-ai/grok-9' && routes.routesOf('openrouter/moonshotai/kimi-k2').orcarouter === 'orcarouter/kimi/kimi-k2', JSON.stringify(routes.routesOf('openrouter/x-ai/grok-4:free')));
+  check('  the same model under both spellings is one', routes.canonicalModel('x-ai/grok-4:free') === 'grok/grok-4' && routes.canonicalModel('grok/grok-4-free') === 'grok/grok-4' && routes.canonicalModel('moonshotai/k3') === 'kimi/k3' && routes.canonicalModel('lab/x') === 'lab/x');
+  check('  a free variant by either mark', routes.isFreeSpelling('a/b:free') && routes.isFreeSpelling('a/b-FREE') && !routes.isFreeSpelling('a/b'));
+  check('  and a first-party model has no route', same(routes.routesOf('anthropic/claude-opus-5'), {}) && same(routes.routesOf('google/gemini-pro-latest'), {}));
+
+  const { isLibraryModel } = await import('../server/modelRetirement.js');
+  check('the library is the two routers\' models', isLibraryModel({ provider: 'openrouter' }) && isLibraryModel({ id: 'orcarouter/a/b' }) && !isLibraryModel({ provider: 'google' }) && !isLibraryModel({ id: 'anthropic/x' }));
+
+  const { __testing: library } = await import('../server/models.js');
+  check('the catalogue is read from each router\'s /models', same(library.CATALOGUE_SOURCES, [{ provider: 'openrouter', url: 'https://openrouter.ai/api/v1/models' }, { provider: 'orcarouter', url: 'https://api.orcarouter.ai/v1/models' }]), JSON.stringify(library.CATALOGUE_SOURCES));
+  check('  and a row is free by its price, whatever the router', library.normalise({ id: 'a/b:free', pricing: { prompt: '0.000001', completion: '0.000001' } }, 'openrouter').isFree === false && library.normalise({ id: 'a/b', pricing: { request: '0' } }, 'orcarouter').isFree === true);
+
+  const intake = await import('../server/keyIntake.js');
+  check('a pasted key is recognised by the router\'s shape', intake.recognise('sk-orca-abcdef0123')?.id === 'orcarouter' && intake.recognise(`sk-or-v1-${'a1'.repeat(32)}`)?.id === 'openrouter');
+  const refusal = async (box) => intake.intakeKey('u-registry', box, 'not-a-key-at-all').then(() => 'kept', (err) => err.message);
+  check('  a shapeless key is refused in either box, in the same words', (await refusal('openrouter')) === 'That does not look like an OpenRouter key — those begin sk-or-v1-.' && (await refusal('orcarouter')) === 'That does not look like an OrcaRouter key — those begin sk-orca-.', await refusal('orcarouter'));
+
+  const asked = [];
+  const answer = (routes) => async (url, init) => {
+    asked.push(`${url} ${init?.headers?.Authorization || ''}`);
+    const [status, body] = routes[String(url)] || [404, {}];
+    return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  };
+  const openKey = await intake.inspectKey('openrouter', 'sk-or-v1-k', { fetchImpl: answer({ 'https://openrouter.ai/api/v1/key': [200, { data: { organization_id: 'org-1', is_free_tier: false } }] }) });
+  check('OpenRouter\'s key check asks /api/v1/key, with the key', asked.join() === 'https://openrouter.ai/api/v1/key Bearer sk-or-v1-k', asked.join());
+  check('  and keeps a hash of the account and whether it ever paid', openKey.ok === true && openKey.paid === true && typeof openKey.account === 'string' && openKey.account.length === 22 && !openKey.account.includes('org-1'), JSON.stringify(openKey));
+  check('  a refused key is refused', (await intake.inspectKey('openrouter', 'k', { fetchImpl: answer({ 'https://openrouter.ai/api/v1/key': [401, {}] }) })).ok === false);
+  asked.length = 0;
+  const wallet = await intake.inspectKey('orcarouter', 'sk-orca-k', { fetchImpl: answer({ 'https://api.orcarouter.ai/v1/tools/balance': [200, { data: { wallet_usd: 25, spendable_usd: 5 } }] }) });
+  check('OrcaRouter\'s asks the wallet first', asked[0] === 'https://api.orcarouter.ai/v1/tools/balance Bearer sk-orca-k' && asked.length === 1, asked.join(' | '));
+  check('  and a wallet past the rung is the upper rung', wallet.ok === true && wallet.paid === true && wallet.freeTier === 'high', JSON.stringify(wallet));
+  asked.length = 0;
+  const ceiling = await intake.inspectKey('orcarouter', 'sk-orca-k', { fetchImpl: answer({ 'https://api.orcarouter.ai/v1/dashboard/billing/subscription': [200, { hard_limit_usd: 6 }] }) });
+  check('  with no wallet, the billing summary', asked[1] === 'https://api.orcarouter.ai/v1/dashboard/billing/subscription Bearer sk-orca-k' && ceiling.ok === true && ceiling.paid === true && ceiling.freeTier === null, `${asked.join(' | ')} ${JSON.stringify(ceiling)}`);
+  check('  and a refused one is refused', (await intake.inspectKey('orcarouter', 'k', { fetchImpl: answer({ 'https://api.orcarouter.ai/v1/dashboard/billing/subscription': [403, {}] }) })).ok === false);
+  check('the OrcaRouter readings kept their names', typeof registry.orcaBalance === 'function' && registry.orcaBalance({ hard_limit_usd: 6 }) === 6 && same(registry.orcaWallet?.({ data: { wallet_usd: 20, spendable_usd: 5.83 } }), { wallet: 20, spendable: 5.83 }) && same(registry.orcaStanding?.(25), { paid: true, freeTier: 'high' }));
+
+  const wire = await import('../server/providers/openaiCompatible.js');
+  check('OpenRouter is sent its own `reasoning` object', same(wire.reasoningParams({ router: 'openrouter', model: 'lab/x', entry: {}, effort: 'high' }), { reasoning: { effort: 'high' } }));
+  check('  OrcaRouter `reasoning_effort`, and its DeepSeek a switch', same(wire.reasoningParams({ router: 'orcarouter', model: 'openai/gpt-5.6-terra', entry: {}, effort: 'low' }), { reasoning_effort: 'low' }) && same(wire.reasoningParams({ router: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-free', entry: {}, effort: 'low' }), { thinking: { type: 'disabled' } }));
+  check('  and OpenAI itself, with no router, the plain dial', same(wire.reasoningParams({ router: undefined, model: 'gpt-5', entry: {}, effort: 'medium' }), { reasoning_effort: 'medium' }));
+  check('Strict is a data policy on OpenRouter, and nothing anywhere else', same(wire.privacyParams({ router: 'openrouter', privacy: 'strict' }), { provider: { data_collection: 'deny', zdr: true } }) && same(wire.privacyParams({ router: 'orcarouter', privacy: 'strict' }), {}) && same(wire.privacyParams({ router: 'openrouter', privacy: 'standard' }), {}));
+
+  const { tierFor, PROVIDER_POLICIES } = await import('../server/dataRoute.js');
+  check('what a route promises: zero retention only as Strict on OpenRouter', tierFor({ provider: 'openrouter', model: 'a/b' }, 'strict') === 'zero_retention' && tierFor({ provider: 'orcarouter', model: 'a/b' }, 'strict') === 'unknown' && tierFor({ provider: 'openrouter', model: 'a/b' }) === 'by_endpoint');
+  check('  the policy table keeps its order, the routers\' rows from their entries', Object.keys(PROVIDER_POLICIES).join() === 'anthropic,openai,google,openrouter,orcarouter' && ids().length > 0 && ids().every((id) => same(PROVIDER_POLICIES[id], entry(id).policy)), Object.keys(PROVIDER_POLICIES).join());
+
+  const { lendableUnder } = await import('../server/vision.js');
+  check('a picture is lent under Strict only through OpenRouter', lendableUnder('strict', 'openrouter') && !lendableUnder('strict', 'orcarouter') && lendableUnder('standard', 'orcarouter'));
+
+  const { orcaHeaders } = await import('../server/providers/index.js');
+  check('orcaHeaders, which the probe script uses, is the entry\'s', same(orcaHeaders(), orca().headers?.()), JSON.stringify(orcaHeaders()));
+}
+
+section('the browser\'s lists follow the table');
+{
+  const keys = await import('../public/js/onboarding-keys.js');
+  const offered = registry.offeredKeyProviders?.() ?? [];
+  check('the key guide has a page for each provider Settings offers', !!keys.GUIDES && same(Object.keys(keys.GUIDES).sort(), [...offered].sort()), JSON.stringify(Object.keys(keys.GUIDES || {})));
+  check('  and offers them in an order that holds each once', same([...keys.providerOrder({})].sort(), [...offered].sort()), JSON.stringify(keys.providerOrder({})));
+  for (const id of ids()) {
+    const e = entry(id);
+    const guide = keys.GUIDES?.[id];
+    check(`${id}: the guide's hint, page, steps and name are the entry's`, !!guide && guide.hint === e.keyHint && guide.url === e.guide.page && same(guide.steps, e.guide.steps) && keys.NAMES?.[id] === e.label, JSON.stringify(guide));
+    check(`${id}:   its clip and still are where the entry says`, fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.webm`, import.meta.url)) && fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.jpg`, import.meta.url)) && /\/onboarding\/keys\/\$\{guide\.id\}/.test(read('../public/js/onboarding-keys.js')));
+    check(`${id}:   a model of its own is its guide's`, keys.providerOfModel(`${id}/lab/x`) === id);
+  }
+  const browser = await import('../public/js/models.js');
+  check('the model browser\'s library is the table', !!browser.LIBRARY && same([...browser.LIBRARY], ids()), JSON.stringify([...(browser.LIBRARY || [])]));
+  const html = read('../public/index.html');
+  for (const id of ids()) {
+    check(`${id}: the model browser names it as the entry does, and has a tab for it`, browser.PROVIDER_LABEL?.[id] === entry(id).label && new RegExp(`data-provider="${id}"[^>]*>${entry(id).label}<`).test(html));
+  }
+  check('every router\'s key shape is in the one list both sides read', ids().length > 0 && ids().every((id) => PROVIDER_SHAPES.some(([name, shape]) => name === id && shape === entry(id).keyShape)));
+}
+
+console.log(
+  failures === 0
+    ? `\n\x1b[32mAll provider-registry checks passed (${passed}).\x1b[0m\n`
+    : `\n\x1b[31m${failures} check(s) failed, ${passed} passed.\x1b[0m\n`,
+);
+process.exit(failures === 0 ? 0 : 1);

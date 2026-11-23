@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import OpenAI from 'openai';
 import { normaliseStop } from './stop.js';
 import { salvageArguments } from '../../public/js/tool-aliases.js';
+import { providerEntry } from './registry.js';
 
 /**
  * What one usage block from a Chat-Completions-shaped API is worth.
@@ -145,8 +146,8 @@ const REASONING = /^(o\d|gpt-5|.*\bthinking\b)/i;
  * xAI models take a real dial through OpenRouter (a level, or a budget OpenRouter works out).
  */
 const DIAL_FAMILIES = /^(openai|anthropic|google|x-ai)\//i;
-/** Families whose thinking is on or off, by OrcaRouter's `thinking` switch. */
-const SWITCH_THINKING = /deepseek|glm|z-ai/i;
+// The families whose thinking is a switch rather than a dial are each router's own fact:
+// `thinkingSwitch` on its entry (registry.js), DeepSeek and GLM on OrcaRouter.
 
 /** The five rungs of the dial, lowest first. Anything else is read as `high`. */
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -194,7 +195,9 @@ export function effortFor(level, listed) {
 export function reasoningParams({ router, model, entry, effort }) {
   const level = EFFORTS.includes(effort) ? effort : 'high';
   const id = String(model || '');
-  if (router === 'openrouter') {
+  // Which wire this router's dial is (registry.js); none for OpenAI itself.
+  const wire = providerEntry(router);
+  if (wire?.effortParam === 'reasoning') {
     if (entry?.reasoning === false) return {};
     const listed = entry?.efforts;
     if (listed === 'any') return { reasoning: { effort: level } };
@@ -216,7 +219,7 @@ export function reasoningParams({ router, model, entry, effort }) {
    * (minimal 110 tokens, low 162, unset 136, high 196). So Low turns it off, Extra high and
    * Max ask "high" for the little more it gives, and the rest leave it as it is.
    */
-  if (router === 'orcarouter' && SWITCH_THINKING.test(id)) {
+  if (wire?.thinkingSwitch?.test(id)) {
     if (level === 'low') return { thinking: { type: 'disabled' } };
     return level === 'xhigh' || level === 'max' ? { reasoning_effort: 'high' } : {};
   }
@@ -431,7 +434,7 @@ export function markPromptCache(params, model) {
  * unknown field is at best ignored, and OrcaRouter documents no equivalent.
  */
 export function privacyParams({ router, privacy }) {
-  if (router !== 'openrouter' || privacy !== 'strict') return {};
+  if (!providerEntry(router)?.dataPolicy || privacy !== 'strict') return {};
   return { provider: { data_collection: 'deny', zdr: true } };
 }
 
@@ -443,7 +446,7 @@ export async function* streamOpenAICompatible({
   baseURL,
   headers,
   markCache = false,
-  /** 'openrouter' | 'orcarouter' | undefined (OpenAI itself). */
+  /** A provider id from registry.js ('openrouter', 'orcarouter'), or undefined (OpenAI itself). */
   router,
   model,
   entry,
@@ -462,10 +465,12 @@ export async function* streamOpenAICompatible({
   // even returns — so a spare key waits behind the dead one, and a 429 that
   // should have marked a key resting is silently retried away instead.
   const client = new OpenAI({ apiKey, baseURL, defaultHeaders: headers, maxRetries: 0 });
+  // Replayed only where the router's entry says it is taken back (OpenRouter's `reasoning_details`).
+  const replays = !!providerEntry(router)?.replaysReasoning;
 
   const params = {
     model,
-    messages: toMessages(messages, system, { replayReasoning: router === 'openrouter' }),
+    messages: toMessages(messages, system, { replayReasoning: replays }),
     stream: true,
     stream_options: { include_usage: true },
     // `max_completion_tokens` is OpenAI's newer spelling; OpenRouter, Ollama,
@@ -620,7 +625,8 @@ export async function* streamOpenAICompatible({
     ...(served && served !== model ? { servedModel: served } : {}),
     // Stored with the assistant turn and replayed on the next step — see
     // `replayReasoning`. Only where it can be replayed, and only when there is any.
-    ...(router === 'openrouter' && details.length ? { raw: { openrouter: { reasoningDetails: details } } } : {}),
+    // Kept under `openrouter`: the key stored turns already carry, and `toMessages` reads.
+    ...(replays && details.length ? { raw: { openrouter: { reasoningDetails: details } } } : {}),
   };
 }
 

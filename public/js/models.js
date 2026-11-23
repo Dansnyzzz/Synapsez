@@ -43,6 +43,19 @@ const relative = (iso) => {
 /** The library row Auto runs on; see AUTO_ROUTER in server/autoPick.js. */
 const AUTO_ROUTER_ID = 'openrouter/openrouter/free';
 
+// The shared library is the aggregators — every provider in server/providers/registry.js,
+// which the browser cannot import; test/provider-registry.test.mjs holds this set, the
+// labels below and the tabs in index.html to it. The rest are first-party keys.
+export const LIBRARY = new Set(['openrouter', 'orcarouter']);
+
+// Anthropic and OpenAI have no tab: their models come through the two
+// routers (owner, 2026-10-25). See OFFERED_KEY_PROVIDERS in catalog.js.
+export const PROVIDER_LABEL = {
+  google: 'Google',
+  openrouter: 'OpenRouter',
+  orcarouter: 'OrcaRouter',
+};
+
 /**
  * @param {{ onPick: (id: string) => void, recommended?: () => ({ free?: { id: string, label: string } | null, freeSecond?: { id: string, label: string } | null, paid?: { id: string, label: string } | null } | null) }} options
  *   `recommended`: the administrators' suggestions (server recommend.js), marked where they appear and shown first.
@@ -70,8 +83,6 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
   };
   let debounce = null;
 
-  /** The shared library is the aggregators; the rest are first-party keys. */
-  const LIBRARY = new Set(['openrouter', 'orcarouter']);
   const isLibrary = (provider) => provider === 'all' || LIBRARY.has(provider);
 
   async function load() {
@@ -176,14 +187,6 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
       });
     }
   }
-
-  // Anthropic and OpenAI have no tab: their models come through the two
-  // routers (owner, 2026-10-25). See OFFERED_KEY_PROVIDERS in catalog.js.
-  const PROVIDER_LABEL = {
-    google: 'Google',
-    openrouter: 'OpenRouter',
-    orcarouter: 'OrcaRouter',
-  };
 
   function renderStatus(status, provider) {
     // The counts describe the shared library, so saying them while a first-party

@@ -1,3 +1,5 @@
+import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
+
 /**
  * Where a turn's words go, said per turn (owner, 2026-11-05).
  *
@@ -44,16 +46,8 @@ export const PROVIDER_POLICIES = Object.freeze({
     source: 'https://aistudio.google.com/docs/terms',
     quote: 'human reviewers may read, annotate, and process your API input and output.',
   },
-  openrouter: {
-    tier: 'by_endpoint',
-    source: 'https://openrouter.ai/docs/guides/features/zdr',
-    quote: 'we take a conservative stance and assume that the endpoint both retains and trains on data',
-  },
-  orcarouter: {
-    tier: 'unknown',
-    source: 'https://www.orcarouter.ai/privacy',
-    quote: null,
-  },
+  // OpenRouter's and OrcaRouter's rows are their entries' `policy` (registry.js), read the same day.
+  ...Object.fromEntries(openAiCompatibleIds().map((id) => [id, providerEntry(id).policy])),
 });
 
 /** The stealth models' page, and what it did not say on the day above. */
@@ -76,11 +70,12 @@ export function isStealthModel(entry) {
  * The tier a model on this account falls in.
  *
  * Strict reaches the wire only on OpenRouter, the one provider with a per-request
- * switch. On any other provider it changes nothing, so it must not read as if it did.
+ * switch (its entry's `dataPolicy`). On any other provider it changes nothing, so it
+ * must not read as if it did.
  */
 export function tierFor(entry, privacy = 'standard') {
   if (isStealthModel(entry)) return 'stealth';
-  if (entry?.provider === 'openrouter' && privacy === 'strict') return 'zero_retention';
+  if (providerEntry(entry?.provider)?.dataPolicy && privacy === 'strict') return 'zero_retention';
   return PROVIDER_POLICIES[entry?.provider]?.tier || 'unknown';
 }
 

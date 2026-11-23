@@ -5,7 +5,7 @@ import { limitFor } from './usage.js';
 import { withMarkup } from './pricing.js';
 import { usageShare } from './billing/meter.js';
 import { storageOf } from './storageQuota.js';
-import { orcaBalance, orcaStanding, orcaWallet } from './keyIntake.js';
+import { orcaBalance, orcaStanding, orcaWallet, providerEntry } from './providers/registry.js';
 import { ORCA_FREE_SETTING } from './models.js';
 import { pacificDay } from './providerOutcomes.js';
 
@@ -108,7 +108,7 @@ function askOpenRouter(key, fetchImpl) {
 
 async function askOpenRouterNow(key, fetchImpl) {
   try {
-    const res = await fetchImpl('https://openrouter.ai/api/v1/key', {
+    const res = await fetchImpl(`${providerEntry('openrouter').baseURL}/key`, {
       headers: { Authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(LIVE_TIMEOUT_MS),
     });
@@ -160,8 +160,10 @@ function askOrcaRouter(key, fetchImpl, { metrics = false } = {}) {
   const id = `orca:${metrics ? 'all:' : ''}${crypto.createHash('sha256').update(key).digest('base64url')}`;
   const hit = liveCache.get(id);
   if (hit && hit.until > Date.now() && hit.fetchImpl === fetchImpl) return hit.answer;
+  // Its host, from its entry: some of these are outside `/v1`.
+  const origin = new URL(providerEntry('orcarouter').baseURL).origin;
   const read = async (path) => {
-    const res = await fetchImpl(`https://api.orcarouter.ai${path}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(LIVE_TIMEOUT_MS) });
+    const res = await fetchImpl(`${origin}${path}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(LIVE_TIMEOUT_MS) });
     return res;
   };
   const json = async (res) => (res?.ok ? res.json().catch(() => null) : null);

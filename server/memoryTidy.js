@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
 import { streamCompletion } from './providers/index.js';
 import { priceTurn } from './providers/catalog.js';
+import { providerEntry } from './providers/registry.js';
 import { record as recordUsage } from './usage.js';
 import { resolveForUser, AUTO_ID } from './autoPick.js';
 import { getPrefs, providerPrivacyFor, maskPersonalFor } from './settings.js';
@@ -156,7 +157,7 @@ export async function proposeTidy({ userId, stream = streamCompletion, resolve =
      * every call. Notes saved from Google data are never in the list at all (`readable`).
      */
     const privacy = await providerPrivacyFor(userId);
-    if (privacy === 'strict' && entry.provider !== 'openrouter') return { status: 'privacy' };
+    if (privacy === 'strict' && !providerEntry(entry.provider)?.dataPolicy) return { status: 'privacy' };
     const maskPersonal = await maskPersonalFor(userId);
     const [projects, archived] = await Promise.all([store.listProjects(userId), store.listProjects(userId, { archived: true })]);
     const names = new Map([...projects, ...archived].map((p) => [p.id, p.name]));

@@ -1,23 +1,29 @@
+import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
+
 /**
  * One model, reached through either router.
  *
  * OpenRouter and OrcaRouter list many of the same models under nearly the same
  * names. What differs is the spelling: the maker's name (`x-ai` and `grok`,
  * `moonshotai` and `kimi`) and how a free variant is marked (`…:free` and
- * `…-free`). This is the one place that knows those spellings, for the two jobs
- * that need them: filling in what one router's list leaves blank about a model
- * (models.js), and suggesting a model through whichever router a person holds a
- * key for (recommend.js).
+ * `…-free`). This is the one place that reads those spellings — each router's
+ * `spelling` on its entry (registry.js) — for the two jobs that need them:
+ * filling in what one router's list leaves blank about a model (models.js), and
+ * suggesting a model through whichever router a person holds a key for
+ * (recommend.js). The canonical maker names are OrcaRouter's, which has none of
+ * its own to list.
  */
 
 /** The routers a model can be reached through, as `shared_models.provider` names them. */
-export const ROUTERS = ['openrouter', 'orcarouter'];
+export const ROUTERS = openAiCompatibleIds().filter((id) => providerEntry(id).spelling);
 
-/** A maker's name on OpenRouter → its name on OrcaRouter. Everything else is spelled alike. */
-const MAKER = { 'x-ai': 'grok', moonshotai: 'kimi' };
-const MAKER_BACK = Object.fromEntries(Object.entries(MAKER).map(([open, orca]) => [orca, open]));
+const spellingOf = (router) => providerEntry(router).spelling;
 
-const FREE_MARK = /(?::free|-free)$/i;
+// A router's own maker name → the canonical one, from every router's list. Everything else is spelled alike.
+const CANONICAL = Object.fromEntries(ROUTERS.flatMap((router) => Object.entries(spellingOf(router).makers).map(([canonical, own]) => [own, canonical])));
+
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const FREE_MARK = new RegExp(`(?:${[...new Set(ROUTERS.map((router) => spellingOf(router).free))].map(escape).join('|')})$`, 'i');
 
 /** Whether a router's own id (no provider in front) is a free variant, by its spelling. */
 export const isFreeSpelling = (model) => FREE_MARK.test(String(model || ''));
@@ -32,7 +38,7 @@ export function canonicalModel(model) {
   const slash = bare.indexOf('/');
   if (slash <= 0) return bare;
   const maker = bare.slice(0, slash);
-  return `${MAKER[maker] || maker}/${bare.slice(slash + 1)}`;
+  return `${CANONICAL[maker] || maker}/${bare.slice(slash + 1)}`;
 }
 
 /** A model's id on the given router, in that router's spelling. Null for an id with no maker. */
@@ -42,8 +48,10 @@ function spell(model, router, free) {
   if (slash <= 0) return null;
   const maker = bare.slice(0, slash).toLowerCase();
   const name = bare.slice(slash + 1);
-  const on = router === 'orcarouter' ? MAKER[maker] || maker : MAKER_BACK[maker] || maker;
-  const mark = free ? (router === 'orcarouter' ? '-free' : ':free') : '';
+  const { makers, free: freeMark } = spellingOf(router);
+  const canonical = CANONICAL[maker] || maker;
+  const on = makers[canonical] || canonical;
+  const mark = free ? freeMark : '';
   return `${router}/${on}/${name}${mark}`;
 }
 

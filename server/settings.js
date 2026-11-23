@@ -2,6 +2,7 @@ import { getStore } from './store/index.js';
 import { encryptSecret, decryptSecret, needsReseal } from './crypto.js';
 import { providerKeyContext } from './secretContexts.js';
 import { CATALOG } from './providers/catalog.js';
+import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
 import { PLUGIN_IDS } from '../public/js/plugins.js';
 import { suggestionFor } from './recommend.js';
 
@@ -189,8 +190,8 @@ const ENV_KEYS = {
   anthropic: 'ANTHROPIC_API_KEY',
   openai: 'OPENAI_API_KEY',
   google: 'GOOGLE_API_KEY',
-  openrouter: 'OPENROUTER_API_KEY',
-  orcarouter: 'ORCAROUTER_API_KEY',
+  // OPENROUTER_API_KEY, ORCAROUTER_API_KEY: each named on its entry (registry.js).
+  ...Object.fromEntries(openAiCompatibleIds().map((id) => [id, providerEntry(id).envKey])),
 };
 
 /**
@@ -278,10 +279,11 @@ async function usableDefaultModel(userId, fallback) {
     // yet. Fall through rather than returning nothing.
   }
 
-  // An OrcaRouter key alone: Auto is OpenRouter's, so that router's own free tier.
-  if (status.orcarouter?.configured) {
+  // Another router's key alone (OrcaRouter's): Auto is OpenRouter's, so that router's own free tier.
+  for (const router of openAiCompatibleIds()) {
+    if (router === 'openrouter' || !status[router]?.configured) continue;
     const [free] = await getStore()
-      .listSharedModels({ tier: 'free', sort: 'new', limit: 1, provider: 'orcarouter' })
+      .listSharedModels({ tier: 'free', sort: 'new', limit: 1, provider: router })
       .catch(() => []);
     if (free) return free.id;
   }

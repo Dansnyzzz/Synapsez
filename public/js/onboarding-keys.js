@@ -29,8 +29,11 @@ const PAUSE_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden=
  * @typedef {{ id: string, url: string, hint: string, width: number, height: number, steps: string[] }} ProviderGuide
  */
 
+// The browser's copy of each provider's guide and name. For the routers, the hint, page,
+// steps and name are their entries' in server/providers/registry.js, which this file
+// cannot import; test/provider-registry.test.mjs holds the two together.
 /** @type {Record<string, ProviderGuide>} */
-const GUIDES = {
+export const GUIDES = {
   openrouter: { id: 'openrouter', url: 'openrouter.ai/settings/keys', hint: 'sk-or-v1-…', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   orcarouter: { id: 'orcarouter', url: 'www.orcarouter.ai/console', hint: 'sk-orca-…', width: 1280, height: 712, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   google: { id: 'google', url: 'aistudio.google.com/apikey', hint: 'AIza… or AQ.…', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
@@ -38,7 +41,7 @@ const GUIDES = {
 /** How long a typed key may sit before it is checked: long enough to type a few more characters. */
 const TYPING_PAUSE = 900;
 const ORDER = ['openrouter', 'orcarouter', 'google'];
-const NAMES = { openrouter: 'OpenRouter', orcarouter: 'OrcaRouter', google: 'Google Gemini' };
+export const NAMES = { openrouter: 'OpenRouter', orcarouter: 'OrcaRouter', google: 'Google Gemini' };
 
 /** Every key in what was pasted: one a line, or separated by spaces or commas. */
 export const keysIn = (text) => [...new Set(String(text || '').split(/[\s,;]+/).map((key) => key.trim()).filter(Boolean))];
