@@ -611,7 +611,8 @@ section('secret redaction');
    */
   const { __testing: redaction } = await import('../server/redact.js');
   const patterns = redaction?.KNOWN_KEYS || [];
-  const LOOSE = /\\[SWs]|(?<!\\)\.|\[\^/;
+  // `\D` and `\B` as loose as `\S` and `\W`: neither stops at the end of a key (Task 2b).
+  const LOOSE = /\\[SWsDB]|(?<!\\)\.|\[\^/;
   const KEY_RUN_END = /\[(?:A-Z|a-z|0-9|_|-|\\-)+\](?:\{\d+(?:,\d*)?\}|\+)(?:\\b)?$/;
   const loose = patterns.filter((pattern) => !/^-----BEGIN /.test(pattern.source) && (LOOSE.test(pattern.source) || !KEY_RUN_END.test(pattern.source)));
   check('every key pattern ends in an unbroken run of key characters, and runs no further', patterns.length > 9 && loose.length === 0, loose.map(String).join(' | ') || `${patterns.length} patterns`);
@@ -628,6 +629,18 @@ section('secret redaction');
   // While a real key beside them is still stripped, and nothing around it.
   const line = `{"openrouter":"sk-or-v1-${'f3'.repeat(32)}","orcarouter":"sk-orca-${'Ab3dE6gH9k'.repeat(4)}","note":"keep me"}`;
   check('  a JSON line with real keys keeps everything but the keys', redactSecrets(line).text === '{"openrouter":"[redacted]","orcarouter":"[redacted]","note":"keep me"}', redactSecrets(line).text);
+
+  /*
+   * Anthropic's keys, whole (Task 2b; older than 1.36.0). Its documented shape is sk-ant-api03-
+   * and about 95 characters of letters, digits, `_` and `-`, ending AA. The `sk-` rule stops at
+   * the first hyphen inside that tail, so half the key stayed in the text.
+   */
+  const anthropicKey = `sk-ant-api03-${'Xq7_bN2-kR9vT4mW'.repeat(5)}h8Jd3_Lp-0zC9wYe2uA-sGf5_AA`;
+  check('a realistic Anthropic key, hyphens and underscores in its tail, is stripped whole', anthropicKey.length >= 100 && redactSecrets(`key: ${anthropicKey} ok`).text === 'key: [redacted] ok', redactSecrets(`key: ${anthropicKey} ok`).text.slice(0, 80));
+  check('  and as an assignment, quoted', redactSecrets(`"anthropic":"${anthropicKey}"`).text === '"anthropic":"[redacted]"', redactSecrets(`"anthropic":"${anthropicKey}"`).text.slice(0, 80));
+  for (const prose of ['We use sk-ant-style naming for our keys.', 'the sk-ant-api03- prefix marks a key']) {
+    check(`  untouched: ${prose}`, redactSecrets(prose).text === prose && redactSecrets(prose).found.length === 0, redactSecrets(prose).text);
+  }
 
   check('it says what it removed', caught('sk-ant-' + 'f'.repeat(40)));
   check('ordinary prose is untouched', redactSecrets('Remember that Alice prefers CSV exports.').found.length === 0);

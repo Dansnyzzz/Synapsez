@@ -22,12 +22,12 @@ const REDACTED = '[redacted]';
 // provider whose keys have no shape to strip by.
 //
 // But only a shape that ends in an unbroken run of key characters — letters, digits, `_`, `-` —
-// and has no `\S`, `.` or negated class anywhere. A shape that recognises a key pasted in a box
-// may be loose: OpenRouter's `\S{6,}`, unanchored, ran to the next space, and stripped
-// "sk-or-not-to-be," and every regex quoting a key's prefix (review R1). Those keys are stripped
-// by the `sk-` rule below anyway; a loose shape is simply not used here, and isolation.test holds
-// every pattern in this file to the rule.
-const endsInKeyRun = (source) => !/\\[SWs]|(?<!\\)\.|\[\^/.test(source) && /\[[A-Za-z0-9_\\-]+\](?:\{\d+(?:,\d*)?\}|\+)\$?$/.test(source);
+// and has no `\S`, `\W`, `\s`, `\D`, `\B`, `.` or negated class anywhere. A shape that recognises
+// a key pasted in a box may be loose: OpenRouter's `\S{6,}`, unanchored, ran to the next space, and
+// stripped "sk-or-not-to-be," and every regex quoting a key's prefix (review R1). Those keys are
+// stripped by the `sk-` rule below anyway; a loose shape is simply not used here, and
+// isolation.test holds every pattern in this file to the rule.
+const endsInKeyRun = (source) => !/\\[SWsDB]|(?<!\\)\.|\[\^/.test(source) && /\[[A-Za-z0-9_\\-]+\](?:\{\d+(?:,\d*)?\}|\+)\$?$/.test(source);
 const TABLE_KEYS = PROVIDER_FACTS.filter((fact) => fact.keyShape instanceof RegExp && endsInKeyRun(fact.keyShape.source)).map(
   (fact) => new RegExp(`\\b${fact.keyShape.source.replace(/^\^/, '').replace(/\$$/, '')}`, 'g'),
 );
@@ -37,6 +37,10 @@ const TABLE_KEYS = PROVIDER_FACTS.filter((fact) => fact.keyShape instanceof RegE
  * unambiguous: nothing else looks like `sk-ant-` followed by forty characters.
  */
 const KNOWN_KEYS = [
+  // Anthropic's, whole (Task 2b): sk-ant-api03- and about 95 of [A-Za-z0-9_-], ending AA (its
+  // docs). Before the `sk-` rule below, which stops at the first hyphen inside that tail and left
+  // the rest of the key in the text. Eighty or more after the prefix, so "sk-ant-style" is prose.
+  /\bsk-ant-[a-z]{2,8}\d{2}-[A-Za-z0-9_-]{80,}/g,
   /**
    * Every `sk-` key, whatever vendor segments the provider puts in front of the
    * random part — `sk-ant-api03-…`, `sk-or-v1-…`, `sk-orca-…`, `sk-proj-…`, and
