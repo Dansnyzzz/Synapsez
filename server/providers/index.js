@@ -543,18 +543,21 @@ async function* streamAny(opts) {
   };
   // "Next Monday" only when it is one: a provider's own resets_at may name another day (review m4).
   const mondayMidnight = (date) => date.getUTCDay() === 1 && date.getUTCHours() === 0 && date.getUTCMinutes() === 0 && date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0;
+  // A week's allowance tagged 'monday' only when it does come back on a Monday at 00:00 UTC, and
+  // 'week' otherwise, so no sentence downstream says "next Monday" of a Thursday (Task 2b).
+  const heldTag = () => (held.resetsAt === 'monday' && !mondayMidnight(held.until) ? 'week' : held.resetsAt);
   const heldError = () =>
     Object.assign(
       new Error(
-        held.resetsAt === 'monday' && mondayMidnight(held.until)
+        heldTag() === 'monday'
           ? `${label}: this week's free allowance is used. It comes back next Monday, ${held.until.toISOString()}.`
-          : held.resetsAt === 'monday'
+          : heldTag() === 'week'
             ? `${label}: this week's free allowance is used. It comes back ${held.until.toISOString()}.`
             : held.resetsAt === '00:00Z'
             ? `${label}: today's free allowance is used. It comes back after 00:00 UTC, ${held.until.toISOString()}.`
             : `${label}: every key is rate limited until ${held.until.toISOString()}.`,
       ),
-      { code: 'rate_limited', ...(held.resetsAt ? { resetsAt: held.resetsAt } : {}) },
+      { code: 'rate_limited', until: held.until.toISOString(), ...(held.resetsAt ? { resetsAt: heldTag() } : {}) },
     );
 
   for (let round = 0; round < ROUNDS; round += 1) {

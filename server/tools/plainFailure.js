@@ -32,8 +32,10 @@ const statusOf = (err) => Number(err?.status || err?.statusCode || err?.response
 // A model's limit as the provider layer read it (providers/index.js): a free allowance spent
 // until a set time (`resetsAt`), or a provider that says it is overloaded — and the provider's
 // own name for either, should its refusal arrive here unread (registry.js `readsError`).
+// `resetsAt: 'week'` is a week's allowance that comes back on some other day than Monday.
 function limitOf(err) {
   const named = `${err?.code ?? ''} ${err?.error?.code ?? ''} ${err?.error?.type ?? ''}`;
+  if (err?.resetsAt === 'week') return 'weekLater';
   if (err?.resetsAt === 'monday' || /\bfree_allowance_used\b/.test(named)) return 'week';
   if (err?.resetsAt === '00:00Z') return 'day';
   if (/\boverloaded\b/.test(named)) return 'overloaded';
@@ -45,7 +47,7 @@ function kindOf(err) {
   const status = statusOf(err);
   const said = String(err?.message || err || '');
   const limit = limitOf(err);
-  if (limit === 'week' || limit === 'day') return 'spent';
+  if (limit === 'week' || limit === 'weekLater' || limit === 'day') return 'spent';
   if (limit === 'overloaded') return 'busy';
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timed? ?out|aborted/i.test(said)) return 'slow';
   if (status === 402 || /per.?day|daily|limit:? ?0\b|credits?|payment|billing|insufficient/i.test(said)) return 'spent';
@@ -98,6 +100,15 @@ export function modelFailure(err) {
   // A free allowance that comes back at a known time: when, so nobody tries again before then.
   const limit = limitOf(err);
   if (limit === 'week') return new Error("This model's free allowance for the week is used, and it comes back next Monday. Do not try it again before then; tell the user, or use another model.");
+  // No day named: only Monday's midnight is "next Monday" (Task 2b). The instant, where the error carries one.
+  if (limit === 'weekLater') {
+    const at = Date.parse(String(err?.until ?? ''));
+    return new Error(
+      Number.isFinite(at)
+        ? `This model's free allowance for the week is used, and it comes back ${new Date(at).toISOString()}. Do not try it again before then; tell the user, or use another model.`
+        : "This model's free allowance for the week is used, and it comes back later. Do not try it again before then; tell the user, or use another model.",
+    );
+  }
   if (limit === 'day') return new Error("This model's free allowance for today is used, and it comes back after 00:00 UTC. Do not try it again before then; tell the user, or use another model.");
   if (limit === 'overloaded') return new Error('The model is busy right now. Try again shortly.');
   // Refusals of something other than the key, by the dispatcher's own codes (providers/index.js).

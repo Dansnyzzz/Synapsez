@@ -687,6 +687,10 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Model đang bận. Hãy thử lại sau vài phút.",
   "This model's free allowance for the week is used, and it comes back next Monday. Do not try it again before then; tell the user, or use another model.":
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại vào thứ Hai tới. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
+  "This model's free allowance for the week is used, and it comes back {0}. Do not try it again before then; tell the user, or use another model.":
+    "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại lúc {0}. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
+  "This model's free allowance for the week is used, and it comes back later. Do not try it again before then; tell the user, or use another model.":
+    "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại sau. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
   "This model's free allowance for today is used, and it comes back after 00:00 UTC. Do not try it again before then; tell the user, or use another model.":
     "Hạn mức miễn phí của model này hôm nay đã dùng hết, và sẽ có lại sau 00:00 UTC. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
   'The model is busy right now. Try again shortly.': 'Model đang bận. Hãy thử lại sau giây lát.',

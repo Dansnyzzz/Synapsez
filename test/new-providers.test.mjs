@@ -484,6 +484,11 @@ section('Runcrate\'s abuse guard: a key told its week is spent is not asked agai
     // Three days ahead is not a Monday's midnight: the instant alone, not "next Monday" (review m4).
     check('the week comes back when its refusal says (free_tier.resets_at), said as that instant', first.error?.message === `Runcrate: this week's free allowance is used. It comes back ${new Date(Date.parse(resetsAt)).toISOString()}.`, first.error?.message);
     check('  in Vietnamese', translateMessage(first.error?.message || '', 'vi') === `Runcrate: hạn mức miễn phí của tuần này đã dùng hết. Hạn mức có lại lúc ${new Date(Date.parse(resetsAt)).toISOString()}.`, translateMessage(first.error?.message || '', 'vi'));
+    // Task 2b: tagged a Monday reset only when it is one, so the model is not told "next Monday" either.
+    const inTool = modelFailure(first.error).message;
+    check('  not tagged a Monday reset, so inside a tool it says no day', first.error?.resetsAt !== 'monday' && !/Monday/.test(inTool) && /free allowance for the week is used/.test(inTool) && !/Runcrate/.test(inTool), `${first.error?.resetsAt} | ${inTool}`);
+    check('    in Vietnamese too, with no day', translateMessage(inTool, 'vi') !== inTool && !/thứ Hai/.test(translateMessage(inTool, 'vi')), translateMessage(inTool, 'vi'));
+    check('    and a tool behind it reads it as spent, not busy', /allowance for this period is used/.test((await import('../server/tools/plainFailure.js')).plainFailure(first.error, { what: 'read it', tool: 'test' }).message));
     // Another instance: nothing in memory, only what is kept beside the key.
     clearKeyRest(uid, 'runcrate');
     const elsewhere = await turn({ userId: uid, entry: freeEntry('runcrate') });
