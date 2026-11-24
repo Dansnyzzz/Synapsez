@@ -241,13 +241,14 @@ function askAccount(provider, key, fetchImpl) {
 }
 
 // How each provider's own keys are read, or that it reports nothing a key can ask for. The two
-// routers have readers of their own; every other entry of the table is read at its `account`.
-// test/provider-surfaces.test.mjs fails a provider that is neither.
+// routers have readers of their own; every other entry of the table is read at its `account`, or
+// says it has none (`reportsNothing`). test/provider-surfaces.test.mjs fails a provider that is neither.
 /** @type {Record<string, { read?: (key: string, fetchImpl: typeof fetch, options?: { metrics?: boolean }) => Promise<any>, reportsNothing?: boolean }>} */
 export const USAGE_SOURCES = {
   openrouter: { read: (key, fetchImpl) => askOpenRouter(key, fetchImpl) },
   orcarouter: { read: (key, fetchImpl, options) => askOrcaRouter(key, fetchImpl, options) },
   ...Object.fromEntries(openAiCompatibleIds().filter((id) => providerEntry(id).account).map((id) => [id, { read: (key, fetchImpl) => askAccount(id, key, fetchImpl) }])),
+  ...Object.fromEntries(openAiCompatibleIds().filter((id) => providerEntry(id).reportsNothing).map((id) => [id, { reportsNothing: true }])),
   // No address says what is left of a key: the page counts here and links to the console.
   google: { reportsNothing: true },
   anthropic: { reportsNothing: true },

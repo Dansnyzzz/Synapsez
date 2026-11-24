@@ -107,9 +107,14 @@ const answering = (over = {}) => async (url, init = {}) => {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 };
 
+section('the suite itself: a sample key for every provider, and an answer of each that reports');
+for (const id of EVERY) check(`${id}: a sample key of its shape is here to test with`, !!KEYS[id] && !!FACT(id)?.keyShape?.test(KEYS[id]), KEYS[id] ? '' : 'add one to KEYS');
+
 const usage = await import('../server/usageReport.js');
 const math = await import('../public/js/usage-math.js');
 const panel = await import('../public/js/usage-panel.js');
+// Those whose figures a key can be asked for; one that declares it reports nothing is held only to its console link.
+const READERS = TABLE.filter((id) => usage.USAGE_SOURCES?.[id]?.reportsNothing !== true);
 
 section('Usage: a console link from the facts, and a reader or a declared silence, for every provider');
 {
@@ -123,12 +128,12 @@ section('Usage: a console link from the facts, and a reader or a declared silenc
 
   const sources = usage.USAGE_SOURCES || {};
   for (const id of ALL) check(`${id}: its own key's figures are read live, or it is declared to report nothing`, typeof sources[id]?.read === 'function' || sources[id]?.reportsNothing === true, JSON.stringify(sources[id] ?? null));
-  check('  a reader of each provider in the table; the three with adapters of their own report nothing', TABLE.every((id) => typeof sources[id]?.read === 'function') && ['google', 'anthropic', 'openai'].every((id) => sources[id]?.reportsNothing === true));
+  check('  the table\'s four are read; the three with adapters of their own say they report nothing', ['openrouter', 'orcarouter', 'runcrate', 'coarena'].every((id) => typeof sources[id]?.read === 'function') && ['google', 'anthropic', 'openai'].every((id) => sources[id]?.reportsNothing === true));
 
   // Behaviour, not only the declaration: an account with a key of each.
   const user = await newUser(KEYS);
   const report = await usage.usageReport(user, { fetchImpl: answering() });
-  for (const id of TABLE) {
+  for (const id of READERS) {
     const row = report.live?.[id]?.[0];
     check(`${id}: the report carries its live figures`, row?.ok === true, JSON.stringify(row ?? null).slice(0, 120));
     const rows = math.knownLimits(report, id);
@@ -270,7 +275,7 @@ section('the administrators\' view: each deployment key\'s live figures and refu
   const { deploymentFigures } = usage;
   const DEPLOY = { OPENROUTER_API_KEY: `sk-or-v1-${'d4'.repeat(32)}`, ORCAROUTER_API_KEY: `sk-orca-${'Zz9yX8wV7u'.repeat(4)}Zz9`, RUNCRATE_API_KEY: `rc_live_${'Zz9yX8wV7u'.repeat(6)}Zz9y`, COARENA_API_KEY: `coa_${'Zz9yX8wV7u'.repeat(3)}Zz` };
   const figures = (await deploymentFigures?.({ env: DEPLOY, fetchImpl: answering() })) || [];
-  for (const id of TABLE) {
+  for (const id of READERS) {
     const row = figures.find((one) => one.provider === id);
     check(`${id}: its deployment key's live figures`, row?.ok === true && row.label === FACT(id).label && !!row.figures && Object.keys(row.figures).length > 0, JSON.stringify(row ?? null).slice(0, 140));
   }
@@ -292,7 +297,7 @@ section('the administrators\' view: each deployment key\'s live figures and refu
   const rows = figures.map((row) => (row.provider === 'runcrate' ? { ...row, refusal: { why: 'card', at: new Date().toISOString(), until: new Date(Date.now() + DAY).toISOString() } } : row));
   say('en');
   const owner = free.providersHtml?.(rows, true) || '';
-  check('each figure is said to be the provider\'s own', TABLE.every((id) => owner.includes(`${FACT(id).label} reports`)), owner.length);
+  check('each figure is said to be the provider\'s own', READERS.every((id) => owner.includes(`${FACT(id).label} reports`)), owner.length);
   check('  Runcrate\'s balance, CoArena\'s day and the rest are there', /\$3\.25/.test(owner) && /\$0\.25 of \$1\.00/.test(owner) && /\$20\.00/.test(owner) && /12 of 1,000/.test(owner));
   check('  a refusal says what its account must do, in plain words, and until when', /Runcrate refuses this key for free models: its account needs a card on file/.test(owner) && /data-provider-check="runcrate"/.test(owner) && /Check again now/.test(owner));
   const admin = free.providersHtml?.(rows, false) || '';
@@ -644,6 +649,8 @@ section('cost: the provider\'s own figure where it gave one, our count where it 
         let done = null;
         for await (const ev of streamCompletion({ userId: user.id, entry, system: 'x', messages: [{ role: 'user', text: 'Hi' }], privacy: 'standard', maskPersonal: false, effort: 'low' })) if (ev.type === 'done') done = ev;
         return done && priceTurn(entry, done.usage);
+      } catch (err) {
+        return { usd: NaN, source: `failed: ${err.message}` };
       } finally {
         globalThis.fetch = real;
       }

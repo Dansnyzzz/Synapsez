@@ -73,6 +73,7 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {{ free: number, paid: number } | null} routeRank  for a model several routers list: its place in the order a suggestion is reached through (recommend.js); null for one that is no router
  * @property {boolean} freeTierGated     its free models refuse a workspace that has not paid enough
  * @property {boolean} oneAccountOneKey  two keys of one account share its limits, so the second is refused
+ * @property {boolean} [reportsNothing]  no address says anything of a key: the Usage page counts here and links to its console
  * @property {boolean} [billsPastFree]   past its free allowance, a free model bills an account that holds credit or a card
  * @property {boolean} [onlyWhenPicked]  nothing may choose it for anybody: Auto, a suggestion, a fallback, a default (`mayBeChosenFor`)
  * @property {number} [usualMaxTokens]   the most a turn asks for unless it needs a long output: a provider that bills the whole limit
