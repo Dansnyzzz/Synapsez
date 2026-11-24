@@ -96,8 +96,9 @@ export function fakeOpenAI({ base, models = [], needsKey = false, turns = [{ tex
 }
 
 /**
- * Put the stand-ins on `globalThis.fetch`; returns what puts the real one back. A request to
- * none of their bases answers 404 and is kept in `stray`.
+ * Put the stand-ins on `globalThis.fetch`; returns what puts the one before back. A request to
+ * none of their bases is kept in `stray` and handed on to that fetch — in a suite that guards
+ * the network, the guard, which fails the run (review m1). Never answered quietly.
  *
  * @param {ReturnType<typeof fakeOpenAI>[]} fakes
  */
@@ -109,7 +110,7 @@ export function serve(fakes) {
     const fake = fakes.find((one) => url.startsWith(`${one.base}/`));
     if (fake) return fake.handle(url, init);
     stray.push(url);
-    return json(404, { error: { message: 'Not served here.' } });
+    return real(input, init);
   };
   const restore = () => {
     globalThis.fetch = real;

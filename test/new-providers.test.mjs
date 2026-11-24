@@ -29,8 +29,9 @@ delete process.env.FREE_TIER_ONLY;
 for (const name of ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY', 'RUNCRATE_FREE_WEEKLY', 'COARENA_FREE_DAILY', 'COARENA_FREE_MINUTE']) delete process.env[name];
 removeTemp(process.env.DATA_DIR);
 
-// No request from this suite reaches the network. Anything a stand-in does not answer is kept
-// here and fails the run (`serve` puts this back, not the real fetch, when it is done).
+// No request from this suite reaches the network. Anything a stand-in does not answer — outside
+// `serve`, or inside it to an address none of its stand-ins has (`serve` hands those on to the
+// fetch before it, this one) — is kept here and fails the run.
 const offline = [];
 globalThis.fetch = async (input) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -194,6 +195,8 @@ section('the model list: free by each provider\'s own word, each list read in it
   const fakes = {
     openrouter: fakeOpenAI({ base: 'https://openrouter.ai/api/v1', models: [] }),
     orcarouter: fakeOpenAI({ base: 'https://api.orcarouter.ai/v1', models: [] }),
+    // OrcaRouter's two other lists (its pricing and its free package): nothing there today.
+    orcaLists: fakeOpenAI({ base: 'https://api.orcarouter.ai/api' }),
     // Open: a free model says so in `free_tier`, whatever its price. 119 rows live, 44 of them
     // pictures, video, embeddings or sound — one of each kind here.
     runcrate: fakeOpenAI({
@@ -779,6 +782,16 @@ section('the guide: a slot for each clip, a still until it is recorded');
     const { en } = await import('../public/js/locales/en.js');
     return NEW.every((id) => entry(id)?.guide.steps.every((step) => vi[`onb.keys.step.${step}.${id}`] && en[`onb.keys.step.${step}.${id}`]) && vi[`onb.keys.about.${id}`] && en[`onb.keys.about.${id}`] && vi[`providers.about.${id}`] && en[`providers.about.${id}`]);
   })());
+}
+
+// Review m1: a request inside `serve` to an address no stand-in has is not answered quietly.
+{
+  const restore = serve([fakeOpenAI({ base: BASE.coarena })]);
+  const before = offline.length;
+  const stray = await fetch('https://elsewhere.example/v1/models').then((res) => `answered ${res.status}`, (err) => String(err.message));
+  restore();
+  check('a request inside serve to no stand-in\'s address is refused and counted against the run', /^No network in this suite/.test(stray) && offline.length === before + 1 && restore.stray.length === 1, stray);
+  offline.splice(before, 1);
 }
 
 check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));
