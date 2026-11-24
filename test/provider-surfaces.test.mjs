@@ -245,6 +245,7 @@ section('Usage, live: a person\'s own keys, read from each provider, each figure
   const en1 = await draw(after, 'runcrate', 'en');
   check('Runcrate\'s page: its figures "as Runcrate reports it", the workspace\'s said to be every key\'s', /This key, as Runcrate reports it/.test(en1) && /The whole workspace, every key in it together, as Runcrate reports it:/.test(en1) && /\$3\.25/.test(en1) && /102K/.test(en1), en1.length);
   check('  its free requests as counted here, a line that Runcrate reports none, and its console', /Runcrate reports no figure for its free allowance\. Ephapse counted 2 free requests of yours this week/.test(en1) && en1.includes(`href="${FACT('runcrate').console}"`));
+  check('  its key\'s limit is said to be its figure, and nothing is made up about when it resets', /Spending limit · Key 1/.test(en1) && !/Does not reset/.test(en1), (en1.match(/usage__limit-sub">[^<]*/g) || []).join(' | '));
   const en2 = await draw(after, 'coarena', 'en');
   check('CoArena\'s page: spend out of the dollar, requests, the minute, two at once, the reset, the key\'s end', /Today, as CoArena reports it/.test(en2) && /\$0\.25 of \$1\.00/.test(en2) && /Requests a minute<\/span><strong>8</.test(en2) && /Requests at once<\/span><strong>2</.test(en2) && /The day resets/.test(en2) && /This key runs out<\/span><strong>[^<]*2027</.test(en2), en2.length);
   check('  its refusals by kind, the models it has off, and whose the bar is', /Refused today: too many a minute: 3 · too many at once: 1/.test(en2) && /Models CoArena has turned off: glm-5-3-flash, kimi-k3/.test(en2) && /as CoArena reports it/.test(en2));
@@ -587,7 +588,7 @@ section('the boot warning: every deployment key, said honestly');
   const warn = (env) => (shared.spendWarning?.(env) || []).join('\n');
   const free = warn({ RUNCRATE_API_KEY: 'x', COARENA_API_KEY: 'x', OPENROUTER_API_KEY: 'x' });
   check('free-only keys: they spend a free allowance, and not one word says credit or money is spent', /free allowance/i.test(free) && ['RUNCRATE_API_KEY', 'COARENA_API_KEY', 'OPENROUTER_API_KEY'].every((name) => free.includes(name)) && !/spend your API credit|with no ceiling/i.test(free), free);
-  check('  Runcrate\'s can still bill an account with credit or a card past its allowance, and that is said', /RUNCRATE_API_KEY[\s\S]*(credit|card)/.test(free), free);
+  check('  one that can still bill an account with credit or a card past its allowance (Runcrate\'s) is said to', TABLE.filter((id) => ENTRY(id).billsPastFree).join() === 'runcrate' && /RUNCRATE_API_KEY: past its free allowance/.test(free) && !/COARENA_API_KEY: past/.test(free), free);
   const paying = warn({ OPENROUTER_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', FREE_TIER_ONLY: 'false' });
   check('with the free-only rule off: they spend credit, and that is said', /can spend your API credit/i.test(paying) && /OPENROUTER_API_KEY/.test(paying) && /ANTHROPIC_API_KEY/.test(paying), paying);
   check('nothing to say with no key, with sign-ups closed, or with a limit set', warn({}) === '' && warn({ COARENA_API_KEY: 'x', ALLOW_SIGNUP: 'false' }) === '' && warn({ OPENAI_API_KEY: 'x', FREE_TIER_ONLY: 'false', DEFAULT_MONTHLY_TOKEN_LIMIT: '1000' }) === '');

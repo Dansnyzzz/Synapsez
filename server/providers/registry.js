@@ -73,6 +73,7 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {{ free: number, paid: number } | null} routeRank  for a model several routers list: its place in the order a suggestion is reached through (recommend.js); null for one that is no router
  * @property {boolean} freeTierGated     its free models refuse a workspace that has not paid enough
  * @property {boolean} oneAccountOneKey  two keys of one account share its limits, so the second is refused
+ * @property {boolean} [billsPastFree]   past its free allowance, a free model bills an account that holds credit or a card
  * @property {boolean} [onlyWhenPicked]  nothing may choose it for anybody: Auto, a suggestion, a fallback, a default (`mayBeChosenFor`)
  * @property {number} [usualMaxTokens]   the most a turn asks for unless it needs a long output: a provider that bills the whole limit
  * @property {(key: string, get: KeyGet) => Promise<KeyCheck>} checkKey
@@ -483,6 +484,7 @@ const RUNCRATE = {
   // allowance a free model bills an account with credit or a card, at half price (its docs):
   // the deployment's account keeps neither, and Settings tells a person so (keys.runcrateBills).
   isFree: (model) => model?.freeTier === true,
+  billsPastFree: true,
   // Its docs: "resets every Monday", no zone named; a refusal says when (`free_tier.resets_at`).
   limits: { kind: 'weekly', resetsAt: 'monday' },
   // Every refusal is read by `error.code` (its docs and its OpenAPI, read 2026-11-23; nesting

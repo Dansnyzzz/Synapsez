@@ -25,8 +25,8 @@ const freeOnly = (env) => !/^(0|false|no|off)$/i.test(String(env.FREE_TIER_ONLY 
  * What those keys spend depends on FREE_TIER_ONLY, which holds unless it is switched off
  * (freeTier.js): under it the deployment's keys run free models only (providers/index.js), so
  * they use up free allowances rather than money — with two exceptions, both said. Google's free
- * tier bills a project that has billing on; and Runcrate's free models bill an account with
- * credit or a card once its week's allowance is used (1.36.0, Task 2b).
+ * tier bills a project that has billing on; and a provider whose entry says so (`billsPastFree`,
+ * registry.js) bills an account with credit or a card once its free allowance is used (1.36.0, Task 2b).
  *
  * @param {Record<string, string | undefined>} [env]
  * @returns {string[]}
@@ -57,7 +57,9 @@ export function spendWarning(env = process.env) {
     `  │  In the environment: ${held.join(', ')}.`,
     '  │  FREE_TIER_ONLY holds, so they run free models only.',
     ...(free.length ? [`  │  ${free.join(', ')}:`, '  │  a new account uses up their free allowance, which everyone shares.'] : []),
-    ...(held.includes('RUNCRATE_API_KEY') ? ['  │  RUNCRATE_API_KEY: past the week\'s allowance its free models bill an', '  │  account that holds credit or a card, so keep neither on it.'] : []),
+    ...TABLE()
+      .filter((entry) => entry.billsPastFree && held.includes(entry.envKey))
+      .flatMap((entry) => [`  │  ${entry.envKey}: past its free allowance its free models bill an`, '  │  account that holds credit or a card, so keep neither on it.']),
     ...(held.includes('GOOGLE_API_KEY') ? ['  │  GOOGLE_API_KEY: its free tier bills a project with billing on.'] : []),
     ...toDo,
   ];

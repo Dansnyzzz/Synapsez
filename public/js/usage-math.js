@@ -203,7 +203,9 @@ export function periodOf(interval, now) {
  *     together, against the ceiling kept here (`counted`). `quiet`: drawn, and never warned about,
  *     because it is not this account's to have used.
  *
- * @returns {{ id: string, kind: 'free' | 'cap' | 'day' | 'shared' | 'deploy', provider?: string, index?: number, bucket?: string, per?: string, counted?: boolean, quiet?: boolean, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
+ * `unsaid`: the provider does not say when it resets, or whether it does.
+ *
+ * @returns {{ id: string, kind: 'free' | 'cap' | 'day' | 'shared' | 'deploy', provider?: string, index?: number, bucket?: string, per?: string, counted?: boolean, quiet?: boolean, unsaid?: boolean, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
  */
 export function knownLimits(report, scope = 'all', now = new Date()) {
   const out = [];
@@ -259,7 +261,7 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
         out.push({ id: `day:${provider}:${live.index}`, kind: 'day', provider, index: live.index, used: live.usedUsd || 0, limit: live.usdPerDay, unit: 'usd', from: new Date(to.getTime() - DAY), to });
       }
       if (live.limit > 0) {
-        out.push({ id: `cap:${provider}:${live.index}`, kind: 'cap', provider, index: live.index, used: live.left != null ? Math.max(0, live.limit - live.left) : live.used || 0, limit: live.limit, unit: 'usd', interval: null, from: null, to: null });
+        out.push({ id: `cap:${provider}:${live.index}`, kind: 'cap', provider, index: live.index, used: live.left != null ? Math.max(0, live.limit - live.left) : live.used || 0, limit: live.limit, unit: 'usd', interval: null, unsaid: true, from: null, to: null });
       }
     }
   }

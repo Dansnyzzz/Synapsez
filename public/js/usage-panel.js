@@ -149,7 +149,7 @@ export function createUsagePanel(host, deps) {
             : l.index == null
               ? t(l.kind === 'free' ? 'usage.freeTotal' : 'usage.capTotal', { provider: whose })
               : t(l.kind === 'free' ? 'usage.freeToday' : 'usage.keyLimit', { key: keyLabel(l.index, deps.providers(), { provider }) });
-    const resets = l.to ? t('usage.resets', { when: resetAt(l.to) }) : l.interval ? t(`usage.interval.${l.interval}`) : t('usage.noReset');
+    const resets = l.to ? t('usage.resets', { when: resetAt(l.to) }) : l.unsaid ? t('usage.reportedBy', { provider: whose }) : l.interval ? t(`usage.interval.${l.interval}`) : t('usage.noReset');
     // A day's dollars are the provider's own word, and say so beside the counts that are this app's.
     const sub = l.kind === 'deploy' ? `${resets} · ${t('usage.countedShared')}` : l.counted ? `${resets} · ${t('usage.countedHere')}` : l.kind === 'day' ? `${resets} · ${t('usage.reportedBy', { provider: whose })}` : resets;
     return bar({ label, sub, used: l.used, limit: l.limit, note: t('usage.ofLimit', { used: limitAmount(l, l.used), limit: limitAmount(l, l.limit) }) });
