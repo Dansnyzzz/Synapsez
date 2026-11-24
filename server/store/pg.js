@@ -288,8 +288,9 @@ export function splitStatements(sql) {
  *  54  attachments / attachment_versions .blob_key / .blob_etag, attachments.pending_until, .thumb_key
  *      on attachments and project_files, blob_trash and its triggers — file bytes and previews in
  *      object storage (server/blobs/), and no deletion that leaves an object behind
+ *  55  shared_models.price_over — what a long prompt costs, where a provider's list says so (models.js)
  */
-export const SCHEMA_VERSION = 54;
+export const SCHEMA_VERSION = 55;
 
 /** How long a forgotten bot memory entry waits for Undo before it is deleted for good. */
 export const FORGOTTEN_KEEP_MS = 10 * 60_000;
@@ -7022,13 +7023,13 @@ export function createPgStore(connectionString) {
           `INSERT INTO shared_models
              (id, provider, model, family, label, description, context,
               price_in, price_out, is_free, released_at, added_by, vision,
-              max_output, expires_at, reasoning, hears, watches, efforts, reasoning_mandatory, refreshed_at)
+              max_output, expires_at, reasoning, hears, watches, efforts, reasoning_mandatory, price_over, refreshed_at)
            SELECT *, NOW() FROM unnest(
              $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
              $7::bigint[], $8::double precision[], $9::double precision[],
              $10::boolean[], $11::timestamptz[], $12::text[], $13::boolean[], $14::int[],
              $15::timestamptz[], $16::boolean[], $17::boolean[], $18::boolean[],
-             $19::text[], $20::boolean[]
+             $19::text[], $20::boolean[], $21::text[]
            )
            ON CONFLICT (id) DO UPDATE SET
              provider    = EXCLUDED.provider,
@@ -7049,6 +7050,7 @@ export function createPgStore(connectionString) {
              watches     = EXCLUDED.watches,
              efforts     = EXCLUDED.efforts,
              reasoning_mandatory = EXCLUDED.reasoning_mandatory,
+             price_over  = EXCLUDED.price_over,
              refreshed_at = NOW()`,
           [
             slice.map((m) => m.id),
@@ -7073,6 +7075,7 @@ export function createPgStore(connectionString) {
             // Null is "not said"; '' is "no levels"; 'any' every level (models.js `effortsOf`).
             slice.map((m) => (m.efforts == null ? null : String(m.efforts))),
             slice.map((m) => (m.reasoningMandatory == null ? null : !!m.reasoningMandatory)),
+            slice.map((m) => (m.priceOver?.length ? JSON.stringify(m.priceOver) : null)),
           ],
         );
       }

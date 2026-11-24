@@ -271,7 +271,8 @@ section('schema.sql and SCHEMA_VERSION move together');
   // Restamped without a bump before 54 left its branch (2026-11-21, Task 3 review M-5): the move's partial indexes on
   // versions and previews still in the database. Again (2026-11-22, Task 4 review I-2): attachments.words and
   // .words_etag, a kept-back document's words stored once.
-  const STAMPED = { version: 54, fingerprint: '8153a6194b182b14' };
+  // 55: shared_models.price_over — what a long prompt costs, where a provider's list says so (1.36.0, Task 2b).
+  const STAMPED = { version: 55, fingerprint: '94f2f867a6873b65' };
 
   check(
     'the recorded version matches the code',

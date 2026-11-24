@@ -367,7 +367,9 @@ section('choosing a model: the live minute\'s ceiling, and models the provider h
   const coarenaRow = (id, extra = {}) => ({ id, name: id, context_length: 200_000, pricing: { prompt: '0.18', completion: '0.72' }, capabilities: { vision: false, tools: true, efforts: ['low', 'high'], image_url: false, image_base64: true }, ...extra });
   const keyAnswer = (off, perMinute = { key: 12, account: 8, model: 10 }) => ({ data: { ...LIVE['https://coarena.ai/api/v1/key'].data, limits: { ...LIVE['https://coarena.ai/api/v1/key'].data.limits, requests_per_minute_key: perMinute.key, requests_per_minute_account: perMinute.account, requests_per_minute_model: perMinute.model }, switches: { api: 'on', models_off: off } } });
   const routes = { '/key': keyAnswer(['glm-5-3-flash', 'kimi-k3']) };
-  const coarena = fakeOpenAI({ base: ENTRY('coarena').baseURL, models: ['gpt-6-luna', 'gemini-3-8-flash', 'kimi-k3', 'glm-5-3-flash'].map((id) => coarenaRow(id)), routes });
+  // A longer prompt costs more from a length its row states (`pricing.overrides`), as CoArena's list has it.
+  const dearer = { pricing: { prompt: '0.18', completion: '0.72', overrides: [{ min_prompt_tokens: 256_000, prompt: '0.54', completion: '2.16' }, { min_prompt_tokens: 128_000, prompt: '0.36', completion: '1.44' }] } };
+  const coarena = fakeOpenAI({ base: ENTRY('coarena').baseURL, models: ['gpt-6-luna', 'gemini-3-8-flash', 'kimi-k3', 'glm-5-3-flash'].map((id) => coarenaRow(id, id === 'gemini-3-8-flash' || id === 'kimi-k3' ? dearer : {})), routes });
   const runcrate = fakeOpenAI({ base: ENTRY('runcrate').baseURL, models: [] });
   const lists = [coarena, runcrate, fakeOpenAI({ base: 'https://openrouter.ai/api/v1', models: [] }), fakeOpenAI({ base: 'https://api.orcarouter.ai/v1', models: [] }), fakeOpenAI({ base: 'https://api.orcarouter.ai/api' })];
   const minute = async () => (await tiers.freeTierReport()).services.find((row) => row.service === 'coarena_minute')?.limit;
@@ -401,6 +403,23 @@ section('choosing a model: the live minute\'s ceiling, and models the provider h
     process.env.COARENA_API_KEY = `coa_${'Other7key9'.repeat(3)}Ot`;
     check('  and not used for another key: its limits are its own', (await minute()) === 9, await minute());
     process.env.COARENA_API_KEY = DEPLOY;
+
+    // Context, price, effort levels, tools and sight come from its own row, and the higher price of a long prompt with them.
+    const listedRow = await store.getSharedModel('coarena/kimi-k3');
+    const kimi = await resolve('coarena/kimi-k3');
+    check('a model\'s context, price and effort levels are its row\'s', Number(listedRow?.context) === 200_000 && Number(listedRow?.price_in) === 0.18 && Number(listedRow?.price_out) === 0.72 && listedRow?.efforts === 'low,high' && kimi.context === 200_000, JSON.stringify([listedRow?.context, listedRow?.price_in, listedRow?.efforts]));
+    check('  and what a long prompt costs, from the length its row states, shortest first', same(kimi.priceOver, [{ from: 128_000, in: 0.36, out: 1.44 }, { from: 256_000, in: 0.54, out: 2.16 }]), JSON.stringify(kimi.priceOver ?? null));
+    check('  a row with none has none', (await resolve('coarena/gpt-6-luna')).priceOver == null);
+    const { estimateCost } = await import('../server/providers/catalog.js');
+    const cost = (input) => estimateCost(kimi, { input, output: 1_000_000 });
+    check('  a turn is estimated at the price its prompt\'s length costs', Math.abs(cost(127_999) - (0.127999 * 0.18 + 0.72)) < 1e-9 && Math.abs(cost(128_000) - (0.128 * 0.36 + 1.44)) < 1e-9 && Math.abs(cost(300_000) - (0.3 * 0.54 + 2.16)) < 1e-9, [cost(127_999), cost(128_000), cost(300_000)].join());
+    const models = await import('../public/js/models.js');
+    const { markedPrice } = await import('../server/pricing.js');
+    const inList = (await browse({ provider: 'coarena', limit: 600 }, { userId: (await newUser({ coarena: KEYS.coarena })).id })).models.find((model) => model.model === 'gemini-3-8-flash');
+    check('  the picker is given the higher price as it is charged', same(inList?.priceOver?.[0], { from: 128_000, price: markedPrice({ in: 0.36, out: 1.44 }) }), JSON.stringify(inList?.priceOver ?? null));
+    const line = models.priceLine?.({ ...inList, isFree: false }) || '';
+    check('  and says it beside the price, with the length it starts at', /128K/.test(line) && line.includes((markedPrice({ in: 0.36, out: 1.44 }).in).toFixed(3).replace(/0+$/, '')) && /256K/.test(line), line);
+    check('  and nothing of the kind where there is none', !/K tokens/.test(models.priceLine?.({ isFree: false, price: { in: 1, out: 2 }, priceOver: null }) ?? '128K tokens'));
 
     // Models it has off are hidden from whoever is choosing, and stay in the library: off is not gone.
     const rider = await newUser();

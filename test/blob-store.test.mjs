@@ -135,7 +135,7 @@ const bob = (await user('u-bob')).id;
 
 try {
   await part('schema 54 is in place', async () => {
-    check('SCHEMA_VERSION is 54', pg.SCHEMA_VERSION === 54, String(pg.SCHEMA_VERSION));
+    check('SCHEMA_VERSION is 54 or later', pg.SCHEMA_VERSION >= 54, String(pg.SCHEMA_VERSION));
     const columns = await sql.query(
       `SELECT table_name, column_name FROM information_schema.columns
         WHERE table_schema = current_schema() AND column_name IN ('blob_key', 'blob_etag', 'pending_until', 'thumb_key')`,

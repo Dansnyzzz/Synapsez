@@ -329,6 +329,17 @@ function builtInReasons(entry) {
   return /^(o\d|gpt-5)/i.test(entry.model) || entry.tags?.includes('reasoning');
 }
 
+// What a long prompt costs on a library row (schema 55): [{ from, in, out }], shortest first, or null.
+export function priceOver(row) {
+  if (!row?.price_over) return null;
+  try {
+    const steps = JSON.parse(row.price_over);
+    return Array.isArray(steps) && steps.length ? steps.map((step) => ({ from: Number(step.from), in: Number(step.in), out: Number(step.out) })) : null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveModel(id, sharedRow = null) {
   const retirement = RETIREMENTS[id];
   if (retirement && Date.now() >= Date.parse(`${retirement.on}T00:00:00Z`)) {
@@ -355,6 +366,7 @@ export function resolveModel(id, sharedRow = null) {
         sharedRow.price_in == null
           ? null
           : { in: Number(sharedRow.price_in), out: Number(sharedRow.price_out) },
+      ...(priceOver(sharedRow) ? { priceOver: priceOver(sharedRow) } : {}),
       // Roughly half the catalogue cannot be shown a picture, and sending one
       // anyway does not degrade the answer — the provider rejects the request.
       vision: !!sharedRow.vision,
@@ -448,8 +460,10 @@ export function estimateCost(entry, usage) {
   const fresh = Math.max(0, total - read - written);
 
   const rate = cacheRates(entry);
-  const input = (fresh + read * rate.read + written * rate.write) / 1e6 * entry.price.in;
-  const output = (usage.output || 0) / 1e6 * entry.price.out;
+  // A list that makes a long prompt dearer charges all of it at the dearer rate, from that length.
+  const price = (entry.priceOver || []).findLast((step) => total >= step.from) || entry.price;
+  const input = (fresh + read * rate.read + written * rate.write) / 1e6 * price.in;
+  const output = (usage.output || 0) / 1e6 * price.out;
   return input + output;
 }
 

@@ -1,7 +1,7 @@
 import { getStore } from './store/index.js';
 import { getApiKeys, ownModelsOff } from './settings.js';
 import { hiddenModels, readProviderLive, keepProviderLive } from './providerLive.js';
-import { CATALOG, resolveModel } from './providers/catalog.js';
+import { CATALOG, resolveModel, priceOver } from './providers/catalog.js';
 import { log } from './util/trace.js';
 import { lastLocalHour } from './util/zone.js';
 import { markedPrice } from './pricing.js';
@@ -150,6 +150,17 @@ const NOT_CHAT = /(?:^|[/_.:-])(?:embed(?:ding)?s?|tts|whisper|transcri(?:be|pti
 const positive = (value) => (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null);
 const asNumber = (value) => (value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value));
 
+// What a long prompt costs, from each length a row names (`pricing.overrides`, per million as its
+// prices are), shortest first; null for a row with one price.
+function priceOverOf(pricing) {
+  const steps = (Array.isArray(pricing?.overrides) ? pricing.overrides : [])
+    .map((step) => ({ from: positive(step?.min_prompt_tokens), in: asNumber(step?.prompt), out: asNumber(step?.completion) }))
+    .filter((step) => step.from && step.in != null && step.out != null)
+    .sort((a, b) => a.from - b.from)
+    .slice(0, 5);
+  return steps.length ? steps : null;
+}
+
 // What one row of a provider's list says a model does, in that list's own words (its entry's
 // `models.shape`): whether it is a chat model, takes tools, sees, hears or watches, reasons and
 // at which levels, how much it writes, what it costs per million, and whether the list itself
@@ -198,7 +209,7 @@ function rowFacts(entry, provider) {
       reasoning: efforts ? efforts.length > 0 : caps?.reasoning_text === true ? true : null,
       efforts: efforts ? efforts.join(',') : null,
       maxOutput: positive(entry.max_output_tokens ?? caps?.max_output_tokens),
-      ...(perMillionHere ? { priceIn: asNumber(pricing.prompt), priceOut: asNumber(pricing.completion) } : perToken),
+      ...(perMillionHere ? { priceIn: asNumber(pricing.prompt), priceOut: asNumber(pricing.completion), priceOver: priceOverOf(pricing) } : perToken),
     };
   }
   const sparse = list?.shape === 'openai';
@@ -433,6 +444,7 @@ function normalise(entry, provider = 'openrouter') {
     maxOutput: facts.maxOutput,
     priceIn,
     priceOut,
+    priceOver: facts.priceOver || null,
     isFree,
     vision: facts.vision,
     hears: facts.hears,
@@ -723,6 +735,8 @@ export async function browse(filters, { userId = null } = {}) {
       description: m.description,
       context: m.context ? Number(m.context) : null,
       price: m.price_in == null ? null : markedPrice({ in: Number(m.price_in), out: Number(m.price_out) }),
+      // What a longer prompt costs, where its list says so (schema 55).
+      priceOver: priceOver(m)?.map((step) => ({ from: step.from, price: markedPrice({ in: step.in, out: step.out }) })) ?? null,
       isFree: m.is_free,
       vision: !!m.vision,
       hears: !!m.hears,

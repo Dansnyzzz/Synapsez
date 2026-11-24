@@ -3064,6 +3064,7 @@ export const en = {
   'models.contextM': '{n}M context',
   'models.contextK': '{n}K context',
   'models.context': '{n} context',
+  'models.priceFrom': 'from {n} tokens: {price}',
   'models.pricePer1M': '${in} / ${out} per 1M',
   'models.today': 'today',
   'models.monthsAgo': '{n}mo ago',

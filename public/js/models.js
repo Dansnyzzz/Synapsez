@@ -56,6 +56,13 @@ export const PROVIDER_LABEL = {
   ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label])),
 };
 
+// A model's price, with what a longer prompt costs where its list says so ("from 128K tokens: …").
+export function priceLine(model) {
+  if (model.isFree) return t('models.noCost');
+  const over = (model.priceOver || []).map((step) => t('models.priceFrom', { n: `${Math.round(step.from / 1000)}K`, price: fmtPrice(step.price) }));
+  return [fmtPrice(model.price), ...over].filter(Boolean).join(' · ') || null;
+}
+
 // The line on a model's card that says what its provider keeps, for one a person has to pick
 // themselves (provider-facts.js `pickNote`); empty for every other.
 export function pickNoteHtml(model) {
@@ -281,7 +288,7 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
 
     const meta = [
       fmtContext(model.context),
-      model.isFree ? t('models.noCost') : fmtPrice(model.price),
+      priceLine(model),
       model.releasedAt ? t('models.released', { when: relative(model.releasedAt) }) : null,
     ]
       .filter(Boolean)
