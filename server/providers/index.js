@@ -65,8 +65,18 @@ async function* streamOne(entry, common) {
  * Also kept inside the window: `max_tokens` and the prompt share the context, so
  * asking for an output larger than the whole window cannot be satisfied whatever
  * the model's own cap says.
+ *
+ * And never past the provider's usual figure (its entry's `usualMaxTokens`) unless the turn needs a
+ * long output (`long`): CoArena holds and bills a call's whole max_tokens however early it stops
+ * (Task 2b). A smaller cap of the model's own, or of the window, still wins.
  */
-export function outputBudget(entry, promptTokens = 0) {
+export function outputBudget(entry, promptTokens = 0, { long = false } = {}) {
+  const budget = fullBudget(entry, promptTokens);
+  const usual = Number(providerEntry(entry?.provider)?.usualMaxTokens);
+  return !long && usual > 0 ? Math.min(budget, usual) : budget;
+}
+
+function fullBudget(entry, promptTokens) {
   const stated = Number(entry?.maxOutput);
   const wanted = Number.isFinite(stated) && stated > 0 ? stated : 32_000;
 
@@ -420,7 +430,7 @@ const ROUNDS = 3;
  *       · {type:'done', stopReason, toolCalls, usage, raw?}
  */
 async function* streamAny(opts) {
-  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, ...rest } = opts;
+  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, ...rest } = opts;
   const entry = opts.entry;
   const provider = entry.provider;
   const label = PROVIDERS[provider]?.label || provider;
@@ -430,7 +440,8 @@ async function* streamAny(opts) {
 
   let refused = null;
   // Worked out once: the prompt does not change between keys or attempts.
-  let maxTokens = opts.maxTokens ?? outputBudget(entry, estimatePromptTokens(opts));
+  // `longOutput`: the turn needs a long one (agent.js, a tool call cut off), past a provider's usual figure.
+  let maxTokens = opts.maxTokens ?? outputBudget(entry, estimatePromptTokens(opts), { long: !!longOutput });
   // Only a provider whose entry says `dataPolicy` (OpenRouter) takes one per request; see `providerPrivacy`.
   const privacy = providerEntry(provider)?.dataPolicy ? (opts.privacy ?? (await providerPrivacyFor(userId))) : 'standard';
   // The account's own word, whichever provider serves it: only OpenRouter has a switch to send.

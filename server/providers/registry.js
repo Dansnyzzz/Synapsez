@@ -68,6 +68,7 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {{ free: string, makers: Record<string, string> } | null} spelling  same models as the other routers, spelled its way
  * @property {boolean} freeTierGated     its free models refuse a workspace that has not paid enough
  * @property {boolean} oneAccountOneKey  two keys of one account share its limits, so the second is refused
+ * @property {number} [usualMaxTokens]   the most a turn asks for unless it needs a long output: a provider that bills the whole limit
  * @property {(key: string, get: KeyGet) => Promise<KeyCheck>} checkKey
  */
 
@@ -521,6 +522,11 @@ const COARENA = {
   // (its docs say 30), 2 at once, and $1 of use a day at list prices — held and billed by each
   // call's max_tokens — reset at 00:00 UTC. No count of requests a day.
   limits: { kind: 'daily', resetsAt: '00:00Z', perMinute: 10, concurrent: 2, usdPerDay: 1 },
+  // Its docs: a call "that ends early: Billed for the input sent and for the whole output limit the
+  // call was given", and each call in flight holds dollars of the day's $1 by its max_tokens. With
+  // none, its default is 8,192. So that is what a turn asks for, not the 32,000 its rows come to;
+  // more only when the turn needs a long output (providers/index.js `outputBudget`, Task 2b).
+  usualMaxTokens: 8_192,
   // Every refusal is read by `error.code` (its docs and OpenAPI, read 2026-11-23), never by its
   // words: a minute's 429 and a spent day are both 429s, told apart by their codes alone.
   readsError(status, body, headers) {

@@ -567,8 +567,26 @@ section('what reaches each provider: Runcrate keeps no log, CoArena\'s answering
     const swapped = await turn({ userId: await newUser({ coarena: KEYS.coarena }), entry: freeEntry('coarena', 'gpt-6-luna') });
     check('CoArena answering with a cheaper model: the model that answered is what the turn records', swapped.done?.servedModel === 'gpt-6-luna-lite' && fakes.coarena.chats()[0]?.body?.model === 'gpt-6-luna', JSON.stringify(swapped.done?.servedModel));
     check('  and no CoArena request goes without a max_tokens', fakes.coarena.chats().every((r) => Number(r.body?.max_tokens) > 0), JSON.stringify(fakes.coarena.chats().map((r) => r.body?.max_tokens)));
+
+    // Task 2b, item 2: CoArena holds, and bills a call that stops early for, its whole max_tokens.
+    // A row as its list gives one resolves to a 200,000 window and 32,000 out (catalog.js).
+    const row = { ...freeEntry('coarena', 'gemini-3-8-flash'), context: 200_000, maxOutput: 32_000 };
+    fakes.coarena.queue({ text: 'Short.' });
+    await turn({ userId: await newUser({ coarena: KEYS.coarena }), entry: row });
+    check('a CoArena request asks for 8,192 out, its own documented default — not 32,000', fakes.coarena.chats().at(-1)?.body?.max_tokens === 8_192, JSON.stringify(fakes.coarena.chats().at(-1)?.body?.max_tokens));
+    const events = [];
+    for await (const event of streamCompletion({ userId: await newUser({ coarena: KEYS.coarena }), entry: row, system: 'Be brief.', messages: [{ role: 'user', text: 'Write it all.' }], privacy: 'standard', maskPersonal: false, effort: 'medium', longOutput: true, sleep: async () => {} })) events.push(event);
+    check('  a turn that needs a long output (a tool call cut off) may ask for the model\'s whole budget', fakes.coarena.chats().at(-1)?.body?.max_tokens === 32_000, JSON.stringify(fakes.coarena.chats().at(-1)?.body?.max_tokens));
   } finally {
     restore();
+  }
+  {
+    const { outputBudget } = await import('../server/providers/index.js');
+    const row = (provider) => ({ provider, context: 200_000, maxOutput: 32_000 });
+    check('the rule is the entry\'s: CoArena 8,192 unless the turn needs more; OpenRouter and Runcrate as before', registry.providerEntry('coarena')?.usualMaxTokens === 8_192 && outputBudget(row('coarena')) === 8_192 && outputBudget(row('coarena'), 0, { long: true }) === 32_000 && outputBudget(row('openrouter')) === 32_000 && outputBudget(row('runcrate')) === 32_000, JSON.stringify([outputBudget(row('coarena')), outputBudget(row('coarena'), 0, { long: true }), outputBudget(row('openrouter'))]));
+    check('  a smaller cap of the model\'s own, or of its window, still wins', outputBudget({ provider: 'coarena', context: 200_000, maxOutput: 4_000 }) === 4_000 && outputBudget({ provider: 'coarena', context: 6_000, maxOutput: 32_000 }, 1_000) <= 4_976);
+    const source = fs.readFileSync(new URL('../server/providers/index.js', import.meta.url), 'utf8');
+    check('  and shared code names no provider for it', !/coarena/i.test(source.slice(source.indexOf('export function outputBudget'), source.indexOf('export function estimatePromptTokens'))));
   }
   const { reasoningParams } = await import('../server/providers/openaiCompatible.js');
   const deepseek = { reasoning: true, efforts: 'high,max' };

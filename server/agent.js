@@ -2618,9 +2618,12 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       /**
        * One request's worth of this reply. Usually the only one; see below for
        * the others. `carryOn` holds what was already written when this request
-       * continues a reply the output limit cut off.
+       * continues a reply the output limit cut off. `long`: the part before was a tool call
+       * cut off, which only fits whole, or reasoning that left no room to answer — so a
+       * provider's usual output figure (registry.js `usualMaxTokens`) gives way to the
+       * model's own. Text goes on in parts, at the usual figure (Task 2b).
        */
-      const readPart = async (sending, effort, carryOn = null) => {
+      const readPart = async (sending, effort, carryOn = null, long = false) => {
         // The first words of a continuation are held until there are enough to
         // compare with where the reply stopped.
         let seam = carryOn === null ? null : '';
@@ -2655,6 +2658,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           tools: buildTools(),
           effort,
           signal,
+          longOutput: long,
           // Own keys all refused, the deployment's next: its monthly ceiling applies from there.
           sharedKeyAllowed: usingSharedKey ? undefined : async () => (await checkQuota(user, { usingSharedKey: true })).allowed,
           // ...and its per-turn limit from the moment it is used.
@@ -2778,6 +2782,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           [...outgoing, ...(written.trim() ? [{ id: `${assistant.id}-so-far`, role: 'assistant', text: written }] : []), { id: `${assistant.id}-carry-on`, role: 'user', text: asked }],
           'low',
           written,
+          cut !== 'text',
         );
       }
       // A call still cut in half when it stopped trying: nothing can run it.

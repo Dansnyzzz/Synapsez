@@ -2340,7 +2340,7 @@ section('a reply cut off by the output limit carries on by itself');
   const play = (parts) => {
     const asked = [];
     const stream = async function* fake(opts) {
-      asked.push({ messages: opts.messages, effort: opts.effort });
+      asked.push({ messages: opts.messages, effort: opts.effort, longOutput: opts.longOutput });
       const turn = parts.shift() || part('', clean);
       if (turn.thinking) yield { type: 'thinking', delta: turn.thinking };
       if (turn.retry) yield { type: 'retry', reason: 'key went away' };
@@ -2370,6 +2370,7 @@ section('a reply cut off by the output limit carries on by itself');
     check('  no notice reaches the person', !done?.stop?.message, JSON.stringify(done?.stop));
     check('  the second request carries what was written, then asks for the next character', asked[1].messages.at(-2)?.role === 'assistant' && asked[1].messages.at(-2)?.text === 'The first half of a long ans' && asked[1].messages.at(-1)?.role === 'user' && /very next character/.test(asked[1].messages.at(-1)?.text));
     check('  it does not spend reasoning on the rest of a sentence', asked[1].effort === 'low', asked[1].effort);
+    check('  nor ask for a longer output: the text goes on in parts (Task 2b)', asked.every((a) => !a.longOutput), JSON.stringify(asked.map((a) => a.longOutput)));
     check('  the screen is told it is carrying on', events.some((e) => e.type === 'status' && e.payload.phase === 'continuing'));
     const billed = await store.usageByHour(contUser.id, 2);
     check('  both requests are counted: each is a request the limit counts', billed.reduce((n, r) => n + Number(r.calls), 0) === 2, JSON.stringify(billed.map((r) => r.calls)));
@@ -2401,6 +2402,8 @@ section('a reply cut off by the output limit carries on by itself');
     check('  it is asked again, with no empty turn in the request', asked.length === 2 && asked[1].messages.at(-1)?.role === 'user' && asked[1].messages.at(-2)?.role !== 'assistant', JSON.stringify(asked[1]?.messages.at(-2)?.role));
     check('  the answer is the answer', stored[0]?.text === 'Here is the answer.', stored[0]?.text);
     check('  and the reasoning stays reasoning', /Let me verify/.test(stored[0]?.thinking || ''), stored[0]?.thinking);
+    // 1.36.0, Task 2b: a provider's usual output figure (CoArena's 8,192) was not enough for this, and may be passed.
+    check('  with room to answer: the first part asks for no more than usual, the next may', !asked[0]?.longOutput && asked[1]?.longOutput === true, JSON.stringify(asked.map((a) => a.longOutput)));
     check('  with nothing to complain of', !done?.stop?.message);
   }
   {
@@ -2506,6 +2509,7 @@ section('a reply cut off by the output limit carries on by itself');
     const { asked, events, stored, done } = await runOne('c-cont-10', [part('', cut, { toolCalls: [malformed] }), part('Done, in parts.', clean)]);
     check('a call the limit cut in half is not run', !events.some((e) => e.type === 'tool_call'), events.filter((e) => e.type === 'tool_call').length);
     check('  the model is told to send it in smaller parts', /smaller/.test(asked[1]?.messages.at(-1)?.text || ''), asked[1]?.messages.at(-1)?.text);
+    check('  and may have a long output for it: a call only fits whole (Task 2b)', !asked[0]?.longOutput && asked[1]?.longOutput === true, JSON.stringify(asked.map((a) => a.longOutput)));
     check('  and nothing about it is stored as a call', stored.every((m) => !m.toolCalls?.length), JSON.stringify(stored.map((m) => m.toolCalls)));
     check('  no notice', !done?.stop?.message);
   }
