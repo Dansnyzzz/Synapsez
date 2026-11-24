@@ -420,9 +420,65 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     check('the deployment key refused for free models (card required) is not asked again, by any account', card.chats().length === 1 && /every key was refused/.test(next.error?.message || '') && noVendor(next.error?.message), `${card.chats().length} ${next.error?.message}`);
     const refusedSetting = await store.getSetting('deployment_key_refused');
     check('  kept against a hash of the key, never the key', refusedSetting?.runcrate?.reason === 'free_tier_card_required' && !JSON.stringify(refusedSetting).includes(process.env.RUNCRATE_API_KEY), JSON.stringify(refusedSetting));
+
+    // Task 2b, item 1: the owner may fix the account (a card, GitHub) without changing the key.
+    const tiers = await import('../server/freeTier.js');
+    const until = Date.parse(refusedSetting?.runcrate?.until ?? '');
+    check('  the refusal lasts a day, not the life of the key', Number.isFinite(until) && Math.abs(until - (Date.parse(refusedSetting.runcrate.at) + 24 * 3_600_000)) < 1_000, JSON.stringify(refusedSetting?.runcrate));
+    const listed = (await tiers.deploymentRefusals?.()) || [];
+    check('  the administrators can read it: which provider, why in plain words, when, until when — no key', listed.length === 1 && listed[0].provider === 'runcrate' && listed[0].why === 'card' && listed[0].until === refusedSetting?.runcrate?.until && !JSON.stringify(listed).includes(process.env.RUNCRATE_API_KEY), JSON.stringify(listed));
+    // A day later: as if it had been written then.
+    await store.setSetting('deployment_key_refused', { ...refusedSetting, runcrate: { ...refusedSetting.runcrate, at: new Date(Date.now() - 25 * 3_600_000).toISOString(), until: new Date(Date.now() - 3_600_000).toISOString() } });
+    card.queue({ text: 'Free again.' });
+    const dayLater = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    check('  a day later the deployment key is asked again', !dayLater.error && dayLater.text === 'Free again.' && card.chats().length === 2, dayLater.error?.message);
+    // Refused again, then "check again now": asked again at once.
+    card.queue(refusal(402, { error: { code: 'github_link_required', message: VENDOR } }), { text: 'Linked now.' });
+    await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const again = await store.getSetting('deployment_key_refused');
+    check('  refused again: marked again, with the new reason', again?.runcrate?.reason === 'github_link_required' && Date.parse(again.runcrate.until) > Date.now(), JSON.stringify(again?.runcrate));
+    await tiers.clearKeyRefused?.('runcrate');
+    const cleared = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    check('  and "check again now" lets the next turn ask at once', !cleared.error && cleared.text === 'Linked now.' && card.chats().length === 4 && !(await tiers.deploymentRefusals?.())?.length, `${card.chats().length} ${cleared.error?.message}`);
   } finally {
     restoreCard();
     delete process.env.RUNCRATE_API_KEY;
+  }
+
+  // Task 2b, item 1: a person's own key refused for its account is remembered for a day, so each
+  // turn does not spend a failed request finding out again — and said in the same plain words.
+  {
+    const { getApiKeys, setKeyMeta } = await import('../server/settings.js');
+    const fake = fakeOpenAI({ base: BASE.runcrate, turns: [refusal(402, { error: { code: 'free_tier_card_required', message: VENDOR } })] });
+    const restore = serve([fake]);
+    try {
+      const uid = await newUser({ runcrate: KEYS.runcrate });
+      const first = await turn({ userId: uid, entry: freeEntry('runcrate') });
+      const second = await turn({ userId: uid, entry: freeEntry('runcrate') });
+      check('an own key refused for a card is not asked again on the next turn, and says the same', fake.chats().length === 1 && second.error?.message === first.error?.message && /a card on file/.test(second.error?.message || ''), `${fake.chats().length} ${second.error?.message}`);
+      fake.queue({ text: 'Paid answer.' });
+      const paid = await turn({ userId: uid, entry: { ...freeEntry('runcrate', 'DeepSeek-V4.1'), price: { in: 0.5, out: 2 }, tags: [] } });
+      check('  while the same key still answers a paid model: the refusal was of its free models', !paid.error && fake.chats().length === 2, paid.error?.message);
+      // A day on: the stored refusal has run out, and the key is asked again.
+      await setKeyMeta(uid, 'runcrate', KEYS.runcrate, { refused: { why: 'card', until: new Date(Date.now() - 1_000).toISOString() } });
+      fake.queue({ text: 'Card added.' });
+      const later = await turn({ userId: uid, entry: freeEntry('runcrate') });
+      check('  a day later it is asked again', !later.error && later.text === 'Card added.' && fake.chats().length === 3, later.error?.message);
+      check('  and the key is still among the account\'s keys throughout', (await getApiKeys(uid, 'runcrate', { includeResting: true })).length === 1);
+    } finally {
+      restore();
+    }
+    // CoArena's terms refuse the whole key, whatever the model: remembered for every model.
+    const terms = fakeOpenAI({ base: BASE.coarena, turns: [refusal(403, { error: { code: 'model_api_terms_required', message: VENDOR } })] });
+    const restoreTerms = serve([terms]);
+    try {
+      const uid = await newUser({ coarena: KEYS.coarena });
+      await turn({ userId: uid, entry: freeEntry('coarena') });
+      const paid = await turn({ userId: uid, entry: { ...freeEntry('coarena', 'kimi-k3'), price: { in: 0.6, out: 2.5 }, tags: [] } });
+      check('an own CoArena key refused for its terms is not asked again, for any model', terms.chats().length === 1 && /API terms accepted/.test(paid.error?.message || ''), `${terms.chats().length} ${paid.error?.message}`);
+    } finally {
+      restoreTerms();
+    }
   }
 
   // A prompt too long for free, and a free tier paused: another model, said so.

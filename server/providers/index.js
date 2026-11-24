@@ -17,7 +17,7 @@ import {
 } from '../settings.js';
 import { resolveModel, PROVIDERS, isFreeEntry } from './catalog.js';
 import { providerEntry, readRefusal, resetMoment, statedWait } from './registry.js';
-import { freeTierOnly, takeProviderCall, providerSpent, markKeyRefused } from '../freeTier.js';
+import { freeTierOnly, takeProviderCall, providerSpent, markKeyRefused, REFUSAL_HOLD_MS } from '../freeTier.js';
 import { log } from '../util/trace.js';
 import { startChatSpan } from '../util/genaiSpan.js';
 import crypto from 'node:crypto';
@@ -608,8 +608,15 @@ async function* streamAny(opts) {
     }
 
     for (let position = 0; position < keys.length; position += 1) {
-      const { key, index, shared } = keys[position];
+      const { key, index, shared, refused: accountRefused } = keys[position];
       if (gaveUp.has(key)) continue;
+      // An own key whose account its provider refused in the last day (settings.js): not asked
+      // again, and said in the same plain words as when it was refused (Task 2b).
+      if (accountRefused) {
+        gaveUp.add(key);
+        ownRefusal = accountRefused;
+        continue;
+      }
       // An account's own keys are outside the monthly ceiling and the deployment's is
       // not: a dead key of one's own must not be the way round it.
       if (shared && sharedKeyAllowed && !(await sharedKeyAllowed())) {
@@ -665,7 +672,7 @@ async function* streamAny(opts) {
         if (shared) {
           const share = yield* deploymentShare(key);
           if (share.refused) {
-            // Its account was refused for free models (markKeyRefused): not offered until the key changes.
+            // Its account was refused for free models (markKeyRefused): not offered for a day, or until asked again.
             gaveUp.add(key);
             otherRefusal = true;
             refused = 'the deployment key cannot serve this provider\'s free models just now';
@@ -769,7 +776,13 @@ async function* streamAny(opts) {
             otherRefusal = true;
             refused = `${which} was refused`;
             if (why === 'card' || why === 'github' || why === 'terms') await markKeyRefused(provider, key, code || why);
-          } else ownRefusal = why;
+          } else {
+            ownRefusal = why;
+            // Its account, not this request: remembered beside the key for as long as the deployment's is.
+            if (why === 'card' || why === 'github' || why === 'terms') {
+              await setKeyMeta(userId, provider, key, { refused: { why, until: new Date(Date.now() + REFUSAL_HOLD_MS).toISOString() } }).catch(() => {});
+            }
+          }
           yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
           break;
         }

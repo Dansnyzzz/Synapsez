@@ -616,7 +616,9 @@ export async function getApiKeys(userId, provider, { includeResting = false, fre
     // day's allowance. `includeResting` exists so a caller can tell "no keys at
     // all" apart from "none free just now" — they need very different sentences.
     if (!includeResting && (isResting(userId, provider, index, { free }) || (free && freeSpent(entry)))) return;
-    own.push({ key: decrypted, index, shared: false });
+    // Still handed over while its account is refused, with the reason: the caller says it in plain words.
+    const refused = refusedFor(entry, { free });
+    own.push({ key: decrypted, index, shared: false, ...(refused ? { refused } : {}) });
   });
 
   const start = cursor.get(cursorKey(userId, provider)) || 0;
@@ -667,7 +669,18 @@ const keyMeta = (meta = {}) => ({
   ...(typeof meta.freeTierAt === 'string' ? { freeTierAt: meta.freeTierAt } : {}),
   ...(Number.isInteger(meta.freePerDay) && meta.freePerDay > 0 ? { freePerDay: meta.freePerDay } : {}),
   ...(typeof meta.freeUntil === 'string' && Number.isFinite(Date.parse(meta.freeUntil)) ? { freeUntil: meta.freeUntil } : {}),
+  ...(meta.refused && ['card', 'github', 'terms'].includes(meta.refused.why) && Number.isFinite(Date.parse(meta.refused.until)) ? { refused: { why: meta.refused.why, until: String(meta.refused.until) } } : {}),
 });
+
+// A key whose provider refused its account until the account does something (a card, GitHub, the
+// API terms; providers/index.js), remembered for a day so each turn does not spend a failed
+// request finding out again (Task 2b). Of its free models for a card or GitHub; of every model for
+// the terms, which keep the whole key from working. The reason, while it holds, or null.
+const refusedFor = (entry, { free }, now = Date.now()) => {
+  const mark = entry?.refused;
+  if (!mark || !(Date.parse(mark.until) > now)) return null;
+  return mark.why === 'terms' || free ? mark.why : null;
+};
 
 // A key whose free allowance its provider said is spent, until the moment it said it comes back:
 // kept beside the key, so no instance asks it for a free model again before then (Runcrate's guard

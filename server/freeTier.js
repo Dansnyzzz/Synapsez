@@ -3,6 +3,7 @@ import { getStore } from './store/index.js';
 import { log } from './util/trace.js';
 import { periodOf, freeTierOnly, num, numIn, noDatabase } from './freeTierPeriod.js';
 import { monthShares, searchShareOf, machineShareOf, searchBucket, machineBucket, noteArrival } from './freeShares.js';
+import { providerEntry } from './providers/registry.js';
 import { poolWindow, capacityOf, poolLimit, keyBucket, keyEntry, keyUsage, ceilingOf, countPaid, noteUse, creditBucket, paidKeyOf, poolReport } from './keyPool.js';
 
 // Moved to freeTierPeriod.js so keyPool.js can read them without importing this file; still exported here.
@@ -425,15 +426,23 @@ async function closeOne(provider) {
 // The deployment key's account refused by its provider for free models until somebody acts —
 // Runcrate's free_tier_card_required or github_link_required, CoArena's terms not accepted. Kept
 // in the database, against a hash of the key (never the key), so every instance stops offering
-// that provider from it, and a new key starts afresh. Logged once, when first seen: the
-// administrators read why there, with no key text.
+// that provider from it. For a day (REFUSAL_HOLD_MS), not the life of the key (Task 2b): the owner
+// may fix the account — link GitHub, add a card, accept the terms — and keep the key, and an
+// administrator may ask again sooner (`clearKeyRefused`). Logged once each time it is marked: the
+// administrators read why there and on the Free allowances page, with no key text.
 const REFUSED_SETTING = 'deployment_key_refused';
+export const REFUSAL_HOLD_MS = 24 * 3_600_000;
 const keyHash = (key) => crypto.createHash('sha256').update(String(key)).digest('base64url').slice(0, 16);
+// The provider's code as a reason a person reads: what the account must do.
+const WHY_OF = { free_tier_card_required: 'card', github_link_required: 'github', model_api_terms_required: 'terms' };
+const whyOf = (reason) => WHY_OF[reason] || (['card', 'github', 'terms'].includes(reason) ? reason : 'other');
+// Until when a mark holds: its own `until`, or a day from when it was made (marks older than 2b had none).
+const heldUntil = (mark) => Date.parse(String(mark?.until ?? '')) || Date.parse(String(mark?.at ?? '')) + REFUSAL_HOLD_MS;
 
 async function keyRefused(provider, key) {
   try {
-    const held = await getStore().getSetting(REFUSED_SETTING);
-    return held?.[provider]?.hash === keyHash(key);
+    const mark = (await getStore().getSetting(REFUSED_SETTING))?.[provider];
+    return mark?.hash === keyHash(key) && heldUntil(mark) > Date.now();
   } catch {
     return false;
   }
@@ -443,12 +452,41 @@ export async function markKeyRefused(provider, key, reason) {
   try {
     const store = getStore();
     const held = (await store.getSetting(REFUSED_SETTING)) || {};
-    if (held?.[provider]?.hash === keyHash(key)) return;
-    await store.setSetting(REFUSED_SETTING, { ...held, [provider]: { hash: keyHash(key), reason: String(reason).slice(0, 60), at: new Date().toISOString() } });
-    log.warn('the deployment key was refused for free models by its provider; it is not offered for them until it is changed', { provider, reason: String(reason).slice(0, 60) });
+    const mark = held?.[provider];
+    if (mark?.hash === keyHash(key) && heldUntil(mark) > Date.now()) return;
+    const at = new Date();
+    await store.setSetting(REFUSED_SETTING, { ...held, [provider]: { hash: keyHash(key), reason: String(reason).slice(0, 60), at: at.toISOString(), until: new Date(at.getTime() + REFUSAL_HOLD_MS).toISOString() } });
+    log.warn('the deployment key was refused for free models by its provider; it is not offered for them for a day', { provider, reason: String(reason).slice(0, 60) });
   } catch (err) {
     if (!noDatabase(err)) log.warn('free tier: a refused deployment key was not noted', { provider, error: String(err?.message || err).slice(0, 160) });
   }
+}
+
+// The refusals in force, for the administrators: only those of each provider's key as it is set
+// now (a mark of a key since replaced is no news), never any key text.
+export async function deploymentRefusals(env = process.env) {
+  try {
+    const held = (await getStore().getSetting(REFUSED_SETTING)) || {};
+    return Object.entries(held)
+      .filter(([provider, mark]) => {
+        const key = env[providerEntry(provider)?.envKey ?? ''];
+        return !!key && mark?.hash === keyHash(key) && heldUntil(mark) > Date.now();
+      })
+      .map(([provider, mark]) => ({ provider, reason: String(mark.reason || ''), why: whyOf(mark.reason), at: String(mark.at || ''), until: new Date(heldUntil(mark)).toISOString() }));
+  } catch (err) {
+    if (!noDatabase(err)) log.warn('free tier: the refused deployment keys were not read', { error: String(err?.message || err).slice(0, 160) });
+    return [];
+  }
+}
+
+// "Check again now": the next turn asks the provider at once. A refusal it repeats is marked again.
+export async function clearKeyRefused(provider) {
+  const store = getStore();
+  const held = (await store.getSetting(REFUSED_SETTING)) || {};
+  if (!held?.[provider]) return false;
+  const { [provider]: _gone, ...rest } = held;
+  await store.setSetting(REFUSED_SETTING, rest);
+  return true;
 }
 
 // The provider said its free allowance on the deployment key is spent: the period's count is
