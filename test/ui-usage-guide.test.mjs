@@ -99,7 +99,9 @@ section('the guide: a key, step by step');
     })(),
     box: document.querySelector('[data-key-box]')?.tagName,
   }));
-  check('it offers the three providers', seen.cards.slice().sort().join() === 'google,openrouter,orcarouter', seen.cards.join());
+  // Google, and every provider in the table (provider-facts.js): the next one is offered without an edit here.
+  const { PROVIDER_FACTS } = await import('../public/js/provider-facts.js');
+  check('it offers every provider, Google and the table\'s', seen.cards.slice().sort().join() === ['google', ...PROVIDER_FACTS.map((fact) => fact.id)].sort().join(), seen.cards.join());
   check('starting from the one the best free model runs on', seen.cards[0] === 'openrouter' && seen.on === 'openrouter', JSON.stringify(seen));
   check('five steps from its page to the key pasted back', seen.steps === 5, String(seen.steps));
   check('a real link, opening in a new tab', /^https:\/\/openrouter\.ai\/settings\/keys/.test(seen.link) && seen.newTab === '_blank', seen.link);
