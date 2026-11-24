@@ -66,6 +66,7 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {'reasoning' | 'reasoning_effort'} effortParam
  * @property {RegExp | null} thinkingSwitch  families whose thinking is on or off rather than a dial
  * @property {{ free: string, makers: Record<string, string> } | null} spelling  same models as the other routers, spelled its way
+ * @property {{ free: number, paid: number } | null} routeRank  for a model several routers list: its place in the order a suggestion is reached through (recommend.js); null for one that is no router
  * @property {boolean} freeTierGated     its free models refuse a workspace that has not paid enough
  * @property {boolean} oneAccountOneKey  two keys of one account share its limits, so the second is refused
  * @property {number} [usualMaxTokens]   the most a turn asks for unless it needs a long output: a provider that bills the whole limit
@@ -259,6 +260,9 @@ const OPENROUTER = {
   thinkingSwitch: null,
   // Its maker names, where they differ from the canonical (OrcaRouter's): see modelRoutes.js.
   spelling: { free: ':free', makers: { grok: 'x-ai', kimi: 'moonshotai' } },
+  // The owner's order (2026-11-04): an account with both routers' keys reaches a free model through
+  // OrcaRouter and a paid one through OpenRouter.
+  routeRank: { free: 2, paid: 1 },
   freeTierGated: false,
   oneAccountOneKey: true,
   // `/key` names the account a key belongs to, and whether it ever bought credit.
@@ -327,6 +331,7 @@ const ORCAROUTER = {
   // DeepSeek and GLM, measured 2026-11-12: see `reasoningParams` in openaiCompatible.js.
   thinkingSwitch: /deepseek|glm|z-ai/i,
   spelling: { free: '-free', makers: {} },
+  routeRank: { free: 1, paid: 2 },
   freeTierGated: true,
   oneAccountOneKey: false,
   // The wallet where it can be read: a key's own ceiling proves nothing about what was paid.
@@ -355,6 +360,7 @@ const PLAIN_WIRE = {
   effortParam: /** @type {'reasoning_effort'} */ ('reasoning_effort'),
   thinkingSwitch: null,
   spelling: null,
+  routeRank: null,
   freeTierGated: false,
   oneAccountOneKey: false,
   offeredInSettings: true,

@@ -32,11 +32,10 @@ const AUTO_ID = 'auto';
 const SETTING = 'recommended_models';
 export const DEFAULT_RECOMMENDED = Object.freeze({ free: AUTO_ID, freeSecond: null, paid: null });
 
-/** Which router a model reached through both is suggested on. The owner's rule. */
-const ROUTER_PREFERENCE = {
-  free: ['orcarouter', 'openrouter'],
-  paid: ['openrouter', 'orcarouter'],
-};
+// Which router a model reached through several is suggested on: each entry's `routeRank`
+// (registry.js), the owner's rule.
+/** @param {'free' | 'paid'} kind */
+export const routerOrder = (kind) => [...ROUTERS].sort((a, b) => providerEntry(a).routeRank[kind] - providerEntry(b).routeRank[kind]);
 
 /** The administrator's choices, or the defaults. */
 export async function getRecommended() {
@@ -159,7 +158,7 @@ export async function pickRoute(id, kind, status, paying, { showing = false } = 
     if (kind === 'paid') return paying.has(String(id).split('/')[0]) ? id : null;
     return runnable(id, status) ? id : null;
   }
-  const order = ROUTER_PREFERENCE[kind].filter((router) => ROUTERS.includes(router));
+  const order = routerOrder(kind);
   const ownFirst = [...order.filter((router) => status[router]?.own), ...order.filter((router) => !status[router]?.own)];
   for (const router of ownFirst) {
     if (!routes[router] || !allowed(router)) continue;
