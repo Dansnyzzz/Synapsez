@@ -95,22 +95,40 @@ export function fakeOpenAI({ base, models = [], needsKey = false, turns = [{ tex
   };
 }
 
+// Every serve's strays, for the check at exit: a request refused deep inside code that never
+// throws (a usage reader, a key check) would otherwise pass unseen.
+const STRAYS = [];
+let watching = false;
+function failTheRunOnStrays() {
+  if (watching) return;
+  watching = true;
+  process.on('exit', () => {
+    const left = STRAYS.flat();
+    if (!left.length) return;
+    console.error(`\n${left.length} request(s) went to no stand-in, and were refused: ${left.slice(0, 3).join(' | ')}`);
+    process.exitCode = 1;
+  });
+}
+
 /**
  * Put the stand-ins on `globalThis.fetch`; returns what puts the one before back. A request to
- * none of their bases is kept in `stray` and handed on to that fetch — in a suite that guards
- * the network, the guard, which fails the run (review m1). Never answered quietly.
+ * none of their bases is refused here, never handed on to the fetch before — in a suite with no
+ * guard of its own, that is the network (Task 2b) — and kept in `stray`, which fails the run at
+ * exit. A suite that makes one on purpose empties `restore.stray` after looking at it.
  *
  * @param {ReturnType<typeof fakeOpenAI>[]} fakes
  */
 export function serve(fakes) {
   const real = globalThis.fetch;
   const stray = [];
+  STRAYS.push(stray);
+  failTheRunOnStrays();
   globalThis.fetch = async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const fake = fakes.find((one) => url.startsWith(`${one.base}/`));
     if (fake) return fake.handle(url, init);
     stray.push(url);
-    return real(input, init);
+    throw new Error(`No network in tests: ${url} has no stand-in.`);
   };
   const restore = () => {
     globalThis.fetch = real;

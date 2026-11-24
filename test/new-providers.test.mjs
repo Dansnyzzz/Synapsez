@@ -29,9 +29,9 @@ delete process.env.FREE_TIER_ONLY;
 for (const name of ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY', 'RUNCRATE_FREE_WEEKLY', 'COARENA_FREE_DAILY', 'COARENA_FREE_MINUTE']) delete process.env[name];
 removeTemp(process.env.DATA_DIR);
 
-// No request from this suite reaches the network. Anything a stand-in does not answer — outside
-// `serve`, or inside it to an address none of its stand-ins has (`serve` hands those on to the
-// fetch before it, this one) — is kept here and fails the run.
+// No request from this suite reaches the network. Anything asked outside `serve` is kept here and
+// fails the run; inside it, an address none of its stand-ins has is refused by `serve` itself,
+// which fails the run too (test/helpers/fakeOpenAI.mjs).
 const offline = [];
 globalThis.fetch = async (input) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -787,14 +787,29 @@ section('the guide: a slot for each clip, a still until it is recorded');
   })());
 }
 
-// Review m1: a request inside `serve` to an address no stand-in has is not answered quietly.
+// Review m1, then Task 2b: a request inside `serve` to an address no stand-in has is refused by
+// `serve` itself — never handed to the fetch before it, which in a suite without a guard is the network.
 {
   const restore = serve([fakeOpenAI({ base: BASE.coarena })]);
   const before = offline.length;
   const stray = await fetch('https://elsewhere.example/v1/models').then((res) => `answered ${res.status}`, (err) => String(err.message));
   restore();
-  check('a request inside serve to no stand-in\'s address is refused and counted against the run', /^No network in this suite/.test(stray) && offline.length === before + 1 && restore.stray.length === 1, stray);
-  offline.splice(before, 1);
+  check('a request inside serve to no stand-in\'s address is refused by serve, and the fetch before it never sees it', /^No network in tests/.test(stray) && offline.length === before && restore.stray.length === 1, `${stray} (guard saw ${offline.length - before})`);
+  // Made here on purpose: taken off the list that fails the run.
+  restore.stray.splice(0);
+
+  // A suite with no guard at all, whose fetch would answer: the stray is still refused, and the run fails.
+  const { spawnSync } = await import('node:child_process');
+  const helper = new URL('./helpers/fakeOpenAI.mjs', import.meta.url).href;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    globalThis.fetch = async () => new Response('the network answered');
+    const { fakeOpenAI, serve } = await import(${JSON.stringify(helper)});
+    serve([fakeOpenAI({ base: 'https://stand-in.example/v1' })]);
+    const said = await fetch('https://elsewhere.example/x').then((res) => res.text(), (err) => err.message);
+    console.log(said);
+    process.exit(0);
+  `], { encoding: 'utf8' });
+  check('  a suite with no guard of its own: the stray never reaches its fetch, and the run fails', child.status === 1 && /^No network in tests/.test(child.stdout) && !/the network answered/.test(child.stdout) && /elsewhere\.example/.test(child.stderr), `exit ${child.status}: ${child.stdout.trim()} | ${child.stderr.trim().slice(0, 200)}`);
 }
 
 check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));
