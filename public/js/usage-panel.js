@@ -26,7 +26,7 @@ const LIVE_EVERY_MS = 60_000;
 
 // The order it had, with every other provider in the table (provider-facts.js) after the routers.
 const ORDER = [...new Set(['openrouter', 'google', 'orcarouter', ...PROVIDER_FACTS.map((fact) => fact.id), 'anthropic', 'openai'])];
-/** Where each provider's own figures live, for the line under a provider that reports none. The table's are its facts'. */
+/** Where each provider's own figures live, for the line under a provider that reports none. The table's are its facts'. @type {Record<string, string>} */
 export const CONSOLE = {
   ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.usage || fact.console])),
   google: 'https://aistudio.google.com/usage',

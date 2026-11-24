@@ -175,7 +175,8 @@ function rowFacts(entry, provider) {
   const list = providerEntry(provider)?.models;
   const id = String(entry?.id || '');
   const pricing = entry?.pricing || {};
-  const perToken = { priceIn: perMillion(pricing.prompt), priceOut: perMillion(pricing.completion) };
+  /** @type {{ priceIn: number | null, priceOut: number | null, priceOver: { from: number, in: number, out: number }[] | null }} */
+  const perToken = { priceIn: perMillion(pricing.prompt), priceOut: perMillion(pricing.completion), priceOver: null };
   if (list?.shape === 'features') {
     const outputs = Array.isArray(entry.output_modalities) ? entry.output_modalities : null;
     const inputs = Array.isArray(entry.input_modalities) ? entry.input_modalities : [];
@@ -190,7 +191,7 @@ function rowFacts(entry, provider) {
       reasoning: features ? features.includes('reasoning') : null,
       efforts: null,
       maxOutput: positive(entry.max_output_length),
-      ...(perMillionStated ? { priceIn: asNumber(pricing.input), priceOut: asNumber(pricing.output) } : perToken),
+      ...(perMillionStated ? { priceIn: asNumber(pricing.input), priceOut: asNumber(pricing.output), priceOver: null } : perToken),
       // Free in its own word, and not while its free tier is paused.
       freeTier: entry.free_tier === true && entry.free_allowance?.paused !== true,
     };
@@ -444,7 +445,7 @@ function normalise(entry, provider = 'openrouter') {
     maxOutput: facts.maxOutput,
     priceIn,
     priceOut,
-    priceOver: facts.priceOver || null,
+    priceOver: facts.priceOver,
     isFree,
     vision: facts.vision,
     hears: facts.hears,
