@@ -196,10 +196,14 @@ export function periodOf(interval, now) {
  *     Gemini's the same (`counted`), once a refusal has said what its ceiling is.
  *   - `cap`: an own OpenRouter key's spending limit or budget, in dollars; or what an
  *     OrcaRouter key has spent beside what it may still spend.
+ *   - `day`: a free day's dollars, as the provider reports them (CoArena's $1 at list prices).
  *   - `shared`: the deployment's monthly token allowance, which applies while
  *     the account rides one of its shared keys (server/usage.js checkQuota).
+ *   - `deploy`: the free requests counted on a deployment key this account rides, everyone's
+ *     together, against the ceiling kept here (`counted`). `quiet`: drawn, and never warned about,
+ *     because it is not this account's to have used.
  *
- * @returns {{ id: string, kind: 'free' | 'cap' | 'shared', provider?: string, index?: number, bucket?: string, counted?: boolean, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
+ * @returns {{ id: string, kind: 'free' | 'cap' | 'day' | 'shared' | 'deploy', provider?: string, index?: number, bucket?: string, per?: string, counted?: boolean, quiet?: boolean, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
  */
 export function knownLimits(report, scope = 'all', now = new Date()) {
   const out = [];
@@ -244,6 +248,31 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
   if (geminiFree?.limit > 0) {
     out.push({ id: 'free:google', kind: 'free', provider: 'google', counted: true, used: geminiFree.used || 0, limit: geminiFree.limit, unit: 'requests', from: new Date(geminiFree.from), to: new Date(geminiFree.to) });
   }
+  // Every other provider in the table, by what its own figures say (server/usageReport.js): a day's
+  // dollars out of what a free day allows, or a key's own spending limit. Nothing here names one.
+  for (const [provider, rows] of Object.entries(report.live || {})) {
+    if (provider === 'openrouter' || provider === 'orcarouter' || (scope !== 'all' && scope !== provider)) continue;
+    for (const live of rows || []) {
+      if (!live.ok) continue;
+      if (live.usdPerDay > 0) {
+        const to = live.resetsAt ? new Date(live.resetsAt) : nextUtcMidnight(now);
+        out.push({ id: `day:${provider}:${live.index}`, kind: 'day', provider, index: live.index, used: live.usedUsd || 0, limit: live.usdPerDay, unit: 'usd', from: new Date(to.getTime() - DAY), to });
+      }
+      if (live.limit > 0) {
+        out.push({ id: `cap:${provider}:${live.index}`, kind: 'cap', provider, index: live.index, used: live.left != null ? Math.max(0, live.limit - live.left) : live.used || 0, limit: live.limit, unit: 'usd', interval: null, from: null, to: null });
+      }
+    }
+  }
+  const LENGTH = { minute: 60_000, hour: HOUR, day: DAY, week: 7 * DAY };
+  for (const [provider, rows] of Object.entries(report.deployment || {})) {
+    if (scope !== 'all' && scope !== provider) continue;
+    for (const row of rows || []) {
+      // A minute's count is the provider's page's to show: by the Overview's next look it is another minute.
+      if (!(row.limit > 0) || (scope === 'all' && row.per === 'minute')) continue;
+      const to = new Date(row.resets);
+      out.push({ id: `deploy:${row.service}`, kind: 'deploy', provider, per: row.per, counted: true, quiet: true, used: row.used || 0, limit: row.limit, unit: 'requests', from: LENGTH[row.per] ? new Date(to.getTime() - LENGTH[row.per]) : null, to });
+    }
+  }
   const shared = report.sharedKey || {};
   const onShared = scope === 'all' ? Object.values(shared).some(Boolean) : !!shared[scope];
   if (onShared && report.sharedLimit > 0) {
@@ -266,7 +295,8 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
 export function overviewLimits(report, now = new Date()) {
   const groups = new Map();
   for (const limit of knownLimits(report, 'all', now)) {
-    if (limit.kind === 'shared' || limit.bucket) {
+    // A day's dollars and the shared key's counts are each their own: neither adds up with a request or a spending limit.
+    if (limit.kind === 'shared' || limit.kind === 'day' || limit.kind === 'deploy' || limit.bucket) {
       groups.set(limit.id, limit);
       continue;
     }
@@ -301,8 +331,8 @@ export function overviewLimits(report, now = new Date()) {
  * @param {string} [scope]  a provider, or 'all'
  */
 export function decisiveLimits(report, scope = 'all', now = new Date()) {
-  if (scope === 'all') return overviewLimits(report, now);
-  const limits = knownLimits(report, scope, now);
+  if (scope === 'all') return overviewLimits(report, now).filter((limit) => !limit.quiet);
+  const limits = knownLimits(report, scope, now).filter((limit) => !limit.quiet);
   const inUse = report?.inUse?.[scope];
   return inUse == null ? limits : limits.filter((limit) => limit.index == null || limit.index === inUse);
 }

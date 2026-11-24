@@ -143,7 +143,7 @@ const TIERS = {
 
 // Each provider's ceilings above, the shortest first and its allowance — what the provider
 // itself says is spent — last. A provider not here is not counted on its deployment key.
-const PROVIDER_TIERS = { runcrate: ['runcrate'], coarena: ['coarena_minute', 'coarena'] };
+export const PROVIDER_TIERS = Object.freeze({ runcrate: ['runcrate'], coarena: ['coarena_minute', 'coarena'] });
 
 // How many requests a provider's deployment key may have open at once: CoArena's 2 a free
 // account (checked 2026-11-23; COARENA_FREE_AT_ONCE). One count for every instance, in a bucket
@@ -487,6 +487,20 @@ export async function clearKeyRefused(provider) {
   const { [provider]: _gone, ...rest } = held;
   await store.setSetting(REFUSED_SETTING, rest);
   return true;
+}
+
+// What this deployment has counted on a provider's deployment key, against each of its ceilings:
+// the Usage page shows it to the accounts that ride that key, as counted here — never as the
+// provider's own figure. Empty for a provider that is not counted, or with the ceilings off.
+export async function providerCounts(provider, now = new Date()) {
+  if (!freeTierOnly()) return [];
+  const rows = [];
+  for (const service of PROVIDER_TIERS[provider] || []) {
+    const { left, limit, unread } = await allowance(service, now);
+    if (unread || !Number.isFinite(limit)) continue;
+    rows.push({ service, per: TIERS[service].per, used: Math.max(0, limit - left), limit, resets: periodOf(TIERS[service].per, now).ends.toISOString() });
+  }
+  return rows;
 }
 
 // The provider said its free allowance on the deployment key is spent: the period's count is

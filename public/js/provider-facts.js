@@ -5,7 +5,8 @@
 // table, and nowhere else; test/provider-registry.test.mjs holds the two together.
 
 // In the table's order. `keyShape` is null where a provider's keys have no shape it states.
-// `note` is the locale key Settings shows under the provider's keys, or null. `guide.clip`
+// `note` is the locale key Settings shows under the provider's keys, or null. `console` is where
+// a key is made, and `usage` where its figures are shown, when that is another page. `guide.clip`
 // is null until its recording is made; the guide shows `POSTER` in its place meanwhile.
 export const PROVIDER_FACTS = [
   {
@@ -14,6 +15,7 @@ export const PROVIDER_FACTS = [
     keyHint: 'sk-or-v1-…',
     keyShape: /^sk-or-(v\d+-)?\S{6,}$/,
     console: 'https://openrouter.ai/keys',
+    usage: 'https://openrouter.ai/settings/credits',
     site: 'openrouter.ai',
     note: 'keys.oneAccountOneKey',
     guide: { clip: 'keys/openrouter', page: 'openrouter.ai/settings/keys', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },

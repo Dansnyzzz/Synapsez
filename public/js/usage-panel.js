@@ -2,7 +2,7 @@ import { t, currentLanguage } from './i18n.js';
 import { escapeHtml } from './markdown.js';
 import { rovingKeys } from './roving.js';
 import { weekDays, rowsFor, callsByDay, heatmap, heatmapBy, shareBy, pace, busiest, usualDay, standing, knownLimits, overviewLimits, decisiveLimits, tightest, project } from './usage-math.js';
-import { geminiDetail, orcaDetail } from './usage-detail.js';
+import { geminiDetail, orcaDetail, runcrateDetail, coarenaDetail } from './usage-detail.js';
 import { machineTime, countOf, filesSize } from './free-share.js';
 import { PROVIDER_FACTS } from './provider-facts.js';
 
@@ -26,14 +26,15 @@ const LIVE_EVERY_MS = 60_000;
 
 // The order it had, with every other provider in the table (provider-facts.js) after the routers.
 const ORDER = [...new Set(['openrouter', 'google', 'orcarouter', ...PROVIDER_FACTS.map((fact) => fact.id), 'anthropic', 'openai'])];
-/** Where each provider's own figures live, for the line under a provider that reports none. */
+/** Where each provider's own figures live, for the line under a provider that reports none. The table's are its facts'. */
 export const CONSOLE = {
+  ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.usage || fact.console])),
   google: 'https://aistudio.google.com/usage',
-  orcarouter: 'https://www.orcarouter.ai/console',
-  openrouter: 'https://openrouter.ai/settings/credits',
   anthropic: 'https://platform.claude.com/usage',
   openai: 'https://platform.openai.com/usage',
 };
+/** The provider pages with more to say than a bar (usage-detail.js). */
+export const DETAILS = { google: geminiDetail, orcarouter: orcaDetail, runcrate: runcrateDetail, coarena: coarenaDetail };
 const LIMITS_DOC = 'https://openrouter.ai/docs/api-reference/limits';
 
 const locale = () => (currentLanguage() === 'vi' ? 'vi-VN' : 'en-US');
@@ -45,9 +46,9 @@ const count = (n) => new Intl.NumberFormat(locale()).format(n);
 const when = (date, opts) => new Intl.DateTimeFormat(locale(), opts).format(date);
 const resetAt = (date) => when(date, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 const timeOf = (date) => when(date, new Date(date).toDateString() === new Date().toDateString() ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-/** Where more of a limit can be had: credit raises the free requests to 1,000 a day; a key's own cap is set on its page. */
-const MORE = { free: 'https://openrouter.ai/settings/credits', cap: 'https://openrouter.ai/settings/keys' };
-export const moreLink = (limit) => (firstOf(limit) === 'orcarouter' ? CONSOLE.orcarouter : firstOf(limit) === 'google' ? CONSOLE.google : MORE[limit.kind]);
+/** Where more of a limit can be had: on OpenRouter, credit raises the free requests to 1,000 a day and a key's own cap is set on its page; elsewhere, its console. */
+const MORE = { openrouter: { free: CONSOLE.openrouter, cap: 'https://openrouter.ai/settings/keys' } };
+export const moreLink = (limit) => MORE[firstOf(limit) || 'openrouter']?.[limit.kind] || CONSOLE[firstOf(limit)] || CONSOLE.openrouter;
 
 /** The routers by name, for the sentences that say whose limit it is. */
 const ROUTER_NAMES = { ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label])), google: 'Google Gemini' };
@@ -137,6 +138,10 @@ export function createUsagePanel(host, deps) {
     const label =
       l.kind === 'shared'
         ? t('usage.sharedMonth')
+        : l.kind === 'deploy'
+          ? t(`usage.deploy.${l.per}`, { provider: whose })
+        : l.kind === 'day'
+          ? t('usage.dayToday', { provider: whose, key: ownKeys(provider) > 1 ? ` · ${keyLabel(l.index, deps.providers(), { provider })}` : '' })
         : l.providers
           ? t(l.kind === 'free' ? 'usage.freeAll' : 'usage.capAll')
           : l.bucket
@@ -145,7 +150,8 @@ export function createUsagePanel(host, deps) {
               ? t(l.kind === 'free' ? 'usage.freeTotal' : 'usage.capTotal', { provider: whose })
               : t(l.kind === 'free' ? 'usage.freeToday' : 'usage.keyLimit', { key: keyLabel(l.index, deps.providers(), { provider }) });
     const resets = l.to ? t('usage.resets', { when: resetAt(l.to) }) : l.interval ? t(`usage.interval.${l.interval}`) : t('usage.noReset');
-    const sub = l.counted ? `${resets} · ${t('usage.countedHere')}` : resets;
+    // A day's dollars are the provider's own word, and say so beside the counts that are this app's.
+    const sub = l.kind === 'deploy' ? `${resets} · ${t('usage.countedShared')}` : l.counted ? `${resets} · ${t('usage.countedHere')}` : l.kind === 'day' ? `${resets} · ${t('usage.reportedBy', { provider: whose })}` : resets;
     return bar({ label, sub, used: l.used, limit: l.limit, note: t('usage.ofLimit', { used: limitAmount(l, l.used), limit: limitAmount(l, l.limit) }) });
   }
 
@@ -155,11 +161,11 @@ export function createUsagePanel(host, deps) {
     const quiet = (provider) => (view.report.live?.[provider] || []).filter((live) => !live.ok);
     if (scope === 'all') {
       // Which key is the provider's page's to say; here, only that one needs looking at.
-      for (const provider of ['openrouter', 'orcarouter']) {
+      for (const provider of Object.keys(view.report.live || {})) {
         const count = quiet(provider).length;
         if (count) out.push(`<p class="usage__note">${escapeHtml(t('usage.keysQuiet', { n: String(count), provider: routerName(provider) }))}</p>`);
       }
-    } else if (scope === 'openrouter' || scope === 'orcarouter') {
+    } else if (view.report.live?.[scope]) {
       for (const live of quiet(scope)) {
         const key = keyLabel(live.index, deps.providers(), { provider: scope });
         out.push(`<p class="usage__note">${escapeHtml(t(live.reason === 'rejected' ? 'usage.keyRejected' : 'usage.keyQuiet', { key, provider: routerName(scope) }))}</p>`);
@@ -180,7 +186,17 @@ export function createUsagePanel(host, deps) {
       }
       if (scope === 'orcarouter') out.push(`<p class="usage__muted">${escapeHtml(t('usage.orcaNote'))} <a href="${CONSOLE.orcarouter}" target="_blank" rel="noopener">${escapeHtml(t('usage.openConsole'))} ↗</a></p>`);
     }
-    if (scope !== 'all' && scope !== 'openrouter' && scope !== 'orcarouter' && scope !== 'google') {
+    // Its free allowance is in none of its answers: what was sent is counted here, and that is said (Runcrate).
+    for (const [provider, free] of Object.entries(view.report.free || {})) {
+      if (provider === 'orcarouter' || provider === 'google' || (scope !== 'all' && scope !== provider)) continue;
+      out.push(
+        `<p class="usage__note">${escapeHtml(t(`usage.freeCounted.${free.per || 'day'}`, { provider: routerName(provider), used: count(free.used || 0), when: resetAt(new Date(free.to)) }))} <a href="${CONSOLE[provider]}" target="_blank" rel="noopener">${escapeHtml(t('usage.openConsole'))} ↗</a></p>`,
+      );
+    }
+    // On the deployment's key: whose count the bar is, and that what its provider says of it is not shown here.
+    if (scope !== 'all' && view.report.deployment?.[scope]?.length) out.push(`<p class="usage__muted">${escapeHtml(t('usage.deployNote', { provider: routerName(scope) }))}</p>`);
+    // A provider no key can be asked about. One that can, with no key of this account's, has nothing to say here.
+    if (scope !== 'all' && scope !== 'google' && !view.report.live?.[scope]) {
       // No console known, no link: '#' in a new tab opened a second copy of the app (UI-010).
       const link = CONSOLE[scope] ? ` <a href="${CONSOLE[scope]}" target="_blank" rel="noopener">${escapeHtml(t('usage.openConsole'))} ↗</a>` : '';
       out.push(`<p class="usage__note">${escapeHtml(t('usage.noAllowance', { provider: deps.meta()?.[scope]?.label || scope }))}${link}</p>`);
@@ -244,7 +260,7 @@ export function createUsagePanel(host, deps) {
   function resets(known) {
     const seen = new Set();
     const list = known
-      .filter((l) => l.to)
+      .filter((l) => l.to && l.per !== 'minute')
       .map((l) => ({
         at: l.to,
         what:
@@ -252,11 +268,15 @@ export function createUsagePanel(host, deps) {
             ? t('usage.resetShared')
             : l.bucket
               ? t('usage.freeModel', { model: modelName(l.bucket) })
+              : l.kind === 'deploy'
+                ? t('usage.resetDeploy', { provider: routerName(l.provider) })
+              : l.kind === 'day'
+                ? t('usage.resetDay', { provider: routerName(l.provider) })
               : l.kind === 'free'
                 ? t('usage.resetFree', { provider: routerName(l.provider) })
                 : l.index == null
                   ? t('usage.resetBudgetTotal', { provider: routerName(l.provider) })
-                  : t('usage.resetBudget', { key: keyName(l.index) }),
+                  : t('usage.resetBudget', { key: keyLabel(l.index, deps.providers(), { provider: l.provider || 'openrouter' }) }),
       }))
       .filter((r) => !seen.has(r.what) && seen.add(r.what))
       .sort((a, b) => a.at - b.at);
@@ -457,6 +477,20 @@ export function createUsagePanel(host, deps) {
     if (scope === 'orcarouter' || (scope === 'all' && orcas.length)) {
       parts.push(`<div class="usage__actions"><a class="btn btn--ghost btn--small" href="${CONSOLE.orcarouter}" target="_blank" rel="noopener">${escapeHtml(t('usage.buyCreditsOrca'))} ↗</a></div>`);
     }
+    // Every other provider that says what it holds or has spent: its own figure, in its own name.
+    for (const [provider, rows] of Object.entries(view.report.live || {})) {
+      if (provider === 'openrouter' || provider === 'orcarouter' || (scope !== 'all' && scope !== provider)) continue;
+      const lines = (rows || []).filter((live) => live.ok).flatMap((live) => {
+        const balance = live.workspace?.balance ?? live.balance;
+        return [
+          ...(balance != null ? [t('usage.balanceReported', { provider: routerName(provider), amount: money(balance) })] : []),
+          ...(live.usdPerDay > 0 ? [t('usage.dayReported', { provider: routerName(provider), used: money(live.usedUsd || 0), limit: money(live.usdPerDay) })] : []),
+        ];
+      });
+      // Keys of one workspace all answer with its one balance, so it is said once.
+      if (lines.length) parts.push(`<div class="usage__credit"><p class="usage__strong">${escapeHtml(routerName(provider))}</p>${[...new Set(lines)].map((line) => `<p>${escapeHtml(line)}</p>`).join('')}</div>`);
+      if (rows?.length) parts.push(`<div class="usage__actions"><a class="btn btn--ghost btn--small" href="${CONSOLE[provider]}" target="_blank" rel="noopener">${escapeHtml(t('usage.openConsole'))} ↗</a></div>`);
+    }
     // The month as the server counts it (CODE-066): the hour rows reach back fifteen
     // days, so summing them came out too low from the 16th on.
     const month = scope === 'all' ? view.report.month : view.report.monthByProvider?.[scope];
@@ -524,7 +558,7 @@ export function createUsagePanel(host, deps) {
       </div>
       ${freeShareCard()}
       <div class="usage__limits">${known.map(limitBar).join('')}${notes}${known.length || notes ? '' : `<p class="usage__muted">${escapeHtml(t('usage.noLimitsKnown'))}</p>`}</div>
-      ${view.scope === 'google' ? geminiDetail(view.report, helpers) : view.scope === 'orcarouter' ? orcaDetail(view.report, helpers) : ''}
+      ${DETAILS[view.scope] ? DETAILS[view.scope](view.report, { ...helpers, keyLabel: (index, provider) => keyLabel(index, deps.providers(), { provider }) }) : ''}
       <section><h4>${escapeHtml(t('usage.resetsTitle'))}</h4>${resets(coming)}</section>
       <section><h4>${escapeHtml(t('usage.whereTitle'))}</h4>${segmented('where', [['model', t(view.scope === 'all' ? 'usage.byProvider' : 'usage.byModel')], ['device', t('usage.byDevice')]], view.where)}<div class="usage__where">${view.where === 'device' ? byDevice() : byModel(view.scope, rows)}</div></section>
       <section><h4>${escapeHtml(t('usage.weekTitle'))}</h4>${segmented('week', [['grid', t('usage.thisWeek')], ['pace', t('usage.pace')]], view.week)}<div class="usage__week">${view.week === 'pace' ? paceChart(rows) : thisWeek(rows)}</div></section>

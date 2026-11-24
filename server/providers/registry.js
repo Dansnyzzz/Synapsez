@@ -53,7 +53,11 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {(model: { id: string, priceIn: number | null, priceOut: number | null, freeTier?: boolean }) => boolean} isFree
  *   `freeTier`: the list's own word that a model is free, where its rows carry one.
  * @property {{ kind: 'weekly' | 'daily' | 'perMinute' | null, resetsAt?: 'monday' | '00:00Z', perMinute?: number, concurrent?: number, usdPerDay?: number }} limits
- * @property {{ path: string, read: (body: any) => Record<string, any> }} [account]  a key-scoped address and how its answer reads
+ * @property {{ path: string, read: (body: any) => Record<string, any>, more?: Record<string, string>, readMore?: (bodies: Record<string, any>) => Record<string, any>, reportsNothing?: string[], live?: boolean }} [account]
+ *   a key-scoped address and how its answer reads (the Usage page, usageReport.js). `more`: other
+ *   addresses of the same key, whole, each read as it answers (`readMore`). `reportsNothing`: what
+ *   none of them says ('free': the free allowance), counted here instead and said so. `live`: its
+ *   limits and the models it has off are read with the catalogue too (providerLive.js).
  * @property {(status: number, body: any, headers?: Headers | Record<string, string> | null) => ErrorReading | null} readsError
  * @property {boolean} mayReceiveGoogleData
  * @property {boolean} offeredInSettings
@@ -368,8 +372,8 @@ const PLAIN_WIRE = {
   mayReceiveGoogleData: false,
 };
 
-// What a key-scoped address says about a key, read as the figures the Usage page will show
-// (Task 2b): never the key, and never a field the provider sets wrongly. Each reads its own
+// What a key-scoped address says about a key, read as the figures the Usage page shows
+// (usageReport.js): never the key, and never a field the provider sets wrongly. Each reads its own
 // provider's answer, as it came live (checked 2026-11-23).
 const figure = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const text = (value) => (typeof value === 'string' ? value.slice(0, 80) : null);
@@ -389,21 +393,51 @@ const runcrateAccount = (body) => {
   };
 };
 
-// CoArena's `GET /api/v1/key`: its limits, what today has used, when the day resets, and the
-// models it has turned off. (`/limits` says the same; the POST beside it asks CoArena to raise
-// the account's limits, and is never called.)
+// Runcrate's two documented billing addresses, on its site's host (both answered 200 with the key,
+// checked 2026-11-23): what the whole workspace holds and has spent, every key in it together.
+const RUNCRATE_BILLING = {
+  balance: 'https://www.runcrate.ai/api/v1/billing/balance',
+  usage: 'https://www.runcrate.ai/api/v1/billing/usage',
+};
+const runcrateBilling = ({ balance, usage }) => {
+  const held = balance?.data || {};
+  const spent = usage?.data || {};
+  return {
+    workspace: {
+      balance: figure(held.creditsBalance),
+      active: figure(held.activeUsageCost),
+      perHour: figure(held.burn_usd_per_hour),
+      runwayHours: figure(held.runway_hours),
+      requests: figure(spent.total_requests),
+      tokens: figure(spent.total_tokens),
+      spent: figure(spent.total_cost),
+    },
+  };
+};
+
+// CoArena's `GET /api/v1/key`: its limits, what today has used, when the day resets, the models
+// it has turned off, and when the key itself runs out (30, 90 or 365 days). The minute's limit is
+// the smallest of the three it states: a call counts against the key, the account and the model.
+// (`/limits` says the same; the POST beside it asks CoArena to raise the account's limits, and is
+// never called.)
 const coarenaAccount = (body) => {
   const data = body?.data || {};
   const limits = data.limits || {};
   const today = data.usage_today || {};
+  const refused = today.refused || {};
+  const minutes = [limits.requests_per_minute_key, limits.requests_per_minute_account, limits.requests_per_minute_model].map(figure).filter((n) => n > 0);
   return {
     label: text(data.label),
-    perMinute: figure(limits.requests_per_minute_key),
+    perMinute: minutes.length ? Math.min(...minutes) : null,
     concurrent: figure(limits.concurrency),
     usdPerDay: figure(limits.usd_per_day),
+    requestsPerDay: figure(limits.requests_per_day),
     usedUsd: figure(today.used_usd ?? today.cost_usd),
+    heldUsd: figure(today.held_usd),
     requestsToday: figure(today.requests),
     resetsAt: figure(today.resets_at),
+    refused: { rate: figure(refused.rate), concurrency: figure(refused.concurrency), quota: figure(refused.quota), shared: figure(refused.shared) },
+    expiresAt: figure(data.expires_at),
     modelsOff: Array.isArray(data.switches?.models_off) ? data.switches.models_off.map(String).slice(0, 100) : [],
   };
 };
@@ -423,7 +457,8 @@ const accountCheck = (base, account, headers) =>
 // The wait a refusal states: Retry-After (or its -ms), else a rate-limit header's duration.
 const waitOf = (headers) => waitIn(headers) ?? durationMs(headerIn(headers, 'x-ratelimit-reset-requests'));
 
-const RUNCRATE_ACCOUNT = { path: '/auth/key', read: runcrateAccount };
+// No address of Runcrate's says how much of the week's free allowance is used.
+const RUNCRATE_ACCOUNT = { path: '/auth/key', read: runcrateAccount, more: RUNCRATE_BILLING, readMore: runcrateBilling, reportsNothing: ['free'] };
 // "A request sent with the header X-Runcrate-Log: off is not kept" (its docs): on every request.
 const runcrateHeaders = () => ({ 'X-Runcrate-Log': 'off' });
 
@@ -508,7 +543,7 @@ const RUNCRATE = {
 // the deployment's account holds none.
 const COARENA_FREE = new Set(['gpt-6-luna', 'gemini-3-8-flash', 'deepseek-v4-1-flash-1017']);
 
-const COARENA_ACCOUNT = { path: '/key', read: coarenaAccount };
+const COARENA_ACCOUNT = { path: '/key', read: coarenaAccount, live: true };
 
 const COARENA = {
   id: 'coarena',

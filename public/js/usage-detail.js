@@ -2,8 +2,9 @@ import { t } from './i18n.js';
 import { escapeHtml } from './markdown.js';
 
 /**
- * The two provider pages with more to say than a bar (owner, 2026-11-06): what
- * Google's AI Studio and OrcaRouter's console draw for a person signed in there.
+ * The provider pages with more to say than a bar (owner, 2026-11-06): what
+ * Google's AI Studio and OrcaRouter's console draw for a person signed in there,
+ * and what Runcrate and CoArena answer about a key (1.36.0, Task 2b).
  *
  * Whose number each one is matters here, and is said. OrcaRouter answers for its
  * whole workspace, from its own records. Google has no API for any of this, so
@@ -11,7 +12,8 @@ import { escapeHtml } from './markdown.js';
  * are known and a link to where the project's exact ones are.
  *
  * @typedef {{ count: (n: number) => string, money: (n: number | null) => string, pct: (n: number) => string,
- *   when: (date: Date, options: any) => string, modelShort: (id: string) => string }} Helpers
+ *   when: (date: Date, options: any) => string, modelShort: (id: string) => string,
+ *   keyLabel?: (index: number, provider: string) => string }} Helpers
  */
 
 const AI_STUDIO_LIMITS = 'https://aistudio.google.com/rate-limit';
@@ -155,4 +157,94 @@ export function orcaDetail(report, h) {
       ${refused ? `<p class="usage__note">${escapeHtml(t('usage.orca.refused'))}</p>` : ''}
     </section>
     ${counted ? `<section><h4>${escapeHtml(t('usage.detail.requestsTitle'))}</h4>${requestsAndErrors(counted, h)}<p class="usage__muted">${escapeHtml(t('usage.detail.counted'))}</p></section>` : ''}`;
+}
+
+const tileOf = (label, value) => `<div class="usage__tile"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`;
+const someTiles = (list) => (list.some(Boolean) ? `<div class="usage__tiles">${list.filter(Boolean).join('')}</div>` : '');
+const stated = (value) => value != null;
+
+/** One section a key, its heading the key's place where there are several. @param {any} report @param {Helpers} h */
+function perKey(report, provider, title, draw, h) {
+  const rows = (report.live?.[provider] || []).filter((row) => row.ok);
+  const all = report.live?.[provider] || [];
+  return rows
+    .map((row) => `<section><h4>${escapeHtml(title)}</h4>${all.length > 1 && h.keyLabel ? `<p class="usage__strong">${escapeHtml(h.keyLabel(row.index, provider))}</p>` : ''}${draw(row)}</section>`)
+    .join('');
+}
+
+/** Four weeks of this account's requests to a provider, as counted here. @param {any} counted @param {Helpers} h */
+const requestsCounted = (counted, h) =>
+  counted ? `<section><h4>${escapeHtml(t('usage.detail.requestsTitle'))}</h4>${requestsAndErrors(counted, h)}<p class="usage__muted">${escapeHtml(t('usage.detail.counted'))}</p></section>` : '';
+
+/**
+ * Runcrate's page: what its key and its whole workspace have spent and hold, as Runcrate reports
+ * them — its free allowance it reports nowhere, and the note above the bars says so.
+ *
+ * @param {any} report @param {Helpers} h
+ */
+export function runcrateDetail(report, h) {
+  const keys = perKey(
+    report,
+    'runcrate',
+    t('usage.runcrate.title'),
+    (live) => {
+      const work = live.workspace || {};
+      const key = [
+        stated(live.used) ? tileOf(t('usage.runcrate.used'), h.money(live.used)) : '',
+        stated(live.left) ? tileOf(t('usage.runcrate.left'), h.money(live.left)) : '',
+        stated(live.perMinute) ? tileOf(t('usage.runcrate.perMinute'), h.count(live.perMinute)) : '',
+      ];
+      const whole = [
+        stated(work.balance ?? live.balance) ? tileOf(t('usage.runcrate.balance'), h.money(work.balance ?? live.balance)) : '',
+        stated(work.spent) ? tileOf(t('usage.runcrate.spent'), h.money(work.spent)) : '',
+        stated(work.requests) ? tileOf(t('usage.runcrate.requests'), h.count(work.requests)) : '',
+        stated(work.tokens) ? tileOf(t('usage.runcrate.tokens'), short(work.tokens)) : '',
+        work.perHour > 0 ? tileOf(t('usage.runcrate.perHour'), h.money(work.perHour)) : '',
+        stated(work.runwayHours) ? tileOf(t('usage.runcrate.runway'), t('usage.runcrate.hours', { n: h.count(Math.round(work.runwayHours)) })) : '',
+      ];
+      return `${someTiles(key)}${whole.some(Boolean) ? `<p class="usage__muted">${escapeHtml(t('usage.runcrate.workspace'))}</p>${someTiles(whole)}` : ''}`;
+    },
+    h,
+  );
+  return `${keys}${requestsCounted(report.detail?.runcrate, h)}`;
+}
+
+/**
+ * CoArena's page: today out of the free day, as CoArena reports it — what was spent and refused,
+ * how fast and how many at once, when the day turns in this person's time, when the key runs out,
+ * and the models it has off.
+ *
+ * @param {any} report @param {Helpers} h
+ */
+export function coarenaDetail(report, h) {
+  const keys = perKey(
+    report,
+    'coarena',
+    t('usage.coarena.title'),
+    (live) => {
+      const at = (ms, options) => h.when(new Date(ms), options);
+      const tiles = [
+        stated(live.usedUsd) ? tileOf(t('usage.coarena.spent'), live.usdPerDay > 0 ? t('usage.ofLimit', { used: h.money(live.usedUsd), limit: h.money(live.usdPerDay) }) : h.money(live.usedUsd)) : '',
+        live.heldUsd > 0 ? tileOf(t('usage.coarena.held'), h.money(live.heldUsd)) : '',
+        stated(live.requestsToday) ? tileOf(t('usage.coarena.requests'), live.requestsPerDay > 0 ? t('usage.ofLimit', { used: h.count(live.requestsToday), limit: h.count(live.requestsPerDay) }) : h.count(live.requestsToday)) : '',
+        stated(live.perMinute) ? tileOf(t('usage.coarena.perMinute'), h.count(live.perMinute)) : '',
+        stated(live.concurrent) ? tileOf(t('usage.coarena.atOnce'), h.count(live.concurrent)) : '',
+        live.resetsAt ? tileOf(t('usage.coarena.resets'), at(live.resetsAt, { weekday: 'short', hour: 'numeric', minute: '2-digit' })) : '',
+        live.expiresAt ? tileOf(t('usage.coarena.expires'), at(live.expiresAt, { day: 'numeric', month: 'short', year: 'numeric' })) : '',
+      ];
+      const refused = live.refused || {};
+      const kinds = ['rate', 'concurrency', 'quota', 'shared'].filter((kind) => stated(refused[kind]));
+      const any = kinds.some((kind) => refused[kind] > 0);
+      const said = !kinds.length
+        ? ''
+        : any
+          ? t('usage.coarena.refused', { list: kinds.filter((kind) => refused[kind] > 0).map((kind) => `${t(`usage.coarena.refused.${kind}`)}: ${h.count(refused[kind])}`).join(' · ') })
+          : t('usage.coarena.refusedNone');
+      const off = live.modelsOff || [];
+      const past = live.expiresAt && live.expiresAt <= Date.now();
+      return `${someTiles(tiles)}${past ? `<p class="usage__note">${escapeHtml(t('usage.coarena.expired'))}</p>` : ''}${said ? `<p class="usage__muted">${escapeHtml(said)}</p>` : ''}<p class="usage__muted">${escapeHtml(off.length ? t('usage.coarena.off', { list: off.join(', ') }) : t('usage.coarena.offNone'))}</p>`;
+    },
+    h,
+  );
+  return `${keys}${requestsCounted(report.detail?.coarena, h)}`;
 }

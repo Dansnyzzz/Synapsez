@@ -5,7 +5,9 @@ import { limitFor } from './usage.js';
 import { withMarkup } from './pricing.js';
 import { usageShare } from './billing/meter.js';
 import { storageOf } from './storageQuota.js';
-import { orcaBalance, orcaStanding, orcaWallet, providerEntry } from './providers/registry.js';
+import { openAiCompatibleIds, orcaBalance, orcaStanding, orcaWallet, providerEntry } from './providers/registry.js';
+import { PROVIDER_TIERS, providerCounts } from './freeTier.js';
+import { periodOf } from './freeTierPeriod.js';
 import { ORCA_FREE_SETTING } from './models.js';
 import { pacificDay } from './providerOutcomes.js';
 
@@ -34,6 +36,14 @@ import { pacificDay } from './providerOutcomes.js';
  *     nothing about its free requests: its docs say plainly that a window's
  *     remainder cannot be read. So its free bar is Ephapse's own count, against the
  *     ceiling OrcaRouter publishes, and the page says whose number each one is.
+ *   - **A key-scoped address, for the rest of the table** (1.36.0, Task 2b): each entry's
+ *     `account` (registry.js) is read the same way — own keys only, shared for a few seconds,
+ *     never throwing. Runcrate's says what the key and the whole workspace have spent and hold,
+ *     and nothing of its free allowance (`account.reportsNothing`), so the free requests of the
+ *     week are counted here and the page says so; CoArena's says the day out of its dollar.
+ *   - **The deployment's key**, for an account that rides it: what this app counted against its
+ *     own ceilings (freeTier.js), everyone's calls together, labelled as counted here. What its
+ *     provider reports about it is the administrators' (`deploymentFigures`), never an account's.
  *
  * The browser draws the week, the heatmap and the pace from the hourly rows in
  * its own time zone; the server does not guess one.
@@ -200,6 +210,80 @@ function askOrcaRouter(key, fetchImpl, { metrics = false } = {}) {
 }
 
 /**
+ * Ask a provider of the table about one key, at its entry's `account` address. Never throws;
+ * shared for a few seconds, as above. A wrong key is 'rejected', anything else unread 'unavailable'.
+ */
+function askAccount(provider, key, fetchImpl) {
+  const entry = providerEntry(provider);
+  const id = `${provider}:${crypto.createHash('sha256').update(key).digest('base64url')}`;
+  const hit = liveCache.get(id);
+  if (hit && hit.until > Date.now() && hit.fetchImpl === fetchImpl) return hit.answer;
+  const get = (url) => fetchImpl(url, { headers: { ...entry.headers(), Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(LIVE_TIMEOUT_MS) });
+  const answer = (async () => {
+    try {
+      const { account } = entry;
+      // An address beside the first that will not answer takes only its own figures with it.
+      const beside = Object.entries(account.more || {}).map(([name, url]) =>
+        get(url).then((res) => (res.ok ? res.json() : null)).catch(() => null).then((body) => [name, body]),
+      );
+      const res = await get(`${entry.baseURL}${account.path}`);
+      if (res.status === 401 || res.status === 403) return { ok: false, reason: 'rejected' };
+      if (!res.ok) return { ok: false, reason: 'unavailable' };
+      const figures = account.read(await res.json());
+      return { ok: true, ...figures, ...(account.readMore ? account.readMore(Object.fromEntries(await Promise.all(beside))) : {}) };
+    } catch {
+      return { ok: false, reason: 'unavailable' };
+    }
+  })();
+  liveCache.set(id, { until: Date.now() + LIVE_FRESH_MS, answer, fetchImpl });
+  for (const [k, v] of liveCache) if (v.until <= Date.now()) liveCache.delete(k);
+  return answer;
+}
+
+// How each provider's own keys are read, or that it reports nothing a key can ask for. The two
+// routers have readers of their own; every other entry of the table is read at its `account`.
+// test/provider-surfaces.test.mjs fails a provider that is neither.
+/** @type {Record<string, { read?: (key: string, fetchImpl: typeof fetch, options?: { metrics?: boolean }) => Promise<any>, reportsNothing?: boolean }>} */
+export const USAGE_SOURCES = {
+  openrouter: { read: (key, fetchImpl) => askOpenRouter(key, fetchImpl) },
+  orcarouter: { read: (key, fetchImpl, options) => askOrcaRouter(key, fetchImpl, options) },
+  ...Object.fromEntries(openAiCompatibleIds().filter((id) => providerEntry(id).account).map((id) => [id, { read: (key, fetchImpl) => askAccount(id, key, fetchImpl) }])),
+  // No address says what is left of a key: the page counts here and links to the console.
+  google: { reportsNothing: true },
+  anthropic: { reportsNothing: true },
+  openai: { reportsNothing: true },
+};
+
+/**
+ * Free requests this account sent since its provider's period began, for a provider that
+ * reports nothing of its free allowance (`account.reportsNothing`) — Runcrate's week. Which of
+ * its models are free is the library's word. No limit: none is stated anywhere.
+ */
+async function freeCounted(provider, rows, now = new Date()) {
+  const per = providerEntry(provider).limits.kind === 'weekly' ? 'week' : 'day';
+  const { ends } = periodOf(per, now);
+  const from = new Date(ends.getTime() - (per === 'week' ? 7 : 1) * 86_400_000);
+  const perModel = new Map();
+  for (const row of rows) {
+    if (providerOf(row.model) !== provider || new Date(row.hour) < from) continue;
+    perModel.set(String(row.model), (perModel.get(String(row.model)) || 0) + (Number(row.calls) || 0));
+  }
+  let used = 0;
+  for (const [model, calls] of perModel) if ((await getStore().getSharedModel(model).catch(() => null))?.is_free) used += calls;
+  return { used, limit: null, per, from: from.toISOString(), to: ends.toISOString() };
+}
+
+/** Which key this account's next free request goes to on such a provider: the first, in the order they are tried, whose day is not used up. */
+async function accountKeyInUse(userId, provider, live) {
+  for (const { index, shared } of await getApiKeys(userId, provider, { free: true })) {
+    if (shared) continue;
+    const report = live.find((l) => l.index === index);
+    if (!report?.ok || !(report.usdPerDay > 0) || (report.usedUsd ?? 0) < report.usdPerDay) return index;
+  }
+  return null;
+}
+
+/**
  * Gemini's free requests today: what this account sent since midnight Pacific, when
  * Google's day turns over, and the ceiling, if a refusal has ever said what it is
  * (providerOutcomes.js). No API tells a key its allowance, and nothing is assumed.
@@ -323,24 +407,47 @@ async function orcaKeyInUse(userId, live) {
  */
 export async function usageReport(user, { fetchImpl = fetch, part = 'all' } = {}) {
   const store = getStore();
-  const [hours, month, monthModels, openrouterKeys, status] = await Promise.all([
+  const [hours, month, monthModels, status] = await Promise.all([
     part === 'limits' ? [] : store.usageByHour(user.id, HOURS_BACK),
     store.usageThisMonth(user.id),
     part === 'limits' ? [] : store.usageThisMonthByModel(user.id),
-    getApiKeys(user.id, 'openrouter', { includeResting: true }),
     providerStatus(user.id),
   ]);
 
-  const own = openrouterKeys.filter((k) => !k.shared);
-  const live = await Promise.all(own.map(async (k) => ({ index: k.index, ...(await askOpenRouter(k.key, fetchImpl)) })));
-
-  // The account's own OrcaRouter keys only, as with OpenRouter's: the deployment's figures are not this account's.
-  const orcaKeys = (await getApiKeys(user.id, 'orcarouter', { includeResting: true })).filter((k) => !k.shared);
-  const orcaLive = await Promise.all(orcaKeys.map(async (k) => ({ index: k.index, ...(await askOrcaRouter(k.key, fetchImpl, { metrics: part !== 'limits' })) })));
-  const hoursToday = part === 'limits' && (orcaKeys.length || status.google?.own) ? await store.usageByHour(user.id, 25) : hours;
-  const orcaFree = orcaKeys.length ? await orcaFreeToday(user.id, hoursToday, orcaLive) : null;
+  // The account's own keys of every provider that can be asked, all at once and never the
+  // deployment's: that key's figures are the whole deployment's, which is not this account's to read.
+  const asked = Object.entries(USAGE_SOURCES).filter(([, source]) => source.read);
+  const live = Object.fromEntries(
+    await Promise.all(
+      asked.map(async ([id, source]) => {
+        const keys = (await getApiKeys(user.id, id, { includeResting: true })).filter((k) => !k.shared);
+        return [id, await Promise.all(keys.map(async (k) => ({ index: k.index, ...(await source.read(k.key, fetchImpl, { metrics: part !== 'limits' })) })))];
+      }),
+    ),
+  );
+  const orcaLive = live.orcarouter;
+  const hoursToday = part === 'limits' && (orcaLive.length || status.google?.own) ? await store.usageByHour(user.id, 25) : hours;
+  const orcaFree = orcaLive.length ? await orcaFreeToday(user.id, hoursToday, orcaLive) : null;
   const geminiFree = status.google?.own ? await geminiFreeToday(user.id, hoursToday) : null;
-  const [googleDetail, orcaDetail] = part === 'limits' ? [null, null] : await Promise.all([store.providerDetail(user.id, 'google'), store.providerDetail(user.id, 'orcarouter')]);
+  // A provider that does not say what is left of its free allowance: what was sent is counted here.
+  const silent = part === 'limits' ? [] : asked.map(([id]) => id).filter((id) => live[id].length && providerEntry(id).account?.reportsNothing?.includes('free'));
+  const counted = Object.fromEntries(await Promise.all(silent.map(async (id) => [id, await freeCounted(id, hours)])));
+  // Four weeks of how its requests went, as counted here, for a provider whose own records tell nobody.
+  const detailed = part === 'limits' ? [] : ['google', 'orcarouter', ...asked.map(([id]) => id).filter((id) => id !== 'openrouter' && id !== 'orcarouter' && live[id].length)];
+  const detail = { google: null, orcarouter: null, ...Object.fromEntries(await Promise.all(detailed.map(async (id) => [id, await store.providerDetail(user.id, id)]))) };
+  // The deployment's keys this account rides: what was counted on them here, against their ceilings.
+  const riding = Object.keys(PROVIDER_TIERS).filter((id) => status[id]?.shared);
+  const deployment = Object.fromEntries(await Promise.all(riding.map(async (id) => [id, await providerCounts(id).catch(() => [])])));
+  const inUse = Object.fromEntries(
+    await Promise.all(
+      asked.map(async ([id]) => {
+        if (!live[id].length) return [id, null];
+        if (id === 'openrouter') return [id, await openRouterKeyInUse(user.id, live[id])];
+        if (id === 'orcarouter') return [id, await orcaKeyInUse(user.id, live[id])];
+        return [id, await accountKeyInUse(user.id, id, live[id])];
+      }),
+    ),
+  );
 
   return {
     generatedAt: new Date().toISOString(),
@@ -364,14 +471,12 @@ export async function usageReport(user, { fetchImpl = fetch, part = 'all' } = {}
     }, /** @type {Record<string, { calls: number, cost: number }>} */ ({})),
     // The deployment's own monthly ceiling, which applies only on its shared keys.
     sharedLimit: limitFor(user),
-    live: { openrouter: live, orcarouter: orcaLive },
-    free: { ...(orcaFree ? { orcarouter: orcaFree } : {}), ...(geminiFree ? { google: geminiFree } : {}) },
+    live,
+    free: { ...(orcaFree ? { orcarouter: orcaFree } : {}), ...(geminiFree ? { google: geminiFree } : {}), ...counted },
+    deployment,
     // Four weeks of what each provider without a usage API was asked and how it answered.
-    detail: { google: googleDetail, orcarouter: orcaDetail },
-    inUse: {
-      openrouter: own.length ? await openRouterKeyInUse(user.id, live) : null,
-      orcarouter: orcaLive.length ? await orcaKeyInUse(user.id, orcaLive) : null,
-    },
+    detail,
+    inUse,
     // Each provider this account rides the deployment's key for — where the
     // monthly ceiling applies (checkQuota counts every call of the month, and
     // stops a turn only on a shared key).
