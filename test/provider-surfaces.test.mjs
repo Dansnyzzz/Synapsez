@@ -1,0 +1,412 @@
+/**
+ * Every surface, every provider (1.36.0, Task 2b).
+ *
+ * The owner, 2026-11-23: no place that lists providers may leave one out — Usage, choosing a
+ * model, suggestions, pictures, the boot warning, log redaction, the key guide, both languages —
+ * and every figure says whose it is. So this walks every provider in the server's table
+ * (registry.js OPENAI_COMPATIBLE) and every one the browser knows (provider-facts.js), and fails
+ * when a surface misses one. The next provider added without a surface fails here, by name.
+ *
+ * No request reaches the network: anything asked outside a stand-in fails the run.
+ *
+ *   node test/provider-surfaces.test.mjs
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { removeTemp } from './lib/tmp.mjs';
+import { fakeOpenAI, serve } from './helpers/fakeOpenAI.mjs';
+
+process.env.ENCRYPTION_KEY ||= 'provider-surfaces-test-encryption-key';
+process.env.SESSION_SECRET ||= 'provider-surfaces-test-session-secret';
+process.env.KEY_CHECKS = 'off';
+process.env.DATA_DIR = path.join(os.tmpdir(), `ai-remote-provider-surfaces-${process.pid}`);
+for (const name of ['DATABASE_URL', 'POSTGRES_URL', 'FREE_TIER_ONLY', 'ALLOW_SIGNUP', 'DEFAULT_MONTHLY_TOKEN_LIMIT', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY', 'RUNCRATE_FREE_WEEKLY', 'COARENA_FREE_DAILY', 'COARENA_FREE_MINUTE']) delete process.env[name];
+removeTemp(process.env.DATA_DIR);
+
+const offline = [];
+globalThis.fetch = async (input) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  offline.push(url);
+  throw new Error(`No network in this suite: ${url}`);
+};
+
+let failures = 0;
+let passed = 0;
+const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
+const check = (label, pass, detail = '') => {
+  console.log(`  ${pass ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗ FAIL\x1b[0m'}  ${label}${detail ? ` — ${detail}` : ''}`);
+  if (pass) passed += 1;
+  else failures += 1;
+};
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+// What is not there yet is a miss to list, not a crash.
+const load = (file) => import(file).catch(() => ({}));
+
+const registry = await import('../server/providers/registry.js');
+const { PROVIDER_FACTS } = await import('../public/js/provider-facts.js');
+const { PROVIDERS } = await import('../server/providers/catalog.js');
+const TABLE = registry.openAiCompatibleIds();
+const ENTRY = (id) => registry.providerEntry(id);
+const FACT = (id) => PROVIDER_FACTS.find((fact) => fact.id === id);
+// Every provider either side knows, and the three with adapters of their own.
+const EVERY = [...new Set([...TABLE, ...PROVIDER_FACTS.map((fact) => fact.id)])];
+const ALL = [...new Set([...EVERY, ...Object.keys(PROVIDERS)])];
+
+const { initStore, getStore } = await import('../server/store/index.js');
+const store = await initStore();
+const { setApiKey, providerStatus, getPrefs } = await import('../server/settings.js');
+const { en } = await import('../public/js/locales/en.js');
+const { vi } = await import('../public/js/locales/vi.js');
+
+let users = 0;
+const newUser = async (keys = {}) => {
+  users += 1;
+  const id = `u-surfaces-${users}`;
+  const user = { id, email: `${id}@example.com`, name: 'Surfaces', passwordHash: 'x', role: 'user' };
+  await store.createUser(user);
+  for (const [provider, key] of Object.entries(keys)) await setApiKey(id, provider, key);
+  return { ...user, monthly_token_limit: null };
+};
+// In the shapes measured live on 2026-11-23; none of them is a key.
+const KEYS = { runcrate: `rc_live_${'Ab3dE6gH9k'.repeat(6)}Ab3d`, coarena: `coa_${'Pq7rS2tU5v'.repeat(3)}Pq`, openrouter: `sk-or-v1-${'a1'.repeat(32)}`, orcarouter: `sk-orca-${'Ab3dE6gH9k'.repeat(4)}Ab3` };
+
+// ── what each provider answers about a key, as it answered live on 2026-11-23, with other values ──
+const DAY = 86_400_000;
+const tomorrow = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1));
+const LIVE = {
+  'https://openrouter.ai/api/v1/key': { data: { label: 'sk-or-v1-…', usage: 1.5, usage_daily: 0.1, usage_weekly: 0.4, usage_monthly: 1.2, limit: 10, limit_remaining: 8.5, limit_reset: 'monthly', is_free_tier: false, free_model_daily_requests: { limit: 1000, used: 12, remaining: 988 } } },
+  'https://api.orcarouter.ai/v1/dashboard/billing/subscription': { hard_limit_usd: 6 },
+  'https://api.orcarouter.ai/v1/tools/balance': { data: { wallet_usd: 20, spendable_usd: 5.83 } },
+  'https://api.orcarouter.ai/v1/dashboard/billing/usage': { total_usage: 16.9 },
+  'https://api.runcrate.ai/v1/auth/key': { data: { label: 'ephapse', usage: 0.42, limit: 5, limit_remaining: 4.58, is_provisioning_key: false, is_free_tier: false, rate_limit: { requests: 20, interval: '1m' } }, credits: { balance: 3.25, currency: 'USD' } },
+  'https://www.runcrate.ai/api/v1/billing/balance': { data: { creditsBalance: 3.25, activeUsageCost: 0, floating_balance_usd: 3.25, burn_usd_per_hour: 0, runway_hours: null } },
+  'https://www.runcrate.ai/api/v1/billing/usage': { data: { total_requests: 41, total_prompt_tokens: 90_000, total_completion_tokens: 12_000, total_tokens: 102_000, total_cost: 0.42 } },
+  'https://coarena.ai/api/v1/key': {
+    data: {
+      label: 'ephapse',
+      scopes: ['inference'],
+      expires_at: Date.UTC(2027, 1, 20, 8),
+      is_free_tier: true,
+      credits: null,
+      limits: { requests_per_minute_key: 12, requests_per_minute_account: 8, requests_per_minute_model: 10, usd_per_day: 1, requests_per_day: null, concurrency: 2, max_output_tokens: 32_000 },
+      usage_today: { requests: 6, input_tokens: 9_000, output_tokens: 900, cost_usd: 0.25, used_usd: 0.25, held_usd: 0.05, resets_at: tomorrow.getTime(), refused: { rate: 3, concurrency: 1, quota: 0, shared: 0 } },
+      switches: { api: 'on', models_off: ['glm-5-3-flash', 'kimi-k3'] },
+    },
+  },
+};
+const asked = [];
+// A provider's answers; `over` replaces some (a status, or a body), and anything else is refused.
+const answering = (over = {}) => async (url, init = {}) => {
+  const at = String(url);
+  asked.push({ url: at, auth: new Headers(init.headers).get('authorization') });
+  const body = Object.hasOwn(over, at) ? over[at] : LIVE[at];
+  if (typeof body === 'number') return new Response('{"error":{"code":"refused"}}', { status: body, headers: { 'content-type': 'application/json' } });
+  if (body === undefined) return new Response('', { status: 404 });
+  return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+};
+
+const usage = await import('../server/usageReport.js');
+const math = await import('../public/js/usage-math.js');
+const panel = await import('../public/js/usage-panel.js');
+
+section('Usage: a console link from the facts, and a reader or a declared silence, for every provider');
+{
+  for (const id of EVERY) {
+    const fact = FACT(id);
+    check(`${id}: the page's console link is its facts' own`, !!panel.CONSOLE[id] && panel.CONSOLE[id] === (fact?.usage || fact?.console), `${panel.CONSOLE[id] || '(none)'} / ${fact?.usage || fact?.console}`);
+  }
+  for (const id of ALL) check(`${id}: has a console link`, /^https:\/\/\S+$/.test(panel.CONSOLE[id] || ''), panel.CONSOLE[id] || '(none)');
+  const typed = EVERY.filter((id) => new RegExp(`\\b${id}:\\s*'https`).test(read('public/js/usage-panel.js')));
+  check('  and none of the table\'s is typed by hand in the page', typed.length === 0, typed.join());
+
+  const sources = usage.USAGE_SOURCES || {};
+  for (const id of ALL) check(`${id}: its own key's figures are read live, or it is declared to report nothing`, typeof sources[id]?.read === 'function' || sources[id]?.reportsNothing === true, JSON.stringify(sources[id] ?? null));
+  check('  a reader of each provider in the table; the three with adapters of their own report nothing', TABLE.every((id) => typeof sources[id]?.read === 'function') && ['google', 'anthropic', 'openai'].every((id) => sources[id]?.reportsNothing === true));
+
+  // Behaviour, not only the declaration: an account with a key of each.
+  const user = await newUser(KEYS);
+  const report = await usage.usageReport(user, { fetchImpl: answering() });
+  for (const id of TABLE) {
+    const row = report.live?.[id]?.[0];
+    check(`${id}: the report carries its live figures`, row?.ok === true, JSON.stringify(row ?? null).slice(0, 120));
+    const rows = math.knownLimits(report, id);
+    check(`${id}:   which the page turns into limit rows of its own`, rows.length > 0 && rows.every((limit) => limit.provider === id && limit.limit > 0), JSON.stringify(rows.map((limit) => limit.id)));
+  }
+  const { PROVIDER_TIERS } = await load('../server/freeTier.js');
+  for (const id of TABLE) {
+    const counted = (PROVIDER_TIERS?.[id] || []).length > 0;
+    if (!counted) continue;
+    const rows = math.knownLimits({ deployment: { [id]: [{ service: id, per: 'day', used: 3, limit: 100, resets: tomorrow.toISOString() }] } }, id);
+    check(`${id}: the calls counted on the deployment's key are limit rows too, marked as counted here`, rows.length === 1 && rows[0].counted === true && rows[0].used === 3 && rows[0].limit === 100, JSON.stringify(rows));
+  }
+  check('  the providers counted on the deployment\'s key are known', !!PROVIDER_TIERS && Object.keys(PROVIDER_TIERS).length > 0, JSON.stringify(PROVIDER_TIERS ?? null));
+}
+
+section('Usage, live: a person\'s own keys, read from each provider, each figure saying whose it is');
+{
+  const uncached = (over) => answering(over);
+  const user = await newUser(KEYS);
+  asked.length = 0;
+  const fetchImpl = uncached();
+  const report = await usage.usageReport(user, { fetchImpl });
+  const runcrate = report.live?.runcrate?.[0];
+  check('Runcrate: the key\'s spend, limit and balance, from its key address', runcrate?.ok && runcrate.used === 0.42 && runcrate.limit === 5 && runcrate.left === 4.58 && runcrate.balance === 3.25 && runcrate.perMinute === 20, JSON.stringify(runcrate));
+  check('  and the workspace\'s totals, from its two documented billing addresses', runcrate?.workspace?.balance === 3.25 && runcrate.workspace.requests === 41 && runcrate.workspace.tokens === 102_000 && runcrate.workspace.spent === 0.42, JSON.stringify(runcrate?.workspace));
+  const forRuncrate = asked.filter((one) => /runcrate/.test(one.url));
+  check('  each asked once, on the person\'s own key', same(forRuncrate.map((one) => one.url).sort(), ['https://api.runcrate.ai/v1/auth/key', 'https://www.runcrate.ai/api/v1/billing/balance', 'https://www.runcrate.ai/api/v1/billing/usage']) && forRuncrate.every((one) => one.auth === `Bearer ${KEYS.runcrate}`), JSON.stringify(forRuncrate.map((one) => one.url)));
+  const coarena = report.live?.coarena?.[0];
+  check('CoArena: today\'s spend out of its dollar, requests, held, at once, the reset and the key\'s end', coarena?.ok && coarena.usedUsd === 0.25 && coarena.usdPerDay === 1 && coarena.heldUsd === 0.05 && coarena.requestsToday === 6 && coarena.concurrent === 2 && coarena.resetsAt === tomorrow.getTime() && coarena.expiresAt === Date.UTC(2027, 1, 20, 8), JSON.stringify(coarena));
+  check('  the minute\'s limit is the smallest of the three it states, its models off and its refusals by kind', coarena?.perMinute === 8 && same(coarena.modelsOff, ['glm-5-3-flash', 'kimi-k3']) && same(coarena.refused, { rate: 3, concurrency: 1, quota: 0, shared: 0 }), JSON.stringify([coarena?.perMinute, coarena?.refused]));
+  check('  asked only at its key address, with a GET: never the address that asks for more', same(asked.filter((one) => /coarena/.test(one.url)).map((one) => one.url), ['https://coarena.ai/api/v1/key']));
+  check('no key, whole or in part, is in the report', Object.values(KEYS).every((key) => !JSON.stringify(report).includes(key) && !JSON.stringify(report).includes(key.slice(-12))));
+
+  asked.length = 0;
+  await Promise.all([usage.usageReport(user, { fetchImpl }), usage.usageReport(user, { fetchImpl })]);
+  check('asked again within seconds, the same answer is shared: no new request', asked.length === 0, asked.map((one) => one.url).join());
+  check('  and the page asks again every minute while it is open', /const LIVE_EVERY_MS = 60_000;/.test(read('public/js/usage-panel.js')) && /if \(view\.report && visible\(\) && stale\(\)\) load\(\);/.test(read('public/js/usage-panel.js')));
+
+  // Every way an address can fail, and nothing thrown.
+  const others = { runcrate: { key: 'https://api.runcrate.ai/v1/auth/key' }, coarena: { key: 'https://coarena.ai/api/v1/key' } };
+  for (const id of Object.keys(others)) {
+    const person = await newUser({ [id]: KEYS[id] });
+    const rejected = await usage.usageReport(person, { fetchImpl: uncached({ [others[id].key]: 401 }) });
+    check(`${id}: a key it refuses is said to be refused`, same(rejected.live?.[id]?.[0], { index: 0, ok: false, reason: 'rejected' }), JSON.stringify(rejected.live?.[id]?.[0]));
+    const down = await usage.usageReport(person, { fetchImpl: uncached({ [others[id].key]: 503 }) });
+    const thrown = await usage.usageReport(person, { fetchImpl: async () => { throw new Error('offline'); } });
+    const odd = await usage.usageReport(person, { fetchImpl: uncached({ [others[id].key]: {} }) });
+    check(`${id}:   one it does not answer, or cannot be reached, is unread — and nothing throws`, down.live?.[id]?.[0]?.reason === 'unavailable' && thrown.live?.[id]?.[0]?.reason === 'unavailable', JSON.stringify([down.live?.[id]?.[0], thrown.live?.[id]?.[0]]));
+    check(`${id}:   an answer with nothing in it shows nothing: no zero is made up`, odd.live?.[id]?.[0]?.ok === true && (odd.live[id][0].used ?? null) === null && (odd.live[id][0].usedUsd ?? null) === null && math.knownLimits(odd, id).length === 0, JSON.stringify(odd.live?.[id]?.[0]));
+  }
+  const billingDown = await usage.usageReport(await newUser({ runcrate: KEYS.runcrate }), { fetchImpl: uncached({ 'https://www.runcrate.ai/api/v1/billing/balance': 500, 'https://www.runcrate.ai/api/v1/billing/usage': 404 }) });
+  check('Runcrate\'s billing addresses down: the key\'s own figures stand, and the workspace\'s are left out', billingDown.live?.runcrate?.[0]?.used === 0.42 && billingDown.live.runcrate[0].workspace?.balance === null && billingDown.live.runcrate[0].workspace?.requests === null, JSON.stringify(billingDown.live?.runcrate?.[0]));
+
+  // Own keys only: the deployment's are counted here, and never asked about for an account.
+  process.env.RUNCRATE_API_KEY = `rc_live_${'Dz9eP4lO2y'.repeat(6)}Dz9e`;
+  process.env.COARENA_API_KEY = `coa_${'Dz9eP4lO2y'.repeat(3)}Dz`;
+  process.env.COARENA_FREE_MINUTE = '1000';
+  const { takeProviderCall, PROVIDER_TIERS } = await load('../server/freeTier.js');
+  for (const id of ['runcrate', 'runcrate', 'runcrate', 'coarena', 'coarena']) await (await takeProviderCall(id)).release?.();
+  const rider = await newUser();
+  asked.length = 0;
+  const riding = await usage.usageReport(rider, { fetchImpl: uncached() });
+  check('an account on the deployment\'s keys: no provider is asked about them', asked.length === 0 && same(riding.live?.runcrate, []) && same(riding.live?.coarena, []), asked.map((one) => one.url).join());
+  check('  it sees the calls counted here against each ceiling, with the period and when it turns', riding.deployment?.runcrate?.[0]?.used === 3 && riding.deployment.runcrate[0].limit === 1_000 && riding.deployment.runcrate[0].per === 'week' && riding.deployment?.coarena?.map((row) => row.per).join() === 'minute,day' && riding.deployment.coarena[1].used === 2, JSON.stringify(riding.deployment));
+  const ownToo = await usage.usageReport(user, { fetchImpl });
+  check('  and an account with a key of its own is not shown the deployment\'s count', !ownToo.deployment?.runcrate && !ownToo.deployment?.coarena, JSON.stringify(ownToo.deployment));
+  const rows = math.knownLimits(riding, 'coarena');
+  check('  drawn as bars, marked as counted here, the minute\'s too on its own page', same(rows.map((row) => [row.kind, row.per, row.counted]), [['deploy', 'minute', true], ['deploy', 'day', true]]), JSON.stringify(rows));
+  check('  and never warned about: everyone\'s use is not this account\'s', math.decisiveLimits(riding, 'coarena').length === 0 && math.decisiveLimits(riding, 'all').every((row) => row.kind !== 'deploy') && math.overviewLimits(riding).some((row) => row.kind === 'deploy' && row.per === 'week') && math.overviewLimits(riding).every((row) => row.per !== 'minute'));
+  void PROVIDER_TIERS;
+  delete process.env.RUNCRATE_API_KEY;
+  delete process.env.COARENA_API_KEY;
+  delete process.env.COARENA_FREE_MINUTE;
+
+  // CoArena's dollar is a bar of its own: not a request, and not part of a spending limit's total.
+  const day = math.knownLimits(report, 'coarena').find((row) => row.kind === 'day');
+  check('CoArena\'s day is a bar in dollars, from its own reset backwards', day?.used === 0.25 && day.limit === 1 && day.unit === 'usd' && day.to?.getTime() === tomorrow.getTime() && day.from?.getTime() === tomorrow.getTime() - DAY, JSON.stringify(day));
+  const overview = math.overviewLimits(report);
+  const caps = overview.find((row) => row.id === 'total:cap');
+  check('  apart from the spending limits\' total, which Runcrate\'s key is in', overview.some((row) => row.id === 'day:coarena:0') && caps?.providers?.includes('runcrate') && !caps.providers.includes('coarena') && Math.abs(caps.limit - (10 + (16.9 / 100 + 5.83) + 5)) < 1e-9, JSON.stringify(caps));
+  check('  Runcrate\'s key limit by what is left of it', math.knownLimits(report, 'runcrate').some((row) => row.kind === 'cap' && Math.abs(row.used - 0.42) < 1e-9 && row.limit === 5));
+
+  // Runcrate says nothing of its free allowance, so what was sent this week is counted here.
+  const { record } = await import('../server/usage.js');
+  await store.upsertModels([
+    { id: 'runcrate/Free-One', provider: 'runcrate', model: 'Free-One', family: 'other', label: 'Free One', context: 128_000, priceIn: 0.3, priceOut: 1.2, isFree: true },
+    { id: 'runcrate/Paid-One', provider: 'runcrate', model: 'Paid-One', family: 'other', label: 'Paid One', context: 128_000, priceIn: 0.3, priceOut: 1.2, isFree: false },
+  ]);
+  for (const model of ['runcrate/Free-One', 'runcrate/Free-One', 'runcrate/Paid-One', 'coarena/gpt-6-luna']) await record(user.id, { chatId: null, model, usage: { input: 10, output: 5 }, costUsd: 0 });
+  const after = await usage.usageReport(user, { fetchImpl });
+  const monday = new Date(after.free?.runcrate?.from || 0);
+  check('Runcrate\'s free requests this week, counted here from Monday 00:00 UTC, with no limit invented', after.free?.runcrate?.used === 2 && after.free.runcrate.limit === null && after.free.runcrate.per === 'week' && monday.getUTCDay() === 1 && monday.getUTCHours() === 0 && Date.parse(after.free.runcrate.to) - monday.getTime() === 7 * DAY, JSON.stringify(after.free?.runcrate));
+  check('  while CoArena, which says its own, has none counted beside it', !after.free?.coarena);
+  check('  and its requests and errors over four weeks, as counted here', after.detail?.runcrate?.models?.length === 2 && after.detail?.coarena?.models?.length === 1, JSON.stringify(Object.keys(after.detail || {})));
+
+  // The page itself, drawn: what it says, and in both languages.
+  const { setLanguage } = await import('../public/js/i18n.js');
+  globalThis.document = /** @type {any} */ ({ addEventListener() {}, visibilityState: 'visible', documentElement: { lang: 'en', setAttribute() {} }, querySelectorAll: () => [], activeElement: null });
+  const handlers = {};
+  const host = /** @type {any} */ ({ innerHTML: '', offsetParent: {}, addEventListener: (type, fn) => (handlers[type] ||= []).push(fn), querySelector: () => null, querySelectorAll: () => [] });
+  const status = await providerStatus(user.id);
+  const draw = async (shown, scope, language) => {
+    try {
+      setLanguage(language);
+    } catch { /* the page's own lang attribute is not here */ }
+    const real = globalThis.setInterval;
+    globalThis.setInterval = /** @type {any} */ (() => 0);
+    const page = panel.createUsagePanel(host, { load: async () => shown, sessions: async () => ({ sessions: [] }), signOut: async () => {}, providers: () => status, meta: () => Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, { label: fact.label }])), user: () => user });
+    globalThis.setInterval = real;
+    await page.load();
+    for (const fn of handlers.click.splice(0)) await fn({ target: { closest: () => ({ dataset: { scope }, hasAttribute: () => false }) } });
+    return host.innerHTML;
+  };
+  const en1 = await draw(after, 'runcrate', 'en');
+  check('Runcrate\'s page: its figures "as Runcrate reports it", the workspace\'s said to be every key\'s', /This key, as Runcrate reports it/.test(en1) && /The whole workspace, every key in it together, as Runcrate reports it:/.test(en1) && /\$3\.25/.test(en1) && /102K/.test(en1), en1.length);
+  check('  its free requests as counted here, a line that Runcrate reports none, and its console', /Runcrate reports no figure for its free allowance\. Ephapse counted 2 free requests of yours this week/.test(en1) && en1.includes(`href="${FACT('runcrate').console}"`));
+  const en2 = await draw(after, 'coarena', 'en');
+  check('CoArena\'s page: spend out of the dollar, requests, the minute, two at once, the reset, the key\'s end', /Today, as CoArena reports it/.test(en2) && /\$0\.25 of \$1\.00/.test(en2) && /Requests a minute<\/span><strong>8</.test(en2) && /Requests at once<\/span><strong>2</.test(en2) && /The day resets/.test(en2) && /This key runs out<\/span><strong>[^<]*2027</.test(en2), en2.length);
+  check('  its refusals by kind, the models it has off, and whose the bar is', /Refused today: too many a minute: 3 · too many at once: 1/.test(en2) && /Models CoArena has turned off: glm-5-3-flash, kimi-k3/.test(en2) && /as CoArena reports it/.test(en2));
+  const shared = await draw(riding, 'coarena', 'en');
+  check('on the shared key: the bar says it is counted by Ephapse for everyone, not a figure CoArena reports', /counted by Ephapse, everyone here together/.test(shared) && /it is not a figure CoArena reports/.test(shared) && !/as CoArena reports it/.test(shared));
+  const vi1 = await draw(after, 'runcrate', 'vi');
+  const vi2 = await draw(after, 'coarena', 'vi');
+  check('  in Vietnamese, the same', /Khoá này, theo Runcrate báo/.test(vi1) && /Runcrate không báo số liệu nào về hạn mức miễn phí/.test(vi1) && /Hôm nay, theo CoArena báo/.test(vi2) && /Model CoArena đang tắt: glm-5-3-flash, kimi-k3/.test(vi2));
+  check('  and no page holds a key', [en1, en2, shared, vi1, vi2].every((html) => Object.values(KEYS).every((key) => !html.includes(key))));
+  const late = await draw({ ...after, live: { ...after.live, coarena: [{ ...after.live.coarena[0], expiresAt: Date.now() - DAY }] } }, 'coarena', 'en');
+  check('a key past its end is said to be', /This key has run out\. Make a new one on CoArena/.test(late));
+  // A provider added with an account reader has a page that says it.
+  for (const id of TABLE.filter((one) => ENTRY(one).account)) check(`${id}: its figures are drawn on its page`, typeof panel.DETAILS?.[id] === 'function');
+  try {
+    setLanguage('en');
+  } catch { /* as above */ }
+  delete globalThis.document;
+}
+
+section('the model browser: a tab and a name for every provider');
+{
+  const models = await import('../public/js/models.js');
+  const html = read('public/index.html');
+  for (const id of EVERY) {
+    const tab = new RegExp(`<button class="seg__btn" data-provider="${id}"[^>]*>([^<]+)</button>`).exec(html)?.[1];
+    check(`${id}: its tab and its name`, models.LIBRARY.has(id) && tab === FACT(id)?.label && models.PROVIDER_LABEL[id] === FACT(id)?.label, `${tab} / ${models.PROVIDER_LABEL[id]}`);
+  }
+}
+
+section('suggestions: the order comes from the table');
+{
+  const { routerOrder } = await load('../server/recommend.js');
+  const { ROUTERS } = await import('../server/modelRoutes.js');
+  for (const kind of ['free', 'paid']) {
+    const ranked = [...ROUTERS].sort((a, b) => (ENTRY(a).routeRank?.[kind] ?? 99) - (ENTRY(b).routeRank?.[kind] ?? 99));
+    check(`${kind}: every router, in its entries' order`, ROUTERS.every((id) => Number.isInteger(ENTRY(id).routeRank?.[kind])) && same(routerOrder?.(kind), ranked), JSON.stringify(routerOrder?.(kind) ?? null));
+  }
+  check('  the owner\'s rule holds: free through OrcaRouter first, paid through OpenRouter first', same(routerOrder?.('free'), ['orcarouter', 'openrouter']) && same(routerOrder?.('paid'), ['openrouter', 'orcarouter']));
+  check('  and recommend.js types no order by hand', !/\[\s*'(?:openrouter|orcarouter)'\s*,\s*'(?:openrouter|orcarouter)'\s*\]/.test(read('server/recommend.js')));
+}
+
+section('pictures: free vision models of every provider in the library, pictures sent as data URLs');
+{
+  const row = (provider, model, extra = {}) => ({ id: `${provider}/${model}`, provider, model, family: 'other', label: model, context: 128_000, priceIn: 0, priceOut: 0, isFree: true, vision: true, ...extra });
+  await store.upsertModels(TABLE.map((id) => row(id, `${id}-sees`)));
+  const { visionEngines } = await import('../server/vision.js');
+  const { setPrefs } = await import('../server/settings.js');
+  for (const id of TABLE) {
+    const user = await newUser({ [id]: KEYS[id] });
+    await setPrefs(user.id, { providerPrivacy: 'standard' }).catch(() => {});
+    const engines = (await visionEngines(user.id)).map((entry) => entry.provider);
+    const picked = ENTRY(id).onlyWhenPicked === true;
+    check(`${id}: ${picked ? 'is never lent as eyes: it is used only when a person picks it' : 'its free vision model is lent to an account with its key'}`, picked ? !engines.includes(id) : engines.includes(id), engines.join() || '(none)');
+  }
+  const sent = [];
+  for (const id of TABLE) {
+    const fake = fakeOpenAI({ base: ENTRY(id).baseURL });
+    const restore = serve([fake]);
+    try {
+      const { streamCompletion } = await import('../server/providers/index.js');
+      const user = await newUser({ [id]: KEYS[id] });
+      for await (const _ of streamCompletion({ userId: user.id, entry: { id: `${id}/sees`, provider: id, model: 'sees', label: 'Sees', context: 128_000, maxOutput: 1_000, price: { in: 0, out: 0 }, tags: ['free'], vision: true }, system: 'x', messages: [{ role: 'user', text: 'Look.', parts: [{ type: 'text', text: 'Look.' }, { type: 'image', mime: 'image/png', data: 'aGVsbG8=' }] }], privacy: 'standard', maskPersonal: false, effort: 'low' })) { /* read */ }
+    } catch (err) {
+      sent.push([id, err.message]);
+    } finally {
+      restore();
+    }
+    const urls = JSON.stringify(fake.chats()[0]?.body?.messages || []).match(/"url":"([^"]{0,30})/g) || [];
+    check(`${id}: a picture goes as a data URL, never a link (CoArena's rows say image_url: false)`, urls.length > 0 && urls.every((url) => /"url":"data:image\/png;base64/.test(url)), urls.join() || JSON.stringify(sent.at(-1) || null));
+  }
+}
+
+section('the boot warning: every deployment key, said honestly');
+{
+  const shared = await load('../server/sharedKeys.js');
+  const names = shared.sharedKeyNames?.() || [];
+  for (const id of TABLE) check(`${id}: its deployment key is one the warning knows`, names.includes(ENTRY(id).envKey), ENTRY(id).envKey);
+  check('  with the three of the first-party adapters', ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY'].every((name) => names.includes(name)), names.join());
+  check('  and index.js types no list of its own', !/SHARED_KEYS = \[/.test(read('server/index.js')) && /spendWarning\(/.test(read('server/index.js')));
+  const warn = (env) => (shared.spendWarning?.(env) || []).join('\n');
+  const free = warn({ RUNCRATE_API_KEY: 'x', COARENA_API_KEY: 'x', OPENROUTER_API_KEY: 'x' });
+  check('free-only keys: they spend a free allowance, and not one word says credit or money is spent', /free allowance/i.test(free) && ['RUNCRATE_API_KEY', 'COARENA_API_KEY', 'OPENROUTER_API_KEY'].every((name) => free.includes(name)) && !/spend your API credit|with no ceiling/i.test(free), free);
+  check('  Runcrate\'s can still bill an account with credit or a card past its allowance, and that is said', /RUNCRATE_API_KEY[\s\S]*(credit|card)/.test(free), free);
+  const paying = warn({ OPENROUTER_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', FREE_TIER_ONLY: 'false' });
+  check('with the free-only rule off: they spend credit, and that is said', /can spend your API credit/i.test(paying) && /OPENROUTER_API_KEY/.test(paying) && /ANTHROPIC_API_KEY/.test(paying), paying);
+  check('nothing to say with no key, with sign-ups closed, or with a limit set', warn({}) === '' && warn({ COARENA_API_KEY: 'x', ALLOW_SIGNUP: 'false' }) === '' && warn({ OPENAI_API_KEY: 'x', FREE_TIER_ONLY: 'false', DEFAULT_MONTHLY_TOKEN_LIMIT: '1000' }) === '');
+  check('  and no key text is ever in it', !warn({ COARENA_API_KEY: KEYS.coarena }).includes(KEYS.coarena));
+}
+
+section('redaction: a leaked key of any provider is stripped');
+{
+  const { redactSecrets } = await import('../server/redact.js');
+  for (const id of EVERY) check(`${id}: a key of its shape`, FACT(id)?.keyShape instanceof RegExp && FACT(id).keyShape.test(KEYS[id] || '') && redactSecrets(`key ${KEYS[id]} end`).text === 'key [redacted] end', redactSecrets(`key ${KEYS[id]} end`).text.slice(0, 50));
+}
+
+section('the key guide and both languages');
+{
+  const keys = await import('../public/js/onboarding-keys.js');
+  const order = keys.providerOrder(null);
+  for (const id of EVERY) check(`${id}: in the guide's order, with a name and its steps`, order.includes(id) && keys.NAMES[id] === FACT(id)?.label && !!keys.GUIDES[id], order.join());
+
+  // A family of keys is one the table's providers each have a word in: two of them there, and the
+  // rest must be. `freetier.*` names the counted services, not the providers (checked below).
+  const familyOf = (key) => EVERY.map((id) => (key.endsWith(`.${id}`) ? key.slice(0, -id.length) : null)).find(Boolean) || null;
+  const families = new Map();
+  for (const key of new Set([...Object.keys(en), ...Object.keys(vi)])) {
+    const family = familyOf(key);
+    if (family && family !== 'freetier.') families.set(family, (families.get(family) || new Set()).add(key.slice(family.length)));
+  }
+  check('the families of words are found', families.size >= 6, [...families.keys()].join());
+  for (const [family, ids] of families) {
+    if (ids.size < 2) continue;
+    for (const id of EVERY) check(`${family}${id}: in vi and en`, !!en[`${family}${id}`] && !!vi[`${family}${id}`], `${!!en[`${family}${id}`]} ${!!vi[`${family}${id}`]}`);
+  }
+  const { FREE_SERVICES, PROVIDER_TIERS } = await import('../server/freeTier.js');
+  const tiers = Object.values(PROVIDER_TIERS || {}).flat();
+  check('each ceiling counted on a deployment key has a name in both', tiers.length > 0 && tiers.every((service) => FREE_SERVICES.includes(service) && en[`freetier.${service}`] && vi[`freetier.${service}`]), tiers.join());
+  // A note Settings shows under a provider's keys.
+  for (const id of EVERY) {
+    const note = FACT(id)?.note;
+    check(`${id}: its note under its keys, if it has one, is in both`, !note || (!!en[note] && !!vi[note]), note || '(none)');
+  }
+}
+
+section('cost: the provider\'s own figure where it gave one, our count where it did not');
+{
+  const { streamCompletion } = await import('../server/providers/index.js');
+  const { priceTurn } = await import('../server/providers/catalog.js');
+  for (const id of TABLE) {
+    const user = await newUser({ [id]: KEYS[id] });
+    const paid = { id: `${id}/m`, provider: id, model: 'm', label: 'M', context: 128_000, maxOutput: 1_000, price: { in: 1, out: 2 }, tags: [] };
+    const run = async (usageBlock, entry) => {
+      const real = globalThis.fetch;
+      globalThis.fetch = async () => new Response(`data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model: 'm', choices: [{ index: 0, delta: { content: 'Hi.' }, finish_reason: 'stop' }] })}\n\ndata: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', model: 'm', choices: [], usage: { prompt_tokens: 1_000_000, completion_tokens: 0, ...usageBlock } })}\n\ndata: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+      try {
+        let done = null;
+        for await (const ev of streamCompletion({ userId: user.id, entry, system: 'x', messages: [{ role: 'user', text: 'Hi' }], privacy: 'standard', maskPersonal: false, effort: 'low' })) if (ev.type === 'done') done = ev;
+        return done && priceTurn(entry, done.usage);
+      } finally {
+        globalThis.fetch = real;
+      }
+    };
+    const stated = await run({ cost: 0.1234 }, paid);
+    check(`${id}: a cost in its usage is the cost`, stated?.usd === 0.1234 && stated?.source === 'provider', JSON.stringify(stated));
+    const worked = await run({}, paid);
+    check(`${id}:   with none, it is worked out from the list's price`, Math.abs((worked?.usd ?? 0) - 1) < 1e-9 && worked?.source === 'estimate', JSON.stringify(worked));
+    // Runcrate and CoArena list their free models at the paid price: a free turn is not a cost.
+    const free = await run({}, { ...paid, tags: ['free'] });
+    check(`${id}:   and a free model's turn costs nothing, whatever price its list shows`, free?.usd === 0, JSON.stringify(free));
+  }
+}
+
+check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));
+void getPrefs;
+void getStore;
+
+await store.close?.();
+removeTemp(process.env.DATA_DIR);
+
+console.log(
+  failures === 0
+    ? `\n\x1b[32mAll provider-surface checks passed (${passed}).\x1b[0m\n`
+    : `\n\x1b[31m${failures} check(s) failed, ${passed} passed.\x1b[0m\n`,
+);
+process.exit(failures === 0 ? 0 : 1);
