@@ -791,6 +791,14 @@ textarea {
   color: var(--text-dim);
   font-size: 12px;
 }
+/* What its provider keeps, on a model a person has to pick themselves. */
+.model-card__note {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-style: italic;
+}
 .tag {
   padding: 2px 8px;
   border-radius: 999px;

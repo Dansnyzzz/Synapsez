@@ -40,7 +40,7 @@ import { workerStatus, usesInProcessTools, handleIndexPayload } from './localToo
 import { publish, subscribe, poll, forget as forgetScreen } from './screenHub.js';
 import { keyProviderMeta, CATALOG } from './providers/catalog.js';
 import { intakeKey } from './keyIntake.js';
-import { getRecommended, setRecommended, suggestionFor, recommendedWithLabels } from './recommend.js';
+import { getRecommended, setRecommended, suggestable, suggestionFor, recommendedWithLabels } from './recommend.js';
 import { suggestionNotice, markSuggestionSeen, recommendedVersion } from './suggestionNotice.js';
 import { isOwner, permissionsOf, cleanPermissions, mayActOn, requirePermission, requireOwner, can } from './adminRoles.js';
 import {
@@ -2839,8 +2839,8 @@ export function createApp() {
       res.json({
         current,
         options: {
-          free: [{ id: 'auto', label: 'Auto', family: null }, ...free.map(option)],
-          paid: [...CATALOG.map((m) => ({ id: m.id, label: m.label, family: m.provider })), ...paid.map(option)],
+          free: [{ id: 'auto', label: 'Auto', family: null }, ...suggestable(free).map(option)],
+          paid: [...CATALOG.map((m) => ({ id: m.id, label: m.label, family: m.provider })), ...suggestable(paid).map(option)],
         },
       });
     }),

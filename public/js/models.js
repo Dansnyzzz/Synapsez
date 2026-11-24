@@ -3,7 +3,7 @@ import { t, currentLanguage, localeTag } from './i18n.js';
 import { escapeHtml } from './markdown.js';
 import { toast, revealInStrip } from './render.js';
 import { parseQuery, familyLabel } from './search.js';
-import { PROVIDER_FACTS } from './provider-facts.js';
+import { PROVIDER_FACTS, FACT_OF } from './provider-facts.js';
 
 /**
  * The model browser.
@@ -55,6 +55,13 @@ export const PROVIDER_LABEL = {
   google: 'Google',
   ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label])),
 };
+
+// The line on a model's card that says what its provider keeps, for one a person has to pick
+// themselves (provider-facts.js `pickNote`); empty for every other.
+export function pickNoteHtml(model) {
+  const note = FACT_OF.get(String(model?.provider || ''))?.pickNote;
+  return note ? `<span class="model-card__note">${escapeHtml(t(note))}</span>` : '';
+}
 
 /**
  * @param {{ onPick: (id: string) => void, recommended?: () => ({ free?: { id: string, label: string } | null, freeSecond?: { id: string, label: string } | null, paid?: { id: string, label: string } | null } | null) }} options
@@ -287,6 +294,7 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
           <span class="model-card__name">${escapeHtml(model.label)} ${tags.join(' ')}</span>
           <span class="model-card__id">${escapeHtml(model.id)}</span>
           ${meta ? `<span class="model-card__meta">${escapeHtml(meta)}</span>` : ''}
+          ${pickNoteHtml(model)}
         </span>
       </button>`;
   }

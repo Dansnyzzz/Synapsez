@@ -2,7 +2,7 @@ import { getStore } from './store/index.js';
 import { encryptSecret, decryptSecret, needsReseal } from './crypto.js';
 import { providerKeyContext } from './secretContexts.js';
 import { CATALOG } from './providers/catalog.js';
-import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
+import { openAiCompatibleIds, providerEntry, mayBeChosenFor } from './providers/registry.js';
 import { PLUGIN_IDS } from '../public/js/plugins.js';
 import { suggestionFor } from './recommend.js';
 
@@ -273,9 +273,10 @@ async function usableDefaultModel(userId, fallback) {
   // A router's key: the newest free model on that router, OpenRouter first, as the
   // table orders them. Asked by provider: the newest free model of the whole library
   // could be another router's, on an account with no key for it. A router
-  // with an empty library — the daily refresh has not landed yet — falls through.
+  // with an empty library — the daily refresh has not landed yet — falls through. Nor a
+  // provider people pick for themselves (`mayBeChosenFor`): a default is nobody's pick.
   for (const router of openAiCompatibleIds()) {
-    if (!status[router]?.configured) continue;
+    if (!status[router]?.configured || !mayBeChosenFor(router)) continue;
     const [free] = await getStore()
       .listSharedModels({ tier: 'free', sort: 'new', limit: 1, provider: router })
       .catch(() => []);

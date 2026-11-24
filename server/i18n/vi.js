@@ -689,6 +689,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại vào thứ Hai tới. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
   "This model's free allowance for the week is used, and it comes back {0}. Do not try it again before then; tell the user, or use another model.":
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại lúc {0}. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
+  "{0}'s models are used only when a person picks one, so they cannot be suggested to everyone.":
+    'Model của {0} chỉ được dùng khi một người tự chọn, nên không thể gợi ý cho mọi người.',
   "This model's free allowance for the week is used, and it comes back later. Do not try it again before then; tell the user, or use another model.":
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại sau. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
   "This model's free allowance for today is used, and it comes back after 00:00 UTC. Do not try it again before then; tell the user, or use another model.":

@@ -1937,6 +1937,7 @@ export const en = {
   'cloak.provider.google': "Google Gemini",
   'cloak.provider.openrouter': "OpenRouter",
   'cloak.provider.orcarouter': "OrcaRouter",
+  'models.pickNote.coarena': 'CoArena keeps what it is sent and may include it in datasets it licenses; nothing sent can be withdrawn.',
   'cloak.provider.runcrate': "Runcrate",
   'cloak.provider.coarena': "CoArena",
   'cloak.provider.stealth': "Unannounced models",

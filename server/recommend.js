@@ -1,7 +1,7 @@
 import { getStore } from './store/index.js';
 import { CATALOG } from './providers/catalog.js';
 import { ROUTERS, routesOf } from './modelRoutes.js';
-import { providerEntry } from './providers/registry.js';
+import { providerEntry, mayBeChosenFor } from './providers/registry.js';
 
 /** Auto's id (autoPick.js), said here too: settings.js reads this module, and autoPick reads settings. */
 const AUTO_ID = 'auto';
@@ -27,6 +27,9 @@ const AUTO_ID = 'auto';
  * OrcaRouter, so the suggestion goes through whichever the person holds a key for.
  * Holding both, a free model goes through OrcaRouter and a paid one through
  * OpenRouter (owner, 2026-11-04). See `pickRoute`.
+ *
+ * A provider used only when a person picks it (registry.js `onlyWhenPicked`: CoArena, owner
+ * 2026-11-23) is never suggested, whatever is stored here from before that rule.
  */
 
 const SETTING = 'recommended_models';
@@ -50,6 +53,9 @@ export async function getRecommended() {
   };
 }
 
+/** The models of a list an administrator may suggest to everyone: none a person has to pick themselves. */
+export const suggestable = (rows) => rows.filter((row) => mayBeChosenFor(row.id));
+
 /** Whether a model is free: Auto, or a library model priced at nothing. Built-ins never are. */
 async function freeness(id) {
   if (id === AUTO_ID) return { known: true, free: true, label: 'Auto' };
@@ -69,6 +75,12 @@ export async function setRecommended({ free, freeSecond, paid }) {
   const freeId = String(free || '').trim() || AUTO_ID;
   const secondId = String(freeSecond || '').trim() || null;
   const paidId = String(paid || '').trim() || null;
+  for (const id of [freeId, secondId, paidId]) {
+    if (id && !mayBeChosenFor(id)) {
+      const { label } = providerEntry(String(id).split('/')[0]);
+      throw Object.assign(new Error(`${label}'s models are used only when a person picks one, so they cannot be suggested to everyone.`), { status: 400 });
+    }
+  }
   const f = await freeness(freeId);
   if (!f.known) throw Object.assign(new Error('That free model is not in the library.'), { status: 400 });
   if (!f.free) throw Object.assign(new Error('The free suggestion has to be a free model.'), { status: 400 });
@@ -151,6 +163,8 @@ function routeWorks(router, kind, status) {
  * @returns {Promise<string | null>} the id to suggest, or null when this account cannot run it
  */
 export async function pickRoute(id, kind, status, paying, { showing = false } = {}) {
+  // Nobody's to be given: a person picks it, or it is not used.
+  if (!mayBeChosenFor(id)) return null;
   const routes = routesOf(id);
   const allowed = (router) => (showing ? !!status[router]?.configured : (kind === 'paid' ? paying.has(router) : !!status[router]?.configured) && routeWorks(router, kind, status));
   // A first-party model, or Auto: there is one way to it.
@@ -231,7 +245,7 @@ export async function freeFallbackFor(status, currentId, recommended = null) {
 export async function recommendedWithLabels(status = null) {
   const rec = await getRecommended();
   const named = async (id, kind) => {
-    if (!id) return null;
+    if (!id || !mayBeChosenFor(id)) return null;
     const routed = status ? (await pickRoute(id, kind, status, new Set(), { showing: true })) || id : id;
     const about = await freeness(routed);
     return about.known ? { id: routed, label: about.label } : null;

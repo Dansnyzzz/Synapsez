@@ -1,6 +1,6 @@
 import { streamCompletion } from './providers/index.js';
 import { resolveModel, priceTurn } from './providers/catalog.js';
-import { providerEntry } from './providers/registry.js';
+import { providerEntry, mayBeChosenFor } from './providers/registry.js';
 import { getApiKeys, maskPersonalFor, providerPrivacyFor } from './settings.js';
 import { getStore } from './store/index.js';
 import { record as recordUsage } from './usage.js';
@@ -22,10 +22,12 @@ import { googleDataInScope } from './googleData.js';
  *
  * **Which model looks, in order, all free and none needing a new key:**
  *
- *  1. The free vision models in the library — OpenRouter's and OrcaRouter's —
- *     ranked by family (below), each tried until one answers, through the key
- *     the account already holds for Auto. The library is refreshed daily, so
- *     this follows whatever is free this week rather than a list in the code.
+ *  1. The free vision models in the library, of every provider in the table the
+ *     account can reach, ranked by family (below), each tried until one answers,
+ *     through a key it already has. Not a provider people pick for themselves
+ *     (registry.js `mayBeChosenFor`): the person chose neither the model nor to
+ *     send the picture there. The library is refreshed daily, so this follows
+ *     whatever is free this week rather than a list in the code.
  *  2. Gemini, only when the account happens to hold a Google key already. It
  *     reads a PDF as a PDF.
  *  3. Tesseract OCR (ocr.js), right here, with no key at all: the words only,
@@ -108,14 +110,14 @@ export async function visionEngines(userId) {
     return reach.get(provider);
   };
 
-  // The free library models first, through the OpenRouter key the account
-  // already holds for Auto — no second key to go and get.
+  // The free library models first, through whichever keys the account already
+  // holds — no second key to go and get.
   const rows = (await freeVisionRows())
     .slice()
     .sort((a, b) => rank(a.model) - rank(b.model) || (Number(b.context) || 0) - (Number(a.context) || 0));
   for (const row of rows) {
     if (engines.length >= MAX_TRIES) break;
-    if (!lendableUnder(privacy, row.provider)) continue;
+    if (!mayBeChosenFor(row.id) || !lendableUnder(privacy, row.provider)) continue;
     if (!(await canReach(row.provider))) continue;
     try {
       engines.push(resolveModel(row.id, row));

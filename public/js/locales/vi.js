@@ -1922,6 +1922,7 @@ export const vi = {
   'cloak.provider.google': "Google Gemini",
   'cloak.provider.openrouter': "OpenRouter",
   'cloak.provider.orcarouter': "OrcaRouter",
+  'models.pickNote.coarena': 'CoArena giữ lại những gì được gửi và có thể đưa vào bộ dữ liệu họ cấp phép; đã gửi thì không rút lại được.',
   'cloak.provider.runcrate': "Runcrate",
   'cloak.provider.coarena': "CoArena",
   'cloak.provider.stealth': "Model giấu tên",

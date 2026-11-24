@@ -317,6 +317,109 @@ section('pictures: free vision models of every provider in the library, pictures
   }
 }
 
+section('CoArena is used only when a person picks it: one check for every chooser');
+{
+  // The owner, 2026-11-23: "Only if they pick it". Auto, the administrators' suggestions, fallbacks,
+  // borrowed eyes and announcements choose for somebody; none of them may choose CoArena.
+  check('the entry says so, for CoArena and no other', same(TABLE.filter((id) => ENTRY(id).onlyWhenPicked === true), ['coarena']));
+  check('  and one question answers it for every chooser', registry.mayBeChosenFor?.('coarena/gpt-6-luna') === false && registry.mayBeChosenFor?.('runcrate/x') === true && registry.mayBeChosenFor?.('auto') === true && registry.mayBeChosenFor?.('anthropic/claude-opus-5') === true);
+  const LUNA = 'coarena/gpt-6-luna';
+  const KIMI = 'coarena/kimi-k3';
+  const FLASH = 'runcrate/DeepSeek-V4.1-Flash';
+  const released = (daysAgo) => new Date(Date.now() - daysAgo * DAY).toISOString();
+  const listed = (id, isFree, releasedAt) => ({ id, provider: id.split('/')[0], model: id.slice(id.indexOf('/') + 1), family: 'other', label: id.split('/').pop(), context: 128_000, priceIn: 0.1, priceOut: 0.2, isFree, vision: true, releasedAt });
+  // The newest of everything is CoArena's: a chooser that takes the newest would take it.
+  await store.upsertModels([listed(LUNA, true, released(0)), listed(KIMI, false, released(0)), listed(FLASH, true, released(2)), listed('runcrate/DeepSeek-V4.1', false, released(2))]);
+  const only = await newUser({ coarena: KEYS.coarena });
+  const both = await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate });
+  const recommend = await import('../server/recommend.js');
+  const status = async (user) => providerStatus(user.id);
+  const refusedBy = (promise) => promise.then(() => 'taken', (err) => err.message);
+
+  // 1. Auto.
+  const { pickAutoModel, resolveForUser, NO_AUTO_MESSAGE } = await import('../server/autoPick.js');
+  check('Auto: not on an account whose only key is CoArena\'s', (await pickAutoModel(only.id)) === null && (await refusedBy(resolveForUser(only.id, 'auto'))) === NO_AUTO_MESSAGE);
+  const withRouter = await newUser({ coarena: KEYS.coarena, openrouter: KEYS.openrouter });
+  check('  and with OpenRouter\'s beside it, Auto is OpenRouter\'s', (await pickAutoModel(withRouter.id))?.provider === 'openrouter');
+
+  // 2. The administrators' three suggestions.
+  const said = 'CoArena\'s models are used only when a person picks one, so they cannot be suggested to everyone.';
+  for (const choice of [{ free: LUNA }, { free: 'auto', freeSecond: LUNA }, { free: 'auto', paid: KIMI }]) check(`an administrator cannot suggest it (${Object.keys(choice).pop()})`, (await refusedBy(recommend.setRecommended(choice))) === said, await refusedBy(recommend.setRecommended(choice)));
+  const { translateMessage } = await import('../server/i18n/index.js');
+  check('  said in Vietnamese too', translateMessage(said, 'vi') === 'Model của CoArena chỉ được dùng khi một người tự chọn, nên không thể gợi ý cho mọi người.', translateMessage(said, 'vi'));
+  const offered = [listed(LUNA, true), listed(FLASH, true)].map((row) => ({ ...row, is_free: true }));
+  check('  nor is it among what an administrator is offered to choose from', same(recommend.suggestable?.(offered)?.map((row) => row.id), [FLASH]) && /suggestable\(free\)/.test(read('server/app.js')) && /suggestable\(paid\)/.test(read('server/app.js')));
+
+  // 3. A choice kept from before the rule: skipped, wherever it is read.
+  await store.setSetting('recommended_models', { free: LUNA, freeSecond: FLASH, paid: KIMI, version: 'before' });
+  check('a suggestion kept from before is not made', (await recommend.suggestionFor(await status(only))) === null, JSON.stringify(await recommend.suggestionFor(await status(only))));
+  check('  the next one is, to an account that can run it', (await recommend.suggestionFor(await status(both)))?.id === FLASH);
+  const marks = await recommend.recommendedWithLabels(await status(both));
+  check('  and the picker marks none of it as suggested', marks.free === null && marks.paid === null && marks.freeSecond?.id === FLASH, JSON.stringify(marks));
+
+  // 4. The free fallback when a model stops answering.
+  check('the free fallback: never CoArena, whatever was chosen first', (await recommend.freeFallbackFor(await status(both), 'openrouter/lab/model:free')) === FLASH && (await recommend.freeFallbackFor(await status(only), FLASH)) === null);
+
+  // 5. The default model of somebody who has chosen none.
+  await store.setSetting('recommended_models', { free: 'auto', freeSecond: null, paid: null, version: 'after' });
+  const firstOnly = (await getPrefs(only.id)).defaultModel;
+  const firstBoth = (await getPrefs(both.id)).defaultModel;
+  check('the default of an account that chose none: not CoArena, even when it is its only key', !String(firstOnly).startsWith('coarena/'), firstOnly);
+  check('  and another provider\'s free model where there is one', String(firstBoth).startsWith('runcrate/'), firstBoth);
+
+  // 6. Eyes lent to a model that has none.
+  const { visionEngines } = await import('../server/vision.js');
+  const eyes = (await visionEngines(both.id)).map((entry) => entry.provider);
+  check('eyes lent to a model that has none: never CoArena\'s', !eyes.includes('coarena'), eyes.join());
+
+  // 7. "A new free model is out", with a button that moves the default.
+  const { pendingAnnouncement } = await import('../server/modelNews.js');
+  const news = await pendingAnnouncement(both.id, { tier: 'free', current: 'auto' });
+  const paidNews = await pendingAnnouncement(both.id, { tier: 'paid', current: 'auto' });
+  check('an announced model is never one of CoArena\'s, however new', news?.id !== LUNA && String(news?.id || 'runcrate/').startsWith('runcrate/') && !String(paidNews?.id || '').startsWith('coarena/'), `${news?.id} ${paidNews?.id}`);
+
+  // 8. The turn itself: a free model that stops answering is followed by another, never CoArena's.
+  await store.setSetting('recommended_models', { free: LUNA, freeSecond: null, paid: null, version: 'before' });
+  const { runAgent } = await import('../server/agent.js');
+  const chat = await store.createChat(both.id, { id: 'c-surfaces-1', title: 'Fallback' });
+  await store.appendMessage(both.id, chat.id, { id: 'm-surfaces-1', role: 'user', text: 'Hello.' });
+  const entries = [];
+  const stream = async function* failing(opts) {
+    entries.push(opts.entry.id);
+    throw Object.assign(new Error('The model is not answering.'), { upstream: true, status: 503 });
+  };
+  await runAgent({ userId: both.id, user: both, chatId: chat.id, modelId: FLASH, emit: () => {}, stream }).catch(() => {});
+  check('a turn whose free model stops answering never moves to CoArena', entries.length > 0 && entries.every((id) => !id.startsWith('coarena/')), entries.join());
+  await store.setSetting('recommended_models', { free: 'auto', freeSecond: null, paid: null, version: 'after' });
+
+  // And a person's own pick does go there, on their key or on the shared one.
+  const { streamCompletion } = await import('../server/providers/index.js');
+  const fake = fakeOpenAI({ base: ENTRY('coarena').baseURL, turns: [{ text: 'Hello.' }] });
+  const restore = serve([fake]);
+  process.env.COARENA_API_KEY = `coa_${'Dz9eP4lO2y'.repeat(3)}Dz`;
+  process.env.COARENA_FREE_MINUTE = '1000';
+  try {
+    const entry = { id: LUNA, provider: 'coarena', model: 'gpt-6-luna', label: 'Luna', context: 128_000, maxOutput: 1_000, price: { in: 0.1, out: 0.2 }, tags: ['free'] };
+    const none = await newUser();
+    for (const person of [only, none]) for await (const _ of streamCompletion({ userId: person.id, entry, system: 'x', messages: [{ role: 'user', text: 'Hi' }], privacy: 'standard', maskPersonal: false, effort: 'low' })) { /* read */ }
+  } finally {
+    restore();
+    delete process.env.COARENA_API_KEY;
+    delete process.env.COARENA_FREE_MINUTE;
+  }
+  check('a person\'s own pick goes there, with their own key or the shared one', same(fake.chats().map((request) => request.headers.get('authorization')), [`Bearer ${KEYS.coarena}`, `Bearer coa_${'Dz9eP4lO2y'.repeat(3)}Dz`]), fake.chats().length);
+
+  // What the picker says before somebody picks one.
+  const models = await import('../public/js/models.js');
+  for (const id of TABLE.filter((one) => ENTRY(one).onlyWhenPicked)) {
+    const note = FACT(id)?.pickNote;
+    check(`${id}: the picker says, in one line, what is kept — in both languages`, !!note && /keeps what it is sent/.test(en[note] || '') && /datasets it licenses/.test(en[note]) && /withdrawn/.test(en[note]) && /giữ lại/.test(vi[note] || '') && /bộ dữ liệu/.test(vi[note]) && /rút lại/.test(vi[note]), en[note] || '(none)');
+    const html = models.pickNoteHtml?.({ provider: id }) || '';
+    check(`${id}:   drawn on its models' cards`, /model-card__note/.test(html) && /keeps what it is sent/.test(html) && /\$\{pickNoteHtml\(model\)\}/.test(read('public/js/models.js')), html);
+  }
+  check('  and on no other provider\'s', ['openrouter', 'runcrate', 'google'].every((id) => (models.pickNoteHtml?.({ provider: id }) ?? 'missing') === ''));
+}
+
 section('the boot warning: every deployment key, said honestly');
 {
   const shared = await load('../server/sharedKeys.js');

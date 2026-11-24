@@ -8,6 +8,8 @@
 // `note` is the locale key Settings shows under the provider's keys, or null. `console` is where
 // a key is made, and `usage` where its figures are shown, when that is another page. `guide.clip`
 // is null until its recording is made; the guide shows `POSTER` in its place meanwhile.
+// `pickNote` is the locale key of the line the model picker shows on each of its models, for a
+// provider used only when a person picks it (registry.js `onlyWhenPicked`): what it keeps.
 export const PROVIDER_FACTS = [
   {
     id: 'openrouter',
@@ -55,6 +57,8 @@ export const PROVIDER_FACTS = [
     console: 'https://coarena.ai/account/api',
     site: 'coarena.ai',
     note: null,
+    // Its terms, read 2026-11-23: it stores every prompt and reply, may license them on, and "You cannot withdraw what you send."
+    pickNote: 'models.pickNote.coarena',
     guide: { clip: null, page: 'coarena.ai/account/api', width: 1280, height: 720, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
 ];

@@ -73,6 +73,7 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {{ free: number, paid: number } | null} routeRank  for a model several routers list: its place in the order a suggestion is reached through (recommend.js); null for one that is no router
  * @property {boolean} freeTierGated     its free models refuse a workspace that has not paid enough
  * @property {boolean} oneAccountOneKey  two keys of one account share its limits, so the second is refused
+ * @property {boolean} [onlyWhenPicked]  nothing may choose it for anybody: Auto, a suggestion, a fallback, a default (`mayBeChosenFor`)
  * @property {number} [usualMaxTokens]   the most a turn asks for unless it needs a long output: a provider that bills the whole limit
  * @property {(key: string, get: KeyGet) => Promise<KeyCheck>} checkKey
  */
@@ -563,6 +564,11 @@ const COARENA = {
   // (its docs say 30), 2 at once, and $1 of use a day at list prices — held and billed by each
   // call's max_tokens — reset at 00:00 UTC. No count of requests a day.
   limits: { kind: 'daily', resetsAt: '00:00Z', perMinute: 10, concurrent: 2, usdPerDay: 1 },
+  // The owner, 2026-11-23: "Only if they pick it". Its terms keep every prompt and reply and may
+  // license them on, and nothing sent can be withdrawn — so Auto, suggestions, defaults, fallbacks,
+  // borrowed eyes and guests never route here, on anybody's key. Only a person's own pick does, and
+  // the picker says what it keeps (provider-facts.js `pickNote`).
+  onlyWhenPicked: true,
   // Its docs: a call "that ends early: Billed for the input sent and for the whole output limit the
   // call was given", and each call in flight holds dollars of the day's $1 by its max_tokens. With
   // none, its default is 8,192. So that is what a turn asks for, not the 32,000 its rows come to;
@@ -643,6 +649,10 @@ export const openAiCompatibleIds = () => Object.keys(OPENAI_COMPATIBLE);
 
 // The providers Settings offers a key for: Google, then the table's own.
 export const offeredKeyProviders = () => ['google', ...openAiCompatibleIds().filter((id) => OPENAI_COMPATIBLE[id].offeredInSettings)];
+
+// Whether a model may be chosen for somebody who did not pick it themselves. Every chooser asks this:
+// recommend.js, settings.js (the default), vision.js, modelNews.js — and Auto is OpenRouter's router.
+export const mayBeChosenFor = (id) => providerEntry(String(id || '').split('/')[0])?.onlyWhenPicked !== true;
 
 // What a provider's refusal says, as its entry reads it: the one reader of these words. A
 // provider with an adapter of its own (Anthropic, OpenAI, Google) is read by none of them:

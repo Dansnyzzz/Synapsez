@@ -813,22 +813,25 @@ section('Google data is never sent to any of them');
   check('of the table, only OpenRouter may receive it', same(receivers, ['openrouter']), JSON.stringify(receivers));
 }
 
-section('Settings offers them, and Auto\'s suggestion may land on their free models');
+section('Settings offers them, and an administrator\'s suggestion may land on Runcrate\'s free models — never on CoArena\'s');
 {
   const { PROVIDERS, OFFERED_KEY_PROVIDERS, keyProviderMeta } = await import('../server/providers/catalog.js');
   check('each is a provider with its name, hint and keys page', NEW.every((id) => same(PROVIDERS[id], { label: LABEL[id], keyHint: entry(id)?.keyHint, console: entry(id)?.console })), JSON.stringify(NEW.map((id) => PROVIDERS[id])));
   check('  offered in Settings to an account that holds no key', NEW.every((id) => OFFERED_KEY_PROVIDERS.includes(id)) && same(Object.keys(keyProviderMeta({})), ['google', 'openrouter', 'orcarouter', ...NEW]), Object.keys(keyProviderMeta({})).join());
   const { setRecommended, suggestionFor, freeFallbackFor } = await import('../server/recommend.js');
-  const FIRST = 'coarena/gpt-6-luna';
+  // The owner, 2026-11-23: CoArena only when a person picks it (test/provider-surfaces holds every chooser to it).
+  const COARENA_ONE = 'coarena/gpt-6-luna';
+  const FIRST = 'runcrate/GLM-5.3-Flash';
   const SECOND = 'runcrate/DeepSeek-V4.1-Flash';
+  const refusedCoarena = await setRecommended({ free: COARENA_ONE, freeSecond: SECOND }).then(() => 'set', (err) => err.message);
+  check('an administrator may not choose CoArena\'s free models as the suggestion', refusedCoarena === 'CoArena\'s models are used only when a person picks one, so they cannot be suggested to everyone.', refusedCoarena);
   const chosen = await setRecommended({ free: FIRST, freeSecond: SECOND }).then(() => 'set', (err) => err.message);
-  check('an administrator may choose their free models as the suggestion', chosen === 'set', chosen);
-  const withCoarena = await suggestionFor(await providerStatus(await newUser({ coarena: KEYS.coarena })));
-  check('an administrator\'s free choice on CoArena is suggested to an account with a CoArena key', withCoarena?.id === FIRST && withCoarena?.kind === 'free', JSON.stringify(withCoarena));
+  check('and may choose Runcrate\'s', chosen === 'set', chosen);
+  check('  an account with a CoArena key alone is suggested nothing', (await suggestionFor(await providerStatus(await newUser({ coarena: KEYS.coarena })))) === null);
   const withRuncrate = await suggestionFor(await providerStatus(await newUser({ runcrate: KEYS.runcrate })));
-  check('  and the second, on Runcrate, to one with a Runcrate key', withRuncrate?.id === SECOND, JSON.stringify(withRuncrate));
-  check('  and is the free fallback when the first stops answering', (await freeFallbackFor(await providerStatus(await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate })), FIRST)) === SECOND);
-  const refusedPaid = await setRecommended({ free: 'coarena/kimi-k3' }).then(() => 'set', (err) => err.message);
+  check('  one with a Runcrate key, Runcrate\'s first choice', withRuncrate?.id === FIRST && withRuncrate?.kind === 'free', JSON.stringify(withRuncrate));
+  check('  and the second is the free fallback when the first stops answering', (await freeFallbackFor(await providerStatus(await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate })), FIRST)) === SECOND);
+  const refusedPaid = await setRecommended({ free: 'runcrate/DeepSeek-V4.1' }).then(() => 'set', (err) => err.message);
   check('  while a model its list prices is never a free suggestion', refusedPaid === 'The free suggestion has to be a free model.', refusedPaid);
   await setRecommended({ free: 'auto' });
 }
