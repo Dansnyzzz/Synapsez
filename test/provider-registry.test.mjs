@@ -180,6 +180,16 @@ section('each refusal read in plain kinds, agreeing with how the key loop grades
   const graded = classify(failure(429, { code: 'free_rate_limited', metadata: { reason: 'err_free_rate' } }, new Headers({ 'retry-after': '41' })), 'orcarouter');
   check('  told whose error it is, it grades by that entry', graded.kind === 'RATE_LIMITED' && graded.retryAfterMs === 41_000, JSON.stringify(graded));
   check('  and an OrcaRouter word on another router\'s error is that router\'s to read, not OrcaRouter\'s', classify(failure(400, { code: 'free_rate_limited', metadata: { reason: 'err_free_prompt_cap' } }), 'openrouter').kind === 'FATAL');
+  // Review m7: OrcaRouter's free window as it came live — 429, its reason, 30008 s in the body and the header.
+  const live = failure(429, {
+    code: 'free_rate_limited',
+    type: 'rate_limit_error',
+    message: 'Free model capacity is limited right now. Retry shortly, or add credit to skip the queue.',
+    metadata: { reason: 'err_free_rate', retry_after_seconds: 30008, buy_credits_url: 'https://www.orcarouter.ai/console/billing' },
+  }, new Headers({ 'retry-after': '30008', 'x-should-retry': 'false' }));
+  const liveGraded = classify(live, 'orcarouter');
+  check('OrcaRouter\'s live free-window refusal is a rest of about 8.3 h for this key', liveGraded.kind === 'RATE_LIMITED' && liveGraded.retryAfterMs === 30_008_000, JSON.stringify(liveGraded));
+  check('  read the same without its provider named', classify(live).kind === 'RATE_LIMITED' && classify(live).retryAfterMs === 30_008_000);
   // Review m3: a retry-after-ms of nothing, or of more than a day, is no answer: Retry-After is read instead.
   const headersOf = (bag) => (name) => bag[name] ?? null;
   const zeroMs = registry.statedWait?.(headersOf({ 'retry-after-ms': '0', 'retry-after': '30' }));

@@ -467,6 +467,9 @@ section('refusals of what is not the key: the model, the account, a long prompt,
   // OpenAI's codes are its own: a provider with an adapter of its own is not read with the table's words.
   const openaiQuota = classify(Object.assign(new Error('You exceeded your current quota'), { status: 429, error: { code: 'insufficient_quota' } }), 'openai');
   check('OpenAI\'s insufficient_quota is not read as CoArena\'s spent day', openaiQuota.kind === 'RATE_LIMITED' && !openaiQuota.resetsAt, JSON.stringify(openaiQuota));
+  // Review m2: even a code only a table provider uses is not read off a first-party provider's error.
+  const openaiOff = classify(Object.assign(new Error('400 model_off'), { status: 400, error: { code: 'model_off', message: 'off' } }), 'openai');
+  check('  nor a first-party error that happens to carry model_off: the table\'s words are the table\'s', openaiOff.kind === 'FATAL', JSON.stringify(openaiOff));
 }
 
 section('Runcrate\'s abuse guard: a key told its week is spent is not asked again, by any instance');
