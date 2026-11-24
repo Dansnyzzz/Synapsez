@@ -20,7 +20,15 @@ const REDACTED = '[redacted]';
 // a provider added to the table has its keys stripped the day it is added — as Runcrate's
 // rc_live_… and CoArena's coa_… were not, until 1.36.0's review. isolation.test fails any
 // provider whose keys have no shape to strip by.
-const TABLE_KEYS = PROVIDER_FACTS.filter((fact) => fact.keyShape instanceof RegExp).map(
+//
+// But only a shape that ends in an unbroken run of key characters — letters, digits, `_`, `-` —
+// and has no `\S`, `.` or negated class anywhere. A shape that recognises a key pasted in a box
+// may be loose: OpenRouter's `\S{6,}`, unanchored, ran to the next space, and stripped
+// "sk-or-not-to-be," and every regex quoting a key's prefix (review R1). Those keys are stripped
+// by the `sk-` rule below anyway; a loose shape is simply not used here, and isolation.test holds
+// every pattern in this file to the rule.
+const endsInKeyRun = (source) => !/\\[SWs]|(?<!\\)\.|\[\^/.test(source) && /\[[A-Za-z0-9_\\-]+\](?:\{\d+(?:,\d*)?\}|\+)\$?$/.test(source);
+const TABLE_KEYS = PROVIDER_FACTS.filter((fact) => fact.keyShape instanceof RegExp && endsInKeyRun(fact.keyShape.source)).map(
   (fact) => new RegExp(`\\b${fact.keyShape.source.replace(/^\^/, '').replace(/\$$/, '')}`, 'g'),
 );
 
@@ -122,3 +130,6 @@ export function redactSecrets(input) {
 
 /** True when the text still contains something that looks like a credential. */
 export const looksSecret = (input) => redactSecrets(input).found.length > 0;
+
+/** Exposed for the suite that holds every key pattern to ending in a run of key characters. */
+export const __testing = { KNOWN_KEYS };

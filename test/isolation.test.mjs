@@ -600,6 +600,35 @@ section('secret redaction');
   }
   for (const fact of PROVIDER_FACTS) check(`${fact.id}: its keys have a shape, so a leaked one can be found`, fact.keyShape instanceof RegExp);
 
+  /*
+   * A shape that recognises a key pasted in a box may be loose; a pattern that strips keys out of
+   * running text may not. One built from OpenRouter's `\S{6,}` ran to the next space, so
+   * "sk-or-not-to-be," and a regex quoting a key's prefix were redacted — and redactSecrets is a
+   * gate too: bot memory, skill upload and memory tidying refuse what it changes (review R1,
+   * 1.36.0). So every key pattern must end in an unbroken run of key characters — letters, digits,
+   * `_` and `-`, never `\S`, `.`, or a negated class — and stop there. The private-key block is the
+   * one exception: its own END line bounds it.
+   */
+  const { __testing: redaction } = await import('../server/redact.js');
+  const patterns = redaction?.KNOWN_KEYS || [];
+  const LOOSE = /\\[SWs]|(?<!\\)\.|\[\^/;
+  const KEY_RUN_END = /\[(?:A-Z|a-z|0-9|_|-|\\-)+\](?:\{\d+(?:,\d*)?\}|\+)(?:\\b)?$/;
+  const loose = patterns.filter((pattern) => !/^-----BEGIN /.test(pattern.source) && (LOOSE.test(pattern.source) || !KEY_RUN_END.test(pattern.source)));
+  check('every key pattern ends in an unbroken run of key characters, and runs no further', patterns.length > 9 && loose.length === 0, loose.map(String).join(' | ') || `${patterns.length} patterns`);
+  const untouched = [
+    'To be sk-or-not-to-be, that is the question.',
+    'the sk-orca-pod-whales video',
+    'k.startsWith("sk-or-v1-")&&k.length>20',
+    String(PROVIDER_FACTS.find((fact) => fact.id === 'openrouter')?.keyShape),
+  ];
+  for (const text of untouched) {
+    const out = redactSecrets(text);
+    check(`  untouched: ${text}`, out.text === text && out.found.length === 0, out.text);
+  }
+  // While a real key beside them is still stripped, and nothing around it.
+  const line = `{"openrouter":"sk-or-v1-${'f3'.repeat(32)}","orcarouter":"sk-orca-${'Ab3dE6gH9k'.repeat(4)}","note":"keep me"}`;
+  check('  a JSON line with real keys keeps everything but the keys', redactSecrets(line).text === '{"openrouter":"[redacted]","orcarouter":"[redacted]","note":"keep me"}', redactSecrets(line).text);
+
   check('it says what it removed', caught('sk-ant-' + 'f'.repeat(40)));
   check('ordinary prose is untouched', redactSecrets('Remember that Alice prefers CSV exports.').found.length === 0);
   // The generic `sk-` rule has to stay off hyphenated English, or every note
