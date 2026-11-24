@@ -60,7 +60,7 @@ const checksOn = () => !/^(0|false|no|off)$/i.test(String(process.env.KEY_CHECKS
  * outage). `paid` is true when the account has paid for credit, false when it
  * never has, null when the provider does not say.
  *
- * @returns {Promise<{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string }>}
+ * @returns {Promise<{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string, modelsOff?: string[] }>}
  */
 export async function inspectKey(provider, key, { fetchImpl = fetch } = {}) {
   if (!checksOn()) return { ok: null };
@@ -160,7 +160,7 @@ export async function intakeKey(userId, asked, value, { fetchImpl = fetch } = {}
       }
     }
 
-    const meta = { account: check.account ?? null, paid: check.paid ?? null, freeTier: check.freeTier ?? null, checkedAt: check.ok ? new Date().toISOString() : null };
+    const meta = { account: check.account ?? null, paid: check.paid ?? null, freeTier: check.freeTier ?? null, checkedAt: check.ok ? new Date().toISOString() : null, ...(check.modelsOff ? { modelsOff: check.modelsOff, modelsOffAt: new Date().toISOString() } : {}) };
     // Added to the list as it is now, read again inside addApiKey — not set over
     // a list read before the checks above, which could be seconds old (HAR-008).
     await addApiKey(userId, provider, secret, meta);

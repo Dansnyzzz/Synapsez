@@ -1,9 +1,9 @@
-import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
 import { log } from './util/trace.js';
 import { periodOf, freeTierOnly, num, numIn, noDatabase } from './freeTierPeriod.js';
 import { monthShares, searchShareOf, machineShareOf, searchBucket, machineBucket, noteArrival } from './freeShares.js';
 import { providerEntry } from './providers/registry.js';
+import { providerLive, keyHash } from './providerLive.js';
 import { poolWindow, capacityOf, poolLimit, keyBucket, keyEntry, keyUsage, ceilingOf, countPaid, noteUse, creditBucket, paidKeyOf, poolReport } from './keyPool.js';
 
 // Moved to freeTierPeriod.js so keyPool.js can read them without importing this file; still exported here.
@@ -95,7 +95,7 @@ const share = (fraction, name) => ({ per: 'month', share: fraction, env: name })
 /**
  * Each service's ceiling and the period it resets on.
  *
- * @type {Record<string, { per: string, limit?: () => number, pooled?: boolean, billed?: boolean, always?: boolean, share?: number, env?: string }>}
+ * @type {Record<string, { per: string, limit?: () => number, pooled?: boolean, billed?: boolean, always?: boolean, share?: number, env?: string, live?: string, liveEnv?: string }>}
  */
 const TIERS = {
   exa: pooled('exa'),
@@ -132,12 +132,14 @@ const TIERS = {
   //     2026-11-23): a backstop of 1,000 a week (RUNCRATE_FREE_WEEKLY). Its own
   //     free_allowance_used marks the week used up.
   //   - CoArena (measured 2026-11-23 on the deployment's account): 10 requests a minute per
-  //     key, per account and per model, so 9 a minute (COARENA_FREE_MINUTE); 2 at once (see
-  //     `takeProviderCall`). Its day is $1 of use at list prices, not a count: its own
-  //     insufficient_quota marks the day used up, and 1,000 a day (COARENA_FREE_DAILY) is only a
-  //     backstop. Reading the minute's figure from its /key answer is Task 2b's.
+  //     key, per account and per model, where its docs say 30. So the minute's ceiling is what the
+  //     deployment's key last said of itself, the smallest of the three less one (`live`,
+  //     providerLive.js: read with the catalogue), 9 until it has said, and the owner's own figure
+  //     over both (COARENA_FREE_MINUTE); 2 at once (see `takeProviderCall`). Its day is $1 of use
+  //     at list prices, not a count: its own insufficient_quota marks the day used up, and 1,000 a
+  //     day (COARENA_FREE_DAILY) is only a backstop.
   runcrate: { per: 'week', limit: () => num('RUNCRATE_FREE_WEEKLY', 1_000) },
-  coarena_minute: { per: 'minute', limit: () => num('COARENA_FREE_MINUTE', 9) },
+  coarena_minute: { per: 'minute', live: 'coarena', liveEnv: 'COARENA_FREE_MINUTE', limit: () => num('COARENA_FREE_MINUTE', 9) },
   coarena: { per: 'day', limit: () => num('COARENA_FREE_DAILY', 1_000) },
 };
 
@@ -175,6 +177,17 @@ async function shareLimit(tier, now) {
   return Math.floor((await poolLimit('firecrawl', now)) * tier.share + 1e-6);
 }
 
+// The ceiling of a service counted by period alone, as it stands: a share of the keys' credits; the
+// minute a provider's key last said of itself, less one, unless the owner set a figure; or its own.
+async function limitNow(tier, now) {
+  if (tier.share) return shareLimit(tier, now);
+  if (tier.live && numIn(process.env, tier.liveEnv, null) === null) {
+    const perMinute = (await providerLive(tier.live))?.perMinute;
+    if (perMinute > 0) return Math.max(1, perMinute - 1);
+  }
+  return tier.limit();
+}
+
 /** A ceiling to say when the count cannot be read: one key's default, as before several keys. */
 function defaultLimit(service) {
   const tier = TIERS[service];
@@ -200,7 +213,7 @@ export async function allowance(service, now = new Date()) {
       const { left, limit } = await capacityOf(service, now);
       return { left, limit };
     }
-    const limit = tier.share ? await shareLimit(tier, now) : tier.limit();
+    const limit = await limitNow(tier, now);
     const used = await getStore().readCounter(bucketOf(service, now).bucket);
     return { left: Math.max(0, limit - used), limit };
   } catch (err) {
@@ -254,7 +267,7 @@ export async function take(service, amount, now = new Date(), { keyId = 'env', p
     } else if (tier.pooled) {
       fits = total <= (await ceilingOf(service, await keyEntry(service, keyId), now));
     } else {
-      fits = total <= (tier.share ? await shareLimit(tier, now) : tier.limit());
+      fits = total <= (await limitNow(tier, now));
     }
     if (fits) {
       if (tier.pooled) noteUse(service, keyId, amount);
@@ -432,7 +445,6 @@ async function closeOne(provider) {
 // administrators read why there and on the Free allowances page, with no key text.
 const REFUSED_SETTING = 'deployment_key_refused';
 export const REFUSAL_HOLD_MS = 24 * 3_600_000;
-const keyHash = (key) => crypto.createHash('sha256').update(String(key)).digest('base64url').slice(0, 16);
 // The provider's code as a reason a person reads: what the account must do.
 const WHY_OF = { free_tier_card_required: 'card', github_link_required: 'github', model_api_terms_required: 'terms' };
 const whyOf = (reason) => WHY_OF[reason] || (['card', 'github', 'terms'].includes(reason) ? reason : 'other');
@@ -575,7 +587,7 @@ export async function freeTierReport(now = new Date()) {
       limit = sum?.limit ?? limit;
     } else {
       used = await getStore().readCounter(bucketOf(service, now).bucket).catch(() => null);
-      if (tier.share) limit = await shareLimit(tier, now).catch(() => limit);
+      limit = await limitNow(tier, now).catch(() => limit);
     }
     rows.push({ service, per: tier.per, limit, used, resets: ends.toISOString() });
   }

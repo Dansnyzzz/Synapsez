@@ -1,5 +1,6 @@
 import { getStore } from './store/index.js';
-import { getApiKeys } from './settings.js';
+import { getApiKeys, ownModelsOff } from './settings.js';
+import { hiddenModels, readProviderLive, keepProviderLive } from './providerLive.js';
 import { CATALOG, resolveModel } from './providers/catalog.js';
 import { log } from './util/trace.js';
 import { lastLocalHour } from './util/zone.js';
@@ -498,6 +499,8 @@ const fetchOpenRouterCatalogue = () => fetchCatalogue(OPENROUTER_MODELS, 'OpenRo
  */
 export async function refreshLibrary() {
   const sources = readableSources();
+  // Beside the lists: what each provider's key says of its limits and the models it has off (providerLive.js).
+  const live = readProviderLive();
   const lists = await Promise.allSettled(sources.map(({ provider, url, headers }) => fetchCatalogue(url, provider, headers)));
   const listOf = (name) => {
     const at = sources.findIndex((source) => source.provider === name);
@@ -544,6 +547,7 @@ export async function refreshLibrary() {
   }
 
   await getStore().upsertModels(models);
+  await keepProviderLive(await live);
 
   /**
    * And forget what the source has stopped listing.
@@ -689,15 +693,22 @@ export async function resolve(id) {
 
 /**
  * The picker's data: built-in first-party models plus the shared library,
- * already filtered and sorted by the database.
+ * already filtered and sorted by the database. Without the models a provider has
+ * turned off for whoever is asking (`userId`): off is not withdrawn, so they stay
+ * in the library and only this list leaves them out (providerLive.js).
+ *
+ * @param {any} filters
+ * @param {{ userId?: string | null }} [who]
  */
-export async function browse(filters) {
+export async function browse(filters, { userId = null } = {}) {
   const store = getStore();
-  const [shared, families, status] = await Promise.all([
+  const [rows, families, status, hidden] = await Promise.all([
     store.listSharedModels(filters),
     store.modelFamilies(),
     store.modelLibraryStatus(),
+    (async () => hiddenModels(userId ? await ownModelsOff(userId) : {}))().catch(() => new Set()),
   ]);
+  const shared = rows.filter((m) => !hidden.has(m.id));
 
   return {
     // Every price here is what the person pays: the provider's rate plus this

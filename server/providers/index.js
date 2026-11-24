@@ -13,11 +13,13 @@ import {
   providerPrivacyFor,
   maskPersonalFor,
   setKeyMeta,
+  noteModelsOff,
   keyFreeUntil,
 } from '../settings.js';
 import { resolveModel, PROVIDERS, isFreeEntry } from './catalog.js';
 import { providerEntry, readRefusal, resetMoment, statedWait } from './registry.js';
 import { freeTierOnly, takeProviderCall, providerSpent, markKeyRefused, REFUSAL_HOLD_MS } from '../freeTier.js';
+import { noteModelOff } from '../providerLive.js';
 import { log } from '../util/trace.js';
 import { startChatSpan } from '../util/genaiSpan.js';
 import crypto from 'node:crypto';
@@ -776,7 +778,11 @@ async function* streamAny(opts) {
           if (code) log.warn('a provider refused the request as asked', { provider, code });
           throw giveUp();
         }
-        if (kind === 'UNAVAILABLE') throw unavailableError(why);
+        if (kind === 'UNAVAILABLE') {
+          // Turned off: hidden from the picker until the catalogue is next read — for this key's owner, or for everyone on the shared one.
+          if (why === 'off') await (shared ? noteModelOff(provider, entry.model) : noteModelsOff(userId, provider, key, [entry.model], { add: true })).catch(() => {});
+          throw unavailableError(why);
+        }
 
         // Refused for something other than the key (classify's REFUSED): no rest and no dead key —
         // the key still works for what it may do. The next key is asked, in case it is another

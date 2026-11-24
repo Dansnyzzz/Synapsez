@@ -51,11 +51,12 @@ function streamTool({ name, arguments: args }) {
 }
 
 /**
- * @param {{ base: string, models?: any[], needsKey?: boolean, turns?: Turn[] }} options
+ * @param {{ base: string, models?: any[], needsKey?: boolean, turns?: Turn[], routes?: Record<string, any> }} options
  *   `needsKey`: its `/models` answers 401 without a bearer key. `turns`: what each chat
- *   request is answered with, in order; the last one repeats.
+ *   request is answered with, in order; the last one repeats. `routes`: what its other addresses
+ *   answer, by path — a number is a refusal with that status; changed in place between requests.
  */
-export function fakeOpenAI({ base, models = [], needsKey = false, turns = [{ text: 'Hello.' }] }) {
+export function fakeOpenAI({ base, models = [], needsKey = false, turns = [{ text: 'Hello.' }], routes = {} }) {
   const script = [...turns];
   /** @type {{ method: string, url: string, path: string, headers: Headers, body: any }[]} */
   const seen = [];
@@ -90,6 +91,7 @@ export function fakeOpenAI({ base, models = [], needsKey = false, turns = [{ tex
         if (turn?.tool) return streamTool(turn.tool);
         return streamText(turn?.text ?? 'Hello.', turn?.model);
       }
+      if (Object.hasOwn(routes, path)) return typeof routes[path] === 'number' ? json(routes[path], { error: { code: 'refused' } }) : json(200, routes[path]);
       return json(404, { error: { message: `Nothing at ${path}.` } });
     },
   };

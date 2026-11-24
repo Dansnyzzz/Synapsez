@@ -317,6 +317,101 @@ section('pictures: free vision models of every provider in the library, pictures
   }
 }
 
+section('choosing a model: the live minute\'s ceiling, and models the provider has turned off');
+{
+  const tiers = await import('../server/freeTier.js');
+  const { refreshLibrary, browse, resolve } = await import('../server/models.js');
+  const { streamCompletion } = await import('../server/providers/index.js');
+  const coarenaRow = (id, extra = {}) => ({ id, name: id, context_length: 200_000, pricing: { prompt: '0.18', completion: '0.72' }, capabilities: { vision: false, tools: true, efforts: ['low', 'high'], image_url: false, image_base64: true }, ...extra });
+  const keyAnswer = (off, perMinute = { key: 12, account: 8, model: 10 }) => ({ data: { ...LIVE['https://coarena.ai/api/v1/key'].data, limits: { ...LIVE['https://coarena.ai/api/v1/key'].data.limits, requests_per_minute_key: perMinute.key, requests_per_minute_account: perMinute.account, requests_per_minute_model: perMinute.model }, switches: { api: 'on', models_off: off } } });
+  const routes = { '/key': keyAnswer(['glm-5-3-flash', 'kimi-k3']) };
+  const coarena = fakeOpenAI({ base: ENTRY('coarena').baseURL, models: ['gpt-6-luna', 'gemini-3-8-flash', 'kimi-k3', 'glm-5-3-flash'].map((id) => coarenaRow(id)), routes });
+  const runcrate = fakeOpenAI({ base: ENTRY('runcrate').baseURL, models: [] });
+  const lists = [coarena, runcrate, fakeOpenAI({ base: 'https://openrouter.ai/api/v1', models: [] }), fakeOpenAI({ base: 'https://api.orcarouter.ai/v1', models: [] }), fakeOpenAI({ base: 'https://api.orcarouter.ai/api' })];
+  const minute = async () => (await tiers.freeTierReport()).services.find((row) => row.service === 'coarena_minute')?.limit;
+  const shown = async (user) => (await browse({ provider: 'coarena', limit: 600 }, user ? { userId: user.id } : undefined)).models.map((model) => model.model).filter((id) => ['gpt-6-luna', 'gemini-3-8-flash', 'kimi-k3', 'glm-5-3-flash'].includes(id)).sort();
+  const DEPLOY = `coa_${'Mv6bN3xZ1q'.repeat(3)}Mv`;
+  const keyReads = () => coarena.seen.filter((request) => request.path === '/key');
+  check('with no key to ask on, the minute\'s ceiling is the fallback, 9', (await minute()) === 9, await minute());
+  process.env.COARENA_API_KEY = DEPLOY;
+  const restore = serve(lists);
+  try {
+    await refreshLibrary();
+    check('refreshing the catalogue asks CoArena\'s key address once, on the deployment\'s key', keyReads().length === 1 && keyReads()[0].headers.get('authorization') === `Bearer ${DEPLOY}`, keyReads().length);
+    check('  and the minute\'s ceiling is the smallest of its three limits, less one', (await minute()) === 7, await minute());
+    // Not within the last seconds of a minute, and from nothing: the count must not turn mid-check.
+    const { periodOf } = await import('../server/freeTierPeriod.js');
+    if (Date.now() % 60_000 > 50_000) await new Promise((done) => setTimeout(done, 60_000 - (Date.now() % 60_000) + 50));
+    const bucket = `free:coarena_minute:${periodOf('minute').key}`;
+    await store.addToCounter(bucket, -(Number(await store.readCounter(bucket)) || 0), periodOf('minute').ends);
+    const taken = [];
+    for (let i = 0; i < 8; i += 1) {
+      const share = await tiers.takeProviderCall('coarena');
+      taken.push(share.ok ? 'ok' : share.per);
+      await share.release?.();
+    }
+    check('  which the deployment\'s requests are held to, with nothing asked again', same(taken, [...Array(7).fill('ok'), 'minute']) && keyReads().length === 1, taken.join());
+    process.env.COARENA_FREE_MINUTE = '4';
+    check('  a figure the owner set wins', (await minute()) === 4, await minute());
+    delete process.env.COARENA_FREE_MINUTE;
+    const kept = JSON.stringify(await store.getSetting('provider_live'));
+    check('  kept against a hash of the key, never the key', kept.includes('"perMinute":8') && !kept.includes(DEPLOY), kept);
+    process.env.COARENA_API_KEY = `coa_${'Other7key9'.repeat(3)}Ot`;
+    check('  and not used for another key: its limits are its own', (await minute()) === 9, await minute());
+    process.env.COARENA_API_KEY = DEPLOY;
+
+    // Models it has off are hidden from whoever is choosing, and stay in the library: off is not gone.
+    const rider = await newUser();
+    check('the models it has off are hidden from the browser', same(await shown(rider), ['gemini-3-8-flash', 'gpt-6-luna']), (await shown(rider)).join());
+    check('  and are not taken for withdrawn: nobody is moved off one', (await resolve('coarena/kimi-k3')).id === 'coarena/kimi-k3' && !(await resolve('coarena/kimi-k3')).retiredFrom);
+
+    // A person's own key: what it says hides for them, and changes nothing for anybody else.
+    const own = await newUser({ coarena: KEYS.coarena });
+    await usage.usageReport(own, { fetchImpl: answering({ 'https://coarena.ai/api/v1/key': keyAnswer(['gemini-3-8-flash']) }) });
+    check('a person\'s own key decides for them, once it has been asked', same(await shown(own), ['glm-5-3-flash', 'gpt-6-luna', 'kimi-k3']), (await shown(own)).join());
+    check('  and for nobody else', same(await shown(rider), ['gemini-3-8-flash', 'gpt-6-luna']), (await shown(rider)).join());
+
+    // A refusal as turned off: hidden until the catalogue is read again.
+    const turn = async (user, model) => {
+      const entry = { id: `coarena/${model}`, provider: 'coarena', model, label: model, context: 128_000, maxOutput: 1_000, price: { in: 0.1, out: 0.2 }, tags: ['free'] };
+      let error = null;
+      try {
+        for await (const _ of streamCompletion({ userId: user.id, entry, system: 'x', messages: [{ role: 'user', text: 'Hi' }], privacy: 'standard', maskPersonal: false, effort: 'low', sleep: async () => {} })) { /* read */ }
+      } catch (err) {
+        error = err;
+      }
+      return error;
+    };
+    process.env.COARENA_FREE_MINUTE = '1000';
+    coarena.queue({ refuse: { status: 400, body: { error: { code: 'model_off', message: 'off' } } } });
+    const refusedOwn = await turn(own, 'kimi-k3');
+    check('a model_off refusal on a person\'s key hides that model for them', refusedOwn?.code === 'model_off' && same(await shown(own), ['glm-5-3-flash', 'gpt-6-luna']), (await shown(own)).join());
+    await turn(rider, 'gpt-6-luna');
+    check('  on the shared key, for everyone who rides it', same(await shown(rider), ['gemini-3-8-flash']) && same(await shown(await newUser()), ['gemini-3-8-flash']), (await shown(rider)).join());
+    routes['/key'] = keyAnswer([]);
+    await refreshLibrary();
+    check('  until the catalogue is refreshed: then it is shown again', same(await shown(rider), ['gemini-3-8-flash', 'glm-5-3-flash', 'gpt-6-luna', 'kimi-k3']) && same(await shown(own), ['gemini-3-8-flash', 'glm-5-3-flash', 'gpt-6-luna', 'kimi-k3']), `${await shown(rider)} | ${await shown(own)}`);
+
+    // The address not answering: the figures last read stand.
+    routes['/key'] = 503;
+    delete process.env.COARENA_FREE_MINUTE;
+    await refreshLibrary();
+    check('a key address that does not answer leaves the figures last read', (await minute()) === 7, await minute());
+
+    // A key checked when it is added says the same, at once.
+    const { intakeKey } = await import('../server/keyIntake.js');
+    process.env.KEY_CHECKS = 'on';
+    const added = await newUser();
+    await intakeKey(added.id, 'coarena', `coa_${'Rv4wX7yZ0a'.repeat(3)}Rv`, { fetchImpl: async () => new Response(JSON.stringify(keyAnswer(['gpt-6-luna'])), { status: 200, headers: { 'content-type': 'application/json' } }) });
+    process.env.KEY_CHECKS = 'off';
+    check('a key added just now already hides what it said is off', same(await shown(added), ['gemini-3-8-flash', 'glm-5-3-flash', 'kimi-k3']), (await shown(added)).join());
+  } finally {
+    restore();
+    delete process.env.COARENA_API_KEY;
+    delete process.env.COARENA_FREE_MINUTE;
+  }
+}
+
 section('CoArena is used only when a person picks it: one check for every chooser');
 {
   // The owner, 2026-11-23: "Only if they pick it". Auto, the administrators' suggestions, fallbacks,
@@ -386,7 +481,8 @@ section('CoArena is used only when a person picks it: one check for every choose
   const entries = [];
   const stream = async function* failing(opts) {
     entries.push(opts.entry.id);
-    throw Object.assign(new Error('The model is not answering.'), { upstream: true, status: 503 });
+    if (entries.length) throw Object.assign(new Error('The model is not answering.'), { upstream: true, status: 503 });
+    yield { type: 'text', delta: '' };
   };
   await runAgent({ userId: both.id, user: both, chatId: chat.id, modelId: FLASH, emit: () => {}, stream }).catch(() => {});
   check('a turn whose free model stops answering never moves to CoArena', entries.length > 0 && entries.every((id) => !id.startsWith('coarena/')), entries.join());

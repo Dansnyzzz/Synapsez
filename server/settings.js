@@ -3,6 +3,7 @@ import { encryptSecret, decryptSecret, needsReseal } from './crypto.js';
 import { providerKeyContext } from './secretContexts.js';
 import { CATALOG } from './providers/catalog.js';
 import { openAiCompatibleIds, providerEntry, mayBeChosenFor } from './providers/registry.js';
+import { catalogueAt } from './providerLive.js';
 import { PLUGIN_IDS } from '../public/js/plugins.js';
 import { suggestionFor } from './recommend.js';
 
@@ -670,6 +671,7 @@ const keyMeta = (meta = {}) => ({
   ...(typeof meta.freeTierAt === 'string' ? { freeTierAt: meta.freeTierAt } : {}),
   ...(Number.isInteger(meta.freePerDay) && meta.freePerDay > 0 ? { freePerDay: meta.freePerDay } : {}),
   ...(typeof meta.freeUntil === 'string' && Number.isFinite(Date.parse(meta.freeUntil)) ? { freeUntil: meta.freeUntil } : {}),
+  ...(Array.isArray(meta.modelsOff) && Number.isFinite(Date.parse(meta.modelsOffAt)) ? { modelsOff: meta.modelsOff.map((id) => String(id).slice(0, 120)).slice(0, 100), modelsOffAt: String(meta.modelsOffAt) } : {}),
   ...(meta.refused && ['card', 'github', 'terms'].includes(meta.refused.why) && Number.isFinite(Date.parse(meta.refused.until)) ? { refused: { why: meta.refused.why, until: String(meta.refused.until) } } : {}),
 });
 
@@ -692,6 +694,32 @@ const freeSpent = (entry, now = Date.now()) => typeof entry?.freeUntil === 'stri
 export async function keyFreeUntil(userId, provider) {
   const times = keyList(await storedKeys(userId), provider).filter((entry) => freeSpent(entry)).map((entry) => Date.parse(entry.freeUntil));
   return times.length ? Math.min(...times) : null;
+}
+
+// Models a provider said are off on one of this account's own keys — its key address (usageReport.js,
+// keyIntake.js), or a refusal (`add`). Kept beside the key, for its owner only, and written only
+// when it is news: what it says, or when the catalogue has been refreshed since it last said it.
+export async function noteModelsOff(userId, provider, key, modelsOff, { add = false } = {}) {
+  const entry = keyList(await storedKeys(userId), provider).find((held) => decryptSecret(held.cipher, providerKeyContext(userId, provider)) === key);
+  if (!entry) return;
+  const current = Date.parse(entry.modelsOffAt) >= (await catalogueAt());
+  const before = current ? entry.modelsOff || [] : [];
+  const next = add ? [...new Set([...before, ...modelsOff])] : modelsOff;
+  if (current && next.length === before.length && next.every((id) => before.includes(id))) return;
+  await setKeyMeta(userId, provider, key, { modelsOff: next, modelsOffAt: new Date().toISOString() });
+}
+
+/** What this account's own keys have said is off since the catalogue was last refreshed, by provider; a provider whose keys have not been asked since is left out. */
+export async function ownModelsOff(userId) {
+  const since = await catalogueAt();
+  const keys = await storedKeys(userId);
+  /** @type {Record<string, string[]>} */
+  const said = {};
+  for (const provider of openAiCompatibleIds()) {
+    const fresh = keyList(keys, provider).filter((entry) => Array.isArray(entry.modelsOff) && Date.parse(entry.modelsOffAt) >= since);
+    if (fresh.length) said[provider] = [...new Set(fresh.flatMap((entry) => entry.modelsOff))];
+  }
+  return said;
 }
 
 /** This account's own keys for a provider, readable — for the checks keyIntake.js makes, never for the browser. */

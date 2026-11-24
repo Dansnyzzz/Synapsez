@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
-import { getApiKeys, providerStatus, keyEntries, setKeyMeta } from './settings.js';
+import { getApiKeys, providerStatus, keyEntries, setKeyMeta, noteModelsOff } from './settings.js';
 import { limitFor } from './usage.js';
 import { withMarkup } from './pricing.js';
 import { usageShare } from './billing/meter.js';
@@ -421,7 +421,10 @@ export async function usageReport(user, { fetchImpl = fetch, part = 'all' } = {}
     await Promise.all(
       asked.map(async ([id, source]) => {
         const keys = (await getApiKeys(user.id, id, { includeResting: true })).filter((k) => !k.shared);
-        return [id, await Promise.all(keys.map(async (k) => ({ index: k.index, ...(await source.read(k.key, fetchImpl, { metrics: part !== 'limits' })) })))];
+        const rows = await Promise.all(keys.map(async (k) => ({ index: k.index, ...(await source.read(k.key, fetchImpl, { metrics: part !== 'limits' })) })));
+        // The models its key says are off are hidden from this account's picker (models.js `browse`).
+        await Promise.all(rows.map((row, i) => (row.ok && Array.isArray(row.modelsOff) ? noteModelsOff(user.id, id, keys[i].key, row.modelsOff).catch(() => {}) : null)));
+        return [id, rows];
       }),
     ),
   );

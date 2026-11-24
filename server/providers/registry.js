@@ -24,7 +24,7 @@ import { periodOf } from '../freeTierPeriod.js';
 // scripts/providers-check.mjs, whose output says, fact by fact, what to change here.
 
 /**
- * @typedef {{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string }} KeyCheck
+ * @typedef {{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string, modelsOff?: string[] }} KeyCheck
  * @typedef {(url: string, headers: Record<string, string>) => Promise<Response>} KeyGet
  * @typedef {{ kind: 'spent' | 'busy' | 'key' | 'refused' | 'unavailable' | 'fatal', retryAfterMs?: number, resetsAt?: 'monday' | '00:00Z', until?: number, saturated?: boolean, overloaded?: boolean, length?: boolean, why?: string, expired?: boolean, code?: string, unique?: boolean }} ErrorReading
  *   `resetsAt`: a spent free allowance, and when it comes back (`until`, epoch ms, when the
@@ -452,7 +452,7 @@ const accountCheck = (base, account, headers) =>
     if (res.status === 401 || res.status === 403) return { ok: false };
     if (!res.ok) return { ok: null };
     const figures = account.read(await res.json().catch(() => null));
-    return { ok: true, paid: figures.balance > 0 ? true : null };
+    return { ok: true, paid: figures.balance > 0 ? true : null, ...(Array.isArray(figures.modelsOff) ? { modelsOff: figures.modelsOff } : {}) };
   };
 
 // The wait a refusal states: Retry-After (or its -ms), else a rate-limit header's duration.

@@ -1430,7 +1430,7 @@ export function createApp() {
           sort: req.query.sort,
           limit: req.query.limit,
           provider: req.query.provider,
-        }),
+        }, { userId: req.user.id }),
       );
     }),
   );
