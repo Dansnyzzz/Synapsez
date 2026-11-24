@@ -146,8 +146,10 @@ export function statedWait(header, now = Date.now()) {
   const sane = (ms) => (Number.isFinite(ms) && ms > 0 && ms <= MAX_SANE_WAIT_MS ? Math.round(ms) : null);
 
   // `retry-after-ms`, where a provider sends it beside `Retry-After`: the finer of the two (Runcrate's 529).
+  // One of nothing, or of more than a day, is no answer: `Retry-After` is read instead (review m3).
   const exact = header('retry-after-ms');
-  if (exact != null && String(exact).trim() !== '' && Number.isFinite(Number(exact))) return sane(Number(exact));
+  const precise = exact != null && String(exact).trim() !== '' ? sane(Number(exact)) : null;
+  if (precise != null) return precise;
 
   // `Retry-After` is either a number of seconds or an HTTP date.
   const after = header('retry-after');

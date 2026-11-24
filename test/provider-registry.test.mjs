@@ -180,6 +180,12 @@ section('each refusal read in plain kinds, agreeing with how the key loop grades
   const graded = classify(failure(429, { code: 'free_rate_limited', metadata: { reason: 'err_free_rate' } }, new Headers({ 'retry-after': '41' })), 'orcarouter');
   check('  told whose error it is, it grades by that entry', graded.kind === 'RATE_LIMITED' && graded.retryAfterMs === 41_000, JSON.stringify(graded));
   check('  and an OrcaRouter word on another router\'s error is that router\'s to read, not OrcaRouter\'s', classify(failure(400, { code: 'free_rate_limited', metadata: { reason: 'err_free_prompt_cap' } }), 'openrouter').kind === 'FATAL');
+  // Review m3: a retry-after-ms of nothing, or of more than a day, is no answer: Retry-After is read instead.
+  const headersOf = (bag) => (name) => bag[name] ?? null;
+  const zeroMs = registry.statedWait?.(headersOf({ 'retry-after-ms': '0', 'retry-after': '30' }));
+  const absurdMs = registry.statedWait?.(headersOf({ 'retry-after-ms': String(3 * 86_400_000), 'retry-after': '30' }));
+  const fineMs = registry.statedWait?.(headersOf({ 'retry-after-ms': '4800', 'retry-after': '5' }));
+  check('a retry-after-ms of 0 or past a day falls back to Retry-After; a sane one is preferred', zeroMs === 30_000 && absurdMs === 30_000 && fineMs === 4_800, JSON.stringify([zeroMs, absurdMs, fineMs]));
   // Review M8: metadata an SDK or a caller put on the error itself, beside no `.error`, is read too.
   const beside = Object.assign(new Error('Free model capacity is limited right now.'), { status: 429, metadata: { reason: 'err_free_rate', retry_after_seconds: 11 } });
   const besideGraded = classify(beside, 'orcarouter');
