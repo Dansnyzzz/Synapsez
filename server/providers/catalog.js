@@ -469,12 +469,18 @@ export function estimateCost(entry, usage) {
  * and a usage page that cannot tell them apart is inviting somebody to trust
  * the wrong one.
  *
+ * A free model's turn costs nothing whatever its list shows: Runcrate and CoArena list their
+ * free models at the paid price, and an estimate from that billed nobody and told everybody
+ * they had spent money (1.36.0, Task 2b).
+ *
  * @returns {{usd: number, source: 'provider'|'estimate'}|null}
  *   null only when neither the provider said and nor we can work it out.
  */
 export function priceTurn(entry, usage) {
   const stated = Number(usage?.costUsd);
   if (Number.isFinite(stated) && stated >= 0) return { usd: stated, source: 'provider' };
+
+  if (usage && isFreeEntry(entry)) return { usd: 0, source: 'estimate' };
 
   const worked = estimateCost(entry, usage);
   return worked == null ? null : { usd: worked, source: 'estimate' };

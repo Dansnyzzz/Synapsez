@@ -1922,6 +1922,8 @@ export const vi = {
   'cloak.provider.google': "Google Gemini",
   'cloak.provider.openrouter': "OpenRouter",
   'cloak.provider.orcarouter': "OrcaRouter",
+  'cloak.provider.runcrate': "Runcrate",
+  'cloak.provider.coarena': "CoArena",
   'cloak.provider.stealth': "Model giấu tên",
   'route.label': "Câu trả lời này đi đường nào",
   'route.via': "{model}, qua {provider}",

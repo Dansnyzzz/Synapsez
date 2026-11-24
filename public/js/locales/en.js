@@ -1937,6 +1937,8 @@ export const en = {
   'cloak.provider.google': "Google Gemini",
   'cloak.provider.openrouter': "OpenRouter",
   'cloak.provider.orcarouter': "OrcaRouter",
+  'cloak.provider.runcrate': "Runcrate",
+  'cloak.provider.coarena': "CoArena",
   'cloak.provider.stealth': "Unannounced models",
   'route.label': "Where this reply went",
   'route.via': "{model}, through {provider}",
