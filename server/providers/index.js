@@ -541,12 +541,16 @@ async function* streamAny(opts) {
   const hold = (until, resetsAt = null) => {
     if (!held || until.getTime() < held.until.getTime()) held = { until, resetsAt };
   };
+  // "Next Monday" only when it is one: a provider's own resets_at may name another day (review m4).
+  const mondayMidnight = (date) => date.getUTCDay() === 1 && date.getUTCHours() === 0 && date.getUTCMinutes() === 0 && date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0;
   const heldError = () =>
     Object.assign(
       new Error(
-        held.resetsAt === 'monday'
+        held.resetsAt === 'monday' && mondayMidnight(held.until)
           ? `${label}: this week's free allowance is used. It comes back next Monday, ${held.until.toISOString()}.`
-          : held.resetsAt === '00:00Z'
+          : held.resetsAt === 'monday'
+            ? `${label}: this week's free allowance is used. It comes back ${held.until.toISOString()}.`
+            : held.resetsAt === '00:00Z'
             ? `${label}: today's free allowance is used. It comes back after 00:00 UTC, ${held.until.toISOString()}.`
             : `${label}: every key is rate limited until ${held.until.toISOString()}.`,
       ),

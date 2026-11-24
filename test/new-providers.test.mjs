@@ -455,6 +455,9 @@ section('refusals of what is not the key: the model, the account, a long prompt,
   check('CoArena unsupported_parameter is fatal, with its code kept for the log', fatal.kind === 'FATAL' && fatal.code === 'unsupported_parameter', JSON.stringify(fatal));
   // CoArena's busy codes: try again shortly.
   check('CoArena\'s 503 and 502 codes are the provider being busy', ['model_unavailable', 'upstream_capacity', 'server_busy', 'server_draining', 'quota_unavailable', 'upstream_error', 'upstream_timeout'].every((code) => classify(Object.assign(new Error('x'), { status: 503, error: { code } }), 'coarena').overloaded === true));
+  // A resets_at far off is clamped: it becomes a person's freeUntil, so never more than 8 days ahead (review m4).
+  const farOff = classify(Object.assign(new Error('x'), { status: 429, error: { code: 'free_allowance_used', free_tier: { resets_at: new Date(Date.now() + 30 * 86_400_000).toISOString() } } }), 'runcrate');
+  check('Runcrate\'s resets_at a month off is held to 8 days at most', farOff.kind === 'RATE_LIMITED' && farOff.until <= Date.now() + 8 * 86_400_000 && farOff.until > Date.now() + 7.9 * 86_400_000, JSON.stringify(farOff));
   // Runcrate's own wait, to the millisecond, before its seconds.
   const precise = classify(Object.assign(new Error('x'), { status: 529, error: { code: 'overloaded', type: 'overloaded_error' }, headers: new Headers({ 'retry-after': '5', 'retry-after-ms': '4800', 'x-should-retry': 'true' }) }), 'runcrate');
   check('Runcrate\'s retry-after-ms is preferred to its retry-after', precise.kind === 'UPSTREAM' && precise.retryAfterMs === 4_800, JSON.stringify(precise));
@@ -472,7 +475,9 @@ section('Runcrate\'s abuse guard: a key told its week is spent is not asked agai
   try {
     const uid = await newUser({ runcrate: KEYS.runcrate });
     const first = await turn({ userId: uid, entry: freeEntry('runcrate') });
-    check('the week comes back when its refusal says (free_tier.resets_at)', first.error?.message === `Runcrate: this week's free allowance is used. It comes back next Monday, ${new Date(Date.parse(resetsAt)).toISOString()}.`, first.error?.message);
+    // Three days ahead is not a Monday's midnight: the instant alone, not "next Monday" (review m4).
+    check('the week comes back when its refusal says (free_tier.resets_at), said as that instant', first.error?.message === `Runcrate: this week's free allowance is used. It comes back ${new Date(Date.parse(resetsAt)).toISOString()}.`, first.error?.message);
+    check('  in Vietnamese', translateMessage(first.error?.message || '', 'vi') === `Runcrate: hạn mức miễn phí của tuần này đã dùng hết. Hạn mức có lại lúc ${new Date(Date.parse(resetsAt)).toISOString()}.`, translateMessage(first.error?.message || '', 'vi'));
     // Another instance: nothing in memory, only what is kept beside the key.
     clearKeyRest(uid, 'runcrate');
     const elsewhere = await turn({ userId: uid, entry: freeEntry('runcrate') });

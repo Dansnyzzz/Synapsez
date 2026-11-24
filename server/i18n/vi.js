@@ -984,6 +984,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   // A free allowance a provider says is spent, and when it comes back (providers/index.js); {1} is shown in the person's own time.
   "{0}: this week's free allowance is used. It comes back next Monday, {1}.":
     '{0}: hạn mức miễn phí của tuần này đã dùng hết. Hạn mức có lại vào thứ Hai tới, {1}.',
+  "{0}: this week's free allowance is used. It comes back {1}.":
+    '{0}: hạn mức miễn phí của tuần này đã dùng hết. Hạn mức có lại lúc {1}.',
   "{0}: today's free allowance is used. It comes back after 00:00 UTC, {1}.":
     '{0}: hạn mức miễn phí của hôm nay đã dùng hết. Hạn mức có lại sau 00:00 UTC, {1}.',
   '{0} is busy right now. Try again shortly.': '{0} đang bận. Hãy thử lại sau giây lát.',
