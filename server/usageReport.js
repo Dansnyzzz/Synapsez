@@ -6,7 +6,7 @@ import { withMarkup } from './pricing.js';
 import { usageShare } from './billing/meter.js';
 import { storageOf } from './storageQuota.js';
 import { openAiCompatibleIds, orcaBalance, orcaStanding, orcaWallet, providerEntry } from './providers/registry.js';
-import { PROVIDER_TIERS, providerCounts } from './freeTier.js';
+import { PROVIDER_TIERS, providerCounts, deploymentRefusals } from './freeTier.js';
 import { periodOf } from './freeTierPeriod.js';
 import { ORCA_FREE_SETTING } from './models.js';
 import { pacificDay } from './providerOutcomes.js';
@@ -397,6 +397,24 @@ async function orcaKeyInUse(userId, live) {
     if (!report?.ok || left == null || left > 0) return index;
   }
   return null;
+}
+
+/**
+ * What each provider reports about the deployment's own key, and any refusal of its account, for
+ * the administrators' Free allowances page — never for an account, and never the key: nor its
+ * label, which OpenRouter makes out of the key itself. A provider with no deployment key is left out.
+ *
+ * @returns {Promise<{ provider: string, label: string, ok: boolean, reason: string | null, figures: Record<string, any> | null, refusal: { why: string, at: string, until: string } | null }[]>}
+ */
+export async function deploymentFigures({ env = process.env, fetchImpl = fetch } = {}) {
+  const refusals = new Map((await deploymentRefusals(env)).map(({ provider, why, at, until }) => [provider, { why, at, until }]));
+  const ids = openAiCompatibleIds().filter((id) => env[providerEntry(id).envKey] && USAGE_SOURCES[id]?.read);
+  return Promise.all(
+    ids.map(async (id) => {
+      const { ok, reason = null, label: _label, ...figures } = await USAGE_SOURCES[id].read(env[providerEntry(id).envKey], fetchImpl, { metrics: false });
+      return { provider: id, label: providerEntry(id).label, ok, reason, figures: ok ? figures : null, refusal: refusals.get(id) || null };
+    }),
+  );
 }
 
 /**

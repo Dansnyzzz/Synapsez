@@ -742,6 +742,53 @@ section('the owner decides who administers, and what each may do');
   await store.deleteUser(later.id);
 }
 
+// The deployment's own provider keys (1.36.0, Task 2b): what each provider reports about its key,
+// and any refusal of its account, for an administrator with `free_tier`; asking again at once is
+// the owner's, as checking any key is. No answer carries a key or any part of one.
+section('the deployment\'s provider keys: their figures and refusals, and asking again');
+{
+  const bobRow = await store.getUserByEmail('bob@example.com');
+  const { markKeyRefused } = await import('../server/freeTier.js');
+  await alice.call('PUT', `/api/admin/admins/${bobRow.id}`, { permissions: ['free_tier'] });
+  const DEPLOY = `rc_live_${'Hp4tS8wV2y'.repeat(6)}Hp4t`;
+  const held = process.env.RUNCRATE_API_KEY;
+  process.env.RUNCRATE_API_KEY = DEPLOY;
+  const realFetch = globalThis.fetch;
+  let keyStatus = 200;
+  globalThis.fetch = async (url, init) => {
+    const at = String(url);
+    if (at === 'https://api.runcrate.ai/v1/auth/key') return new Response(JSON.stringify(keyStatus === 200 ? { data: { label: DEPLOY.slice(0, 14), usage: 0.12, limit: null, limit_remaining: null, rate_limit: { requests: 20, interval: '1m' } }, credits: { balance: 0, currency: 'USD' } } : { error: { code: 'invalid_api_key' } }), { status: keyStatus });
+    if (at.startsWith('https://www.runcrate.ai/api/v1/billing/')) return new Response(JSON.stringify({ data: at.endsWith('usage') ? { total_requests: 9, total_tokens: 1200, total_cost: 0.12 } : { creditsBalance: 0 } }), { status: 200 });
+    // Every other provider's own host; the test's calls to this server pass through.
+    if (at.startsWith('https://') && /runcrate|coarena|openrouter|orcarouter/.test(new URL(at).host)) return new Response('{}', { status: 503 });
+    return realFetch(url, init);
+  };
+  try {
+    const report = await bob.call('GET', '/api/admin/free-tier');
+    const row = report.json?.providers?.find((one) => one.provider === 'runcrate');
+    check('an administrator with free_tier sees what the provider reports about the deployment\'s key', report.status === 200 && row?.label === 'Runcrate' && row.ok === true && row.figures?.used === 0.12 && row.figures?.workspace?.requests === 9 && row.refusal === null, JSON.stringify(row));
+    check('  and nothing of the key itself, its label included', !JSON.stringify(report.json).includes(DEPLOY.slice(0, 14)) && !JSON.stringify(report.json).includes(DEPLOY.slice(-8)));
+    check('  nor a provider with no deployment key', !report.json?.providers?.some((one) => one.provider === 'coarena'), report.json?.providers?.map((one) => one.provider).join());
+    await markKeyRefused('runcrate', DEPLOY, 'github_link_required');
+    const refused = (await bob.call('GET', '/api/admin/free-tier')).json?.providers?.find((one) => one.provider === 'runcrate')?.refusal;
+    check('a refusal of its account is there, by what must be done, with when and until when', refused?.why === 'github' && Date.parse(refused.at) <= Date.now() && Date.parse(refused.until) > Date.now() + 23 * 3_600_000, JSON.stringify(refused));
+    check('  asking again is not an administrator\'s', (await bob.call('POST', '/api/admin/provider-keys/runcrate/check')).status === 403);
+    const asked = await alice.call('POST', '/api/admin/provider-keys/runcrate/check');
+    check('  the owner may: the refusal is cleared, and the key checked', asked.status === 200 && asked.json?.cleared === true && asked.json?.ok === true, JSON.stringify(asked.json));
+    check('    and it is gone from the report', (await alice.call('GET', '/api/admin/free-tier')).json?.providers?.find((one) => one.provider === 'runcrate')?.refusal === null);
+    keyStatus = 401;
+    const bad = await alice.call('POST', '/api/admin/provider-keys/runcrate/check');
+    check('  a key the provider refuses outright is said to be, and nothing was there to clear', bad.status === 200 && bad.json?.cleared === false && bad.json?.ok === false, JSON.stringify(bad.json));
+    check('  a provider with no deployment key, or none at all, is a 404', (await alice.call('POST', '/api/admin/provider-keys/coarena/check')).status === 404 && (await alice.call('POST', '/api/admin/provider-keys/nobody/check')).status === 404);
+    const events = ((await alice.call('GET', '/api/admin/activity')).json?.events || []).filter((one) => one.kind === 'provider_key_checked');
+    check('  and it is in the record, by provider and no key', events.length === 2 && events.every((one) => one.detail?.provider === 'runcrate') && !JSON.stringify(events).includes(DEPLOY.slice(0, 14)), JSON.stringify(events[0]));
+  } finally {
+    globalThis.fetch = realFetch;
+    if (held === undefined) delete process.env.RUNCRATE_API_KEY;
+    else process.env.RUNCRATE_API_KEY = held;
+  }
+}
+
 /**
  * The deployment's service keys (keyPool.js): the owner's to add, check, remove and make
  * the paid one; an administrator with `free_tier` only looks. Nothing sent back holds a key.

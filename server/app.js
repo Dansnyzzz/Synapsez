@@ -86,14 +86,16 @@ import { redactSecrets } from './redact.js';
 import { clientError, clientCode, fromTheDatabase, SERVER_TROUBLE } from './util/clientError.js';
 import { audit, networkOf, agentOf } from './audit.js';
 import { LEGAL, agreement, agreedToCurrent } from './legal.js';
-import { usageReport } from './usageReport.js';
+import { usageReport, deploymentFigures } from './usageReport.js';
+import { inspectKey } from './keyIntake.js';
+import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
 import { mountAccountRoutes } from './routes/account.js';
 import { mountFeedbackRoutes } from './routes/feedback.js';
 import { mountThemeRoutes } from './routes/themes.js';
 import { mountSceneAssets } from './sceneAssets.js';
 import { checkDomain } from './domainCheck.js';
 import { afterTurn, titleShown } from './themes.js';
-import { freeTierReport, tavilyHint } from './freeTier.js';
+import { freeTierReport, tavilyHint, clearKeyRefused } from './freeTier.js';
 import { POOLED, isPooled, envKeyOf, keysFor, checkKey, markKey, paidKeyOf, setPaidKey, bumpKeysVersion, refreshLive, freeAmountOf, readsPlan } from './keyPool.js';
 import { currentKeyId, encryptSecret, sha256 } from './crypto.js';
 import { serviceKeyContext } from './secretContexts.js';
@@ -2893,7 +2895,34 @@ export function createApp() {
       // (each at most every 5 and 2 minutes) — this page is where they are asked, never a person's call.
       await refreshLive();
       const report = await freeTierReport();
-      res.json({ ...report, tavilyHint: await tavilyHint(report), firecrawl: await firecrawlAccount().catch(() => null), encryptionKeyId, secrets, owner: isOwner(req.user) });
+      // What each provider says of the deployment's own key, and any refusal of its account (usageReport.js).
+      const providers = await deploymentFigures().catch(() => []);
+      res.json({ ...report, providers, tavilyHint: await tavilyHint(report), firecrawl: await firecrawlAccount().catch(() => null), encryptionKeyId, secrets, owner: isOwner(req.user) });
+    }),
+  );
+
+  /**
+   * "Check again now" on a provider whose account refused the deployment's key (freeTier.js): the
+   * refusal is cleared, so the next free turn asks it, and the key itself is checked where its
+   * provider can be asked. The owner's, as checking any key is, and counted: each is a call to the provider.
+   */
+  admin.post(
+    '/provider-keys/:provider/check',
+    requireOwner,
+    wrap(async (req, res) => {
+      const provider = String(req.params.provider);
+      const entry = openAiCompatibleIds().includes(provider) ? providerEntry(provider) : null;
+      const key = entry && process.env[entry.envKey];
+      if (!key) return res.status(404).json({ error: 'No such key.' });
+      const counted = await getStore().hitRateLimit(`provider-key:${req.user.id}`, KEY_TRIES_PER_HOUR, 60 * 60_000);
+      if (!counted.allowed) {
+        res.set('Retry-After', String(Math.ceil(counted.retryAfterMs / 1000)));
+        return res.status(429).json({ error: 'You have tried a lot of keys in the last hour. Try again a little later.' });
+      }
+      const checked = await inspectKey(provider, key);
+      const cleared = await clearKeyRefused(provider);
+      await audit(req, req.user.id, 'provider_key_checked', { provider });
+      res.json({ cleared, ok: checked.ok });
     }),
   );
 

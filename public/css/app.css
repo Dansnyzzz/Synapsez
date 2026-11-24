@@ -11898,6 +11898,13 @@ a.cite-item:focus-visible .cite-item__title { text-decoration: underline; text-u
 .freepool__badge { padding: 1px 8px; border-radius: 999px; background: var(--ok-bg); color: var(--ok); font-size: 12px; }
 .freepool__paidbox { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
 .freepool__paidbox .hint { flex-basis: 100%; margin: 0; }
+.freepool__providers { margin-top: 18px; }
+.freepool__provider { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line-soft); font-size: 13px; }
+.freepool__provider p { margin: 0; }
+.freepool__figures { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; }
+.freepool__figures div { min-width: 0; overflow-wrap: anywhere; }
+.freepool__figures dt { color: var(--text-faint); font-size: 12px; }
+.freepool__figures dd { margin: 0; }
 .freepool__cap input { width: 8em; }
 /* Plain inputs took the browser's white in the dark theme; give them the app's own surface. */
 .freepool__cap input, .freepool__add input[type="password"], .freepool__add input[type="text"], .freepool__add input[type="number"] { padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); font-size: 13px; }

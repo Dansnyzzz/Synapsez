@@ -1,5 +1,6 @@
 import { t, currentLanguage } from './i18n.js';
 import { escapeHtml } from './markdown.js';
+import { figureLines } from './provider-figures.js';
 
 /*
  * Settings → People → Free allowances, in the Administration group (server/freeTier.js,
@@ -9,7 +10,8 @@ import { escapeHtml } from './markdown.js';
  * removes keys and chooses the paid one; an administrator with `free_tier` reads the same rows.
  *
  * Every figure says whose it is: "Tavily reports" is the provider's own answer, "counted here"
- * is what Ephapse counted. While the page is on screen and the tab is visible it asks again
+ * is what Ephapse counted. Under them, what each model provider reports about the deployment's own
+ * key and any refusal of its account (1.36.0, Task 2b), with the owner's "Check again now". While the page is on screen and the tab is visible it asks again
  * every minute; otherwise it asks nothing.
  */
 
@@ -31,7 +33,7 @@ const PER_LABEL = { month: 'freetier.perMonth', week: 'freetier.perWeek', day: '
 const STATE_WORD = { ok: 'freetier.state.ok', invalid: 'freetier.state.invalid', exhausted: 'freetier.state.exhausted', cooling: 'freetier.state.cooling' };
 
 /**
- * @typedef {{ freeTier: () => Promise<any>, secretsPolicy: (on: boolean) => Promise<any>, addServiceKey: (body: any) => Promise<any>, removeServiceKey: (id: string) => Promise<any>, checkServiceKey: (id: string) => Promise<any>, setPaidKey: (service: string, keyId: string|null, capMonthly: number|null) => Promise<any> }} Api
+ * @typedef {{ freeTier: () => Promise<any>, secretsPolicy: (on: boolean) => Promise<any>, addServiceKey: (body: any) => Promise<any>, removeServiceKey: (id: string) => Promise<any>, checkServiceKey: (id: string) => Promise<any>, checkProviderKey: (provider: string) => Promise<any>, setPaidKey: (service: string, keyId: string|null, capMonthly: number|null) => Promise<any> }} Api
  * @typedef {{ api: Api, toast: (text: string, kind?: string) => void }} Deps
  */
 
@@ -77,6 +79,39 @@ function stateWord(key, now) {
   if (key.state === 'exhausted') return key.retryAt ? t('freetier.state.exhaustedUntil', { when: day(key.retryAt) }) : t(STATE_WORD.exhausted);
   if (key.state === 'cooling') return t(STATE_WORD.cooling, { n: String(Math.max(0, Math.ceil((new Date(key.retryAt || now).getTime() - now) / 1000))) });
   return t(STATE_WORD[key.state] || STATE_WORD.ok);
+}
+
+const usd = (n) => new Intl.NumberFormat(locale(), { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: n < 1 && n > 0 ? 4 : 2 }).format(n);
+const moment = (iso, options) => new Intl.DateTimeFormat(locale(), options).format(new Date(iso));
+const REFUSALS = new Set(['card', 'github', 'terms']);
+
+/**
+ * The deployment's own provider keys: each provider's figures in its own name, what it refuses the
+ * key for, and — for the owner — asking again at once. Never the key, which is not in the report.
+ *
+ * @param {{ provider: string, label: string, ok: boolean, reason: string | null, figures: any, refusal: { why: string, at: string, until: string } | null }[]} rows
+ * @param {boolean} owner
+ */
+export function providersHtml(rows, owner) {
+  if (!rows?.length) return '';
+  const helpers = { count: (n) => Number(n).toLocaleString(locale()), money: usd, when: moment };
+  const one = (row) => {
+    const name = escapeHtml(row.label);
+    const lines = row.ok ? figureLines(row.figures, helpers) : [];
+    const figures = !row.ok
+      ? `<p class="hint">${escapeHtml(t(row.reason === 'rejected' ? 'freetier.provider.rejected' : 'freetier.provider.quiet', { provider: row.label }))}</p>`
+      : lines.length
+        ? `<p class="crow__desc">${escapeHtml(t('freetier.src.provider', { service: row.label }))}</p><dl class="freepool__figures">${lines.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`
+        : `<p class="hint">${escapeHtml(t('freetier.provider.silent', { provider: row.label }))}</p>`;
+    const why = row.refusal && (REFUSALS.has(row.refusal.why) ? row.refusal.why : 'other');
+    const refusal = why
+      ? `<p class="freepool__error">${escapeHtml(t(`freetier.refused.${why}`, { provider: row.label, when: moment(row.refusal.at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), until: moment(row.refusal.until, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }))}</p>${
+        owner ? `<span class="freepool__acts"><button type="button" class="btn btn--ghost btn--small" data-provider-check="${escapeHtml(row.provider)}">${escapeHtml(t('freetier.provider.again'))}</button></span>` : ''
+      }`
+      : '';
+    return `<li class="freepool__provider" data-provider="${escapeHtml(row.provider)}"><strong>${name}</strong>${figures}${refusal}</li>`;
+  };
+  return `<section class="freepool__providers"><h4>${escapeHtml(t('freetier.provider.title'))}</h4><p class="hint">${escapeHtml(t('freetier.provider.hint'))}</p><ul class="freepool__list">${rows.map(one).join('')}</ul></section>`;
 }
 
 /** Two Firecrawl keys that report the same team: the same credits, the same period, the same use. */
@@ -230,7 +265,7 @@ export function createFreeAllowances(host, deps) {
         <div class="ctable__head" role="row"><span role="columnheader">${escapeHtml(t('freetier.service'))}</span><span role="columnheader">${escapeHtml(t('freetier.used'))}</span><span role="columnheader">${escapeHtml(t('freetier.when'))}</span></div>
         ${rows.join('')}
       </div>
-      ${report.enforced ? '' : `<p class="hint">${escapeHtml(t('freetier.off'))}</p>`}${
+      ${providersHtml(report.providers, owner)}${report.enforced ? '' : `<p class="hint">${escapeHtml(t('freetier.off'))}</p>`}${
         Number.isFinite(report.firecrawl?.remaining)
           ? `<p class="hint">${escapeHtml(t('freetier.firecrawlLive', { left: Number(report.firecrawl.remaining).toLocaleString(locale()), plan: report.firecrawl.plan == null ? '—' : Number(report.firecrawl.plan).toLocaleString(locale()) }))}</p>`
           : ''
@@ -343,6 +378,12 @@ export function createFreeAllowances(host, deps) {
     const policy = /** @type {HTMLButtonElement | null} */ (target.closest('[data-secrets-policy]'));
     if (policy) {
       await act(() => api.secretsPolicy(policy.dataset.secretsPolicy === 'refuse'), policy);
+      return;
+    }
+    const again = /** @type {HTMLButtonElement | null} */ (target.closest('[data-provider-check]'));
+    if (again) {
+      const out = await act(() => api.checkProviderKey(/** @type {string} */ (again.dataset.providerCheck)), again);
+      if (out) toast(t(out.ok === false ? 'freetier.provider.keyRefused' : 'freetier.provider.cleared'), out.ok === false ? 'error' : 'ok');
       return;
     }
     if (!group) return;

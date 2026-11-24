@@ -264,6 +264,48 @@ section('Usage, live: a person\'s own keys, read from each provider, each figure
   delete globalThis.document;
 }
 
+section('the administrators\' view: each deployment key\'s live figures and refusal, never the key');
+{
+  const { deploymentFigures } = usage;
+  const DEPLOY = { OPENROUTER_API_KEY: `sk-or-v1-${'d4'.repeat(32)}`, ORCAROUTER_API_KEY: `sk-orca-${'Zz9yX8wV7u'.repeat(4)}Zz9`, RUNCRATE_API_KEY: `rc_live_${'Zz9yX8wV7u'.repeat(6)}Zz9y`, COARENA_API_KEY: `coa_${'Zz9yX8wV7u'.repeat(3)}Zz` };
+  const figures = (await deploymentFigures?.({ env: DEPLOY, fetchImpl: answering() })) || [];
+  for (const id of TABLE) {
+    const row = figures.find((one) => one.provider === id);
+    check(`${id}: its deployment key's live figures`, row?.ok === true && row.label === FACT(id).label && !!row.figures && Object.keys(row.figures).length > 0, JSON.stringify(row ?? null).slice(0, 140));
+  }
+  check('  asked on the deployment\'s key', Object.entries(DEPLOY).every(([, key]) => asked.some((one) => one.auth === `Bearer ${key}`)));
+  check('  and no key, nor the label some providers make of one, is in it', Object.values(DEPLOY).every((key) => !JSON.stringify(figures).includes(key.slice(-10))) && figures.every((row) => !('label' in (row.figures || {}))));
+  check('  a provider with no deployment key is not there', same(((await deploymentFigures?.({ env: { RUNCRATE_API_KEY: DEPLOY.RUNCRATE_API_KEY }, fetchImpl: answering() })) || []).map((one) => one.provider), ['runcrate']));
+  const quiet = (await deploymentFigures?.({ env: { COARENA_API_KEY: DEPLOY.COARENA_API_KEY }, fetchImpl: answering({ 'https://coarena.ai/api/v1/key': 401 }) })) || [];
+  check('  one it refuses says so, with no figures made up', quiet[0]?.ok === false && quiet[0].reason === 'rejected' && quiet[0].figures === null, JSON.stringify(quiet));
+
+  // Drawn: whose figure each is, what the account must do, and the owner's button.
+  const free = await import('../public/js/free-allowances.js');
+  const { setLanguage } = await import('../public/js/i18n.js');
+  globalThis.document = /** @type {any} */ ({ addEventListener() {}, visibilityState: 'hidden', documentElement: { lang: 'en', setAttribute() {} }, querySelectorAll: () => [], activeElement: null });
+  const say = (language) => {
+    try {
+      setLanguage(language);
+    } catch { /* no page here */ }
+  };
+  const rows = figures.map((row) => (row.provider === 'runcrate' ? { ...row, refusal: { why: 'card', at: new Date().toISOString(), until: new Date(Date.now() + DAY).toISOString() } } : row));
+  say('en');
+  const owner = free.providersHtml?.(rows, true) || '';
+  check('each figure is said to be the provider\'s own', TABLE.every((id) => owner.includes(`${FACT(id).label} reports`)), owner.length);
+  check('  Runcrate\'s balance, CoArena\'s day and the rest are there', /\$3\.25/.test(owner) && /\$0\.25 of \$1\.00/.test(owner) && /\$20\.00/.test(owner) && /12 of 1,000/.test(owner));
+  check('  a refusal says what its account must do, in plain words, and until when', /Runcrate refuses this key for free models: its account needs a card on file/.test(owner) && /data-provider-check="runcrate"/.test(owner) && /Check again now/.test(owner));
+  const admin = free.providersHtml?.(rows, false) || '';
+  check('  the button is the owner\'s; an administrator reads the same without it', /its account needs a card on file/.test(admin) && !/data-provider-check/.test(admin));
+  for (const why of ['github', 'terms', 'other']) check(`  (${why}) has its own words in both languages`, !!en[`freetier.refused.${why}`] && !!vi[`freetier.refused.${why}`]);
+  say('vi');
+  const inVi = free.providersHtml?.(rows, true) || '';
+  check('  in Vietnamese', /Runcrate báo/.test(inVi) && /Kiểm tra lại ngay/.test(inVi) && /thẻ/.test(inVi), inVi.length);
+  say('en');
+  check('  with no deployment key, nothing is drawn', (free.providersHtml?.([], true) ?? 'missing') === '');
+  check('  and no key is on the page', Object.values(DEPLOY).every((key) => !owner.includes(key.slice(-10)) && !inVi.includes(key.slice(-10))));
+  delete globalThis.document;
+}
+
 section('the model browser: a tab and a name for every provider');
 {
   const models = await import('../public/js/models.js');

@@ -186,6 +186,8 @@ export const api = {
   addServiceKey: (body) => request('POST', '/api/admin/service-keys', body),
   removeServiceKey: (id) => request('DELETE', `/api/admin/service-keys/${encodeURIComponent(id)}`),
   checkServiceKey: (id) => request('POST', `/api/admin/service-keys/${encodeURIComponent(id)}/check`),
+  // The deployment's own key of a model provider, asked again after its account was refused (server/freeTier.js).
+  checkProviderKey: (provider) => request('POST', `/api/admin/provider-keys/${encodeURIComponent(provider)}/check`),
   setPaidKey: (service, keyId, capMonthly) => request('PUT', '/api/admin/service-keys/paid', { service, keyId, capMonthly }),
   // The owner refusing the v1 credential envelope, or letting it in again (secretsCutover.js).
   secretsPolicy: (on) => request('POST', '/api/admin/secrets/refuse-v1', { on }),
