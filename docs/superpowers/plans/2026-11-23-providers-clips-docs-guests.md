@@ -63,7 +63,7 @@
 **CSP:** `https://challenges.cloudflare.com` goes in `script-src` and `frame-src`, for Turnstile only, in both the Express policy (`server/securityHeaders.js`) and `vercel.json` (`deploy.test` keeps them equal).
 
 **Privacy and legal:**
-- `public/privacy.html` (vi and en) names Runcrate, CoArena and Kilo (when one of their models is picked); guests, and what is kept for 7 days; and Cloudflare Turnstile (a guest's IP address and browser signals).
+- `public/privacy.html` (vi and en) names Runcrate and CoArena (when one of their models is picked); guests, and what is kept for 7 days; and Cloudflare Turnstile (a guest's IP address and browser signals).
 - `public/terms.html` says the terms apply to guests.
 - **One** notice bump for the whole release, in `server/legal.js` (`privacy-<release date>`).
 
@@ -411,11 +411,11 @@ export function findFfmpeg() // Playwright's ffmpeg, or FFMPEG
   - `server/auth.js` (role `guest`; guests never take admin or billing paths);
   - `server/app.js` (`POST /api/guest`; guest-aware `requireAuth`);
   - `server/tools/definitions.js` (the withheld names for guests, through `availableTools`'s withheld parameter);
-  - `server/agent.js` (free models only for guests; never a CoArena model — the owner's rule, 2026-11-23, because CoArena keeps and may license what it is sent);
+  - `server/agent.js` (free models only for guests; never a CoArena model, by asking `mayBeChosenFor` in `server/providers/registry.js` (Task 2b) — the owner's rule, 2026-11-23, because CoArena keeps and may license what it is sent);
   - `server/freeTier.js` (guest caps);
   - `server/scheduler.js` (the 7-day sweep);
   - `server/store/pg.js` (guest rows, carry-over, sweep, caps);
-  - `server/store/schema.sql` (**schema 55**: any columns or indexes the guest needs, such as `users.last_seen_at` if missing, and an index on role);
+  - `server/store/schema.sql` (**schema 56**, since Task 2b took 55: any columns or indexes the guest needs, such as `users.last_seen_at` if missing, and an index on role);
   - every route that must refuse a guest.
 - Create:
   - `server/turnstile.js`, which verifies a token with `https://challenges.cloudflare.com/turnstile/v0/siteverify` (POST `secret`, `response`, `remoteip`), with a 5 s timeout and a test seam;
@@ -485,7 +485,7 @@ export function findFfmpeg() // Playwright's ffmpeg, or FFMPEG
 
   Also extend `docs/r2.md`'s style for the provider keys: where the owner adds the three deployment keys.
 - [ ] **Step 1: Pins first:**
-  - the privacy page names Runcrate, CoArena and Kilo, guests and 7 days, and Cloudflare Turnstile with what it receives, in both languages;
+  - the privacy page names Runcrate and CoArena, guests and 7 days, and Cloudflare Turnstile with what it receives, in both languages;
   - the terms cover guests;
   - the notice is newer than `privacy-2026-11-22`;
   - 1.36.0 comes first in both changelogs, with vi and en of the same length;
