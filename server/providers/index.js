@@ -511,6 +511,9 @@ async function* streamAny(opts) {
   // A refusal of something other than the key, on a key of the account's own (classify's
   // REFUSED): said in plain words when nothing else answered. And whether an own key expired.
   let ownRefusal = null;
+  // When a refusal remembered from an earlier turn is asked about again (settings.js): somebody who
+  // has since added the card, or linked GitHub, is told so rather than only the same words.
+  let askedAgainAt = null;
   let expiredKey = false;
   const refusalError = (why) => {
     let error;
@@ -519,6 +522,7 @@ async function* streamAny(opts) {
     else if (why === 'terms') error = new Error(`${label} needs its API terms accepted before this key works. Open its API page, accept the terms, and try again.`);
     else if (why === 'too_long') error = new Error(`${label}'s free models do not take a conversation this long. Shorten it, start a new one, or pick another model.`);
     else error = new Error(`This model is not free on ${label}: pick one of its free models, or add credit there.`);
+    if (askedAgainAt) error = new Error(`${error.message} Ephapse asks again after ${askedAgainAt}, or as soon as this key is removed and added again in Settings → Providers.`);
     // Too long for free is the one another free model may take: the turn may move.
     return Object.assign(error, { code: why === 'card' || why === 'github' || why === 'terms' || why === 'too_long' ? `refused_${why}` : 'model_refused', ...(why === 'too_long' ? { upstream: true } : {}) });
   };
@@ -627,7 +631,8 @@ async function* streamAny(opts) {
       // again, and said in the same plain words as when it was refused (Task 2b).
       if (accountRefused) {
         gaveUp.add(key);
-        ownRefusal = accountRefused;
+        ownRefusal = accountRefused.why;
+        askedAgainAt = new Date(accountRefused.until).toISOString();
         continue;
       }
       // An account's own keys are outside the monthly ceiling and the deployment's is
@@ -795,6 +800,7 @@ async function* streamAny(opts) {
             if (why === 'card' || why === 'github' || why === 'terms') await markKeyRefused(provider, key, code || why);
           } else {
             ownRefusal = why;
+            askedAgainAt = null;
             // Its account, not this request: remembered beside the key for as long as the deployment's is.
             if (why === 'card' || why === 'github' || why === 'terms') {
               await setKeyMeta(userId, provider, key, { refused: { why, until: new Date(Date.now() + REFUSAL_HOLD_MS).toISOString() } }).catch(() => {});

@@ -455,7 +455,10 @@ section('refusals of what is not the key: the model, the account, a long prompt,
       const uid = await newUser({ runcrate: KEYS.runcrate });
       const first = await turn({ userId: uid, entry: freeEntry('runcrate') });
       const second = await turn({ userId: uid, entry: freeEntry('runcrate') });
-      check('an own key refused for a card is not asked again on the next turn, and says the same', fake.chats().length === 1 && second.error?.message === first.error?.message && /a card on file/.test(second.error?.message || ''), `${fake.chats().length} ${second.error?.message}`);
+      check('an own key refused for a card is not asked again on the next turn, and says the same', fake.chats().length === 1 && second.error?.message?.startsWith(first.error?.message) && /a card on file/.test(second.error?.message || '') && second.error?.code === first.error?.code, `${fake.chats().length} ${second.error?.message}`);
+      // Remembered, so somebody who has just added the card is told when it is asked again, and how to have it asked now.
+      const when = /Ephapse asks again after (\S+Z), or as soon as this key is removed and added again in Settings → Providers\.$/.exec(second.error?.message || '')?.[1];
+      check('  and says when it is asked again, and how to have it asked now — in both languages', Math.abs(Date.parse(when) - (Date.now() + 24 * 3_600_000)) < 60_000 && /Ephapse sẽ hỏi lại sau \S+Z/.test(translateMessage(second.error?.message || '', 'vi')) && !/card on file/.test(translateMessage(second.error?.message || '', 'vi')), translateMessage(second.error?.message || '', 'vi'));
       fake.queue({ text: 'Paid answer.' });
       const paid = await turn({ userId: uid, entry: { ...freeEntry('runcrate', 'DeepSeek-V4.1'), price: { in: 0.5, out: 2 }, tags: [] } });
       check('  while the same key still answers a paid model: the refusal was of its free models', !paid.error && fake.chats().length === 2, paid.error?.message);

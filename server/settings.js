@@ -678,11 +678,11 @@ const keyMeta = (meta = {}) => ({
 // A key whose provider refused its account until the account does something (a card, GitHub, the
 // API terms; providers/index.js), remembered for a day so each turn does not spend a failed
 // request finding out again (Task 2b). Of its free models for a card or GitHub; of every model for
-// the terms, which keep the whole key from working. The reason, while it holds, or null.
+// the terms, which keep the whole key from working. The reason and until when, while it holds, or null.
 const refusedFor = (entry, { free }, now = Date.now()) => {
   const mark = entry?.refused;
   if (!mark || !(Date.parse(mark.until) > now)) return null;
-  return mark.why === 'terms' || free ? mark.why : null;
+  return mark.why === 'terms' || free ? { why: mark.why, until: mark.until } : null;
 };
 
 // A key whose free allowance its provider said is spent, until the moment it said it comes back:
