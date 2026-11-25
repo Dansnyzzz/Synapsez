@@ -122,7 +122,8 @@ export function modelFailure(err) {
   if (err?.code === 'refused_too_long') return new Error('This request is too long for the free model. Use another model, or a smaller request.');
   // What a refusal says of a key that is good, or of the message itself (Task 2c).
   if (err?.code === 'cut_off') return new Error('The model broke off before it finished. Try once more, or with a smaller request.');
-  if (err?.code === 'declined') return new Error('The model declined this request. Do not send it again as it is: say it another way, or use another model.');
+  // Its code goes with it: a loop that would try the next one stops on it.
+  if (err?.code === 'declined') return Object.assign(new Error('The model declined this request. Do not send it again as it is: say it another way, or use another model.'), { code: 'declined' });
   if (err?.code === 'too_costly') return new Error("This request may cost more than the credit on the user's key covers. Make it smaller, or tell the user to add credit.");
   if (err?.code === 'capped') return new Error("The spending limit on the user's key is reached. Use another model, or tell the user to check the key's limit on its provider's site.");
   if (err?.code === 'model_not_yet') return new Error('This model is not available right now. Use another model.');

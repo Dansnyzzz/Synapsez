@@ -62,6 +62,14 @@ const KEYS = { openrouter: 'sk-or-v1-honest-one', orcarouter: 'sk-orca-honest-on
 // In every refusal the stand-ins send: never to reach what a person or a model reads.
 const VENDOR = 'VENDOR-SAYS-7f3a';
 
+// Said in both languages, with the provider's own words in neither, and read as it was written: not as a model that has gone
+// (modelRetirement.js), nor as a data policy.
+const plainly = (sentence, body) => {
+  const theirs = String(body?.error?.message || '');
+  const inVietnamese = translateMessage(sentence, 'vi');
+  return !!sentence && inVietnamese !== sentence && readableFailure(new Error(sentence)) === sentence && (!theirs || (!sentence.includes(theirs) && !inVietnamese.includes(theirs))) && !sentence.includes(VENDOR) && !/\bexperiencing\b/.test(sentence);
+};
+
 let users = 0;
 const newUser = async (keys = {}) => {
   users += 1;
@@ -439,6 +447,64 @@ section('the providers with an adapter of their own: the same rule');
   }
 }
 
+section('declined is declined: nothing that would try the next one is asked the same (review I-7)');
+{
+  const filtered = { code: 403, message: VENDOR, metadata: { error_type: 'content_policy_violation' } };
+  const declinedReply = { refuse: { status: 403, body: { error: filtered } } };
+  const asFiltered = { chunks: [chunk({}, 'content_filter'), '[DONE]'] };
+  const router = fakeOpenAI({ base: BASE.openrouter });
+  const google = fakeGoogle({ turns: [{ chunks: [{ candidates: [{ content: { role: 'model', parts: [{ text: 'A cat.' }] }, finishReason: 'STOP' }] }] }] });
+  const orca = fakeOpenAI({ base: BASE.orcarouter, turns: [{ text: 'A cat.' }] });
+  const restore = serve([router, google, orca]);
+  const asked = () => router.chats().length + google.chats().length + orca.chats().length;
+  const clear = () => [router, google, orca].forEach((one) => (one.seen.length = 0));
+  try {
+    const { see } = await import('../server/vision.js');
+    const user = await newUser({ openrouter: KEYS.openrouter, orcarouter: KEYS.orcarouter, google: KEYS.google });
+    const engines = [freeEntry('openrouter', 'lab/eyes-1'), freeEntry('openrouter', 'lab/eyes-2'), freeEntry('orcarouter', 'lab/eyes-3'), { id: 'google/gemini-flash-latest', provider: 'google', model: 'gemini-flash-latest', label: 'Gemini', context: 1_000_000, maxOutput: 8_192, effort: false, price: null, tags: [] }];
+    const look = (ocr = '') => see({ userId: user.id, images: [{ mime: 'image/png', data: 'AA==' }], engines, ocr: async () => ({ text: ocr, confidence: 90 }), stream: (opts) => streamCompletion({ ...opts, privacy: 'standard', maskPersonal: false, sleep: async () => {} }) }).then((read) => ({ read }), (error) => ({ error }));
+    for (const [name, answer] of [['refused with a 403', declinedReply], ['answered with nothing but a filter', asFiltered], ['flagged inside the reply', { chunks: [{ ...OPENROUTER_MIDSTREAM, error: filtered }, '[DONE]'] }]]) {
+      clear();
+      router.queue(answer, WHOLE);
+      const { error, read } = await look();
+      check(`a picture ${name} goes to one model, not to the next three`, asked() === 1 && /^The picture was declined, so it was not read\./.test(error?.message || '') && plainly(error.message), `${asked()} ${error?.message ?? read?.text}`);
+    }
+    clear();
+    router.queue(asFiltered);
+    const words = await look('Total 25');
+    check('  while the words in it, read here, are still given', asked() === 1 && /Total 25/.test(words.read?.text || ''), words.error?.message);
+    clear();
+    router.queue({ refuse: { status: 503, body: { error: { code: 503, message: VENDOR } } } });
+    const busy = await look();
+    check('  and one that only failed is asked of the next', busy.read?.text === 'A cat.' && orca.chats().length + google.chats().length === 1, busy.error?.message);
+
+    // A free model that declines does not move the turn to another one, nor to Auto.
+    await listed('openrouter/lab/declines');
+    clear();
+    router.queue(declinedReply, WHOLE);
+    const run = await turn({ user, model: 'openrouter/lab/declines' });
+    check('a free model declining a message moves the turn nowhere', asked() === 1 && run.error?.code === 'declined' && run.stored.length === 0, `${asked()} ${run.error?.message}`);
+
+    // Research: the plan is not asked twice, nor the next role with the same evidence.
+    const { planQuestions } = await import('../server/research/plan.js');
+    const { runDebate } = await import('../server/research/debate.js');
+    const entry = freeEntry('openrouter', 'lab/debates');
+    const stream = (opts) => streamCompletion({ ...opts, privacy: 'standard', maskPersonal: false, sleep: async () => {} });
+    for (const [name, answer] of [['a 403', declinedReply], ['a filter', asFiltered]]) {
+      clear();
+      router.queue(answer, WHOLE);
+      const error = await planQuestions('What is it?', { userId: user.id, entry, stream }).then(() => null, (err) => err);
+      check(`a research plan declined (${name}) is asked once`, asked() === 1 && error?.code === 'declined' && plainly(error.message), `${asked()} ${error?.message}`);
+      clear();
+      router.queue({ text: 'The draft [S1].' }, answer, WHOLE);
+      const out = await runDebate({ question: 'What is it?', findings: [], ledger: new Map([['S1', { url: 'https://a.example', title: 'A', rank: 'blog', snippet: 's' }]]), userId: user.id, entry, stream });
+      check(`  and a critic declined (${name}) is the last role asked; the draft is the answer`, asked() === 2 && out.claims[0]?.text.includes('The draft') && out.cut === true, `${asked()} ${JSON.stringify(out.claims)}`);
+    }
+  } finally {
+    restore();
+  }
+}
+
 section('the request that follows a reply whose calls were dropped (review I-1)');
 {
   const sseOf = (events) => new Response(events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } });
@@ -697,14 +763,6 @@ async function refused(id, answer, { free = false, second = false } = {}) {
     restore();
   }
 }
-// Said in both languages, with the provider's own words in neither, and read as it was written: not as a model that has gone
-// (modelRetirement.js), nor as a data policy.
-const plainly = (sentence, body) => {
-  const theirs = String(body?.error?.message || '');
-  const inVietnamese = translateMessage(sentence, 'vi');
-  return !!sentence && inVietnamese !== sentence && readableFailure(new Error(sentence)) === sentence && (!theirs || (!sentence.includes(theirs) && !inVietnamese.includes(theirs))) && !sentence.includes(VENDOR) && !/\bexperiencing\b/.test(sentence);
-};
-
 section('OpenRouter: a 402 or a 403 is read for what it says, and a good key stays good');
 {
   // DOCS, openrouter.ai_docs_api_reference_limits.md, "In-flight spending budget" (https://openrouter.ai/docs/api_reference/limits.md).

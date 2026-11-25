@@ -1,5 +1,6 @@
 import { streamCompletion } from '../providers/index.js';
 import { priceTurn } from '../providers/catalog.js';
+import { declinedKind } from '../providers/stop.js';
 import { record as recordUsage } from '../usage.js';
 import { modelFailure } from '../tools/plainFailure.js';
 
@@ -97,6 +98,8 @@ export async function askModelReply({
     }).catch(() => {});
   }
 
+  // Declined, with nothing said: a caller that asks again, or asks another role, would only send the same on (review I-7).
+  if (!text.trim() && declinedKind(stop?.kind)) throw modelFailure(Object.assign(new Error('The model declined this.'), { code: 'declined' }));
   return { text: text.trim(), cut: ['truncated', 'reasoning_cut'].includes(stop?.kind) };
 }
 

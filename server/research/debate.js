@@ -178,6 +178,8 @@ export async function runDebate({
   // Tokens or the clock, whichever runs out first — see deadline in index.js.
   const overBudget = () => !!budget && ((!!budget.cap && budget.spent >= budget.cap) || timeLeft() <= 0);
   let cutOff = false;
+  // A role's question declined by its provider: the rest carry the same evidence, and are not asked (Task 2c, review I-7).
+  let declined = false;
   const ask = async (system, prompt, role) => {
     const reply = await askModelReply({ userId, entry, system, prompt, stream, budget, signal, chatId, role });
     cutOff ||= reply.cut;
@@ -207,6 +209,7 @@ export async function runDebate({
       critique = asRead(await ask(CRITIC, `${evidence}\n\nDraft:\n${shown}`, 'research.critique'));
     } catch (err) {
       if (signal?.aborted) throw err;
+      declined = err?.code === 'declined';
       break;
     }
     transcript.push({ role: 'critic', text: critique });
@@ -229,6 +232,7 @@ export async function runDebate({
       shown = draft;
     } catch (err) {
       if (signal?.aborted) throw err;
+      declined = err?.code === 'declined';
       break;
     }
   }
@@ -238,7 +242,7 @@ export async function runDebate({
    * the answer, read line by line, rather than nothing at all. A research run
    * that worked for two minutes and returned a stub was the worst of both.
    */
-  if (timeLeft() < ARBITER_NEEDS_MS || (budget?.cap && budget.spent >= budget.cap)) {
+  if (declined || timeLeft() < ARBITER_NEEDS_MS || (budget?.cap && budget.spent >= budget.cap)) {
     return { claims: claimsFromDraft(draft), transcript, cut: true };
   }
   try {

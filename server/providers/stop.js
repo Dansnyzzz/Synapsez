@@ -86,6 +86,9 @@ const RESUMABLE = new Set(['max_steps', 'token_limit', 'reasoning_cut', 'time_li
 const ENDED_EARLY = new Set(['refused', 'filtered', 'recitation', 'blocked', 'language', 'cut_off', 'tool_broken']);
 export const callsMayRun = (kind) => !ENDED_EARLY.has(kind);
 
+// A reply its provider declined, as against one that failed: this content, so nobody else is asked it (review I-7).
+export const declinedKind = (kind) => kind === 'refused' || kind === 'filtered' || kind === 'blocked';
+
 // Thrown by an adapter for a reply that failed after it was accepted: the line said 200, and what went wrong is inside the
 // stream, or is that it stopped. It is never a word about the key (providers/index.js `classify`). `ended`: how, where the
 // provider said so itself and asking again at once would only spend another request. `usage`: what it had stated by then;

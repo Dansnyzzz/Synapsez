@@ -1019,6 +1019,9 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     'Hạn mức miễn phí của model này hôm nay đã dùng hết, lát nữa sẽ có lại. Đừng thử lại bây giờ; hãy nói với người dùng, hoặc dùng model khác.',
   'The model broke off before it finished. Try once more, or with a smaller request.':
     'Model bị ngắt trước khi xong. Hãy thử thêm một lần, hoặc với yêu cầu nhỏ hơn.',
+  'The picture was declined, so it was not read. Do not send it again: tell the user, and ask what it shows.':
+    'Ảnh đã bị từ chối nên không đọc được. Đừng gửi lại: hãy nói với người dùng, và hỏi trong ảnh có gì.',
+  'The model declined this.': 'Model từ chối nội dung này.',
   'The model declined this request. Do not send it again as it is: say it another way, or use another model.':
     'Model từ chối yêu cầu này. Đừng gửi lại y nguyên: hãy diễn đạt khác đi, hoặc dùng model khác.',
   "This request may cost more than the credit on the user's key covers. Make it smaller, or tell the user to add credit.":

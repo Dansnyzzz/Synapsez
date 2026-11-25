@@ -1,6 +1,7 @@
 import { streamCompletion } from './providers/index.js';
 import { resolveModel, priceTurn } from './providers/catalog.js';
 import { providerEntry, mayBeChosenFor } from './providers/registry.js';
+import { declinedKind } from './providers/stop.js';
 import { getApiKeys, maskPersonalFor, providerPrivacyFor } from './settings.js';
 import { getStore } from './store/index.js';
 import { record as recordUsage } from './usage.js';
@@ -212,6 +213,8 @@ export async function see({ userId, chatId = null, images = [], pdf = null, ques
   // With personal details masked (PRV-003) no PDF goes as the file — whose bytes
   // the shield cannot mask — so Gemini is shown the drawn pages like everyone else.
   const masking = pdf ? await maskPersonalFor(userId).catch(() => true) : false;
+  // Declined by one provider is declined: it is the picture, and is not sent on to the next (Task 2c, review I-7).
+  let declined = false;
   for (const entry of engines) {
     const left = ends - Date.now();
     if (left <= 0) {
@@ -263,8 +266,12 @@ export async function see({ userId, chatId = null, images = [], pdf = null, ques
         signal: engineSignal,
       })) {
         if (ev.type === 'text') text += ev.delta ?? '';
-        else if (ev.type === 'done') usage = ev.usage || null;
+        else if (ev.type === 'done') {
+          usage = ev.usage || null;
+          declined = !text.trim() && declinedKind(ev.stop?.kind);
+        }
       }
+      if (declined) throw Object.assign(new Error('it declined the picture'), { code: 'declined' });
       if (!text.trim()) throw new Error('it answered with nothing');
       if (usage && userId) {
         await recordUsage(userId, { chatId, model: entry.id, usage, costUsd: priceTurn(entry, usage)?.usd || 0, role: 'vision' }).catch(() => {});
@@ -275,6 +282,10 @@ export async function see({ userId, chatId = null, images = [], pdf = null, ques
       const why = timer.aborted ? `took more than ${Math.round(budget / 1000)}s` : String(err?.message || err).slice(0, 160);
       failures.push(`${entry.label || entry.id}: ${why}`);
       log.warn('vision engine failed', { model: entry.id, error: why.slice(0, 200) });
+      if (err?.code === 'declined') {
+        declined = true;
+        break;
+      }
     }
   }
 
@@ -296,6 +307,7 @@ export async function see({ userId, chatId = null, images = [], pdf = null, ques
   failures.push(ocrError ? `OCR: ${ocrError}` : 'OCR: no text in it');
   // Which models were borrowed, and what each provider said, are the log's (fix round 1, I2).
   log.warn('vision: nothing could read it', { failures: failures.join('; ').slice(0, 600) });
+  if (declined) throw new Error('The picture was declined, so it was not read. Do not send it again: tell the user, and ask what it shows.');
   throw new Error('The picture could not be read just now. Try again in a moment, or ask the user what it shows.');
 }
 
