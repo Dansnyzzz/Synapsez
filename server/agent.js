@@ -5,6 +5,8 @@ import { maybeReview } from './bots/review.js';
 import { getPrefs, getPauses, usesSharedKey, providerStatus } from './settings.js';
 import { checkQuota, record as recordUsage, turnTokenLimit } from './usage.js';
 import { booked, statedBy } from './callSpend.js';
+import { overlapAtSeam, continueNote, mayRepeat, whatFollows } from './continueHalf.js';
+export { overlapAtSeam };
 import { normaliseQuestions, askLayout } from './tools/askOptions.js';
 import { streamCompletion } from './providers/index.js';
 import { withMarkup } from './pricing.js';
@@ -649,10 +651,18 @@ export const HANDOFF_NOTE =
   'Carry on from the exact point where it stopped, as one continuous reply: do not start over, do not repeat what is already written, and do not mention the change. ' +
   'Look at the steps and results above to see what is already done; do not repeat anything that sent, posted or changed something.)';
 
+/** The words of the half a conversation ends on, or null. @param {any[]} messages */
+const brokenHalf = (messages) => {
+  const last = messages[messages.length - 1];
+  return last?.role === 'assistant' && last.cutOff && !last.toolCalls?.length && String(last.text || '').trim() ? last.text : null;
+};
+
 function withContinuation(messages, handoff = false) {
   const last = messages[messages.length - 1];
   if (!last || last.role !== 'assistant') return messages;
-  return [...messages, { id: 'continue-note', role: 'user', text: handoff ? HANDOFF_NOTE : CONTINUE_NOTE }];
+  // A half its provider broke off goes on from its last character (Task 2c, review I-8); anything else, with the task.
+  const note = last.cutOff ? continueNote(last.text) : CONTINUE_NOTE;
+  return [...messages, { id: 'continue-note', role: 'user', text: handoff ? HANDOFF_NOTE : note }];
 }
 
 /**
@@ -1234,20 +1244,6 @@ export function partCutOff(done, assistant) {
   return null;
 }
 
-/**
- * How much of what comes next the reply already ends with. A model picking up a
- * sentence often starts a few words back. Only words count: a table's rule, a row
- * of dashes or a line of code that repeats really does come twice, and dropping one
- * would eat what was written. So it has to be long, and hold at least three words.
- */
-export function overlapAtSeam(tail, head, { least = 20, most = 400 } = {}) {
-  const limit = Math.min(most, tail.length, head.length);
-  for (let n = limit; n >= least; n -= 1) {
-    const said = head.slice(0, n);
-    if (tail.endsWith(said)) return (said.match(/\p{L}{2,}/gu) || []).length >= 3 ? n : 0;
-  }
-  return 0;
-}
 
 /**
  * A Claude reply's own record, with the parts of it that came before. That record
@@ -2675,14 +2671,16 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
        * model's own. Text goes on in parts, at the usual figure (Task 2b).
        */
       const readPart = async (sending, effort, carryOn = null, long = false) => {
+        // Continue on a half its provider broke off: the message before this one, that this one goes on from.
+        const half = carryOn === null ? brokenHalf(tracked) : null;
         // The first words of a continuation are held until there are enough to
         // compare with where the reply stopped.
-        let seam = carryOn === null ? null : '';
+        let seam = carryOn === null && half === null ? null : '';
         const releaseSeam = () => {
           if (seam === null) return;
           const held = seam.replace(/^\s*(?:…|\.\.\.)\s*/, '');
+          const rest = half === null ? held.slice(overlapAtSeam(assistant.text, held)) : whatFollows(half, seam);
           seam = null;
-          const rest = held.slice(overlapAtSeam(assistant.text, held));
           if (rest) applyStreamEvent({ type: 'text', delta: rest }, assistant, emit);
         };
         // Kept however this part ends: a stop or a failure takes the rest of it, not
@@ -2739,8 +2737,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
             emit('answer_revised', { text: carryOn });
           } else if (seam !== null && ev.type === 'text') {
             seam += ev.delta ?? '';
-            if (seam.length >= 200) releaseSeam();
+            if (half === null ? seam.length >= 200 : !mayRepeat(half, seam)) releaseSeam();
           } else if (ev.type === 'text' || ev.type === 'retry') {
+            if (ev.type === 'retry' && half !== null) seam = '';
             applyStreamEvent(ev, assistant, emit);
           } else if (ev.type === 'thinking') {
             // Once the reply has words, what a model thinks while finishing them
