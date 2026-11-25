@@ -1140,6 +1140,48 @@ section('a key is never condemned from inside a reply that had been accepted, on
   }
 }
 
+section('a key refused inside a reply that was accepted is asked once, and not again this turn (review N-3)');
+{
+  const refusedInside = (code) => ({ chunks: [chunk({ role: 'assistant', content: '' }), { ...OPENROUTER_MIDSTREAM, error: { code, message: VENDOR } }, '[DONE]'] });
+  const own = fakeOpenAI({ base: 'https://models.example.com/v1' });
+  const router = fakeOpenAI({ base: BASE.openrouter });
+  const restore = serve([own, router]);
+  process.env.OPENAI_BASE_URL = 'https://models.example.com/v1';
+  try {
+    for (const [where, fake, entry, keys, code] of [
+      ['OpenRouter, a 401', router, paidEntry('openrouter'), { openrouter: KEYS.openrouter }, 401],
+      ['a server of somebody\'s own, a 401', own, paidEntry('openai', 'lab/own'), { openai: 'sk-honest-openai' }, 401],
+      ['a server of somebody\'s own, a 402', own, paidEntry('openai', 'lab/own'), { openai: 'sk-honest-openai' }, 402],
+      ['a server of somebody\'s own, a 403', own, paidEntry('openai', 'lab/own'), { openai: 'sk-honest-openai' }, 403],
+    ]) {
+      const user = await newUser(keys);
+      fake.seen.length = 0;
+      fake.queue(refusedInside(code), WHOLE);
+      const run = await call({ userId: user.id, entry });
+      const provider = entry.provider;
+      const still = (await getApiKeys(user.id, provider, { free: false, model: entry.model })).length;
+      check(`${where} inside the reply: asked once, no wait, said as an upstream's, and the key is not marked`, fake.chats().length === 1 && run.waits.length === 0 && run.error?.upstream === true && plainly(run.error.message) && still === 1, JSON.stringify([fake.chats().length, run.waits, run.error?.message, still]));
+    }
+    // A turn: the next key answers, and a later step of the same turn does not go back to the first.
+    await listed('openrouter/lab/inside', { priceIn: 5, priceOut: 25, isFree: false });
+    const user = await newUser({ openrouter: KEYS.openrouter });
+    await addApiKey(user.id, 'openrouter', 'sk-or-v1-honest-two');
+    router.seen.length = 0;
+    router.queue(refusedInside(401), { tool: { name: 'update_plan', arguments: { steps: [] } } }, { refuse: { status: 429, body: { error: { code: 429, message: VENDOR } }, headers: { 'Retry-After': '900' } } });
+    const run = await turn({ user, model: 'openrouter/lab/inside' });
+    const bearers = router.chats().map((c) => c.headers.get('authorization')?.slice(7));
+    check('  within a turn, the key refused inside a reply is not asked again', same(bearers, [KEYS.openrouter, 'sk-or-v1-honest-two', 'sk-or-v1-honest-two']) && !!run.error, JSON.stringify([bearers, run.error?.message]));
+    router.seen.length = 0;
+    router.queue(WHOLE);
+    settings.clearKeyRest(user.id, 'openrouter');
+    await turn({ user, model: 'openrouter/lab/inside' });
+    check('  and the next turn asks it as any other', router.chats().length === 1, String(router.chats().length));
+  } finally {
+    delete process.env.OPENAI_BASE_URL;
+    restore();
+  }
+}
+
 section('OrcaRouter: "Which 403 is it?"');
 {
   // DOCS, orca_operations_errors.md (https://docs.orcarouter.ai/operations/errors): its codes and messages, and the free-models page.

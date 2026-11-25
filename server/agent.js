@@ -2219,6 +2219,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   let stepInput = 0;
   /** The provider's last figures for this conversation, for how much of a stopped request was cached. */
   let lastCall = lastCallIn(messages);
+  /** Keys refused inside a reply this turn (providers/index.js `once`): not asked again before it is over, and only in memory. */
+  const refusedInside = new Map();
   /** Whether an answer of this turn that broke off has been carried on already: once, and no more. */
   let carriedOn = false;
   // One request's figures, counted in the turn and said under it. What is returned goes in the books (`writeSpend`).
@@ -2731,6 +2733,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           longOutput: long,
           // Own keys all refused, the deployment's next: its monthly ceiling applies from there.
           sharedKeyAllowed: usingSharedKey ? undefined : async () => (await checkQuota(user, { usingSharedKey: true })).allowed,
+          refusedInside,
           // ...and its per-turn limit from the moment it is used.
           onSharedKey: usingSharedKey ? undefined : onSharedKey,
           googleData,
@@ -3081,7 +3084,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       const moreSources = () => pdfTextsOf(shownFiles, { deadline });
       const ask = async (system, prompt) => {
         let said = '';
-        const events = stream({ userId, entry, system, messages: [{ role: 'user', text: prompt }], tools: [], effort: 'low', signal, googleData, deadline, unread: true });
+        const events = stream({ userId, entry, system, messages: [{ role: 'user', text: prompt }], tools: [], effort: 'low', signal, googleData, deadline, unread: true, refusedInside });
         for await (const ev of booked(events, { userId, entry, chatId, role: 'qc' })) {
           if (ev.type === 'text') said += ev.delta ?? '';
           else if (ev.type === 'retry') said = '';

@@ -297,7 +297,9 @@ const TRANSIENT =
  * What failed inside a reply (`inStream`, stop.js `brokenStream`) is read by what is in its body
  * and is never the key's: the line had said 200 by then, so the key was good (Task 2c).
  *
- * @returns {{ kind: string, retryAfterMs: number | null, resetsAt?: 'monday' | '00:00Z', until?: number, stated?: boolean, overloaded?: boolean, why?: string, expired?: boolean, code?: string, freeOnly?: boolean, freeToo?: boolean, paidOnly?: boolean, alternative?: string, models?: string[], day?: { limit: number | null } }}
+ * `once`: refused inside a reply that was accepted — one attempt on that key, no mark, and not asked again in the turn.
+ *
+ * @returns {{ kind: string, retryAfterMs: number | null, once?: boolean, resetsAt?: 'monday' | '00:00Z', until?: number, stated?: boolean, overloaded?: boolean, why?: string, expired?: boolean, code?: string, freeOnly?: boolean, freeToo?: boolean, paidOnly?: boolean, alternative?: string, models?: string[], day?: { limit: number | null } }}
  */
 export function classify(error, provider = null, model = null) {
   const line = Number(error?.status || error?.statusCode || error?.response?.status) || 0;
@@ -332,7 +334,8 @@ export function classify(error, provider = null, model = null) {
     return { kind: 'RATE_LIMITED', retryAfterMs: reading.retryAfterMs ?? retryAfterMs, ...(reading.paidOnly ? { paidOnly: true } : {}), ...(reading.models ? { models: reading.models } : {}), ...(reading.day ? { day: reading.day } : {}) };
   }
   // Inside a reply, and nothing above knew it: a request this app made wrong stays that, and the rest is the upstream's stumble.
-  if (inside) return { kind: [400, 404, 405, 409, 413, 415, 422].includes(status) ? 'FATAL' : 'UPSTREAM', retryAfterMs: null };
+  // A refusal of the key in there is the upstream's, asked once (`once`, review N-3).
+  if (inside) return { kind: [400, 404, 405, 409, 413, 415, 422].includes(status) ? 'FATAL' : 'UPSTREAM', retryAfterMs: null, ...([401, 402, 403].includes(status) ? { once: true } : {}) };
 
   // Status first. Plenty of 429 bodies say "quota", and reading that as a spent
   // key is exactly the misgrading this function exists to stop.
@@ -343,8 +346,8 @@ export function classify(error, provider = null, model = null) {
     return { kind: 'RATE_LIMITED', retryAfterMs };
   }
   if ([401, 402, 403].includes(status) || (!status && DEAD_KEY.test(message))) {
-    // Inside a reply that had been accepted: the key was good, whoever's server says otherwise (review m9).
-    return { kind: error?.inStream ? 'UPSTREAM' : 'KEY_DEAD', retryAfterMs: null };
+    // Inside a reply that had been accepted: the key was good, whoever's server says otherwise (review m9), and it is asked once.
+    return error?.inStream ? { kind: 'UPSTREAM', retryAfterMs: null, once: true } : { kind: 'KEY_DEAD', retryAfterMs: null };
   }
   if (status === 408 || status >= 500 || (!status && TRANSIENT.test(message))) {
     return { kind: 'UPSTREAM', retryAfterMs };
@@ -464,7 +467,7 @@ const ROUNDS = 3;
  *       · {type:'done', stopReason, toolCalls, usage, usageCloses?, raw?}
  */
 async function* streamAny(opts) {
-  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, lost, unread = false, ...rest } = opts;
+  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, lost, unread = false, refusedInside = new Map(), ...rest } = opts;
   const entry = opts.entry;
   const provider = entry.provider;
   const label = PROVIDERS[provider]?.label || provider;
@@ -779,6 +782,12 @@ async function* streamAny(opts) {
         askedAgainAt = new Date(accountRefused.until).toISOString();
         continue;
       }
+      // Refused inside a reply earlier in the turn (`once`): not asked again before it is over, and nothing kept of it after.
+      if (refusedInside.has(key)) {
+        gaveUp.add(key);
+        lastUpstream ??= refusedInside.get(key);
+        continue;
+      }
       // An account's own keys are outside the monthly ceiling and the deployment's is
       // not: a dead key of one's own must not be the way round it.
       if (shared && sharedKeyAllowed && !(await sharedKeyAllowed())) {
@@ -925,7 +934,7 @@ async function* streamAny(opts) {
         }
 
         const verdict = classify(failure, provider, entry.model);
-        const { kind, retryAfterMs, until: comesBack, stated, overloaded, why, expired, code, models, day } = verdict;
+        const { kind, retryAfterMs, until: comesBack, stated, overloaded, why, expired, code, models, day, once } = verdict;
         // A free allowance is spent for free models: said of a paid one, the limit is only a limit.
         const resetsAt = verdict.freeOnly && !freeModel ? undefined : verdict.resetsAt;
         if (kind === 'UPSTREAM') lastOverloaded = !!overloaded;
@@ -1049,7 +1058,8 @@ async function* streamAny(opts) {
           // "Retry-After: 240" was waited in full, and the function died first.
           const pause = Math.min(retryAfterMs ?? backoff(attempt), MAX_WAIT_MS);
           const timeLeft = deadline - Date.now();
-          if (attempt < tries - 1 && timeLeft - pause >= MIN_ATTEMPT_MS) {
+          if (once) refusedInside.set(key, failure);
+          if (!once && attempt < tries - 1 && timeLeft - pause >= MIN_ATTEMPT_MS) {
             undone &&= `${label}: the provider dropped that reply; starting it again.`;
             await wait(pause, signal);
             continue;
