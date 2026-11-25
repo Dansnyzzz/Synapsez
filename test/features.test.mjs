@@ -14,6 +14,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import express from 'express';
+import { listening, PORTS_FETCH_REFUSES } from './lib/listen.mjs';
 import { PGlite } from '@electric-sql/pglite';
 
 let failures = 0;
@@ -175,21 +176,36 @@ section('search depth follows the reasoning level');
   check('"thorough" overrides a fast one', searchDepth('low', 'thorough').read >= 3);
 }
 
+section('a server this suite starts is never on a port fetch refuses');
+{
+  const refused = await Promise.all(PORTS_FETCH_REFUSES.map((port) => fetch(`http://127.0.0.1:${port}/`).then(() => null, (err) => (/bad port/.test(String(err.cause?.message || err.message)) ? port : null))));
+  check('each port it steps over is one fetch refuses', refused.every((port, i) => port === PORTS_FETCH_REFUSES[i]), refused.filter((port, i) => port !== PORTS_FETCH_REFUSES[i]).length);
+  // The operating system handing one out, as it did: let go, and another asked for.
+  const made = [];
+  const got = listening(() => {
+    const port = [6665, 6697, 40_000][made.length];
+    const server = /** @type {any} */ ({ closed: false, listen: () => server, address: () => ({ port }), close: () => { server.closed = true; } });
+    made.push(server);
+    return server;
+  });
+  check('  one handed out is closed, and the next port is used', got.address().port === 40_000 && made.length === 3 && made[0].closed && made[1].closed && !made[2].closed);
+}
+
 section('web_fetch: a site that turns the server away is read through Exa (owner, 2026-11-02)');
 {
   const { CLOUD_IMPLEMENTATIONS } = await import('../server/tools/cloud.js');
   const had = { private: process.env.ALLOW_PRIVATE_FETCH, exa: process.env.EXA_API_KEY };
   process.env.ALLOW_PRIVATE_FETCH = 'true';
   process.env.EXA_API_KEY = 'exa-test';
-  const site = http
-    .createServer((req, res) => {
+  const site = listening(() =>
+    http.createServer((req, res) => {
       if (req.url === '/blocked') return res.writeHead(403).end('no robots');
       if (req.url === '/gone') return res.writeHead(404).end('not here');
       res.writeHead(200, { 'Content-Type': 'text/html' });
       if (req.url === '/script') return res.end('<html><body><div id="root"></div><script>start()</script></body></html>');
       res.end(`<html><body><article><p>${'Plain words on a plain page. '.repeat(30)}</p></article></body></html>`);
-    })
-    .listen(0);
+    }),
+  );
   const base = `http://127.0.0.1:${site.address().port}`;
   const realFetch = globalThis.fetch;
   const asked = [];
@@ -239,7 +255,7 @@ section('a shared conversation opens with no account, and shows only its own fil
   mountPublicChatShare(app, { wrap });
   // Whatever the gate passes on reaches the signed-in routes, which a visitor fails.
   app.use('/api', (req, res) => res.status(401).json({ error: 'sign in' }));
-  const server = http.createServer(app).listen(0);
+  const server = listening(() => http.createServer(app));
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const page = await fetch(`${base}/api/shared-chat/${token}`);
@@ -2074,7 +2090,7 @@ section('a share link serves one file, sandboxed, and nothing once taken back');
   });
   mountShareRoutes(api, { wrap });
   app.use('/api', api);
-  const server = http.createServer(app).listen(0);
+  const server = listening(() => http.createServer(app));
   const base = `http://127.0.0.1:${server.address().port}`;
   try {
     const first = await (await fetch(`${base}/api/attachments/page/share`, { method: 'POST' })).json();
@@ -2361,7 +2377,7 @@ section('connectors: each Google product its own, the catalogue page, logos, and
   });
   mountConnectorRoutes(api, { wrap: (h) => (req, res, next) => Promise.resolve(h(req, res, next)).catch(next) });
   app.use('/api', api);
-  const server = http.createServer(app).listen(0);
+  const server = listening(() => http.createServer(app));
   try {
     const { entries } = await (await fetch(`http://127.0.0.1:${server.address().port}/api/connectors/catalog`)).json();
     const ids = entries.map((e) => e.id);
@@ -2854,7 +2870,7 @@ section('feedback on one answer: the problem, the words, and that turn as it ran
   mountFeedbackRoutes(api, admin, { wrap: (h) => (req, res, next) => Promise.resolve(h(req, res, next)).catch(next) });
   app.use('/api', api);
   app.use('/api/admin', admin);
-  const server = http.createServer(app).listen(0);
+  const server = listening(() => http.createServer(app));
   const base = `http://127.0.0.1:${server.address().port}/api`;
   const post = (body) => fetch(`${base}/feedback/answer`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
@@ -2960,7 +2976,7 @@ section('your data: the lists and deletions behind Privacy → Manage (owner, 20
   });
   mountYourDataRoutes(api, { wrap });
   app.use('/api', api);
-  const server = http.createServer(app).listen(0);
+  const server = listening(() => http.createServer(app));
   const base = `http://127.0.0.1:${server.address().port}`;
   const get = (path, user = me.id) => fetch(base + path, { headers: { 'x-user': user } }).then(async (r) => ({ status: r.status, body: await r.json() }));
   const del = (path, user = me.id) => fetch(base + path, { method: 'DELETE', headers: { 'x-user': user } }).then((r) => r.status);
