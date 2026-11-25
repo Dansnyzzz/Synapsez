@@ -415,9 +415,9 @@ section('refusals of what is not the key: the model, the account, a long prompt,
   const card = fakeOpenAI({ base: BASE.runcrate, turns: [refusal(402, { error: { code: 'free_tier_card_required', message: VENDOR } })] });
   const restoreCard = serve([card]);
   try {
-    await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const told = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
     const next = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
-    check('the deployment key refused for free models (card required) is not asked again, by any account', card.chats().length === 1 && /every key was refused/.test(next.error?.message || '') && noVendor(next.error?.message), `${card.chats().length} ${next.error?.message}`);
+    check('the deployment key refused for free models (card required) is not asked again, by any account, and both say what a person can do', card.chats().length === 1 && [told, next].every((run) => run.error?.message === 'The shared key for Runcrate cannot answer this. Add your own key in Settings → Providers, or pick another model.') && noVendor(next.error?.message), `${card.chats().length} ${next.error?.message}`);
     const refusedSetting = await store.getSetting('deployment_key_refused');
     check('  kept against a hash of the key, never the key', refusedSetting?.runcrate?.reason === 'free_tier_card_required' && !JSON.stringify(refusedSetting).includes(process.env.RUNCRATE_API_KEY), JSON.stringify(refusedSetting));
 

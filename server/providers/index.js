@@ -840,8 +840,7 @@ async function* streamAny(opts) {
           if (share.refused) {
             // Its account was refused for free models (markKeyRefused): not offered for a day, or until asked again.
             gaveUp.add(key);
-            otherRefusal = true;
-            refused = 'the deployment key cannot serve this provider\'s free models just now';
+            sharedRefusal = 'refused';
             break;
           }
           if (!share.ok) {
