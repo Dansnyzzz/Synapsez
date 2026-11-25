@@ -797,6 +797,8 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
     const [row] = await counts.providerCounts('runcrate');
     check('  beside it, until when the provider said it is used up', row?.used === countedBefore + 1 && row?.limit === 1_000 && Date.parse(row?.spentUntil) === registry.resetMoment('monday').getTime(), JSON.stringify(row));
     const adminRow = (await counts.freeTierReport()).services.find((one) => one.service === 'runcrate');
+    // It named no date: "used up" is Runcrate's word, and Monday is this app's (review round 2).
+    check('  which was not Runcrate\'s date, and is not said to be', row?.spentStated === false && (await counts.freeTierReport()).services.find((one) => one.service === 'runcrate')?.spentStated === false, JSON.stringify(row));
     check('  and the administrators read the same two things apart', adminRow?.used === countedBefore + 1 && Date.parse(adminRow?.spentUntil) === registry.resetMoment('monday').getTime() && adminRow?.provider === 'Runcrate', JSON.stringify(adminRow));
     const kept = JSON.stringify(await store.getSetting('deployment_key_spent'));
     check('  kept against a hash of the key, never the key', /runcrate/.test(kept) && !kept.includes(process.env.RUNCRATE_API_KEY), kept);
@@ -816,6 +818,11 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
     week.queue({ refuse: { status: 429, body: { error: { code: 'free_allowance_used', message: VENDOR, free_tier: { resets_at: named.toISOString() } } } } });
     await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
     check('  when the provider names the moment, that is until when', Math.abs(Date.parse((await counts.providerCounts('runcrate'))[0]?.spentUntil) - named.getTime()) < 1_500, JSON.stringify(await counts.providerCounts('runcrate')));
+    check('  and then the date is its own', (await counts.providerCounts('runcrate'))[0]?.spentStated === true, JSON.stringify(await counts.providerCounts('runcrate')));
+    // One further off than a week's allowance can mean is held to eight days, which Runcrate did not say either.
+    const far = classify(Object.assign(new Error('x'), { status: 429, error: { code: 'free_allowance_used', free_tier: { resets_at: new Date(Date.now() + 30 * 86_400_000).toISOString() } } }), 'runcrate');
+    const near = classify(Object.assign(new Error('x'), { status: 429, error: { code: 'free_allowance_used', free_tier: { resets_at: named.toISOString() } } }), 'runcrate');
+    check('  a date held back to eight days is not Runcrate\'s either, and neither is a boundary of CoArena\'s day', !far.stated && near.stated === true && !classify(Object.assign(new Error('x'), { status: 429, error: { code: 'insufficient_quota', message: 'x' } }), 'coarena').stated, JSON.stringify([far, near]));
     // With the ceilings off, a key may be one that pays: a spent free allowance stops nothing.
     process.env.FREE_TIER_ONLY = 'false';
     check('  with FREE_TIER_ONLY off it holds nothing back', (await counts.takeProviderCall('runcrate', new Date(), { key: process.env.RUNCRATE_API_KEY })).ok === true);

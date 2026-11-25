@@ -506,7 +506,7 @@ const RUNCRATE = {
         const at = Date.parse(String(error?.free_tier?.resets_at ?? body?.free_tier?.resets_at ?? ''));
         // Never more than 8 days ahead: it becomes the key's freeUntil, and a week is the most it can mean (review m4).
         const until = Number.isFinite(at) && at > Date.now() ? Math.min(at, Date.now() + 8 * 86_400_000) : null;
-        return { kind: 'spent', resetsAt: 'monday', ...(until != null ? { until } : {}), code, unique: true };
+        return { kind: 'spent', resetsAt: 'monday', ...(until != null ? { until, stated: until === at } : {}), code, unique: true };
       }
       case 'free_tier_paused':
         return { kind: 'unavailable', why: 'paused', code, unique: true };

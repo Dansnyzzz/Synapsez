@@ -300,7 +300,12 @@ section('Usage, live: a person\'s own keys, read from each provider, each figure
   check('  its refusals by kind, the models it has off, and whose the bar is', /Refused today: too many a minute: 3 · too many at once: 1/.test(en2) && /Models CoArena has turned off: glm-5-3-flash, kimi-k3/.test(en2) && /as CoArena reports it/.test(en2));
   const shared = await draw(riding, 'coarena', 'en');
   check('on the shared key: the bar says it is counted by Ephapse for everyone, not a figure CoArena reports', /counted by Ephapse, everyone here together/.test(shared) && /its own backstop\. Neither is a figure CoArena reports/.test(shared) && !/what CoArena allows/.test(shared) && !/as CoArena reports it/.test(shared));
-  const used = { ...riding, deployment: { ...riding.deployment, coarena: riding.deployment.coarena.map((row) => (row.per === 'day' ? { ...row, spentUntil: tomorrow.toISOString() } : row)) } };
+  const spentRow = (spentStated) => ({ ...riding, deployment: { ...riding.deployment, coarena: riding.deployment.coarena.map((row) => (row.per === 'day' ? { ...row, spentUntil: tomorrow.toISOString(), spentStated } : row)) } });
+  const used = spentRow(true);
+  // It said used up and gave no date: the date is said to be ours, in both places it is drawn.
+  const ours = await draw(spentRow(false), 'coarena', 'en');
+  const oursVi = await draw(spentRow(false), 'coarena', 'vi');
+  check('  used up with no date of its own: the date is this app\'s, in both languages', /used up, as CoArena said; held back here until /.test(ours) && !/as CoArena said, until/.test(ours) && /đã hết, theo CoArena nói; được giữ lại ở đây tới /.test(oursVi), (ours.match(/usage__limit-sub">[^<]*/g) || []).join(' | '));
   const usedUp = await draw(used, 'coarena', 'en');
   check('  and once the provider says it is used up, the real count stands and that is said beside it, in its name', /2 of 1,000/.test(usedUp) && /used up, as CoArena said, until /.test(usedUp) && !/1,000 of 1,000/.test(usedUp) && /đã hết, theo CoArena nói, cho tới /.test(await draw(used, 'coarena', 'vi')), (usedUp.match(/usage__limit-sub">[^<]*/g) || []).join(' | '));
   const vi1 = await draw(after, 'runcrate', 'vi');

@@ -206,7 +206,7 @@ const usedOf = (used, limit, left) => used ?? (left == null || limit == null ? n
  * with the figure; it is never said in the provider's name (review N-4). A date nobody gave and
  * this app does not know is not made up.
  *
- * @returns {{ id: string, kind: 'free' | 'cap' | 'day' | 'shared' | 'deploy', provider?: string, index?: number, bucket?: string, per?: string, counted?: boolean, quiet?: boolean, unsaid?: boolean, never?: boolean, ours?: boolean, spentUntil?: string | null, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
+ * @returns {{ id: string, kind: 'free' | 'cap' | 'day' | 'shared' | 'deploy', provider?: string, index?: number, bucket?: string, per?: string, counted?: boolean, quiet?: boolean, unsaid?: boolean, never?: boolean, ours?: boolean, spentUntil?: string | null, spentStated?: boolean, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
  */
 export function knownLimits(report, scope = 'all', now = new Date()) {
   const out = [];
@@ -277,7 +277,7 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
       // A minute's count is the provider's page's to show: by the Overview's next look it is another minute.
       if (!(row.limit > 0) || row.used == null || (scope === 'all' && row.per === 'minute')) continue;
       const to = new Date(row.resets);
-      out.push({ id: `deploy:${row.service}`, kind: 'deploy', provider, per: row.per, counted: true, quiet: true, spentUntil: row.spentUntil || null, used: row.used, limit: row.limit, unit: 'requests', from: LENGTH[row.per] ? new Date(to.getTime() - LENGTH[row.per]) : null, to });
+      out.push({ id: `deploy:${row.service}`, kind: 'deploy', provider, per: row.per, counted: true, quiet: true, spentUntil: row.spentUntil || null, spentStated: !!row.spentStated, used: row.used, limit: row.limit, unit: 'requests', from: LENGTH[row.per] ? new Date(to.getTime() - LENGTH[row.per]) : null, to });
     }
   }
   // A date that is none is no reset anybody stated: the bar is drawn without one.

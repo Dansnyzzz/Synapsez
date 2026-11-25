@@ -282,7 +282,7 @@ const TRANSIENT =
  * - `UNAVAILABLE`  — the model is turned off ('off'), or the free tier paused ('paused'): the
  *                    same on every key, so said at once, and the turn may move model.
  *
- * @returns {{ kind: string, retryAfterMs: number | null, resetsAt?: 'monday' | '00:00Z', until?: number, overloaded?: boolean, why?: string, expired?: boolean, code?: string }}
+ * @returns {{ kind: string, retryAfterMs: number | null, resetsAt?: 'monday' | '00:00Z', until?: number, stated?: boolean, overloaded?: boolean, why?: string, expired?: boolean, code?: string }}
  */
 export function classify(error, provider = null) {
   const status = Number(error?.status || error?.statusCode || error?.response?.status) || 0;
@@ -298,7 +298,7 @@ export function classify(error, provider = null) {
   if (reading?.kind === 'spent' && reading.resetsAt) {
     // When the provider said it comes back, else the boundary its entry names.
     const until = reading.until ?? resetMoment(reading.resetsAt).getTime();
-    return { kind: 'RATE_LIMITED', retryAfterMs: Math.max(1, until - Date.now()), resetsAt: reading.resetsAt, until };
+    return { kind: 'RATE_LIMITED', retryAfterMs: Math.max(1, until - Date.now()), resetsAt: reading.resetsAt, until, stated: !!reading.stated };
   }
   // The provider's capacity, not this key: a pause, then the same key or another way.
   if (reading?.kind === 'busy' && reading.saturated) return { kind: 'UPSTREAM', retryAfterMs: reading.retryAfterMs ?? null, ...(reading.overloaded ? { overloaded: true } : {}) };
@@ -786,7 +786,7 @@ async function* streamAny(opts) {
           }
         }
 
-        const { kind, retryAfterMs, resetsAt, until: comesBack, overloaded, why, expired, code } = classify(failure, provider);
+        const { kind, retryAfterMs, resetsAt, until: comesBack, stated, overloaded, why, expired, code } = classify(failure, provider);
         if (kind === 'UPSTREAM') lastOverloaded = !!overloaded;
 
         // Broken in a way every key shares. Walking the rest turns one clear
@@ -900,7 +900,7 @@ async function* streamAny(opts) {
             // key refused 20 times a minute with 300 s and more).
             const back = new Date(comesBack ?? Date.now() + (retryAfterMs ?? MAX_WAIT_MS));
             hold(back, resetsAt);
-            if (shared) await providerSpent(provider, { key, until: back }).catch(() => {});
+            if (shared) await providerSpent(provider, { key, until: back, stated }).catch(() => {});
             else await setKeyMeta(userId, provider, key, { freeUntil: back.toISOString() }).catch(() => {});
           } else otherRefusal = true;
         } else if (kind === 'KEY_DEAD') {

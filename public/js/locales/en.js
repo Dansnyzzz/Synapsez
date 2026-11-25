@@ -2299,7 +2299,10 @@ export const en = {
   'usage.resetDeploy': 'Shared key\'s free requests on {provider}',
   'usage.deployNote': 'Without a {provider} key of your own, you use Ephapse\'s shared one. Its bar is what Ephapse counted for everyone here, against a ceiling Ephapse keeps as its own backstop. Neither is a figure {provider} reports, and {provider}\'s own limit may be reached first.',
   'usage.spentUntil': 'used up, as {provider} said, until {when}',
+  // It said so and gave no date: until when is Ephapse's.
+  'usage.spentHeld': 'used up, as {provider} said; held back here until {when}',
   'freetier.spentUntil': 'Used up, as {provider} said, until {when}. The figure beside it is what was counted here.',
+  'freetier.spentHeld': 'Used up, as {provider} said. It gave no date, so Ephapse holds the key back until {when}. The figure beside it is what was counted here.',
   'usage.freeCounted.week': '{provider} reports no figure for its free allowance. Ephapse counted {used} free requests of yours this week; anything sent from elsewhere is not in it. The week turns over {when}.',
   'usage.freeCounted.day': '{provider} reports no figure for its free allowance. Ephapse counted {used} free requests of yours today; anything sent from elsewhere is not in it. The day turns over {when}.',
   'usage.runcrate.title': 'This key, as Runcrate reports it',
