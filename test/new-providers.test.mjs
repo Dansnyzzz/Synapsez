@@ -562,11 +562,11 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     };
     const waited = await pair([off, limited(20), { text: 'On for this one.' }]);
     check('off on key 1 and key 2 limited for 20 s: waited for, and answered', !waited.error && waited.text === 'On for this one.' && waited.waits.length === 1 && waited.waits[0] > 15_000 && waited.waits[0] <= 20_000 && waited.keys === '1,2,2', `${waited.error?.message} ${waited.waits.join()} ${waited.keys}`);
-    check('  with the wait said as what it is', waited.notices.some((text) => /^CoArena: this model is turned off on one of your keys, and the others are rate limited\. Waiting \d+s\.$/.test(text) && translateMessage(text, 'vi') !== text), waited.notices.join(' | '));
+    check('  with the wait said as what it is', waited.notices.some((text) => /^CoArena: this model is turned off on one key, and your others are rate limited\. Waiting \d+s\.$/.test(text) && translateMessage(text, 'vi') !== text), waited.notices.join(' | '));
     const long = await pair([off, limited(600)]);
     const until = /until (\S+Z)\.$/.exec(long.error?.message || '')?.[1];
-    check('  for longer than a request waits: when it lifts is what is said, not that the model is gone', long.error?.code === 'rate_limited' && new RegExp('^CoArena: this model is turned off on one of your keys, and the others are rate limited until ').test(long.error.message) && Math.abs(Date.parse(until) - Date.now() - 600_000) < 5_000 && long.keys === '1,2', `${long.error?.message} ${long.keys}`);
-    check('    in Vietnamese', /^CoArena: model này đang tắt trên một khoá của bạn, các khoá còn lại đang bị giới hạn cho tới \S+Z\.$/.test(translateMessage(long.error?.message || '', 'vi')), translateMessage(long.error?.message || '', 'vi'));
+    check('  for longer than a request waits: when it lifts is what is said, not that the model is gone', long.error?.code === 'rate_limited' && new RegExp('^CoArena: this model is turned off on one key, and your others are rate limited until ').test(long.error.message) && Math.abs(Date.parse(until) - Date.now() - 600_000) < 5_000 && long.keys === '1,2', `${long.error?.message} ${long.keys}`);
+    check('    in Vietnamese', /^CoArena: model này đang tắt trên một khoá, các khoá còn lại của bạn đang bị giới hạn cho tới \S+Z\.$/.test(translateMessage(long.error?.message || '', 'vi')), translateMessage(long.error?.message || '', 'vi'));
     check('    and inside a tool without its name', !/CoArena|key/i.test(modelFailure(long.error).message), modelFailure(long.error).message);
     const rested = await pair([off, { text: 'On for this one.' }], async (uid) => markKeyLimited(uid, 'coarena', 1, Date.now() + 20_000, { free: true }));
     check('  and so when it was resting already', !rested.error && rested.text === 'On for this one.' && rested.waits.length === 1 && rested.keys === '1,2', `${rested.error?.message} ${rested.keys}`);
@@ -931,6 +931,30 @@ section('the deployment key\'s short ceilings: waited for, counted per attempt, 
   process.env.RUNCRATE_FREE_WEEKLY = '100000';
   check('  and Runcrate, which states no such limit, is not counted that way', (await Promise.all([1, 2, 3].map(() => tiers.takeProviderCall('runcrate')))).every((share) => share.ok));
   delete process.env.RUNCRATE_FREE_WEEKLY;
+}
+
+// Review round 2: the deployment's key has the model off and the person's own is only resting. Its own is waited for, and
+// nothing is said of "your keys" having it off. Last of the deployment's sections, since its requests are counted.
+section('a model off on the deployment\'s key, and an own key that is only resting');
+{
+  const { markKeyLimited } = await import('../server/settings.js');
+  process.env.COARENA_API_KEY = `coa_${'Nq8wE5rT1y'.repeat(3)}Nq`;
+  process.env.FREE_TIER_ONLY = 'false';
+  try {
+    const fake = fakeOpenAI({ base: BASE.coarena, turns: [{ refuse: { status: 400, body: { error: { code: 'model_off', message: VENDOR } } } }, { text: 'On for this one.' }] });
+    const restore = serve([fake]);
+    const uid = await newUser({ coarena: KEYS.coarena });
+    markKeyLimited(uid, 'coarena', 0, Date.now() + 20_000, { free: true });
+    const run = await turn({ userId: uid, entry: freeEntry('coarena', 'kimi-k3') });
+    restore();
+    const whose = fake.chats().map((one) => (one.headers.get('authorization') === `Bearer ${process.env.COARENA_API_KEY}` ? 'everyone' : 'own')).join();
+    const said = run.events.filter((e) => e.type === 'notice').map((e) => e.text).join(' | ');
+    check('their own is waited for, and answers', run.text === 'On for this one.' && whose === 'everyone,own' && run.waits.length === 1, `${run.error?.message} ${whose}`);
+    check('  and the key it is off on is not called one of theirs', /turned off on one key, and your others are rate limited/.test(said) && !/one of your keys/.test(said), said);
+  } finally {
+    delete process.env.COARENA_API_KEY;
+    delete process.env.FREE_TIER_ONLY;
+  }
 }
 
 section('Google data is never sent to any of them');

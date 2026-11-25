@@ -508,8 +508,8 @@ export async function clearKeyRefused(provider) {
 // What this deployment has counted on a provider's deployment key, against each of its ceilings:
 // the Usage page shows it to the accounts that ride that key, as counted here — never as the
 // provider's own figure — and, on the allowance, that the provider said it is used up, which is
-// its word and no count (`spentUntil`), and whether the date is its own (`spentStated`). Empty for a provider that is not counted, or
-// with the ceilings off.
+// its word and no count (`spentUntil`), and whether the date is its own (`spentStated`). Empty for
+// a provider that is not counted, or with the ceilings off.
 export async function providerCounts(provider, now = new Date()) {
   if (!freeTierOnly()) return [];
   const rows = [];
@@ -526,7 +526,8 @@ export async function providerCounts(provider, now = new Date()) {
 }
 
 // The provider said its free allowance on the deployment key is spent, and until when: its own date
-// (`stated`), or the boundary its entry names when it gave none. Kept apart from what was counted (review I-2): filling the count to its ceiling showed everybody a thousand
+// (`stated`), or the boundary its entry names when it gave none. Kept apart from what was counted
+// (review I-2): filling the count to its ceiling showed everybody a thousand
 // requests "counted by Ephapse" that nobody made. Against a hash of the key, never the key, in the
 // database, so no instance asks that key again before then, and another key is asked at once.
 const SPENT_SETTING = 'deployment_key_spent';

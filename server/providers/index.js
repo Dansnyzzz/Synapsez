@@ -592,7 +592,7 @@ async function* streamAny(opts) {
         othersBack = until;
         break;
       }
-      yield { type: 'notice', text: `${label}: this model is turned off on one of your keys, and the others are rate limited. Waiting ${Math.ceil(left / 1000)}s.` };
+      yield { type: 'notice', text: `${label}: this model is turned off on one key, and your others are rate limited. Waiting ${Math.ceil(left / 1000)}s.` };
       await wait(Math.max(0, left), signal);
       liftKeyRest(userId, provider, until);
       continue;
@@ -948,7 +948,7 @@ async function* streamAny(opts) {
     const stored = freeModel ? await keyFreeUntil(userId, provider).catch(() => null) : null;
     if (stored != null) hold(new Date(stored), providerEntry(provider)?.limits?.resetsAt ?? null);
     if (held && (othersBack == null || held.until.getTime() <= othersBack + 60_000)) throw heldError();
-    if (othersBack != null) throw Object.assign(new Error(`${label}: this model is turned off on one of your keys, and the others are rate limited until ${new Date(othersBack).toISOString()}.`), { code: 'rate_limited' });
+    if (othersBack != null) throw Object.assign(new Error(`${label}: this model is turned off on one key, and your others are rate limited until ${new Date(othersBack).toISOString()}.`), { code: 'rate_limited' });
     throw unavailableError('off');
   }
   // Every key held back by a limit that lifts on its own, and by nothing else.

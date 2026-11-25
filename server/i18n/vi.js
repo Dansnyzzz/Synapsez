@@ -691,10 +691,10 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại lúc {0}. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
   'Could not shorten this conversation on {0}: it is {1}% full, and no whole summary could be written. Pick a model with a larger window, or start a new conversation.':
     'Không rút gọn được cuộc trò chuyện này trên {0}: đã đầy {1}%, và không viết được bản tóm tắt trọn vẹn. Hãy chọn model có cửa sổ lớn hơn, hoặc bắt đầu cuộc trò chuyện mới.',
-  '{0}: this model is turned off on one of your keys, and the others are rate limited. Waiting {1}s.':
-    '{0}: model này đang tắt trên một khoá của bạn, các khoá còn lại đang bị giới hạn. Đang chờ {1} giây.',
-  '{0}: this model is turned off on one of your keys, and the others are rate limited until {1}.':
-    '{0}: model này đang tắt trên một khoá của bạn, các khoá còn lại đang bị giới hạn cho tới {1}.',
+  '{0}: this model is turned off on one key, and your others are rate limited. Waiting {1}s.':
+    '{0}: model này đang tắt trên một khoá, các khoá còn lại của bạn đang bị giới hạn. Đang chờ {1} giây.',
+  '{0}: this model is turned off on one key, and your others are rate limited until {1}.':
+    '{0}: model này đang tắt trên một khoá, các khoá còn lại của bạn đang bị giới hạn cho tới {1}.',
   '{0}: this model is turned off on {1}, trying the next one.': '{0}: model này đang tắt trên {1}, đang thử khoá kế tiếp.',
   'No model could be chosen for you. Pick one yourself, then press Continue. If the list is still empty, try again in a minute.':
     'Chưa chọn sẵn được model nào cho bạn. Hãy tự chọn một model, rồi bấm Tiếp tục. Nếu danh sách còn trống, hãy thử lại sau một phút.',
