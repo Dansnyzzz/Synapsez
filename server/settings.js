@@ -490,6 +490,8 @@ export function rememberWorkingKey(userId, provider, index) {
  * it is a hint that fails safe. The worst a cold start costs is one probe.
  */
 const resting = new Map();
+// Which of those rests are a model's free day, spent: said as that on the next turn too (Task 2c, review m2).
+const restDays = new Map();
 
 const FREE_SLOT = ':free';
 const PAID_SLOT = ':paid';
@@ -506,13 +508,18 @@ const slotOf = ({ free = false, paid = false }) => (free ? FREE_SLOT : paid ? PA
  * project's requests, and the key still reaches every other (Task 2c).
  *
  * @param {string} userId @param {string} provider @param {number} index @param {number} untilMs
- * @param {{ free?: boolean, paid?: boolean, models?: string[] | null }} [options]
+ * @param {{ free?: boolean, paid?: boolean, models?: string[] | null, day?: { limit: number | null } | null }} [options]
+ *   `day`: those models' free requests for the day, and how many there are
  */
-export function markKeyLimited(userId, provider, index, untilMs, { free = false, paid = false, models = null } = {}) {
+export function markKeyLimited(userId, provider, index, untilMs, { free = false, paid = false, models = null, day = null } = {}) {
   const until = Number(untilMs);
   if (!Number.isFinite(until)) return;
-  if (models?.length) for (const model of models) resting.set(restKey(userId, provider, index, `@${model}`), until);
-  else resting.set(restKey(userId, provider, index, slotOf({ free, paid })), until);
+  for (const model of models || []) {
+    const slot = restKey(userId, provider, index, `@${model}`);
+    resting.set(slot, until);
+    if (day) restDays.set(slot, { until, limit: day.limit ?? null });
+  }
+  if (!models?.length) resting.set(restKey(userId, provider, index, slotOf({ free, paid })), until);
   sweepIfCrowded();
 }
 
@@ -547,6 +554,7 @@ function sweepIfCrowded() {
   for (const [slot, until] of resting) {
     if (until !== Infinity && until <= now) resting.delete(slot);
   }
+  for (const slot of [...restDays.keys()]) if (!resting.has(slot)) restDays.delete(slot);
   // Still crowded means the entries are genuinely live, and that is fine —
   // this is a leak guard, not a cap on how many accounts may hold keys.
 }
@@ -592,6 +600,14 @@ export function keyRestingUntil(userId, provider, { free = /** @type {boolean | 
     if (soonest == null || until < soonest) soonest = until;
   }
   return soonest;
+}
+
+/** The day's free allowance of this model that a key rests for until then, or null. @returns {{ limit: number | null } | null} */
+export function keyRestingDay(userId, provider, until, model) {
+  for (const [slot, day] of restDays) {
+    if (slot.startsWith(`${userId}:${provider}:`) && slot.endsWith(`@${model}`) && day.until === until && resting.get(slot) === until) return { limit: day.limit };
+  }
+  return null;
 }
 
 /**

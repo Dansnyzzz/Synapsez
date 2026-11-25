@@ -1352,8 +1352,12 @@ section('Google: a limit of 0 is no limit to wait out, and a real one is waited 
       noValue.error.message = VENDOR;
       check('  a free-tier violation with no quotaValue says the same (a zero is dropped from the JSON)', classify(Object.assign(new Error(JSON.stringify(noValue)), { status: 429 }), 'google', 'x').why === 'billing');
       const onMessage = structuredClone(DAILY);
-      onMessage.error.message = 'Quota exceeded for metric: x, limit: 0, model: y';
-      check('  and so does "limit: 0" in the message', classify(Object.assign(new Error(JSON.stringify(onMessage)), { status: 429 }), 'google', 'x').why === 'billing');
+      onMessage.error.message = 'Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: y';
+      check('  and so does "limit: 0" in the message, of a free-tier metric', classify(Object.assign(new Error(JSON.stringify(onMessage)), { status: 429 }), 'google', 'x').why === 'billing');
+      // A key that pays, on a metric that is not the free tier's: no billing to turn on (review m3).
+      const paid = { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_requests_per_model_per_day, limit: 0, model: y\nPlease retry in 30s.', details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel', quotaMetric: 'generativelanguage.googleapis.com/generate_requests_per_model_per_day', quotaDimensions: { model: 'y' } }] }] } };
+      const read = classify(Object.assign(new Error(JSON.stringify(paid)), { status: 429 }), 'google', 'x');
+      check('  while on a paid metric it is a limit, not a model that needs billing', read.kind === 'RATE_LIMITED' && read.why == null && read.retryAfterMs === 30_000, JSON.stringify(read));
       check('  while a limit of 20 is not a limit of 0', classify(Object.assign(new Error(JSON.stringify({ error: { ...DAILY.error, message: 'limit: 20, model: z' } })), { status: 429 }), 'google', 'x').kind === 'RATE_LIMITED');
     }
     {
@@ -1371,8 +1375,16 @@ section('Google: a limit of 0 is no limit to wait out, and a real one is waited 
       const run = await ask(user, gemini('gemini-3.7-flash', 'Gemini 3.7 Flash'), refusal(429, DAILY));
       const at = Date.parse((/\d{4}-\d{2}-\d{2}T[\d:.]+Z/.exec(run.error?.message || '') || [''])[0]);
       check('a real daily limit (LIVE): Google\'s own wait and its own figure, as an instant the page shows in the person\'s time', run.requests === 1 && run.waits.length === 0 && run.error?.code === 'rate_limited' && Math.abs(at - before - 59_649_000) < 5_000 && /free requests for the day are used, 20 of them/.test(run.error.message) && plainly(run.error.message, DAILY) && run.error.resetsAt === 'day', run.error?.message);
-      check('  the model asked is not asked again before then', (await ask(user, gemini('gemini-3.7-flash', 'Gemini 3.7 Flash'), ok)).requests === 0);
-      check('  nor the one the limit is counted on', (await ask(user, gemini('gemini-3.8-flash', 'Gemini 3.8 Flash'), ok)).requests === 0);
+      const again = await ask(user, gemini('gemini-3.7-flash', 'Gemini 3.7 Flash'), ok);
+      check('  the model asked is not asked again before then', again.requests === 0);
+      check('  and the next turn says the same: this model, its day and its figure, not that every key is limited (review m2)', again.error?.code === 'rate_limited' && again.error.message === run.error.message && again.error.resetsAt === 'day' && again.error.until === run.error.until, again.error?.message);
+      const counted = await ask(user, gemini('gemini-3.8-flash', 'Gemini 3.8 Flash'), ok);
+      check('  nor the one the limit is counted on', counted.requests === 0 && /free requests for the day are used, 20 of them/.test(counted.error?.message || ''), counted.error?.message);
+      const soon = await newUser({ google: KEYS.google });
+      settings.markKeyLimited(soon.id, 'google', 0, Date.now() + 9 * 3_600_000, { models: ['gemini-3.7-flash'], day: { limit: 20 } });
+      settings.markKeyLimited(soon.id, 'google', 0, Date.now() + 3 * 3_600_000);
+      const sooner = await ask(soon, gemini('gemini-3.7-flash', 'Gemini 3.7 Flash'), ok);
+      check('  a key that rests for another reason, back sooner, is said as that', sooner.requests === 0 && /every key is rate limited until/.test(sooner.error?.message || ''), sooner.error?.message);
       check('  and every other model on the key is', (await ask(user, gemini('gemini-3.5-flash-lite', 'Lite'), ok)).text === 'Hello there.');
       const { markKeyLimited, keyRestingUntil } = settings;
       const rested = await newUser({ google: KEYS.google });

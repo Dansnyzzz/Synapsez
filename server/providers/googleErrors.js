@@ -43,9 +43,10 @@ export function readGoogleError(err, asked = null) {
 
   const violations = ofType(said?.details, 'QuotaFailure').flatMap((one) => (Array.isArray(one.violations) ? one.violations : []));
   const free = violations.filter((one) => /FreeTier/i.test(String(one?.quotaId ?? '')));
-  // A limit of 0 is no limit to wait out: the model is not on the free tier at all. A zero is dropped from the JSON, so a
-  // free-tier violation with no value says the same as the message's "limit: 0".
-  if (/\blimit:\s*0\b(?!\.\d)/.test(String(said?.message ?? '')) || free.some((one) => !(Number(one.quotaValue) > 0))) return { kind: 'refused', why: 'billing' };
+  // A limit of 0 on the free tier is no limit to wait out: the model is not on it at all. A zero is dropped from the JSON, so a
+  // free-tier violation with no value says the same as the message's "limit: 0". On a paid metric it is a limit like any other.
+  const zero = String(said?.message ?? '').split('\n').some((line) => /\blimit:\s*0\b(?!\.\d)/.test(line) && /free[_ ]?tier/i.test(line));
+  if (zero || free.some((one) => !(Number(one.quotaValue) > 0))) return { kind: 'refused', why: 'billing' };
 
   const stated = ofType(said?.details, 'RetryInfo')[0]?.retryDelay ?? /Please retry in ([\d.hms]+)/.exec(String(said?.message ?? ''))?.[1]?.replace(/\.$/, '');
   const wait = durationMs(stated);

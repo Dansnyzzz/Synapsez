@@ -9,6 +9,7 @@ import {
   markKeyLimited,
   markKeyDead,
   keyRestingUntil,
+  keyRestingDay,
   liftKeyRest,
   providerPrivacyFor,
   maskPersonalFor,
@@ -745,6 +746,9 @@ async function* streamAny(opts) {
       }
       // An own key past its date, and nothing else wrong: said as that.
       if (expiredKey && !otherRefusal && until == null) throw expiredError();
+      // This model's free day, met on an earlier turn (Google): only it rests, and its figure is known.
+      const restDay = until == null ? null : keyRestingDay(userId, provider, until, entry.model);
+      if (restDay) hold(new Date(until), null, restDay);
       // A spent allowance, when the soonest key back is the one it holds: said as that.
       if (held && !otherRefusal && until != null && Math.abs(until - held.until.getTime()) < 60_000) throw heldError();
       // The moment as an ISO instant, not the server's clock face: Vercel's is
@@ -1068,6 +1072,7 @@ async function* streamAny(opts) {
 
         if (kind === 'RATE_LIMITED') {
           let marked = false;
+          const rests = Date.now() + (retryAfterMs ?? MAX_WAIT_MS);
           if (resetsAt) {
             // A free allowance the provider says is spent: held until it comes back, and never asked
             // again before then — on the deployment's key marked spent for everyone (freeTier.js), on
@@ -1077,10 +1082,10 @@ async function* streamAny(opts) {
             hold(back, resetsAt);
             if (shared) marked = await providerSpent(provider, { key, until: back, stated }).catch(() => false);
             else await setKeyMeta(userId, provider, key, { freeUntil: back.toISOString() }).catch(() => {});
-          } else if (day && retryAfterMs != null) hold(new Date(Date.now() + retryAfterMs), null, day);
+          } else if (day && retryAfterMs != null) hold(new Date(rests), null, day);
           else otherRefusal = true;
           // Not beside the mark as well: an administrator may let the mark go, and this instance would not hear of it.
-          if (!marked) markKeyLimited(userId, provider, index, Date.now() + (retryAfterMs ?? MAX_WAIT_MS), only);
+          if (!marked) markKeyLimited(userId, provider, index, rests, { ...only, ...(day ? { day } : {}) });
         } else if (kind === 'KEY_DEAD') {
           markKeyDead(userId, provider, index);
           if (expired && !shared) expiredKey = true;
