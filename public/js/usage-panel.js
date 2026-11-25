@@ -169,7 +169,7 @@ export function createUsagePanel(host, deps) {
     const counted = l.countedOf || (l.counted ? [l.provider] : []);
     const reported = providersOf(l).filter((one) => !counted.includes(one));
     const said = l.kind === 'deploy'
-      ? [t('usage.countedShared')]
+      ? [t('usage.countedShared'), l.spentUntil ? t('usage.spentUntil', { provider: whose, when: resetAt(new Date(l.spentUntil)) }) : '']
       : l.providers
         ? [reported.length ? t('usage.reportedBy', { provider: named(reported) }) : '', counted.length ? t('usage.countedOf', { provider: named(counted) }) : '']
         : [l.counted ? t('usage.countedHere') : reported.length && (l.kind === 'day' || !resets) ? t('usage.reportedBy', { provider: whose }) : ''];

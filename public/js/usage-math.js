@@ -280,7 +280,7 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
       // A minute's count is the provider's page's to show: by the Overview's next look it is another minute.
       if (!(row.limit > 0) || row.used == null || (scope === 'all' && row.per === 'minute')) continue;
       const to = new Date(row.resets);
-      out.push({ id: `deploy:${row.service}`, kind: 'deploy', provider, per: row.per, counted: true, quiet: true, used: row.used, limit: row.limit, unit: 'requests', from: LENGTH[row.per] ? new Date(to.getTime() - LENGTH[row.per]) : null, to });
+      out.push({ id: `deploy:${row.service}`, kind: 'deploy', provider, per: row.per, counted: true, quiet: true, spentUntil: row.spentUntil || null, used: row.used, limit: row.limit, unit: 'requests', from: LENGTH[row.per] ? new Date(to.getTime() - LENGTH[row.per]) : null, to });
     }
   }
   // A date that is none is no reset anybody stated: the bar is drawn without one.

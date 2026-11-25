@@ -704,14 +704,49 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
   process.env.RUNCRATE_API_KEY = 'rc_live_deployment_week_placeholder';
   const week = fakeOpenAI({ base: BASE.runcrate, turns: [{ refuse: { status: 429, body: { error: { code: 'free_allowance_used', message: VENDOR } } } }] });
   const restoreWeek = serve([week]);
+  const counts = await import('../server/freeTier.js');
+  const weekBucket = `free:runcrate:${(await import('../server/freeTierPeriod.js')).periodOf('week').key}`;
+  const weekCount = async () => Number(await store.readCounter(weekBucket)) || 0;
+  const countedBefore = await weekCount();
   try {
     const first = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
     const next = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
     check('a spent week on the deployment\'s key is said as one', /this week's free allowance is used/.test(first.error?.message || ''), first.error?.message);
     check('  and the next account is told the same without Runcrate being asked', week.chats().length === 1 && /this week's free allowance is used\. It comes back next Monday/.test(next.error?.message || ''), `${week.chats().length} ${next.error?.message}`);
+
+    // Review I-2: the provider's word that it is spent is not a count of anything. What was counted here
+    // is the one request that was made, and "used up" is said beside it, in the provider's name.
+    check('  the count stays what was counted: one request more, never filled to the ceiling', (await weekCount()) === countedBefore + 1, `${countedBefore} -> ${await weekCount()}`);
+    const [row] = await counts.providerCounts('runcrate');
+    check('  beside it, until when the provider said it is used up', row?.used === countedBefore + 1 && row?.limit === 1_000 && Date.parse(row?.spentUntil) === registry.resetMoment('monday').getTime(), JSON.stringify(row));
+    const adminRow = (await counts.freeTierReport()).services.find((one) => one.service === 'runcrate');
+    check('  and the administrators read the same two things apart', adminRow?.used === countedBefore + 1 && Date.parse(adminRow?.spentUntil) === registry.resetMoment('monday').getTime() && adminRow?.provider === 'Runcrate', JSON.stringify(adminRow));
+    const kept = JSON.stringify(await store.getSetting('deployment_key_spent'));
+    check('  kept against a hash of the key, never the key', /runcrate/.test(kept) && !kept.includes(process.env.RUNCRATE_API_KEY), kept);
+    // Another key is another account: it is asked at once, and the count goes on.
+    process.env.RUNCRATE_API_KEY = 'rc_live_another_deployment_placeholder';
+    week.queue({ text: 'Another account.' });
+    const other = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    check('  a replaced key is asked at once: the word was of the old one', !other.error && other.text === 'Another account.' && (await counts.providerCounts('runcrate'))[0]?.spentUntil === null, other.error?.message);
+    // And the same key again once its time has come.
+    process.env.RUNCRATE_API_KEY = 'rc_live_deployment_week_placeholder';
+    const marks = await store.getSetting('deployment_key_spent');
+    await store.setSetting('deployment_key_spent', { ...marks, runcrate: { ...marks.runcrate, until: new Date(Date.now() - 1_000).toISOString() } });
+    const back = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    check('  and the same key once its time has come', !back.error && back.text === 'Another account.' && (await counts.providerCounts('runcrate'))[0]?.spentUntil === null, back.error?.message);
+    // When the provider names the moment, that is the moment — not the end of our own week.
+    const named = new Date(Date.now() + 2 * 86_400_000);
+    week.queue({ refuse: { status: 429, body: { error: { code: 'free_allowance_used', message: VENDOR, free_tier: { resets_at: named.toISOString() } } } } });
+    await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    check('  when the provider names the moment, that is until when', Math.abs(Date.parse((await counts.providerCounts('runcrate'))[0]?.spentUntil) - named.getTime()) < 1_500, JSON.stringify(await counts.providerCounts('runcrate')));
+    // With the ceilings off, a key may be one that pays: a spent free allowance stops nothing.
+    process.env.FREE_TIER_ONLY = 'false';
+    check('  with FREE_TIER_ONLY off it holds nothing back', (await counts.takeProviderCall('runcrate', new Date(), { key: process.env.RUNCRATE_API_KEY })).ok === true);
+    delete process.env.FREE_TIER_ONLY;
   } finally {
     restoreWeek();
     delete process.env.RUNCRATE_API_KEY;
+    delete process.env.FREE_TIER_ONLY;
   }
 
   const tiers = await import('../server/freeTier.js');

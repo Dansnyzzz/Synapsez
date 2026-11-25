@@ -127,7 +127,8 @@ const TIERS = {
   // Free models on a provider's deployment key (server/providers/registry.js, 1.36.0): the
   // requests every account's turns make on that one key, counted together, a little under
   // the figure the provider publishes. Where it publishes none, the figure is a backstop the
-  // owner can set, and the provider's own "spent" marks the period used up (`providerSpent`).
+  // owner can set, and the provider's own "spent" holds its key back until it comes back
+  // (`providerSpent`) — a mark of its own, never written over the count.
   //   - Runcrate: a weekly allowance per account, reset Mondays, its size not stated (docs,
   //     2026-11-23): a backstop of 1,000 a week (RUNCRATE_FREE_WEEKLY). Its own
   //     free_allowance_used marks the week used up.
@@ -389,6 +390,9 @@ export async function takeProviderCall(provider, now = new Date(), { key = null 
   const tiers = PROVIDER_TIERS[provider];
   if (!tiers) return { ok: true, release: async () => {} };
   if (key && (await keyRefused(provider, key))) return { ok: false, refused: true };
+  // Its provider said the allowance is spent: not asked again before it comes back.
+  const spent = key ? await spentUntil(provider, key) : null;
+  if (spent) return { ok: false, spent: true, per: TIERS[tiers[tiers.length - 1]].per, until: spent };
   const taken = [];
   for (const service of tiers) {
     if (await take(service, 1, now)) {
@@ -503,23 +507,47 @@ export async function clearKeyRefused(provider) {
 
 // What this deployment has counted on a provider's deployment key, against each of its ceilings:
 // the Usage page shows it to the accounts that ride that key, as counted here — never as the
-// provider's own figure. Empty for a provider that is not counted, or with the ceilings off.
+// provider's own figure — and, on the allowance, until when the provider said it is used up
+// (`spentUntil`), which is its word and no count. Empty for a provider that is not counted, or
+// with the ceilings off.
 export async function providerCounts(provider, now = new Date()) {
   if (!freeTierOnly()) return [];
   const rows = [];
-  for (const service of PROVIDER_TIERS[provider] || []) {
-    const { left, limit, unread } = await allowance(service, now);
-    if (unread || !Number.isFinite(limit)) continue;
-    rows.push({ service, per: TIERS[service].per, used: Math.max(0, limit - left), limit, resets: periodOf(TIERS[service].per, now).ends.toISOString() });
+  const tiers = PROVIDER_TIERS[provider] || [];
+  const spent = tiers.length ? await spentUntil(provider, process.env[providerEntry(provider)?.envKey ?? '']) : null;
+  for (const service of tiers) {
+    // The count itself, not the ceiling less what is left of it: a ceiling set lower since then changes no count.
+    const { bucket, ends } = bucketOf(service, now);
+    const read = await Promise.all([getStore().readCounter(bucket), limitNow(TIERS[service], now)]).catch(() => null);
+    if (!read) continue;
+    rows.push({ service, per: TIERS[service].per, used: Number(read[0]) || 0, limit: read[1], resets: ends.toISOString(), spentUntil: spent && service === tiers[tiers.length - 1] ? spent.toISOString() : null });
   }
   return rows;
 }
 
-// The provider said its free allowance on the deployment key is spent: the period's count is
-// filled to its ceiling, so no account's turn asks it again until the period turns.
-export async function providerSpent(provider, now = new Date()) {
-  const tiers = PROVIDER_TIERS[provider];
-  if (tiers) await exhaust(tiers[tiers.length - 1], now);
+// The provider said its free allowance on the deployment key is spent, and until when. Kept apart
+// from what was counted (review I-2): filling the count to its ceiling showed everybody a thousand
+// requests "counted by Ephapse" that nobody made. Against a hash of the key, never the key, in the
+// database, so no instance asks that key again before then, and another key is asked at once.
+const SPENT_SETTING = 'deployment_key_spent';
+
+async function spentUntil(provider, key) {
+  // With the ceilings off the key may be one that pays, and a spent free allowance stops nothing.
+  if (!key || !freeTierOnly()) return null;
+  try {
+    const mark = (await getStore().getSetting(SPENT_SETTING))?.[provider];
+    const until = Date.parse(String(mark?.until ?? ''));
+    return mark?.hash === keyHash(key) && until > Date.now() ? new Date(until) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function providerSpent(provider, { key, until }) {
+  if (!PROVIDER_TIERS[provider] || !key) return;
+  const store = getStore();
+  const held = (await store.getSetting(SPENT_SETTING)) || {};
+  await store.setSetting(SPENT_SETTING, { ...held, [provider]: { hash: keyHash(key), until: new Date(until).toISOString(), at: new Date().toISOString() } });
 }
 
 /**
@@ -590,6 +618,12 @@ export async function freeTierReport(now = new Date()) {
       limit = await limitNow(tier, now).catch(() => limit);
     }
     rows.push({ service, per: tier.per, limit, used, resets: ends.toISOString() });
+  }
+  // What a provider itself said is used up on the deployment's key, in its own name and beside the count.
+  for (const [provider, tiers] of Object.entries(PROVIDER_TIERS)) {
+    const row = rows.find((one) => one.service === tiers[tiers.length - 1]);
+    const until = await spentUntil(provider, process.env[providerEntry(provider).envKey]);
+    if (row) Object.assign(row, { provider: providerEntry(provider).label, spentUntil: until ? until.toISOString() : null });
   }
   const pool = await poolReport(now).catch((err) => {
     if (!noDatabase(err)) log.warn('free tier: the keys could not be listed', { error: String(err?.message || err).slice(0, 160) });

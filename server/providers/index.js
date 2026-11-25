@@ -874,7 +874,7 @@ async function* streamAny(opts) {
             // key refused 20 times a minute with 300 s and more).
             const back = new Date(comesBack ?? Date.now() + (retryAfterMs ?? MAX_WAIT_MS));
             hold(back, resetsAt);
-            if (shared) await providerSpent(provider).catch(() => {});
+            if (shared) await providerSpent(provider, { key, until: back }).catch(() => {});
             else await setKeyMeta(userId, provider, key, { freeUntil: back.toISOString() }).catch(() => {});
           } else otherRefusal = true;
         } else if (kind === 'KEY_DEAD') {

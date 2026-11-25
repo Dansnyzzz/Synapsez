@@ -232,6 +232,10 @@ section('Usage, live: a person\'s own keys, read from each provider, each figure
   const riding = await usage.usageReport(rider, { fetchImpl: uncached() });
   check('an account on the deployment\'s keys: no provider is asked about them', asked.length === 0 && same(riding.live?.runcrate, []) && same(riding.live?.coarena, []), asked.map((one) => one.url).join());
   check('  it sees the calls counted here against each ceiling, with the period and when it turns', riding.deployment?.runcrate?.[0]?.used === 3 && riding.deployment.runcrate[0].limit === 1_000 && riding.deployment.runcrate[0].per === 'week' && riding.deployment?.coarena?.map((row) => row.per).join() === 'minute,day' && riding.deployment.coarena[1].used === 2, JSON.stringify(riding.deployment));
+  process.env.COARENA_FREE_DAILY = '1';
+  const lowered = (await usage.usageReport(rider, { fetchImpl: uncached() })).deployment?.coarena?.[1];
+  delete process.env.COARENA_FREE_DAILY;
+  check('    the count itself, whatever the ceiling is set to since', lowered?.used === 2 && lowered.limit === 1, JSON.stringify(lowered));
   const ownToo = await usage.usageReport(user, { fetchImpl });
   check('  and an account with a key of its own is not shown the deployment\'s count', !ownToo.deployment?.runcrate && !ownToo.deployment?.coarena, JSON.stringify(ownToo.deployment));
   const rows = math.knownLimits(riding, 'coarena');
@@ -289,7 +293,10 @@ section('Usage, live: a person\'s own keys, read from each provider, each figure
   check('CoArena\'s page: spend out of the dollar, requests, the minute, two at once, the reset, the key\'s end', /Today, as CoArena reports it/.test(en2) && /\$0\.25 of \$1\.00/.test(en2) && /Requests a minute<\/span><strong>8</.test(en2) && /Requests at once<\/span><strong>2</.test(en2) && /The day resets/.test(en2) && /This key runs out<\/span><strong>[^<]*2027</.test(en2), en2.length);
   check('  its refusals by kind, the models it has off, and whose the bar is', /Refused today: too many a minute: 3 · too many at once: 1/.test(en2) && /Models CoArena has turned off: glm-5-3-flash, kimi-k3/.test(en2) && /as CoArena reports it/.test(en2));
   const shared = await draw(riding, 'coarena', 'en');
-  check('on the shared key: the bar says it is counted by Ephapse for everyone, not a figure CoArena reports', /counted by Ephapse, everyone here together/.test(shared) && /it is not a figure CoArena reports/.test(shared) && !/as CoArena reports it/.test(shared));
+  check('on the shared key: the bar says it is counted by Ephapse for everyone, not a figure CoArena reports', /counted by Ephapse, everyone here together/.test(shared) && /its own backstop\. Neither is a figure CoArena reports/.test(shared) && !/what CoArena allows/.test(shared) && !/as CoArena reports it/.test(shared));
+  const used = { ...riding, deployment: { ...riding.deployment, coarena: riding.deployment.coarena.map((row) => (row.per === 'day' ? { ...row, spentUntil: tomorrow.toISOString() } : row)) } };
+  const usedUp = await draw(used, 'coarena', 'en');
+  check('  and once the provider says it is used up, the real count stands and that is said beside it, in its name', /2 of 1,000/.test(usedUp) && /used up, as CoArena said, until /.test(usedUp) && !/1,000 of 1,000/.test(usedUp) && /đã hết, theo CoArena nói, cho tới /.test(await draw(used, 'coarena', 'vi')), (usedUp.match(/usage__limit-sub">[^<]*/g) || []).join(' | '));
   const vi1 = await draw(after, 'runcrate', 'vi');
   const vi2 = await draw(after, 'coarena', 'vi');
   check('  in Vietnamese, the same', /Khoá này, theo Runcrate báo/.test(vi1) && /Runcrate không báo số liệu nào về hạn mức miễn phí/.test(vi1) && /Hôm nay, theo CoArena báo/.test(vi2) && /Model CoArena đang tắt: glm-5-3-flash, kimi-k3/.test(vi2));

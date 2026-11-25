@@ -255,7 +255,8 @@ export function createFreeAllowances(host, deps) {
       // Drawn here with its note: the loop below is only for services with no allowance row.
       pool.delete(s.service);
       const used = s.used == null ? '—' : `${amount(s.service, s.used)} / ${amount(s.service, s.limit)}`;
-      const note = entry?.note ? t(entry.note) : s.service === 'google' ? t('freetier.googleNote') : s.service === 'vercel' ? t('freetier.src.counted') : '';
+      // A provider's own word that its allowance is used up is not the count beside it, and is said as its own.
+      const note = s.spentUntil ? t('freetier.spentUntil', { provider: s.provider, when: moment(s.spentUntil, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }) : entry?.note ? t(entry.note) : s.service === 'google' ? t('freetier.googleNote') : s.service === 'vercel' ? t('freetier.src.counted') : '';
       rows.push(`<div class="ctable__row" role="row">
           <span role="cell"><strong>${escapeHtml(label)}</strong>${note ? `<span class="hint freepool__note">${escapeHtml(note)}</span>` : ''}</span>
           <span role="cell" class="freetier__used">${bar(s.used, s.limit)}${escapeHtml(used)} ${escapeHtml(t(PER_LABEL[s.per] || 'freetier.perDay'))}</span>
