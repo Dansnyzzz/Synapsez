@@ -4474,7 +4474,7 @@ async function streamOnce(run, decision, answers, handoff = false) {
               run.compacting = false;
               compactBar.finish(false);
             }
-            noteStop({ kind: phase, message }, run);
+            noteStop({ kind: phase, message, detail: null, resumable: false }, run);
           }
           /**
            * The provider has not answered yet, and that is worth saying.
