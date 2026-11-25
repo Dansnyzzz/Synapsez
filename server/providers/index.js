@@ -613,6 +613,8 @@ async function* streamAny(opts) {
   };
   // The deployment key's own refusals that another key would not meet: said as what the person can do.
   let sharedRefusal = null;
+  // And an own key its provider will not take: theirs to put right, whatever the deployment's was told.
+  let ownDead = null;
   let balanceStopsFree = false;
   const refusalError = (why, shared = false) => {
     let error;
@@ -1089,6 +1091,7 @@ async function* streamAny(opts) {
           if (!marked) markKeyLimited(userId, provider, index, rests, { ...only, ...(day ? { day } : {}) });
         } else if (kind === 'KEY_DEAD') {
           markKeyDead(userId, provider, index);
+          if (!shared) ownDead = ` (${which} was refused)`;
           if (expired && !shared) expiredKey = true;
           else otherRefusal = true;
         }
@@ -1129,6 +1132,8 @@ async function* streamAny(opts) {
     const back = keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model });
     if (held && back != null) throw heldError();
     if (back != null) throw Object.assign(new Error(`${label}: every key is rate limited until ${new Date(back).toISOString()}.`), { code: 'rate_limited' });
+    if (expiredKey) throw expiredError();
+    if (ownDead) throw new Error(`${label}: every key was refused${ownDead}.`);
     if (sharedRefusal === 'billing' || sharedRefusal === 'too_long') throw refusalError(sharedRefusal, true);
     throw Object.assign(sharedError(), sharedRefusal === 'free' ? { upstream: true } : {});
   }

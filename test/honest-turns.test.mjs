@@ -1389,6 +1389,11 @@ section('what was said of the deployment\'s key is not this account\'s business 
     const mine = await call({ userId: own.id, entry: paidEntry('openrouter') });
     check('with a key of their own beside it, its own reason is what is said', mine.error?.code === 'refused_credits' && /Add credit there/.test(mine.error.message), mine.error?.message);
     another();
+    const dead = await newUser({ openrouter: KEYS.openrouter });
+    router.queue(refusal(401, of({ error_type: 'authentication' }, 401)), refusal(402, of({ limit_source: 'openrouter_credits' })));
+    const gone = await call({ userId: dead.id, entry: paidEntry('openrouter') });
+    check('  and where it was itself refused, that', /^OpenRouter: every key was refused \(key 1 was refused\)\.$/.test(gone.error?.message || '') && plainly(gone.error.message), gone.error?.message);
+    another();
     const resting = await newUser({ openrouter: KEYS.openrouter });
     router.queue({ refuse: { status: 429, body: { error: { code: 429, message: VENDOR } }, headers: { 'Retry-After': '900' } } }, refusal(402, of({ limit_source: 'openrouter_credits' })));
     const waits = await call({ userId: resting.id, entry: paidEntry('openrouter') });
