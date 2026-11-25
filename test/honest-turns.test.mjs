@@ -317,6 +317,37 @@ for (const id of ROUTERS) {
   }
 }
 
+{
+  // The same, whatever was said of the first key: its reasoning does not run on into the next one's (review m4).
+  await listed('openrouter/lab/thinks', { priceIn: 5, priceOut: 25, isFree: false });
+  const fake = fakeOpenAI({ base: BASE.openrouter });
+  const restore = serve([fake]);
+  const inside = (error) => ({ chunks: [...NO_WORDS, { ...OPENROUTER_MIDSTREAM, error }, '[DONE]'] });
+  const fresh = { chunks: [chunk({ role: 'assistant', content: '' }), chunk({ reasoning: 'A fresh thought.' }), chunk({ content: 'Hello there.' }), chunk({}, 'stop'), '[DONE]'] };
+  const cases = {
+    'out of credit': { code: 402, message: VENDOR, metadata: { limit_source: 'openrouter_credits' } },
+    'a limit of its own': { code: 402, message: VENDOR, metadata: { limit_source: 'openrouter_key_limit' } },
+    'a 402 that names no cause': { code: 402, message: VENDOR },
+    'a rate limit': { code: 429, message: VENDOR, metadata: { error_type: 'rate_limit_exceeded' } },
+  };
+  try {
+    for (const [name, error] of Object.entries(cases)) {
+      const user = await newUser({ openrouter: KEYS.openrouter });
+      await addApiKey(user.id, 'openrouter', 'sk-or-v1-honest-two');
+      fake.queue(inside(error), fresh);
+      const run = await turn({ user, model: 'openrouter/lab/thinks' });
+      check(`${name}, after reasoning: the next key's reasoning is all that is kept, and the page is told to start over`, !run.error && run.stored[0]?.text === 'Hello there.' && run.stored[0].thinking === 'A fresh thought.' && run.events.filter((e) => e.type === 'retry').length === 1, JSON.stringify([run.error?.message, run.stored[0]?.thinking, run.events.filter((e) => e.type === 'retry').length]));
+      if (error.code === 429) continue;
+      const alone = await newUser({ openrouter: KEYS.openrouter });
+      fake.queue(inside(error));
+      const only = await call({ userId: alone.id, entry: paidEntry('openrouter') });
+      check('  and with no other key nothing is started over', !!only.error && !only.events.some((e) => e.type === 'retry'), JSON.stringify(only.events.map((e) => e.type)));
+    }
+  } finally {
+    restore();
+  }
+}
+
 section('a call in a reply that was cut off is never run');
 {
   const TOOLS = [{ name: 'send_email', description: 'Send it.', parameters: { type: 'object', properties: { to: { type: 'string' } } } }];

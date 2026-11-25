@@ -490,6 +490,8 @@ async function* streamAny(opts) {
   // For the reply's shield: how many of each kind were hidden, never which (dataRoute.js).
   onRoute?.({ privacy, masked: shield ? shield.counts() : null });
   let shrunk = false;
+  // What an attempt drew before it failed is cleared as the next one starts, whichever way it comes to (review m4): this, said then.
+  let undone = null;
   /**
    * Keys whose provider kept failing on this request, and the last such failure.
    *
@@ -812,8 +814,6 @@ async function* streamAny(opts) {
         // thinking delta in with a paragraph somebody is reading, and only one
         // of those ends the attempts at this answer. Text with no word in it is not one.
         const emitted = { words: 0, blank: 0, thinking: 0, toolCalls: 0 };
-        // What was drawn of an attempt with no word in it, cleared before the next one draws its own.
-        const drawn = () => emitted.blank || emitted.thinking || emitted.toolCalls;
         let failure = null;
         // Each attempt is its own span (HAR-004): a retried call is two calls.
         const span = startChatSpan({ provider, model: entry.model, maxTokens, shared });
@@ -844,6 +844,9 @@ async function* streamAny(opts) {
           release = share.release;
         }
 
+        if (undone) yield { type: 'retry', reason: undone };
+        undone = null;
+
         try {
           // No attempt waits for a first word past what is left of the request (HAR-012).
           const first = Math.max(MIN_ATTEMPT_MS, Math.min(STALL_FIRST_MS, deadline - Date.now()));
@@ -873,6 +876,7 @@ async function* streamAny(opts) {
         }
 
         if (failure?.usage) lost?.push(failure.usage);
+        if (emitted.words || emitted.blank || emitted.thinking || emitted.toolCalls) undone = `${label}: ${which} stopped before its first word; starting that reply again.`;
 
         // They pressed stop. This is not a failure to grade, and none of the
         // recovery below applies: retrying now would be carrying on with work
@@ -1035,7 +1039,7 @@ async function* streamAny(opts) {
           const pause = Math.min(retryAfterMs ?? backoff(attempt), MAX_WAIT_MS);
           const timeLeft = deadline - Date.now();
           if (attempt < tries - 1 && timeLeft - pause >= MIN_ATTEMPT_MS) {
-            if (drawn()) yield { type: 'retry', reason: `${label}: the provider dropped that reply; starting it again.` };
+            undone &&= `${label}: the provider dropped that reply; starting it again.`;
             await wait(pause, signal);
             continue;
           }
@@ -1052,7 +1056,6 @@ async function* streamAny(opts) {
             !keys.slice(position + 1).some((next) => !gaveUp.has(next.key))
           ) throw upstreamError(failure, lastOverloaded);
           yield { type: 'notice', text: `${label}: ${which} could not reach the model, trying the next key.` };
-          if (drawn()) yield { type: 'retry', reason: `${label}: ${which} stopped before its first word; starting that reply again.` };
           break;
         }
 
@@ -1084,7 +1087,6 @@ async function* streamAny(opts) {
         // indistinguishable from the first key having worked, right up until the
         // bill or the outage says otherwise.
         yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
-        if (drawn()) yield { type: 'retry', reason: `${label}: ${which} stopped before its first word; starting that reply again.` };
         break;
       }
     }
