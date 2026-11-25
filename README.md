@@ -1484,9 +1484,10 @@ limit). It is held below 100 until the summary is saved, and never goes down.
 jumps past the line (a large paste, a move to a smaller model) leaves it no room. So a fold whose own prompt
 would leave too little room for a whole summary is made at an earlier point, and the next one takes the rest: three at most in
 one step, or one press. A summary that is cut off, empty or blocked is never stored in place of what it stood for. It is asked for once
-more, for all the output the model has; after that nothing is folded, the conversation says so (on which
-model, how full it is, and that a model with a larger window, or a new conversation, carries on), and the same
-model is not asked again for that conversation until there is a good deal more of it, or some time has passed.
+more, for all the output the model has; after that nothing is folded, the conversation says so, and the same
+model is not asked again for that conversation until there is a good deal more of it, or some time has passed. It
+says on which model, how full it is and what to do: a model with a larger window, or a new conversation, carries
+on; a summary that was only interrupted, or ran out of time, is tried again in a while.
 
 **Old tool output goes first.** Before a summary is needed, the server clears old tool output from what it
 sends: once what would be sent passes 60% of the window the gauge counts, results older than the three newest are replaced by a short stand-in, in batches (so the provider's prompt cache is not broken every step). Results under 1,000 tokens keep their words (their pictures go). A stand-in says how to get the result back:

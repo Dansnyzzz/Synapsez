@@ -1101,6 +1101,8 @@ section('Compact now: a fold that cannot finish is said, in both languages, and 
   const { setApiKey, setPrefs } = await import('../server/settings.js');
   const asked = [];
   let finish = 'length';
+  // Held until it is let go, for a page that leaves while the summary is being written.
+  let held = null;
   // What each call takes of the clock: none, until the clock is what is looked at.
   let slow = 0;
   let skew = 0;
@@ -1108,8 +1110,9 @@ section('Compact now: a fold that cannot finish is said, in both languages, and 
   const provider = createServer((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
-    req.on('end', () => {
+    req.on('end', async () => {
       asked.push(JSON.parse(body || '{}'));
+      if (held) await held;
       skew += slow;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'The user asked for a report.' } }] })}\n\n`);
@@ -1147,6 +1150,28 @@ section('Compact now: a fold that cannot finish is said, in both languages, and 
     check('  and is kept as said: no turn says it again', (await store.getChat(id, half))?.fold_refused?.said === true);
     const opened = await owner.call('GET', `/api/chats/${half}`);
     check('  and what is remembered of it is not sent to the page', (await store.getChat(id, half))?.fold_refused?.why === 'cut' && opened.json?.chat && !('fold_refused' in opened.json.chat), JSON.stringify(Object.keys(opened.json?.chat || {})));
+    // The page left while it was written (Task 2c): nobody heard, so it is not marked as said, and the next press says it.
+    {
+      const left = await conversation(50);
+      const before = asked.length;
+      let letGo = () => {};
+      held = new Promise((resolve) => (letGo = /** @type {any} */ (resolve)));
+      const page = new AbortController();
+      const gone = fetch(`${base}/api/chats/${left}/compact`, { method: 'POST', headers: { Cookie: owner.value }, signal: page.signal }).then((r) => r.text()).catch(() => 'left');
+      for (let i = 0; i < 200 && asked.length === before; i += 1) await new Promise((r) => setTimeout(r, 25));
+      page.abort();
+      await gone;
+      await new Promise((r) => setTimeout(r, 200));
+      held = null;
+      letGo();
+      for (let i = 0; i < 200 && !(await store.getChat(id, left))?.fold_refused; i += 1) await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 300));
+      const unheard = (await store.getChat(id, left))?.fold_refused;
+      check('a press whose page had gone is refused and kept, but not as said', unheard?.why === 'cut' && unheard.said !== true, JSON.stringify(unheard));
+      const paid = asked.length;
+      const told = await press(left);
+      check('  and the next press says it, for nothing more paid', asked.length === paid && told.at(-1)?.event === 'error' && (await store.getChat(id, left))?.fold_refused?.said === true, JSON.stringify(told.at(-1)));
+    }
     // Whichever route sends the conversation: opened, renamed, or made (round 3). Nor the gauge's parts, which leaked there too.
     const renamed = await owner.call('PATCH', `/api/chats/${half}`, { title: 'Renamed' });
     const made = await owner.call('POST', '/api/chats', { model: 'openai/gpt-5-mini' });

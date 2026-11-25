@@ -499,9 +499,11 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
        * `compacted`, or `error` (also when there was not enough to fold).
        */
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+      // Whether it was written: to a socket that has closed, nothing is said to anybody.
       const send = (event, data) => {
-        if (res.writableEnded || res.destroyed) return;
+        if (res.writableEnded || res.destroyed) return false;
         res.write('event: ' + event + '\ndata: ' + JSON.stringify(data ?? {}) + '\n\n');
+        return true;
       };
       try {
         // A late fold is made at an earlier cut and the next one takes the rest (compact.js): a press makes a few, as a step
@@ -549,8 +551,8 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
           send('compacted', { summary: { id: summary.id, text: summary.text, replaced }, context });
         }
       } catch (err) {
-        send('error', { error: translateMessage(clientError(err), languageOf(req)) });
-        await foldSaid(req.user.id, chatId, err);
+        // Marked as said only where a page was there to hear it, as a turn does (agent.js).
+        if (send('error', { error: translateMessage(clientError(err), languageOf(req)) })) await foldSaid(req.user.id, chatId, err);
       }
       res.end();
     }),
