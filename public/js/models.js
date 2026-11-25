@@ -59,7 +59,8 @@ export const PROVIDER_LABEL = {
 // A model's price, with what a longer prompt costs where its list says so ("from 128K tokens: …").
 export function priceLine(model) {
   if (model.isFree) return t('models.noCost');
-  const over = (model.priceOver || []).map((step) => t('models.priceFrom', { n: `${Math.round(step.from / 1000)}K`, price: fmtPrice(step.price) }));
+  const tokens = (n) => (n >= 1e6 ? `${Number((n / 1e6).toFixed(1))}M` : `${Math.round(n / 1000)}K`);
+  const over = (model.priceOver || []).map((step) => t('models.priceFrom', { n: tokens(step.from), price: fmtPrice(step.price) }));
   return [fmtPrice(model.price), ...over].filter(Boolean).join(' · ') || null;
 }
 

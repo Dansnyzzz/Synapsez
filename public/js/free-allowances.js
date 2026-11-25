@@ -93,11 +93,11 @@ function whyNot(row) {
   return row.status ? t('freetier.provider.unread', { provider: row.label, status: String(row.status) }) : t('freetier.provider.quiet', { provider: row.label });
 }
 
-/** What asking again said: the mark is cleared either way, and then what its provider says of the key now. */
+/** What asking said: whether a refusal was cleared, and what its provider says of the key now. Refused is said only of a refused key. */
 export function checkedAgain(out, provider) {
-  if (out.ok === false) return { text: t('freetier.provider.keyRefused', { provider }), kind: 'error' };
-  if (out.ok === true) return { text: t('freetier.provider.cleared', { provider }), kind: 'ok' };
-  return { text: out.why ? `${t('freetier.provider.clearedStill', { provider })} ${t(`usage.keyCause.${out.why}`, { provider, key: t('freetier.provider.thisKey') })}` : t('freetier.provider.clearedUnread', { provider }), kind: 'ok' };
+  const cause = out.why ? t(`usage.keyCause.${out.why}`, { provider, key: t('freetier.provider.thisKey') }) : '';
+  const now = out.ok === true ? t('freetier.provider.keyOk', { provider }) : out.ok === false ? t('freetier.provider.rejected', { provider }) : cause || t('freetier.provider.keyUnasked', { provider });
+  return { text: out.cleared ? `${t('freetier.provider.cleared', { provider })} ${now}` : now, kind: out.ok === false ? 'error' : 'ok' };
 }
 
 /**
@@ -128,13 +128,13 @@ export function providersHtml(rows, owner) {
         : `<p class="hint">${escapeHtml(t('freetier.provider.silent', { provider: row.label }))}</p>`;
     const why = row.refusal && (REFUSALS.has(row.refusal.why) ? row.refusal.why : 'other');
     const refusal = why
-      ? `<p class="freepool__error">${escapeHtml(t(`freetier.refused.${why}`, { provider: row.label, when: moment(row.refusal.at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), until: moment(row.refusal.until, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }))}</p>${
-        owner ? `<span class="freepool__acts"><button type="button" class="btn btn--ghost btn--small" data-provider-check="${escapeHtml(row.provider)}" data-provider-name="${name}">${escapeHtml(t('freetier.provider.again'))}</button></span>` : ''
-      }`
+      ? `<p class="freepool__error">${escapeHtml(t(`freetier.refused.${why}`, { provider: row.label, when: moment(row.refusal.at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), until: moment(row.refusal.until, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }))}</p>`
       : '';
-    return `<li class="freepool__provider" data-provider="${escapeHtml(row.provider)}"><strong>${name}</strong>${figures}${refusal}</li>`;
+    // Named by its provider, and there whether or not anything was refused: pressed, it stays, and so does the focus.
+    const ask = owner ? `<span class="freepool__acts"><button type="button" class="btn btn--ghost btn--small" data-provider-check="${escapeHtml(row.provider)}" data-provider-name="${name}">${escapeHtml(t(why ? 'freetier.provider.again' : 'freetier.provider.ask', { provider: row.label }))}</button></span>` : '';
+    return `<li class="freepool__provider" data-provider="${escapeHtml(row.provider)}"><strong>${name}</strong>${figures}${refusal}${ask}</li>`;
   };
-  return `<section class="freepool__providers"><h4>${escapeHtml(t('freetier.provider.title'))}</h4><p class="hint">${escapeHtml(t('freetier.provider.hint'))}</p><ul class="freepool__list">${rows.map(one).join('')}</ul></section>`;
+  return `<section class="freepool__providers"><h4>${escapeHtml(t('freetier.provider.title'))}</h4><p class="hint">${escapeHtml(t('freetier.provider.hint'))}</p><ul class="freepool__list">${rows.map(one).join('')}</ul><p class="hint" role="status" aria-live="polite" data-provider-said></p></section>`;
 }
 
 /** Two Firecrawl keys that report the same team: the same credits, the same period, the same use. */
@@ -406,9 +406,14 @@ export function createFreeAllowances(host, deps) {
     }
     const again = /** @type {HTMLButtonElement | null} */ (target.closest('[data-provider-check]'));
     if (again) {
-      const out = await act(() => api.checkProviderKey(/** @type {string} */ (again.dataset.providerCheck)), again);
+      const provider = /** @type {string} */ (again.dataset.providerCheck);
+      const out = await act(() => api.checkProviderKey(provider), again);
+      // The page was drawn again around it: the button that was pressed has the focus still, and what was found is announced.
+      /** @type {HTMLElement | null} */ (host.querySelector(`[data-provider-check="${window.CSS.escape(provider)}"]`))?.focus();
       if (out) {
         const said = checkedAgain(out, again.dataset.providerName || '');
+        const status = host.querySelector('[data-provider-said]');
+        if (status) status.textContent = said.text;
         toast(said.text, said.kind);
       }
       return;

@@ -240,7 +240,11 @@ export function createUsagePanel(host, deps) {
    */
   function headline(known) {
     const worst = tightest(known);
-    if (!worst) return { text: t(`usage.standing.${standing(known)}`), tone: '' };
+    if (!worst) {
+      // With no limit to go by, what is below may be a provider's own figures, and is not called this app's count.
+      const reported = standing(known) === 'unknown' && Object.entries(view.report.live || {}).some(([provider, rows]) => (view.scope === 'all' || view.scope === provider) && rows.some((live) => live.ok));
+      return { text: t(reported ? 'usage.standing.figures' : `usage.standing.${standing(known)}`), tone: '' };
+    }
     const now = new Date();
     const name = limitName(worst, deps.providers(), ownKeys(worst.provider));
     const share = worst.used / worst.limit;

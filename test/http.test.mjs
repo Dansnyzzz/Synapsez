@@ -805,6 +805,17 @@ section('the deployment\'s provider keys: their figures and refusals, and asking
     check('  a key address that answers 403 is not a refused key: the cause is said instead', termed.status === 200 && termed.json?.cleared === true && termed.json?.ok === null && termed.json?.why === 'terms' && termedRow?.reason === 'refused' && termedRow?.why === 'terms', JSON.stringify([termed.json, termedRow]));
     check('  a provider with no deployment key, or none at all, is a 404', (await alice.call('POST', '/api/admin/provider-keys/coarena/check')).status === 404 && (await alice.call('POST', '/api/admin/provider-keys/nobody/check')).status === 404);
     const events = ((await alice.call('GET', '/api/admin/activity')).json?.events || []).filter((one) => one.kind === 'provider_key_checked');
+    // Each is a call to the provider, so they are counted: twenty an hour, and past it nothing is asked or cleared.
+    await markKeyRefused('runcrate', DEPLOY, 'github_link_required');
+    let limited = null;
+    for (let i = 0; i < 25 && !limited; i += 1) {
+      if (i === 24) break;
+      const tried = await alice.call('POST', '/api/admin/provider-keys/runcrate/check');
+      if (tried.status === 429) limited = { tried, after: i };
+      else await markKeyRefused('runcrate', DEPLOY, 'github_link_required');
+    }
+    const stillRefused = (await alice.call('GET', '/api/admin/free-tier')).json?.providers?.find((one) => one.provider === 'runcrate')?.refusal;
+    check('  more than twenty an hour is a 429 that says when, and clears nothing', limited?.tried.status === 429 && Number(limited.tried.headers.get('retry-after')) > 0 && limited.after === 17 && stillRefused?.why === 'github', JSON.stringify([limited?.after, stillRefused]));
     check('  and it is in the record, by provider and no key', events.length === 3 && events.every((one) => ['runcrate', 'coarena'].includes(one.detail?.provider)) && !JSON.stringify(events).includes(DEPLOY.slice(0, 14)), JSON.stringify(events[0]));
   } finally {
     globalThis.fetch = realFetch;

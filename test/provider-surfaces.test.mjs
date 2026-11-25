@@ -346,14 +346,18 @@ section('the administrators\' view: each deployment key\'s live figures and refu
   const owner = free.providersHtml?.(rows, true) || '';
   check('each figure is said to be the provider\'s own', READERS.every((id) => owner.includes(`${FACT(id).label} reports`)), owner.length);
   check('  Runcrate\'s balance, CoArena\'s day and the rest are there', /\$3\.25/.test(owner) && /\$0\.25 of \$1\.00/.test(owner) && /\$20\.00/.test(owner) && /12 of 1,000/.test(owner));
-  check('  a refusal says what its account must do, in plain words, and until when', /Runcrate refuses this key for free models: its account needs a card on file/.test(owner) && /data-provider-check="runcrate"/.test(owner) && /Check again now/.test(owner));
+  check('  a refusal says what its account must do, in plain words, and until when', /Runcrate refuses this key for free models: its account needs a card on file/.test(owner) && /data-provider-check="runcrate"/.test(owner) && /Check Runcrate again now/.test(owner));
+  check('    each button names its provider, so one is told from another', TABLE.every((id) => new RegExp(`data-provider-check="${id}"[^>]*>[^<]*${FACT(id).label}[^<]*<`).test(owner)) && /Check CoArena now/.test(owner), (owner.match(/data-provider-check="[^"]+"[^>]*>[^<]*/g) || []).join(' | '));
   const admin = free.providersHtml?.(rows, false) || '';
   check('  the button is the owner\'s; an administrator reads the same without it', /its account needs a card on file/.test(admin) && !/data-provider-check/.test(admin));
   for (const why of ['github', 'terms', 'other']) check(`  (${why}) has its own words in both languages`, !!en[`freetier.refused.${why}`] && !!vi[`freetier.refused.${why}`]);
   say('vi');
   const inVi = free.providersHtml?.(rows, true) || '';
-  check('  in Vietnamese', /Runcrate báo/.test(inVi) && /Kiểm tra lại ngay/.test(inVi) && /thẻ/.test(inVi), inVi.length);
+  check('  in Vietnamese', /Runcrate báo/.test(inVi) && /Kiểm tra lại Runcrate ngay/.test(inVi) && /thẻ/.test(inVi), inVi.length);
   say('en');
+  // What asking said: cleared or not, accepted, refused, waiting on its account, or not asked.
+  const said = (out) => free.checkedAgain?.(out, 'CoArena')?.text || '';
+  check('  what asking said is said of that provider, and never that a key is refused unless it was', /^Cleared: the next free turn asks CoArena again\./.test(said({ cleared: true, ok: true })) && /CoArena accepts this key/.test(said({ cleared: false, ok: true })) && /CoArena refuses/.test(said({ cleared: false, ok: false })) && /API terms/.test(said({ cleared: true, ok: null, why: 'terms' })) && /could not be asked/.test(said({ cleared: false, ok: null })) && [{ cleared: true, ok: null }, { cleared: false, ok: null }, { cleared: true, ok: null, why: 'terms' }].every((out) => !/refuses/.test(said(out))) && !/Cleared/.test(said({ cleared: false, ok: true })), said({ cleared: false, ok: null }));
   check('  with no deployment key, nothing is drawn', (free.providersHtml?.([], true) ?? 'missing') === '');
   check('  and no key is on the page', Object.values(DEPLOY).every((key) => !owner.includes(key.slice(-10)) && !inVi.includes(key.slice(-10))));
   delete globalThis.document;
@@ -478,6 +482,13 @@ section('the Overview, drawn: no provider is named for another\'s figure');
   check('a key of either whose figures could not be read is noted on the Overview, by provider', /of 1 Runcrate keys could not be read/.test(unread) && /of 1 CoArena keys could not be read/.test(unread) && !/OpenRouter|OrcaRouter/.test(unread), unread);
   check('  Runcrate\'s free allowance, which it reports nowhere, is noted there with its console', /Runcrate reports no figure for its free allowance/.test(html) && html.includes(`href="${FACT('runcrate').console}"`));
   check('  and what each holds or has spent, in its own name', /Balance Runcrate reports: \$3\.25/.test(html) && /Spent today, as CoArena reports it: \$0\.25 of \$1\.00/.test(html) && html.includes(`href="${FACT('coarena').console}"`));
+  // Nothing with a limit to draw, and figures of the provider's own below: the line at the top does not call them ours.
+  const figures = await usage.usageReport(await newUser({ runcrate: KEYS.runcrate }), { fetchImpl: measured() });
+  const head = (page) => /usage__head[^>]*>([^<]*)</.exec(page)?.[1] || '';
+  const top = head(await drawPage(figures, 'runcrate', { status: only.status }));
+  check('a page of a provider\'s own figures and no limit is not said to be what Ephapse counted', !/what follows is what Ephapse counted/.test(top) && /says whose it is/.test(top), top);
+  check('  and one with nothing but counts still is', /what follows is what Ephapse counted/.test(head(await drawPage({ ...figures, live: { openrouter: [], orcarouter: [], runcrate: [], coarena: [] } }, 'all', {}))));
+  check('  the estimate says free turns count as nothing, in both languages', /free model's turn counts as nothing/.test(en['usage.estimateHint']) && /miễn phí/.test(vi['usage.estimateHint']), en['usage.estimateHint']);
   // The names: no helper has a provider to fall back on.
   check('a limit\'s name never falls back on a provider', panel.limitName({ kind: 'cap', provider: 'runcrate' }, {}, 1).includes('Runcrate') && !/OpenRouter/.test(panel.limitName({ kind: 'shared' }, {}, 0)) && !/openrouter/i.test(panel.limitName({ kind: 'cap' }, {}, 0)), panel.limitName({ kind: 'cap' }, {}, 0));
   check('  nor does where more of it can be had', panel.moreLink({ kind: 'cap', provider: 'runcrate' }) === panel.CONSOLE.runcrate && panel.moreLink({ kind: 'cap', providers: ['coarena'] }) === panel.CONSOLE.coarena && panel.moreLink({ kind: 'cap', providers: ['runcrate', 'coarena'] }) === null && panel.moreLink({ kind: 'free' }) === null && panel.moreLink({ kind: 'cap', provider: 'openrouter' }) === 'https://openrouter.ai/settings/keys', String(panel.moreLink({ kind: 'cap', providers: ['runcrate', 'coarena'] })));
@@ -738,6 +749,8 @@ section('choosing a model: the live minute\'s ceiling, and models the provider h
     check('  the picker is given the higher price as it is charged', same(inList?.priceOver?.[0], { from: 128_000, price: markedPrice({ in: 0.36, out: 1.44 }) }), JSON.stringify(inList?.priceOver ?? null));
     const line = models.priceLine?.({ ...inList, isFree: false }) || '';
     check('  and says it beside the price, with the length it starts at', /128K/.test(line) && line.includes((markedPrice({ in: 0.36, out: 1.44 }).in).toFixed(3).replace(/0+$/, '')) && /256K/.test(line), line);
+    const million = models.priceLine?.({ isFree: false, price: { in: 1, out: 2 }, priceOver: [{ from: 1_048_576, price: { in: 3, out: 4 } }, { from: 1_500_000, price: { in: 5, out: 6 } }] }) || '';
+    check('  a million is said as one', /from 1M tokens/.test(million) && /from 1\.5M tokens/.test(million) && !/1000K|1049K/.test(million), million);
     check('  and nothing of the kind where there is none', !/K tokens/.test(models.priceLine?.({ isFree: false, price: { in: 1, out: 2 }, priceOver: null }) ?? '128K tokens'));
 
     // Models it has off are hidden from whoever is choosing, and stay in the library: off is not gone.

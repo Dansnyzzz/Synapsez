@@ -368,6 +368,36 @@ section('choosing a model: what CoArena keeps, and what goes there with the defa
   await page.evaluate(async () => (await import('/js/i18n.js')).setLanguage('en'));
 }
 
+section('the administrators\' provider keys: asking again keeps its place and says what it found');
+{
+  // Drawn in a real page with the calls it makes stood in for: the owner presses, the report comes back changed.
+  const seen = await page.evaluate(async () => {
+    const { createFreeAllowances } = await import('/js/free-allowances.js');
+    const row = (provider, label, refusal = null) => ({ provider, label, ok: true, reason: null, figures: { perMinute: 8 }, refusal });
+    const refusal = { why: 'terms', at: new Date().toISOString(), until: new Date(Date.now() + 86400000).toISOString() };
+    const reports = [[row('runcrate', 'Runcrate'), row('coarena', 'CoArena', refusal)], [row('runcrate', 'Runcrate'), row('coarena', 'CoArena')]];
+    let asked = 0;
+    const toasts = [];
+    const host = document.createElement('div');
+    document.body.append(host);
+    const api = { freeTier: async () => ({ owner: true, enforced: true, services: [], pool: [], providers: reports[Math.min(asked, 1)] }), checkProviderKey: async (provider) => ((asked += 1), { provider, cleared: true, ok: null, why: 'terms' }) };
+    const panel = createFreeAllowances(host, { api, toast: (text) => toasts.push(text) });
+    await panel.load();
+    const before = [...host.querySelectorAll('[data-provider-check]')].map((button) => button.textContent.trim());
+    const button = host.querySelector('[data-provider-check="coarena"]');
+    button.focus();
+    button.click();
+    await new Promise((done) => setTimeout(done, 200));
+    const status = host.querySelector('[data-provider-said]');
+    const out = { before, after: [...host.querySelectorAll('[data-provider-check]')].map((one) => one.textContent.trim()), focus: document.activeElement?.getAttribute?.('data-provider-check') || document.activeElement?.tagName, live: status?.getAttribute('role'), said: status?.textContent || '', toasts };
+    host.remove();
+    return out;
+  });
+  check('each button names its provider', seen.before.join('|') === 'Check Runcrate now|Check CoArena again now', JSON.stringify(seen.before));
+  check('  pressed, the page is redrawn and the focus is still on it', seen.focus === 'coarena' && seen.after.join('|') === 'Check Runcrate now|Check CoArena now', JSON.stringify(seen));
+  check('  and what it found is announced, by provider', seen.live === 'status' && /CoArena/.test(seen.said) && /API terms/.test(seen.said) && seen.toasts.length === 1 && seen.said === seen.toasts[0], JSON.stringify([seen.said, seen.toasts]));
+}
+
 section('Usage: one line for all of it');
 {
   const now = Date.now();
