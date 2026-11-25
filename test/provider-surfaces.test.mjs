@@ -363,6 +363,12 @@ section('the administrators\' view: each deployment key\'s live figures and refu
   // What asking said: cleared or not, accepted, refused, waiting on its account, or not asked.
   const said = (out) => free.checkedAgain?.(out, 'CoArena')?.text || '';
   check('  what asking said is said of that provider, and never that a key is refused unless it was', /^Cleared: the next free turn asks CoArena again\./.test(said({ cleared: true, ok: true })) && /CoArena accepts this key/.test(said({ cleared: false, ok: true })) && /CoArena refuses/.test(said({ cleared: false, ok: false })) && /API terms/.test(said({ cleared: true, ok: null, why: 'terms' })) && /could not be asked/.test(said({ cleared: false, ok: null })) && [{ cleared: true, ok: null }, { cleared: false, ok: null }, { cleared: true, ok: null, why: 'terms' }].every((out) => !/refuses/.test(said(out))) && !/Cleared/.test(said({ cleared: false, ok: true })), said({ cleared: false, ok: null }));
+  const heldUntil = new Date(Date.now() + 3 * DAY).toISOString();
+  const heldSaid = said({ cleared: false, ok: true, heldUntil });
+  check('  a key held back as used up: said until when, whose word it is, and that asking again changes nothing', /^CoArena accepts this key\. CoArena said its free allowance on it is used up until .+, so free turns do not ask it before then, and checking again cannot change that\.$/.test(heldSaid), heldSaid);
+  say('vi');
+  check('    in Vietnamese', /^CoArena chấp nhận khoá này\. CoArena nói hạn mức miễn phí của khoá đã hết cho tới .+, nên các lượt miễn phí không hỏi khoá này trước lúc đó, và kiểm tra lại cũng không thay đổi được\.$/.test(said({ cleared: false, ok: true, heldUntil })), said({ cleared: false, ok: true, heldUntil }));
+  say('en');
   check('  with no deployment key, nothing is drawn', (free.providersHtml?.([], true) ?? 'missing') === '');
   check('  and no key is on the page', Object.values(DEPLOY).every((key) => !owner.includes(key.slice(-10)) && !inVi.includes(key.slice(-10))));
   delete globalThis.document;

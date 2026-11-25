@@ -802,6 +802,18 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
     check('  and the administrators read the same two things apart', adminRow?.used === countedBefore + 1 && Date.parse(adminRow?.spentUntil) === registry.resetMoment('monday').getTime() && adminRow?.provider === 'Runcrate', JSON.stringify(adminRow));
     const kept = JSON.stringify(await store.getSetting('deployment_key_spent'));
     check('  kept against a hash of the key, never the key', /runcrate/.test(kept) && !kept.includes(process.env.RUNCRATE_API_KEY), kept);
+    // Let go by the owner, the next free turn asks — the same account's too, in the same process.
+    const rider = await newUser();
+    await turn({ userId: rider, entry: freeEntry('runcrate') });
+    const askedSoFar = week.chats().length;
+    const marksNow = await store.getSetting('deployment_key_spent');
+    await store.setSetting('deployment_key_spent', {});
+    week.queue({ refuse: { status: 429, body: { error: { code: 'free_allowance_used', message: VENDOR } } } }, { text: 'Let go.' });
+    const spentAgain = await turn({ userId: rider, entry: freeEntry('runcrate') });
+    await store.setSetting('deployment_key_spent', {});
+    const letGo = await turn({ userId: rider, entry: freeEntry('runcrate') });
+    check('  once the mark is let go the next free turn asks, the account that was refused included', week.chats().length === askedSoFar + 2 && /this week's free allowance is used/.test(spentAgain.error?.message || '') && letGo.text === 'Let go.', `${week.chats().length - askedSoFar} ${spentAgain.error?.message} ${letGo.error?.message}`);
+    await store.setSetting('deployment_key_spent', marksNow);
     // Another key is another account: it is asked at once, and the count goes on.
     process.env.RUNCRATE_API_KEY = 'rc_live_another_deployment_placeholder';
     week.queue({ text: 'Another account.' });

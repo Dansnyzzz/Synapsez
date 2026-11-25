@@ -546,11 +546,23 @@ export async function spentMark(provider, key) {
   }
 }
 
+/** Forget that a provider's deployment key is spent: the next free turn asks it. @returns {Promise<boolean>} whether there was one */
+export async function clearSpent(provider) {
+  const store = getStore();
+  const held = (await store.getSetting(SPENT_SETTING)) || {};
+  if (!held?.[provider]) return false;
+  const { [provider]: _gone, ...rest } = held;
+  await store.setSetting(SPENT_SETTING, rest);
+  return true;
+}
+
+/** @returns {Promise<boolean>} whether the mark now holds the key back for everyone */
 export async function providerSpent(provider, { key, until, stated = false }) {
-  if (!PROVIDER_TIERS[provider] || !key) return;
+  if (!PROVIDER_TIERS[provider] || !key) return false;
   const store = getStore();
   const held = (await store.getSetting(SPENT_SETTING)) || {};
   await store.setSetting(SPENT_SETTING, { ...held, [provider]: { hash: keyHash(key), until: new Date(until).toISOString(), stated, at: new Date().toISOString() } });
+  return freeTierOnly();
 }
 
 /**

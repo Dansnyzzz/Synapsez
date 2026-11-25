@@ -93,11 +93,12 @@ function whyNot(row) {
   return row.status ? t('freetier.provider.unread', { provider: row.label, status: String(row.status) }) : t('freetier.provider.quiet', { provider: row.label });
 }
 
-/** What asking said: whether a refusal was cleared, and what its provider says of the key now. Refused is said only of a refused key. */
+/** What asking said: whether a refusal was cleared, what its provider says of the key now, and until when it said the key is used up. Refused is said only of a refused key. */
 export function checkedAgain(out, provider) {
   const cause = out.why ? t(`usage.keyCause.${out.why}`, { provider, key: t('freetier.provider.thisKey') }) : '';
   const now = out.ok === true ? t('freetier.provider.keyOk', { provider }) : out.ok === false ? t('freetier.provider.rejected', { provider }) : cause || t('freetier.provider.keyUnasked', { provider });
-  return { text: out.cleared ? `${t('freetier.provider.cleared', { provider })} ${now}` : now, kind: out.ok === false ? 'error' : 'ok' };
+  const held = out.heldUntil ? t('freetier.provider.held', { provider, when: moment(out.heldUntil, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }) : '';
+  return { text: [out.cleared && t('freetier.provider.cleared', { provider }), now, held].filter(Boolean).join(' '), kind: out.ok === false ? 'error' : 'ok' };
 }
 
 /**

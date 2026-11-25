@@ -892,7 +892,7 @@ async function* streamAny(opts) {
         refused = shared ? `${which} was refused` : `${which} was refused: ${failure.message}`;
 
         if (kind === 'RATE_LIMITED') {
-          markKeyLimited(userId, provider, index, Date.now() + (retryAfterMs ?? MAX_WAIT_MS), { free: freeModel });
+          let marked = false;
           if (resetsAt) {
             // A free allowance the provider says is spent: held until it comes back, and never asked
             // again before then — on the deployment's key marked spent for everyone (freeTier.js), on
@@ -900,9 +900,11 @@ async function* streamAny(opts) {
             // key refused 20 times a minute with 300 s and more).
             const back = new Date(comesBack ?? Date.now() + (retryAfterMs ?? MAX_WAIT_MS));
             hold(back, resetsAt);
-            if (shared) await providerSpent(provider, { key, until: back, stated }).catch(() => {});
+            if (shared) marked = await providerSpent(provider, { key, until: back, stated }).catch(() => false);
             else await setKeyMeta(userId, provider, key, { freeUntil: back.toISOString() }).catch(() => {});
           } else otherRefusal = true;
+          // Not beside the mark as well: an administrator may let the mark go, and this instance would not hear of it.
+          if (!marked) markKeyLimited(userId, provider, index, Date.now() + (retryAfterMs ?? MAX_WAIT_MS), { free: freeModel });
         } else if (kind === 'KEY_DEAD') {
           markKeyDead(userId, provider, index);
           if (expired && !shared) expiredKey = true;

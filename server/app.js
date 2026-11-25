@@ -95,7 +95,7 @@ import { mountThemeRoutes } from './routes/themes.js';
 import { mountSceneAssets } from './sceneAssets.js';
 import { checkDomain } from './domainCheck.js';
 import { afterTurn, titleShown } from './themes.js';
-import { freeTierReport, tavilyHint, clearKeyRefused } from './freeTier.js';
+import { freeTierReport, tavilyHint, clearKeyRefused, spentMark, clearSpent } from './freeTier.js';
 import { POOLED, isPooled, envKeyOf, keysFor, checkKey, markKey, paidKeyOf, setPaidKey, bumpKeysVersion, refreshLive, freeAmountOf, readsPlan } from './keyPool.js';
 import { currentKeyId, encryptSecret, sha256 } from './crypto.js';
 import { serviceKeyContext } from './secretContexts.js';
@@ -2920,9 +2920,13 @@ export function createApp() {
         return res.status(429).json({ error: 'You have tried a lot of keys in the last hour. Try again a little later.' });
       }
       const checked = await inspectKey(provider, key);
-      const cleared = await clearKeyRefused(provider);
+      const refused = await clearKeyRefused(provider);
+      // Held back as spent: until the date its provider gave, which asking again cannot change and is said; a date this
+      // app fell back on is let go, and the next free turn asks.
+      const spent = await spentMark(provider, key);
+      const letGo = !!spent && !spent.stated && (await clearSpent(provider));
       await audit(req, req.user.id, 'provider_key_checked', { provider });
-      res.json({ cleared, ok: checked.ok, ...(checked.why ? { why: checked.why } : {}) });
+      res.json({ cleared: refused || letGo, ok: checked.ok, ...(checked.why ? { why: checked.why } : {}), ...(spent?.stated ? { heldUntil: spent.until.toISOString() } : {}) });
     }),
   );
 

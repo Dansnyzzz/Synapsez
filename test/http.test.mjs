@@ -804,6 +804,18 @@ section('the deployment\'s provider keys: their figures and refusals, and asking
     delete process.env.COARENA_API_KEY;
     check('  a key address that answers 403 is not a refused key: the cause is said instead', termed.status === 200 && termed.json?.cleared === true && termed.json?.ok === null && termed.json?.why === 'terms' && termedRow?.reason === 'refused' && termedRow?.why === 'terms', JSON.stringify([termed.json, termedRow]));
     check('  a provider with no deployment key, or none at all, is a 404', (await alice.call('POST', '/api/admin/provider-keys/coarena/check')).status === 404 && (await alice.call('POST', '/api/admin/provider-keys/nobody/check')).status === 404);
+    // Held back as spent, which "accepts this key" said nothing of (review round 2). A date the provider gave stands, and is
+    // said; one this app fell back on does not, and the next free turn asks.
+    const { providerSpent, providerCounts } = await import('../server/freeTier.js');
+    keyStatus = 200;
+    const until = new Date(Date.now() + 3 * 86_400_000);
+    await providerSpent('runcrate', { key: DEPLOY, until, stated: true });
+    const heldBack = await alice.call('POST', '/api/admin/provider-keys/runcrate/check');
+    check('  a key whose provider said until when it is used up: that is said, and nothing is cleared', heldBack.json?.ok === true && heldBack.json.cleared === false && heldBack.json.heldUntil === until.toISOString() && (await providerCounts('runcrate'))[0]?.spentUntil === until.toISOString(), JSON.stringify(heldBack.json));
+    await providerSpent('runcrate', { key: DEPLOY, until, stated: false });
+    const letGo = await alice.call('POST', '/api/admin/provider-keys/runcrate/check');
+    check('  one it gave no date for is let go, and said to be cleared', letGo.json?.ok === true && letGo.json.cleared === true && !letGo.json.heldUntil && (await providerCounts('runcrate'))[0]?.spentUntil === null, JSON.stringify(letGo.json));
+    keyStatus = 401;
     const events = ((await alice.call('GET', '/api/admin/activity')).json?.events || []).filter((one) => one.kind === 'provider_key_checked');
     // Each is a call to the provider, so they are counted: twenty an hour, and past it nothing is asked or cleared.
     await markKeyRefused('runcrate', DEPLOY, 'github_link_required');
@@ -815,8 +827,8 @@ section('the deployment\'s provider keys: their figures and refusals, and asking
       else await markKeyRefused('runcrate', DEPLOY, 'github_link_required');
     }
     const stillRefused = (await alice.call('GET', '/api/admin/free-tier')).json?.providers?.find((one) => one.provider === 'runcrate')?.refusal;
-    check('  more than twenty an hour is a 429 that says when, and clears nothing', limited?.tried.status === 429 && Number(limited.tried.headers.get('retry-after')) > 0 && limited.after === 17 && stillRefused?.why === 'github', JSON.stringify([limited?.after, stillRefused]));
-    check('  and it is in the record, by provider and no key', events.length === 3 && events.every((one) => ['runcrate', 'coarena'].includes(one.detail?.provider)) && !JSON.stringify(events).includes(DEPLOY.slice(0, 14)), JSON.stringify(events[0]));
+    check('  more than twenty an hour is a 429 that says when, and clears nothing', limited?.tried.status === 429 && Number(limited.tried.headers.get('retry-after')) > 0 && limited.after === 15 && stillRefused?.why === 'github', JSON.stringify([limited?.after, stillRefused]));
+    check('  and it is in the record, by provider and no key', events.length === 5 && events.every((one) => ['runcrate', 'coarena'].includes(one.detail?.provider)) && !JSON.stringify(events).includes(DEPLOY.slice(0, 14)), JSON.stringify(events[0]));
   } finally {
     globalThis.fetch = realFetch;
     if (held === undefined) delete process.env.RUNCRATE_API_KEY;

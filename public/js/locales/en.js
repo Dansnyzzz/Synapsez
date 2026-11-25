@@ -2667,6 +2667,7 @@ export const en = {
   'freetier.provider.again': 'Check {provider} again now',
   'freetier.provider.ask': 'Check {provider} now',
   'freetier.provider.keyOk': '{provider} accepts this key.',
+  'freetier.provider.held': '{provider} said its free allowance on it is used up until {when}, so free turns do not ask it before then, and checking again cannot change that.',
   'freetier.provider.keyUnasked': '{provider} could not be asked about this key just now.',
   'freetier.provider.unread': '{provider}\'s figures could not be read (HTTP {status}). That does not mean the key is refused.',
   'freetier.provider.thisKey': 'this key',

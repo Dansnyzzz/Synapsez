@@ -2648,6 +2648,7 @@ export const vi = {
   'freetier.provider.again': 'Kiểm tra lại {provider} ngay',
   'freetier.provider.ask': 'Kiểm tra {provider} ngay',
   'freetier.provider.keyOk': '{provider} chấp nhận khoá này.',
+  'freetier.provider.held': '{provider} nói hạn mức miễn phí của khoá đã hết cho tới {when}, nên các lượt miễn phí không hỏi khoá này trước lúc đó, và kiểm tra lại cũng không thay đổi được.',
   'freetier.provider.keyUnasked': 'Hiện chưa hỏi được {provider} về khoá này.',
   'freetier.provider.unread': 'Không đọc được số liệu của {provider} (HTTP {status}). Điều đó không có nghĩa là khoá bị từ chối.',
   'freetier.provider.thisKey': 'khoá này',
