@@ -634,7 +634,7 @@ section('a summary cut off or empty never stands in for what it was to replace, 
       asked.push(opts);
       const part = parts[Math.min(asked.length, parts.length) - 1];
       if (part.text) yield { type: 'text', delta: part.text };
-      yield { type: 'done', stop: part.stop, stopReason: part.stop?.raw, usage: { input: 100, output: 40 } };
+      yield { type: 'done', stop: part.stop, stopReason: part.stop?.raw, usage: 'usage' in part ? part.usage : { input: 100, output: 40 } };
     };
     let error = null;
     const summary = await compact({ userId: user.id, chatId, entry, prefs: {}, messages: build(), stream }).catch((err) => {
@@ -660,11 +660,20 @@ section('a summary cut off or empty never stands in for what it was to replace, 
   check('an empty summary, twice, is refused and said to be', empty.summary === null && empty.stored.length === 0 && empty.error?.code === 'summary_cut' && empty.asked.length === 2, empty.error?.message);
   const filtered = await fold([{ text: '1. The goal', stop: { kind: 'filtered', raw: 'content_filter', message: 'x', detail: null } }]);
   check('one its provider would not finish is refused, and not asked for again: it would say the same', filtered.summary === null && filtered.stored.length === 0 && filtered.error?.code === 'summary_cut' && filtered.asked.length === 1, `${filtered.asked.length}`);
-  // A stream that ended with no reason given may be a connection that dropped: asked once more, and believed the second time.
+  // A stream that ended with no reason given may be a connection that dropped. Its usage is what tells it from a provider
+  // that never gives one: it comes last, and the adapter says zero of both when it never came (review N-5).
   const DROPPED = { kind: 'end_turn', raw: null, message: null, detail: null };
-  const dropped = await fold([{ text: 'half of a', stop: DROPPED }, { text: 'a whole one', stop: WHOLE }]);
-  const silent = await fold([{ text: 'a whole one', stop: DROPPED }, { text: 'a whole one again', stop: DROPPED }]);
-  check('one that ended with no reason given is asked for once more', dropped.summary?.text === 'a whole one' && silent.summary?.text === 'a whole one again' && silent.asked.length === 2);
+  const NONE = { input: 0, output: 0 };
+  const dropped = await fold([{ text: 'half of a', stop: DROPPED, usage: NONE }, { text: 'a whole one', stop: WHOLE }]);
+  check('one that ended with no reason and no usage is asked for once more', dropped.summary?.text === 'a whole one' && dropped.asked.length === 2, JSON.stringify([dropped.summary?.text, dropped.asked.length]));
+  const twice = await fold([{ text: '1. Goal. 2. D', stop: DROPPED, usage: NONE }, { text: '1. Goal. 2. D', stop: DROPPED, usage: NONE }]);
+  check('  and twice is refused: a cut-off summary is never stored', twice.summary === null && twice.stored.length === 0 && twice.error?.code === 'summary_cut', JSON.stringify([twice.summary?.text, twice.error?.code]));
+  const nothing = await fold([{ text: '1. Goal. 2. D', stop: DROPPED, usage: undefined }, { text: '1. Goal. 2. D', stop: DROPPED, usage: null }]);
+  check('  nor with no usage at all', nothing.summary === null && nothing.stored.length === 0);
+  const told = await fold([{ text: '1. Goal. 2. D', stop: DROPPED, usage: NONE }, { text: 'a whole one again', stop: DROPPED, usage: { input: 90, output: 12 } }]);
+  check('  while the second is believed when its usage came', told.summary?.text === 'a whole one again' && told.asked.length === 2);
+  const steady = await fold([{ text: 'a whole one', stop: DROPPED, usage: { input: 90, output: 12 } }]);
+  check('  and a provider that never gives a reason is believed the first time its usage comes', steady.summary?.text === 'a whole one' && steady.asked.length === 1, String(steady.asked.length));
   check('an adapter that says nothing of how it stopped is believed', (await fold([{ text: 'fine', stop: undefined }])).asked.length === 1);
   const booked = await fold([{ text: 'half', stop: CUT }, { text: 'whole', stop: WHOLE }]);
   check('both tries are booked', (await store.usageByModel(user.id, 1)).find((row) => row.model === 'x/y')?.calls >= 2 && booked.asked.length === 2);

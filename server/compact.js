@@ -745,6 +745,7 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
     let text = '';
     let spent = null;
     let stop = null;
+    let ended = false;
     for await (const ev of stream({
       userId,
       entry: writer,
@@ -774,6 +775,7 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
           onProgress?.({ folding: folded.length, written, expected });
         }
       } else if (ev.type === 'done') {
+        ended = true;
         stop = ev.stop || null;
         if (ev.usage) spent = ev.usage;
       }
@@ -794,26 +796,27 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
         role: 'compaction',
       }).catch(() => {});
     }
-    return { text: text.trim(), stop };
+    // A stream that dropped ends with no reason, and the adapter says zero of both figures for it (or never ends at all).
+    const dropped = !ended || (!!stop && stop.raw == null && !(Number(spent?.input) > 0 || Number(spent?.output) > 0));
+    return { text: text.trim(), stop, dropped };
   };
 
   /*
    * Whole, or not stored. A summary stands in for its messages for good, and its order puts what is
    * still open last — so one cut off loses exactly that (review I-8, reproduced: items 5 and 6 of six).
    * Cut at the limit, empty (a reasoning model that spent it all thinking), or ended with no reason
-   * given: one more try, thinking less and asked for a shorter one. Anything its provider would not
-   * finish for another reason it would not finish again. Then nothing is folded, and that is said.
+   * and no usage — a connection that dropped, which a provider that gives no reason is not, its usage
+   * having come (N-5): one more try, thinking less and asked for a shorter one. Anything its provider
+   * would not finish for another reason it would not finish again. Then nothing is folded, and that is said.
    */
-  const shortOf = ({ text, stop }) =>
-    !text || ['truncated', 'reasoning_cut'].includes(stop?.kind) ? 'cut' : stop && !isComplete(stop.kind) ? 'stopped' : stop && stop.raw == null ? 'dropped' : null;
+  const shortOf = ({ text, stop, dropped }) =>
+    !text || ['truncated', 'reasoning_cut'].includes(stop?.kind) ? 'cut' : stop && !isComplete(stop.kind) ? 'stopped' : dropped ? 'dropped' : null;
   let said = await write(prompt, prefs?.effort === 'low' ? 'low' : 'medium');
   let short = shortOf(said);
   const timeLeft = Number.isFinite(Number(deadline)) ? Number(deadline) - Date.now() : Infinity;
   if ((short === 'cut' || short === 'dropped') && timeLeft > SECOND_TRY_MS && !signal?.aborted) {
     said = await write([...prompt, { id: 'compact-again', role: 'user', text: SHORTER_NOTE }], 'low');
     short = shortOf(said);
-    // Two in a row with no reason given is a provider that gives none, not a connection that dropped twice.
-    if (short === 'dropped') short = null;
   }
   if (short) {
     log.warn('a summary was not finished, and nothing was folded', { model: writer.id, why: short, stop: said.stop?.kind || null });
