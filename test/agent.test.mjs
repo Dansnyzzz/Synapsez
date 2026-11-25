@@ -3657,6 +3657,81 @@ section('old tool results are cleared before a summary is needed, through the lo
   }
 }
 
+/*
+ * 1.36.0, Task 2b, review N-3. A conversation that jumped past the fold line (a large paste, a smaller model) asked its
+ * fold for 1,024 tokens, twice, at every turn: it never finished, and nobody was told.
+ */
+section('a late fold finishes within the step, and one that cannot is paid for once and said');
+{
+  const { measure } = await import('../server/compact.js');
+  const { translateEvent } = await import('../server/i18n/index.js');
+  // A 200K window with 64K kept for a reply: a 136,000 budget.
+  const MODEL = 'anthropic/claude-haiku-4-5';
+  const budget = measure([], { context: 200_000, maxOutput: 64_000 }).budget;
+  const owner = await store.createUser({ id: 'u-late-fold', email: 'late-fold@example.com', name: 'Late', passwordHash: 'x', role: 'admin' });
+  const FOLD = /^You are compacting/;
+  // A stored conversation of `fill` of the budget in exchanges of 4,000 tokens, then a question.
+  const seed = async (chatId, fill) => {
+    await store.createChat(owner.id, { id: chatId, title: chatId });
+    const put = (message) => store.appendMessage(owner.id, chatId, message);
+    for (let i = 0; i * 4_000 < budget * fill; i += 1) await put({ id: `${chatId}-${i}`, role: i % 2 ? 'assistant' : 'user', text: 'x'.repeat(16_000) });
+    await put({ id: `${chatId}-q`, role: 'user', text: 'and then?' });
+  };
+  const turn = async (chatId, how) => {
+    const events = [];
+    const folds = [];
+    const replies = [];
+    const stream = async function* (opts) {
+      const folding = FOLD.test(String(opts.system));
+      (folding ? folds : replies).push(opts);
+      if (folding && how === 'cut') {
+        yield { type: 'text', delta: '1. The goal. 2. Half of wh' };
+        yield { type: 'done', stopReason: 'length', stop: { kind: 'truncated', raw: 'length', message: 'cut', detail: null }, toolCalls: [], usage: { input: 1_000, output: 1_000 } };
+        return;
+      }
+      yield { type: 'text', delta: folding ? 'All six parts of a summary.' : 'An answer.' };
+      yield { type: 'done', stopReason: 'end_turn', stop: { kind: 'end_turn', raw: 'stop', message: null, detail: null }, toolCalls: [], usage: folding ? { input: 1_000, output: 400 } : { input: 0, output: 5 } };
+    };
+    await runAgent({ userId: owner.id, user: owner, chatId, modelId: MODEL, emit: (type, p) => events.push({ type, p }), stream });
+    return { events, folds, replies };
+  };
+  const saidIn = (events) => events.filter((e) => e.type === 'status' && e.p.phase === 'compact_failed').map((e) => e.p.message);
+
+  // Four one-step turns on a conversation whose fold is cut at any length: it used to pay for eight.
+  await seed('c-late-cut', 0.8);
+  const turns = [];
+  for (let i = 0; i < 4; i += 1) {
+    turns.push(await turn('c-late-cut', 'cut'));
+    await store.appendMessage(owner.id, 'c-late-cut', { id: `c-late-cut-more-${i}`, role: 'user', text: 'go on' });
+  }
+  check('a fold that cannot finish is paid for once, in four turns: two tries, the second asking for more', turns.map((t) => t.folds.length).join() === '2,0,0,0' && turns[0].folds[1].maxTokens > turns[0].folds[0].maxTokens, JSON.stringify(turns.map((t) => t.folds.map((f) => f.maxTokens))));
+  // How full it says it is is the gauge's own figure, the prompt and tools counted.
+  const full = Math.round((turns[0].events.find((e) => e.type === 'context')?.p?.ratio || 0) * 100);
+  const line = saidIn(turns[0].events)[0] || '';
+  check('  and said once, where it happened: which model, how full the gauge reads it, and what carries on', turns.map((t) => saidIn(t.events).length).join() === '1,0,0,0' && full >= 82 && full < 100 && line === `Could not shorten this conversation on Claude Haiku 4.5: it is ${full}% full, and no whole summary could be written. Pick a model with a larger window, or start a new conversation.`, `${full} ${line}`);
+  check('  in Vietnamese too, through the door the page reads it by', translateEvent({ phase: 'compact_failed', message: line }, 'vi').message === `Không rút gọn được cuộc trò chuyện này trên Claude Haiku 4.5: đã đầy ${full}%, và không viết được bản tóm tắt trọn vẹn. Hãy chọn model có cửa sổ lớn hơn, hoặc bắt đầu cuộc trò chuyện mới.`, translateEvent({ phase: 'compact_failed', message: line }, 'vi').message);
+  check('  and no bar is started for one that is not asked for', turns.slice(1).every((t) => !t.events.some((e) => e.type === 'status' && e.p.phase === 'compacting')), '');
+  check('  while every turn is still answered', turns.every((t) => t.replies.length === 1), JSON.stringify(turns.map((t) => t.replies.length)));
+  check('  and nothing was folded', !(await store.listMessages(owner.id, 'c-late-cut')).some((m) => m.role === 'summary'));
+
+  // A late one, whose fold finishes: at an earlier cut, and the next takes the rest, in the same step.
+  for (const fill of [1.05, 1.4]) {
+    const chatId = `c-late-${fill}`;
+    await seed(chatId, fill);
+    const late = await turn(chatId, 'whole');
+    const landed = late.events.filter((e) => e.type === 'compacted');
+    const gauge = late.events.find((e) => e.type === 'context')?.p;
+    check(`${fill * 100}% full: folded within the step, and the request that follows is under the line`, late.folds.length >= 1 && late.folds.length <= 3 && landed.length === late.folds.length && gauge?.ratio < 0.82 && late.replies.length === 1, JSON.stringify([late.folds.length, landed.length, gauge?.ratio]));
+    const sent = late.replies[0].messages;
+    check('  its request starts with the summary and ends with the question', sent[0].summary === true && sent.at(-1).text.startsWith('and then?') && sent.filter((m) => m.summary).length === 1, JSON.stringify(sent.map((m) => m.role).slice(0, 3)));
+    check('  and every fold had room for a whole summary', late.folds.every((f) => f.maxTokens >= 4_000 && f.maxTokens >= (f.messages[0].text.length / 4) * 0.15), JSON.stringify(late.folds.map((f) => f.maxTokens)));
+  }
+  // Far past it: no step makes more than three.
+  await seed('c-late-far', 5);
+  const far = await turn('c-late-far', 'whole');
+  check('a step makes no more than three folds, whatever there is to fold', far.folds.length === 3 && far.replies.length === 1, String(far.folds.length));
+}
+
 // Last, after every section that uses the database: it was removed midway, and
 // the sections after it ran against pages PGlite happened to still hold.
 removeTemp(process.env.DATA_DIR);

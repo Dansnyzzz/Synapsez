@@ -1686,6 +1686,30 @@ data: ${JSON.stringify(data)}
   await page.unroute('**/api/chats/cmp-hand/compact');
 }
 
+section('A fold that could not be made is said in the transcript, and its bar goes (1.36.0, N-3)');
+{
+  await seed('cmp-refused', 'Refused');
+  await reload();
+  await openRow('cmp-refused');
+  const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const said = 'Could not shorten this conversation on GPT-5 mini: it is 95% full, and no whole summary could be written. Pick a model with a larger window, or start a new conversation.';
+  const body = [
+    frame('status', { phase: 'compacting', folding: 12 }),
+    frame('status', { phase: 'compacting', folding: 12, written: 100, expected: 1000 }),
+    frame('status', { phase: 'compact_failed', message: said }),
+    frame('text', { delta: 'An answer all the same.' }),
+    frame('done', {}),
+  ].join('');
+  await page.route('**/api/chats/cmp-refused/run', (route) => route.fulfill({ status: 200, contentType: 'text/event-stream', body }));
+  await page.fill('#input', 'carry on');
+  await page.click('#send');
+  const note = await page.waitForSelector('.stopnote--compact_failed .stopnote__line', { timeout: 8000 }).catch(() => null);
+  check('why is drawn in the transcript, where it outlasts a toast', (await note?.textContent()) === said, await note?.textContent());
+  await page.waitForFunction(() => document.getElementById('compact-bar').hidden, null, { timeout: 4000 });
+  check('  and the bar is gone, with no claim that anything was folded', await page.evaluate(() => document.getElementById('compact-bar').hidden && !document.getElementById('compact-bar').classList.contains('is-done')));
+  await page.unroute('**/api/chats/cmp-refused/run');
+}
+
 section('The gauge says how many old tool results were cleared from what is sent');
 {
   await seed('ctx-cleared', 'Cleared');

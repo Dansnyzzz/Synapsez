@@ -1083,6 +1083,64 @@ section('opening a chat and Compact now both say how many old tool results were 
   }
 }
 
+section('Compact now: a fold that cannot finish is said, in both languages, and not paid for again; a late one takes as many as it needs (N-3)');
+{
+  const { createServer } = await import('node:http');
+  const { setApiKey, setPrefs } = await import('../server/settings.js');
+  const asked = [];
+  let finish = 'length';
+  const provider = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      asked.push(JSON.parse(body || '{}'));
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'The user asked for a report.' } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finish }], usage: { prompt_tokens: 100, completion_tokens: 9 } })}\n\n`);
+      res.end('data: [DONE]\n\n');
+    });
+  });
+  await new Promise((r) => provider.listen(0, '127.0.0.1', r));
+  const savedBase = process.env.OPENAI_BASE_URL;
+  process.env.OPENAI_BASE_URL = `http://127.0.0.1:${/** @type {any} */ (provider.address()).port}/v1`;
+  try {
+    const { hashPassword } = await import('../server/crypto.js');
+    const id = (await store.createUser({ id: 'u-late-press', email: 'late-press@example.com', name: 'Late', passwordHash: await hashPassword('late-press-long-password'), role: 'user' })).id;
+    const owner = jar();
+    await owner.call('POST', '/api/login', { email: 'late-press@example.com', password: 'late-press-long-password' });
+    await setApiKey(id, 'openai', 'sk-test-late-key');
+    await setPrefs(id, { defaultModel: 'openai/gpt-5-mini' });
+    // A 400K window with 32K kept for a reply. 4,000 tokens a message.
+    const conversation = async (messages) => {
+      const chatId = (await owner.call('POST', '/api/chats', { model: 'openai/gpt-5-mini' })).json.chat.id;
+      for (let i = 0; i < messages; i += 1) await store.appendMessage(id, chatId, { id: `${chatId}-${i}`, role: i % 2 ? 'assistant' : 'user', text: 'x'.repeat(16_000) });
+      await store.appendMessage(id, chatId, { id: `${chatId}-q`, role: 'user', text: 'and then?' });
+      return chatId;
+    };
+    const press = async (chatId, language = 'en') => {
+      const res = await fetch(`${base}/api/chats/${chatId}/compact`, { method: 'POST', headers: { Cookie: owner.value, 'X-Language': language, 'Accept-Language': language } });
+      const text = await res.text();
+      return text.split('\n\n').filter(Boolean).map((frame) => ({ event: /^event: (\w+)/.exec(frame)?.[1], data: JSON.parse(/\ndata: (.*)$/.exec(frame)?.[1] || '{}') }));
+    };
+    const half = await conversation(50);
+    const first = await press(half);
+    check('a press whose summary is cut twice says which model, how full, and what carries on', asked.length === 2 && first.at(-1)?.event === 'error' && /^Could not shorten this conversation on [^:]+: it is \d+% full, and no whole summary could be written\. Pick a model with a larger window, or start a new conversation\.$/.test(first.at(-1).data.error) && !first.some((f) => f.event === 'compacted'), `${asked.length} ${JSON.stringify(first.at(-1))}`);
+    const again = await press(half, 'vi');
+    check('  a second press pays nothing, and says the same in Vietnamese', asked.length === 2 && again.length === 1 && /^Không rút gọn được cuộc trò chuyện này trên [^:]+: đã đầy \d+%/.test(again[0].data.error || ''), `${asked.length} ${JSON.stringify(again)}`);
+    // Late: 420,000 tokens of 368,000. One press folds at an earlier cut, then the rest, and answers once.
+    finish = 'stop';
+    asked.length = 0;
+    const late = await conversation(105);
+    const frames = await press(late);
+    const folded = frames.filter((f) => f.event === 'compacted');
+    check('a press on a late conversation folds it, under the line, and answers once', asked.length >= 1 && asked.length <= 3 && folded.length === 1 && folded[0].data.context.ratio < 0.82 && asked.every((a) => Number(a.max_completion_tokens ?? a.max_tokens) >= 8_000), JSON.stringify([asked.length, folded.length, folded[0]?.data?.context?.ratio, asked.map((a) => a.max_completion_tokens ?? a.max_tokens)]));
+  } finally {
+    if (savedBase === undefined) delete process.env.OPENAI_BASE_URL;
+    else process.env.OPENAI_BASE_URL = savedBase;
+    await new Promise((r) => provider.close(r));
+  }
+}
+
 // ── one run per conversation ────────────────────────────────────────
 section('a conversation runs in one place at a time');
 {

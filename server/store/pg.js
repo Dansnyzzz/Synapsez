@@ -288,7 +288,8 @@ export function splitStatements(sql) {
  *  54  attachments / attachment_versions .blob_key / .blob_etag, attachments.pending_until, .thumb_key
  *      on attachments and project_files, blob_trash and its triggers — file bytes and previews in
  *      object storage (server/blobs/), and no deletion that leaves an object behind
- *  55  shared_models.price_over — what a long prompt costs, where a provider's list says so (models.js)
+ *  55  shared_models.price_over — what a long prompt costs, where a provider's list says so (models.js);
+ *      chats.fold_refused — a fold that could not finish, so it is not asked again at once (compact.js)
  */
 export const SCHEMA_VERSION = 55;
 
@@ -2028,6 +2029,10 @@ export function createPgStore(connectionString) {
      */
     async setChatContextParts(userId, id, parts) {
       await q('UPDATE chats SET context_parts = $3::jsonb WHERE id = $1 AND user_id = $2', [id, userId, toJson(parts ?? null)]);
+    },
+    // A fold of this conversation that could not finish, or null (schema 55, compact.js). `updated_at` is left alone, as above.
+    async setFoldRefused(userId, id, mark) {
+      await q('UPDATE chats SET fold_refused = $3::jsonb WHERE id = $1 AND user_id = $2', [id, userId, toJson(mark ?? null)]);
     },
     /**
      * Delete a memory note, and its name from every conversation's context

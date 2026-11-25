@@ -4466,6 +4466,15 @@ async function streamOnce(run, decision, answers, handoff = false) {
             }
             setStatus(t('status.thinking'), run);
           }
+          // The fold could not be made, and the turn goes on: the bar goes, and why is drawn in the
+          // transcript, like any other note that has to outlast a toast.
+          else if (phase === 'compact_failed') {
+            if (run.compacting) {
+              run.compacting = false;
+              compactBar.finish(false);
+            }
+            noteStop({ kind: phase, message }, run);
+          }
           /**
            * The provider has not answered yet, and that is worth saying.
            *

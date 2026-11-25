@@ -1480,6 +1480,14 @@ are always kept, and a fold only happens when something older than that tail exi
 long it is expected to be (worked out from how much is being folded, and never more than the summary's token
 limit). It is held below 100 until the summary is saved, and never goes down.
 
+**A late fold is made in parts.** The summary is written by a model with a window of its own to fit in, and a conversation that
+jumps past the line (a large paste, a move to a smaller model) leaves it no room. So a fold whose own prompt
+would leave too little room for a whole summary is made at an earlier point, and the next one takes the rest: three at most in
+one step, or one press. A summary that is cut off, empty or blocked is never stored in place of what it stood for. It is asked for once
+more, for all the output the model has; after that nothing is folded, the conversation says so (on which
+model, how full it is, and that a model with a larger window, or a new conversation, carries on), and the same
+model is not asked again for that conversation until there is a good deal more of it, or some time has passed.
+
 **Old tool output goes first.** Before a summary is needed, the server clears old tool output from what it
 sends: once what would be sent passes 60% of the window the gauge counts, results older than the three newest are replaced by a short stand-in, in batches (so the provider's prompt cache is not broken every step). Results under 1,000 tokens keep their words (their pictures go). A stand-in says how to get the result back:
 "call the tool again" for a read, and, for a click, a command or a send, that the step already ran and is

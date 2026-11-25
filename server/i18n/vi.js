@@ -689,8 +689,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại vào thứ Hai tới. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
   "This model's free allowance for the week is used, and it comes back {0}. Do not try it again before then; tell the user, or use another model.":
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại lúc {0}. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
-  'The summary could not be finished, so nothing was folded and the conversation is as it was. Try again later, or start a new one.':
-    'Bản tóm tắt không hoàn thành được nên chưa gộp gì, cuộc trò chuyện vẫn nguyên như cũ. Hãy thử lại sau, hoặc bắt đầu cuộc mới.',
+  'Could not shorten this conversation on {0}: it is {1}% full, and no whole summary could be written. Pick a model with a larger window, or start a new conversation.':
+    'Không rút gọn được cuộc trò chuyện này trên {0}: đã đầy {1}%, và không viết được bản tóm tắt trọn vẹn. Hãy chọn model có cửa sổ lớn hơn, hoặc bắt đầu cuộc trò chuyện mới.',
   '{0}: this model is turned off on {1}, trying the next one.': '{0}: model này đang tắt trên {1}, đang thử khoá kế tiếp.',
   'None of the models that can be chosen for you run on your keys. Pick one yourself, then press Continue.':
     'Không có model nào có thể chọn sẵn cho bạn chạy được với các khoá của bạn. Hãy tự chọn một model, rồi bấm Tiếp tục.',

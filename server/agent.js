@@ -26,7 +26,7 @@ import { priceTurn, isFreeEntry } from './providers/catalog.js';
 import { loadForTranscript, pdfTextsOf, toParts } from './attachments.js';
 import { projectPrompt } from './projects.js';
 import { freeFallbackFor } from './recommend.js';
-import { compact, shouldCompact, measure, activeTranscript, transcriptTokens, viewToSend } from './compact.js';
+import { compact, shouldCompact, measure, activeTranscript, transcriptTokens, viewToSend, MAX_FOLDS_PER_STEP } from './compact.js';
 import { promptParts, contextBreakdown, fixedPart } from './contextParts.js';
 import { log, annotate, currentTrace, withTrace } from './util/trace.js';
 import { mapWithLimit, MAX_PARALLEL_TOOLS } from './util/parallel.js';
@@ -1208,6 +1208,8 @@ export function promoteReasoning(assistant, stop = null) {
 const MAX_REPLY_CONTINUATIONS = 3;
 /** Too little of the turn left to start another part. */
 const MIN_CONTINUATION_MS = 30_000;
+/** Too little of it left to fold a second time in one step. */
+const FOLD_AGAIN_MS = 60_000;
 
 export const CUT_OFF_NOTE =
   "[System note: your last reply reached this model's output limit and was cut off. Continue from the very next character. " +
@@ -2366,7 +2368,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   let movedToAuto = false;
   /** How many times this turn has left a failing free model: to the second, then to Auto. See the `upstream` catch. */
   let movedThisTurn = 0;
-  // Set when a summary of this conversation could not be finished this turn (compact.js, 'summary_cut').
+  // Set when a summary of this conversation could not be finished (compact.js): this turn asks for no more.
   let foldRefused = false;
   /** A change of model carries on a stopped reply; whether there is one is looked at once. */
   let handoffToCheck = handoff;
@@ -2444,9 +2446,11 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
      * *before* the request is what makes it work at all. Waiting until the
      * provider refuses means the compaction call has no room either.
      */
-    // A summary that could not be finished is not asked for again this turn: every step would pay for it twice.
-    if (prefs.autoCompact !== false && !foldRefused && shouldCompact(view.messages, entry, sizing)) {
-      emit('status', { phase: 'compacting' });
+    // A fold is made at an earlier cut when its own prompt would leave the summary too little of the window, and the
+    // next one takes the rest (compact.js): a step makes a few, and no more. One that could not finish is not asked for
+    // again this turn, nor on a later one until something has changed, and the person is told.
+    for (let folds = 0; folds < MAX_FOLDS_PER_STEP && prefs.autoCompact !== false && !foldRefused && shouldCompact(view.messages, entry, sizing); folds += 1) {
+      if (folds && deadline - Date.now() < FOLD_AGAIN_MS) break;
       try {
         const summary = await compact({
           userId,
@@ -2459,22 +2463,26 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           signal,
           // Said as soon as the count is known, which is before the request
           // goes out: "folding 24 earlier turns" is a great deal more settling
-          // than a spinner while the conversation appears to stall.
+          // than a spinner while the conversation appears to stall. Not before it: a
+          // fold refused a while ago asks nothing, and a bar for it would start at every turn.
           onProgress: (p) => emit('status', { phase: 'compacting', ...p }),
           deadline,
           stream,
+          sizing,
         });
-        if (summary) {
-          messages.push(summary);
-          view = viewToSend(messages, entry, prefs, sizing);
-          emit('compacted', { replaced: summary.replaced, text: summary.text });
-        }
+        if (!summary) break;
+        messages.push(summary);
+        view = viewToSend(messages, entry, prefs, sizing);
+        emit('compacted', { replaced: summary.replaced, text: summary.text });
       } catch (err) {
         // A conversation that cannot be summarised is still a conversation. Let
         // the turn proceed and fail on its own terms, which at least says what
         // the actual limit was.
-        if (err?.code === 'summary_cut') foldRefused = true;
-        log.error('compaction failed', err, { step: step + 1 });
+        if (err?.code === 'summary_cut' || err?.code === 'summary_held') foldRefused = true;
+        // Said once: one that was refused a while ago was said then, and would be again at every turn.
+        if (err?.code === 'summary_cut' && !signal?.aborted) emit('status', { phase: 'compact_failed', message: err.message });
+        if (err?.code !== 'summary_held') log.error('compaction failed', err, { step: step + 1 });
+        break;
       }
     }
 

@@ -652,7 +652,7 @@ section('a summary cut off or empty never stands in for what it was to replace, 
     check(`${provider}:   cut once and whole the next time, the whole one is stored and nothing of the other`, mended.summary?.text === 'All six parts, shorter.' && mended.stored.length === 1 && mended.asked.length === 2, JSON.stringify(mended.summary?.text));
   }
   const second = (await fold([{ text: 'half', stop: CUT }, { text: 'whole', stop: WHOLE }])).asked[1];
-  check('the second try thinks less and is asked for a shorter one, with the same transcript', second.effort === 'low' && /ran out of output length/.test(second.messages.at(-1).text) && second.messages[0].text.length > 10_000, JSON.stringify([second.effort, second.messages.length]));
+  check('the second try thinks less and is asked for a shorter one, with the same transcript', second.effort === 'low' && second.messages.length === 1 && second.messages[0].role === 'user' && /ran out of output length/.test(second.messages[0].text) && second.messages[0].text.length > 10_000, JSON.stringify([second.effort, second.messages.length]));
   // A reasoning model that spent it all thinking: no word of a summary.
   const thought = await fold([{ text: '', stop: CUT }, { text: 'Now a summary.', stop: WHOLE }]);
   check('reasoning that left no room is tried once more too', thought.summary?.text === 'Now a summary.' && thought.asked.length === 2);
@@ -674,15 +674,210 @@ section('a summary cut off or empty never stands in for what it was to replace, 
   check('  while the second is believed when its usage came', told.summary?.text === 'a whole one again' && told.asked.length === 2);
   const steady = await fold([{ text: 'a whole one', stop: DROPPED, usage: { input: 90, output: 12 } }]);
   check('  and a provider that never gives a reason is believed the first time its usage comes', steady.summary?.text === 'a whole one' && steady.asked.length === 1, String(steady.asked.length));
+  // What is refused is a length, an empty text, an error and a filter. A normal end this app has no word for is none of them (N-3).
+  const eos = await fold([{ text: 'a whole one', stop: { kind: 'unknown', raw: 'eos', message: 'x', detail: null } }]);
+  check('a normal end this app has no word for is not refused', eos.summary?.text === 'a whole one' && eos.asked.length === 1, `${eos.error?.message} ${eos.asked.length}`);
+  for (const [kind, raw] of [['refused', 'refusal'], ['filtered', 'content_filter'], ['recitation', 'RECITATION'], ['unknown', 'error']]) {
+    const bad = await fold([{ text: 'something', stop: { kind, raw, message: 'x', detail: null } }]);
+    check(`  ${kind} (${raw}) is, and not asked for again`, bad.summary === null && bad.stored.length === 0 && bad.error?.code === 'summary_cut' && bad.asked.length === 1, `${bad.asked.length}`);
+  }
   check('an adapter that says nothing of how it stopped is believed', (await fold([{ text: 'fine', stop: undefined }])).asked.length === 1);
   const booked = await fold([{ text: 'half', stop: CUT }, { text: 'whole', stop: WHOLE }]);
   check('both tries are booked', (await store.usageByModel(user.id, 1)).find((row) => row.model === 'x/y')?.calls >= 2 && booked.asked.length === 2);
-  // CoArena's usual 8,192 is for a reply that can carry on; a fold cannot, and asks for what the model has.
-  const coarena = await fold([{ text: 'whole', stop: WHOLE }], { id: 'coarena/gemini-3-8-flash', provider: 'coarena', model: 'gemini-3-8-flash', context: 200_000, maxOutput: 32_000 });
-  check('a fold on CoArena asks for the model\'s whole budget, not its usual 8,192', coarena.asked[0].maxTokens === 32_000, String(coarena.asked[0].maxTokens));
+  // CoArena's usual 8,192 is for a reply that can carry on; a fold cannot, and the second try asks for what the model has.
+  const coaEntry = { id: 'coarena/gemini-3-8-flash', provider: 'coarena', model: 'gemini-3-8-flash', context: 200_000, maxOutput: 32_000 };
+  const coarena = await fold([{ text: 'half', stop: CUT }, { text: 'whole', stop: WHOLE }], coaEntry);
+  check('a fold on CoArena is not held to its usual 8,192, and the second try asks for the model\'s whole budget', coarena.asked[0].maxTokens > 8_192 && coarena.asked[1].maxTokens === 32_000, JSON.stringify(coarena.asked.map((a) => a.maxTokens)));
   const { translateMessage } = await import('../server/i18n/index.js');
   const said = (await fold([{ text: 'half', stop: CUT }])).error?.message || '';
-  check('what the person is told says the conversation is as it was, in both languages', /nothing was folded/.test(said) && translateMessage(said, 'vi') !== said, translateMessage(said, 'vi'));
+  check('what the person is told: on which model, how full it is, and what carries on, in both languages', /Could not shorten this conversation on y: it is \d+% full/.test(said) && /larger window/.test(said) && /new conversation/.test(said) && translateMessage(said, 'vi') !== said && /Không rút gọn được/.test(translateMessage(said, 'vi')), `${said} | ${translateMessage(said, 'vi')}`);
+}
+
+/*
+ * 1.36.0, Task 2b, review N-3. A fold's own prompt grows with the conversation, and its room for the reply is what is
+ * left of the window: at 95% full there was none, the fold asked for 1,024 tokens twice and never finished — and was
+ * paid for at every turn. So a late fold is made at an earlier legal cut, which leaves the summary its room, and the
+ * next step folds the rest.
+ */
+section('a late fold is made at an earlier cut, so a whole summary has its room');
+{
+  const entry = { id: 'late/y', provider: 'anthropic', model: 'y', context: 128_000, maxOutput: 16_000 };
+  const { budget } = measure([], entry);
+  const WHOLE = { kind: 'end_turn', raw: 'stop', message: null, detail: null };
+  let chats = 0;
+  // A conversation of exactly `fill` of the gauge's budget: exchanges of 6,000 tokens, the newest message a person's question.
+  const conversation = (fill) => {
+    seq = 0;
+    const m = [];
+    let left = Math.floor(budget * fill) - 400;
+    for (; left > 12_000; left -= 6_000) m.push(say('user', 3_000), say('assistant', 3_000));
+    m.push(say('user', 3_000), say('assistant', left - 3_000), say('user', 400));
+    return m;
+  };
+  const estimated = (text) => Math.ceil(text.length / 3);
+  const CUT = { kind: 'truncated', raw: 'length', message: 'cut', detail: null };
+  const step = async (messages, chatId, stops = [WHOLE]) => {
+    const asked = [];
+    let error = null;
+    const summary = await compact({ userId: user.id, chatId, entry, prefs: {}, messages, stream: async function* (opts) {
+      asked.push(opts);
+      yield { type: 'text', delta: 'All six parts of a summary.' };
+      yield { type: 'done', stop: stops[Math.min(asked.length, stops.length) - 1], usage: { input: 100, output: 40 } };
+    } }).catch((err) => ((error = err), null));
+    return { summary, asked, error };
+  };
+  for (const fill of [0.82, 0.95, 1.05, 1.4]) {
+    chats += 1;
+    const chatId = `c-late-${chats}`;
+    await store.createChat(user.id, { id: chatId, title: 'Late', model: 'm' });
+    let messages = conversation(fill);
+    const first = await step(messages, chatId);
+    const ask = first.asked[0];
+    // Never under half as much again as a summary usually runs to (a tenth), and inside the window with its prompt.
+    const share = ask ? Math.min(16_000, Math.ceil((ask.messages[0].text.length / 4) * 0.15)) : 0;
+    const roomy = ask && ask.maxTokens >= Math.max(4_000, share) && estimated(ask.messages[0].text) + ask.maxTokens + 1_024 <= 128_000;
+    check(`${Math.round(fill * 100)}% full: the fold asks for room for a whole summary`, first.asked.length === 1 && roomy, `asked ${ask?.maxTokens}, prompt about ${ask && estimated(ask.messages[0].text)}`);
+    if (!first.summary) continue;
+    // Folded: every seq below every kept one; the kept part starts on a person's or the assistant's turn, the newest question whole.
+    const folds = [first.summary];
+    messages = [...messages, first.summary];
+    for (let n = 0; n < 4; n += 1) {
+      const kept = activeTranscript(messages);
+      const head = kept[1];
+      const seqs = kept.slice(1).map((m) => Number(m.seq));
+      const legal = head && ['user', 'assistant'].includes(head.role) && seqs.every((s) => s > Number(folds.at(-1).covers));
+      if (!legal) {
+        check(`  the cut is legal (${n + 1})`, false, JSON.stringify([head?.role, folds.at(-1).covers, seqs.slice(0, 3)]));
+        break;
+      }
+      if (!shouldCompact(messages, entry)) break;
+      const next = await step(messages, chatId);
+      folds.push(next.summary);
+      messages = [...messages, next.summary];
+    }
+    const left = measure(messages, entry);
+    check(`  and the folds after it bring it under the line: ${folds.length} in all`, !shouldCompact(messages, entry) && folds.length <= 4 && left.ratio < 0.82, `${folds.length} ${left.ratio.toFixed(2)}`);
+    const newest = activeTranscript(messages).at(-1);
+    check('  the newest question is kept whole, and the last summary covers no more than what was folded', newest.role === 'user' && newest.text.length === 400 * 4, String(newest?.text?.length));
+  }
+  // The cut inside a turn, where the question is put back whole by the summary's pointer: the same rule, at an earlier step.
+  chats += 1;
+  seq = 0;
+  await store.createChat(user.id, { id: `c-late-${chats}`, title: 'Late', model: 'm' });
+  const turn = [say('user', 1_000)];
+  for (let i = 0; i < 40; i += 1) {
+    turn.push({ ...say('assistant', 3_000), toolCalls: [{ id: `k-${i}`, name: 'web_fetch', input: {} }] });
+    turn.push({ id: `t-${i}`, seq: seq++, role: 'tool', results: [{ toolCallId: `k-${i}`, name: 'web_fetch', content: 'x'.repeat(100) }] });
+  }
+  const one = await step(turn, `c-late-${chats}`);
+  const ask = one.asked[0];
+  check('a long agent turn past its window: cut at an earlier step, the question kept whole and pointed at', ask?.maxTokens >= 8_000 && one.summary?.question?.id === turn[0].id && !/USER: /.test(ask.messages[0].text) && one.summary.covers > 1, JSON.stringify([ask?.maxTokens, one.summary?.question, one.summary?.covers]));
+  const afterOne = one.summary ? activeTranscript([...turn, one.summary]) : [];
+  check('  put back whole behind the summary, and the rest starts at a step of its own', afterOne[1]?.id === turn[0].id && afterOne[2]?.role === 'assistant', JSON.stringify(afterOne.slice(0, 3).map((m) => m.role)));
+  check('  and no tool result is left without its call', afterOne.length > 2 && afterOne.every((m, i) => m.role !== 'tool' || (afterOne[i - 1]?.toolCalls || []).some((c) => m.results.every((r) => r.toolCallId === c.id))), '');
+  // The second try asks for more than the first, at any fill: it was cut at what the first asked for (N-3).
+  for (const fill of [0.82, 0.95, 1.05]) {
+    chats += 1;
+    await store.createChat(user.id, { id: `c-late-${chats}`, title: 'Late', model: 'm' });
+    const again = await step(conversation(fill), `c-late-${chats}`, [CUT, WHOLE]);
+    const [a, b] = again.asked.map((one) => one.maxTokens);
+    check(`${Math.round(fill * 100)}% full: the second try asks for more than the first, up to the model's cap`, b > a && b === 16_000, JSON.stringify([a, b]));
+  }
+  // Nothing earlier leaves the room: not asked for at all, and said to be.
+  chats += 1;
+  seq = 0;
+  await store.createChat(user.id, { id: `c-late-${chats}`, title: 'Late', model: 'm' });
+  const giant = [say('user', 110_000), say('assistant', 1_000), say('user', 400)];
+  const hopeless = await (async () => {
+    const asked = [];
+    let error = null;
+    const summary = await compact({ userId: user.id, chatId: `c-late-${chats}`, entry, prefs: {}, messages: giant, stream: async function* (opts) {
+      asked.push(opts);
+      yield { type: 'text', delta: 'x' };
+      yield { type: 'done', stop: WHOLE, usage: { input: 1, output: 1 } };
+    } }).catch((err) => ((error = err), null));
+    return { asked, error, summary };
+  })();
+  check('a single message bigger than the room any cut leaves is not asked to be folded: said, and nothing paid', hopeless.summary === null && hopeless.asked.length === 0 && hopeless.error?.code === 'summary_cut' && hopeless.error?.why === 'room', JSON.stringify([hopeless.asked.length, hopeless.error?.code]));
+}
+
+section('a fold that could not finish is remembered on the conversation');
+{
+  const entry = { id: 'kept/y', provider: 'anthropic', model: 'y', context: 100_000, maxOutput: 4_000 };
+  const CUT = { kind: 'truncated', raw: 'length', message: 'cut', detail: null };
+  const WHOLE = { kind: 'end_turn', raw: 'stop', message: null, detail: null };
+  const build = (n = 12) => {
+    seq = 0;
+    const m = [];
+    for (let i = 0; i < n; i += 1) m.push(say('user', 3_000), say('assistant', 3_000));
+    return m;
+  };
+  const run = async (chatId, messages, parts, model = entry) => {
+    const asked = [];
+    let error = null;
+    const summary = await compact({ userId: user.id, chatId, entry: model, prefs: {}, messages, stream: async function* (opts) {
+      asked.push(opts);
+      const part = parts[Math.min(asked.length, parts.length) - 1];
+      if (part.text) yield { type: 'text', delta: part.text };
+      yield { type: 'done', stop: part.stop, usage: 'usage' in part ? part.usage : { input: 100, output: 40 } };
+    } }).catch((err) => ((error = err), null));
+    return { summary, asked, error };
+  };
+  const chatId = 'c-kept-fold';
+  await store.createChat(user.id, { id: chatId, title: 'Kept', model: 'm' });
+  const cut = await run(chatId, build(), [{ text: 'half', stop: CUT }]);
+  const mark = (await store.getChat(user.id, chatId))?.fold_refused;
+  check('a refused fold is kept on the conversation: which models, how much there was, why and until when', cut.error?.code === 'summary_cut' && mark?.model === 'kept/y' && mark.writer === 'kept/y' && mark.tokens === 72_000 && mark.why === 'cut' && Date.parse(mark.until) > Date.now() + 3_600_000, JSON.stringify(mark));
+  const held = await run(chatId, build(), [{ text: 'whole', stop: WHOLE }]);
+  check('  and is not asked for again of the same model: nothing is paid, and the same is said', held.asked.length === 0 && held.error?.code === 'summary_held' && held.error.message === cut.error.message && held.summary === null, `${held.asked.length} ${held.error?.message}`);
+  const another = await run(chatId, build(), [{ text: 'whole', stop: WHOLE }], { ...entry, id: 'kept/z' });
+  check('  another model is asked', another.summary?.text === 'whole' && another.asked.length === 1);
+  check('  which clears the mark', (await store.getChat(user.id, chatId))?.fold_refused == null, JSON.stringify((await store.getChat(user.id, chatId))?.fold_refused));
+  // A good deal more transcript changes what can be asked; time passed too.
+  await run(chatId, build(), [{ text: 'half', stop: CUT }]);
+  check('  a little more of the conversation is not', (await run(chatId, [...build(), say('user', 1_000), say('assistant', 1_000), say('user', 100)], [{ text: 'whole', stop: WHOLE }])).asked.length === 0);
+  check('  a good deal more is', (await run(chatId, build(16), [{ text: 'whole', stop: WHOLE }])).asked.length === 1);
+  await run(chatId, build(), [{ text: 'half', stop: CUT }]);
+  check('  and a good deal less', (await run(chatId, build(8), [{ text: 'whole', stop: WHOLE }])).asked.length === 1);
+  await run(chatId, build(), [{ text: 'half', stop: CUT }]);
+  const now = (await store.getChat(user.id, chatId)).fold_refused;
+  await store.setFoldRefused(user.id, chatId, { ...now, until: new Date(Date.now() - 1_000).toISOString() });
+  check('  and time passed is', (await run(chatId, build(), [{ text: 'whole', stop: WHOLE }])).asked.length === 1);
+  const dropped = { kind: 'end_turn', raw: null, message: null, detail: null };
+  await run(chatId, build(), [{ text: 'half', stop: dropped, usage: { input: 0, output: 0 } }]);
+  const short = Date.parse((await store.getChat(user.id, chatId)).fold_refused.until) - Date.now();
+  check('  one dropped twice is tried again sooner than one that had no room', short > 0 && short < 3_600_000 && Date.parse(mark.until) - Date.now() > 12 * 3_600_000, String(short));
+  // No time left in this turn for the second try says nothing of the model: said, not remembered.
+  await store.setFoldRefused(user.id, chatId, null);
+  const hurried = await (async () => {
+    let error = null;
+    let asked = 0;
+    await compact({ userId: user.id, chatId, entry, prefs: {}, messages: build(), deadline: Date.now() + 20_000, stream: async function* () {
+      asked += 1;
+      yield { type: 'text', delta: 'half' };
+      yield { type: 'done', stop: CUT, usage: { input: 100, output: 40 } };
+    } }).catch((err) => (error = err));
+    return { error, asked };
+  })();
+  check('a turn with no time left for the second try says so and remembers nothing', hurried.asked === 1 && hurried.error?.code === 'summary_cut' && (await store.getChat(user.id, chatId)).fold_refused == null, JSON.stringify([hurried.asked, hurried.error?.code]));
+  // A stream that stops without ever saying it ended is a drop too (N-5).
+  const endless = await (async () => {
+    let asked = 0;
+    let error = null;
+    await compact({ userId: user.id, chatId, entry, prefs: {}, messages: build(), stream: async function* () {
+      asked += 1;
+      yield { type: 'text', delta: '1. Goal. 2. D' };
+    } }).catch((err) => (error = err));
+    return { asked, error };
+  })();
+  check('a stream that never says it ended is a drop, and twice is refused', endless.asked === 2 && endless.error?.code === 'summary_cut' && endless.error.why === 'dropped', JSON.stringify([endless.asked, endless.error?.why]));
+  // Somebody else's conversation is not marked, and the mark is not a change to the conversation.
+  const before = (await store.getChat(user.id, chatId)).updated_at;
+  await store.setFoldRefused('u-somebody-else', chatId, { model: 'x', tokens: 1 });
+  const after = await store.getChat(user.id, chatId);
+  check('only its owner\'s conversation is marked, and its place in the list does not move', after.fold_refused?.model === 'kept/y' && String(after.updated_at) === String(before), JSON.stringify([after.fold_refused?.model, before, after.updated_at]));
+  const { translateMessage } = await import('../server/i18n/index.js');
+  check('  what is said names the model and how full it is, in both languages', /on y: it is \d+% full/.test(cut.error.message) && /trên y: đã đầy \d+%/.test(translateMessage(cut.error.message, 'vi')), translateMessage(cut.error.message, 'vi'));
 }
 
 /*

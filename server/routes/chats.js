@@ -6,7 +6,7 @@ import { pastedOpening, verifyOwned } from '../attachments.js';
 import { deriveTitle, needsApproval as pendingApproval, normaliseOrder } from '../agent.js';
 import { changesRule, ruleNotesInReach, RULE_REASON } from '../memory.js';
 import { normaliseQuestions, askLayout } from '../tools/askOptions.js';
-import { compact as compactChat, measure as measureContext, transcriptTokens, viewToSend } from '../compact.js';
+import { compact as compactChat, measure as measureContext, transcriptTokens, viewToSend, shouldCompact, MAX_FOLDS_PER_STEP } from '../compact.js';
 import { contextBreakdown, fixedPart } from '../contextParts.js';
 import { settledAfterStop } from '../liveRuns.js';
 
@@ -501,20 +501,39 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
         res.write('event: ' + event + '\ndata: ' + JSON.stringify(data ?? {}) + '\n\n');
       };
       try {
-        const summary = await compactChat({
-          userId: req.user.id,
-          chatId,
-          entry,
-          prefs,
-          messages: view.messages,
-          stored: messages,
-          clearedTo: view.line,
-          onProgress: (p) => send('status', { phase: 'compacting', ...p }),
-        });
+        // A late fold is made at an earlier cut and the next one takes the rest (compact.js): a press makes a few, as a step does.
+        let all = messages;
+        let current = view;
+        let summary = null;
+        for (let folds = 0; folds < MAX_FOLDS_PER_STEP; folds += 1) {
+          let next = null;
+          try {
+            next = await compactChat({
+              userId: req.user.id,
+              chatId,
+              entry,
+              prefs,
+              messages: current.messages,
+              stored: all,
+              clearedTo: current.line,
+              sizing,
+              onProgress: (p) => send('status', { phase: 'compacting', ...p }),
+            });
+          } catch (err) {
+            if (!summary) throw err;
+            // Something was folded, and that is the answer: the rest is a later press's or the next turn's.
+            break;
+          }
+          if (!next) break;
+          summary = next;
+          all = [...all, next];
+          current = viewToSend(all, entry, prefs, sizing);
+          if (!shouldCompact(current.messages, entry, sizing)) break;
+        }
         if (!summary) {
           send('error', { error: translateMessage('There is not enough here yet to be worth folding up.', languageOf(req)) });
         } else {
-          const folded = viewToSend([...messages, summary], entry, prefs, sizing);
+          const folded = viewToSend(all, entry, prefs, sizing);
           const context = measureContext(folded.messages, entry, sizing);
           context.breakdown = contextBreakdown(context, chat.context_parts, transcriptTokens(folded.messages));
           context.cleared = folded.cleared;
