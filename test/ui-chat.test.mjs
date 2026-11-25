@@ -1764,22 +1764,40 @@ section('A turn says what happened to it: cut off with Continue, declined withou
   await page.waitForFunction(() => /Never mind\./.test(document.querySelector('#messages')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
   check('  and once something has been said since, no note is left under it', !(await page.$('#messages .stopnote--cut_off')));
 
-  // A run with no page of its own, followed on this one to its end (review m11).
-  await seed('honest-bg', 'Honest in the background');
-  await store.appendMessage(me.id, 'honest-bg', { id: 'honest-bg-ask', role: 'user', text: 'Every morning: write it.', origin: 'task' });
-  let asked = 0;
-  const half = { id: 'honest-bg-half', role: 'assistant', text: 'Half of a morning answer', model: 'openrouter/lab/kept', stopped: true, cutOff: true, toolCalls: [], createdAt: new Date().toISOString(), seq: 99 };
-  await page.route('**/api/chats/honest-bg', async (route) => {
-    const res = await route.fetch();
-    const body = await res.json();
-    asked += 1;
-    await route.fulfill({ response: res, json: { ...body, background: asked < 3, messages: asked < 2 ? body.messages : [...body.messages, half] } });
-  });
-  await reload();
-  await openRow('honest-bg');
-  const followed = await page.waitForSelector('#messages .stopnote--cut_off .stopnote__go', { timeout: 20_000 }).catch(() => null);
-  check('a background run followed to its end says its answer is not finished, with Continue', !!followed && asked >= 3 && /Half of a morning answer/.test((await page.textContent('#messages')) || ''), String(asked));
-  await page.unroute('**/api/chats/honest-bg');
+  // A run with no page of its own, followed on this one to its end (review m11), with a drawing it held back for a redraw that
+  // never came: shown once the run is over, however it ended, and only then (fix round 2).
+  const drawing = '<svg viewBox="0 0 200 100"><rect x="10" y="10" width="60" height="30" fill="#fff"/><text x="12" y="30" font-size="14" fill="#222">Held back</text></svg>';
+  const follow = async (id, last) => {
+    await seed(id, `Followed ${id}`);
+    await store.appendMessage(me.id, id, { id: `${id}-ask`, role: 'user', text: 'Every morning: draw it.', origin: 'task' });
+    await store.appendMessage(me.id, id, { id: `${id}-draw`, role: 'assistant', text: '', toolCalls: [{ id: `${id}-c`, name: 'show_widget', input: { title: 'Sơ đồ', svg: drawing } }] });
+    await store.appendMessage(me.id, id, { id: `${id}-drawn`, role: 'tool', results: [{ toolCallId: `${id}-c`, name: 'show_widget', content: 'Did not show "Sơ đồ" yet.', isError: false, ms: 40, widget: { title: 'Sơ đồ', markup: drawing, kind: 'svg', canvas: 'light', held: true } }] });
+    let asked = 0;
+    const seen = [];
+    await page.route(`**/api/chats/${id}`, async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      asked += 1;
+      await route.fulfill({ response: res, json: { ...body, background: asked < 3, messages: asked < 2 ? body.messages : [...body.messages, { ...last, createdAt: new Date().toISOString(), seq: 99 }] } });
+    });
+    await reload();
+    await openRow(id);
+    const held = () => page.evaluate(() => document.querySelectorAll('#messages [data-drawing="held"]').length);
+    await page.waitForFunction(() => document.querySelectorAll('#messages [data-drawing="held"]').length > 0, null, { timeout: 8000 }).catch(() => {});
+    seen.push(await held());
+    await page.waitForFunction(() => !document.querySelector('#messages [data-drawing="held"]'), null, { timeout: 20_000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    seen.push(await held(), await page.evaluate(() => [...document.querySelectorAll('#messages .widget')].filter((n) => n.getClientRects().length > 0).length));
+    await page.unroute(`**/api/chats/${id}`);
+    return { asked, seen };
+  };
+  const whole = await follow('honest-bg-whole', { id: 'honest-bg-whole-a', role: 'assistant', text: 'Here is the morning drawing.', toolCalls: [] });
+  check('a held drawing waits while a background run is followed, and is shown when it ends', whole.asked >= 3 && JSON.stringify(whole.seen) === '[1,0,1]', JSON.stringify(whole));
+  const half = { id: 'honest-bg-half', role: 'assistant', text: 'Half of a morning answer', model: 'openrouter/lab/kept', stopped: true, cutOff: true, toolCalls: [] };
+  const broke = await follow('honest-bg', half);
+  const followed = await page.$('#messages .stopnote--cut_off .stopnote__go');
+  check('a background run followed to its end says its answer is not finished, with Continue', !!followed && broke.asked >= 3 && /Half of a morning answer/.test((await page.textContent('#messages')) || ''), String(broke.asked));
+  check('  and its held drawing is shown after the transcript is drawn again for that', JSON.stringify(broke.seen) === '[1,0,1]', JSON.stringify(broke.seen));
 
   // And a copy read by link.
   await store.appendMessage(me.id, 'honest', { id: 'honest-last', role: 'assistant', text: 'Half of a shared answer', model: 'openrouter/lab/kept', stopped: true, cutOff: true, toolCalls: [] });

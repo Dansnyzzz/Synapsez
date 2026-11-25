@@ -609,7 +609,10 @@ section('show_widget says what is wrong, and keeps a clean diagram as a file');
     check('  the step keeps it in place, held, and a drawing show_widget shows is marked as shown', /holdUntilSettled\(place, \(verdict\) =>/.test(page) && /if \(call\.name === 'show_widget'\) drawn\.dataset\.drawing = 'shown';/.test(page) && /result\.widget\?\.held && result\.widget\.markup/.test(page));
     check('  settled when a turn ends by any road (done, stopped, failed, cut off), not while it waits on the person', /if \(ended !== 'waiting'\) \{[\s\S]*?if \(!run\.following\) settleHeldDrawings\(onScreen\(run\) \? \$\('messages'\) : run\.stage\);\s*\}/.test(app));
     check('  on a reload, with the last turn left waiting while it runs or waits on an approval or a question', /settleHeldDrawings\(host, \{ lastOpen: open \}\);\s*return newestTurn;/.test(app) && /open: !!running \|\| !!background \|\| !!pendingApproval\?\.length \|\| !!pendingQuestion/.test(app));
-    check('  when a background run is seen to end, and on a shared page', /refreshChats\(\{ background: true \}\)/.test(app) && /\/\/ The run is over: a drawing it held back[^\n]*\n\s*settleHeldDrawings\(\$\('messages'\)\);/.test(app) && /settleHeldDrawings\(thread\);/.test(shareView));
+    // What a background run does when it is seen to end, up to its list being read again: the held drawing is settled last, after
+    // anything that redraws the transcript, since a redraw that came after it would hold the drawing back again (ui-chat draws it).
+    const ended = /\} else \{\s*followingChat = null;([\s\S]*?)refreshChats\(\{ background: true \}\)/.exec(app)?.[1] ?? '';
+    check('  when a background run is seen to end, after anything that redraws it, and on a shared page', /settleHeldDrawings\(\$\('messages'\)\);\s*$/.test(ended) && !/drawTranscript\(/.test(ended.slice(ended.lastIndexOf('settleHeldDrawings('))) && /settleHeldDrawings\(thread\);/.test(shareView), ended.trim().slice(-200));
   }
   const good = await CLOUD_IMPLEMENTATIONS.show_widget({ title: 'Luồng: đặt / giao', svg: '<svg viewBox="0 0 200 100"><rect x="10" y="10" width="180" height="40" fill="#e8f0fe"/><text x="100" y="35" text-anchor="middle" font-size="14" fill="#1d2733">Đặt hàng</text></svg>' }, { userId: user.id, chatId });
   const files = await store.listGeneratedFiles(user.id, chatId);
