@@ -9,7 +9,8 @@
 // a key is made, and `usage` where its figures are shown, when that is another page. `guide.clip`
 // is null until its recording is made; the guide shows `POSTER` in its place meanwhile.
 // `pickNote` is the locale key of the line the model picker shows on each of its models, for a
-// provider used only when a person picks it (registry.js `onlyWhenPicked`): what it keeps.
+// provider used only when a person picks it (registry.js `onlyWhenPicked`): what it keeps, and what
+// goes there with the account's default model (the owner, 2026-11-25: "Everything, with a notice").
 export const PROVIDER_FACTS = [
   {
     id: 'openrouter',

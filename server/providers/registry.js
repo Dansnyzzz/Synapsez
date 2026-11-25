@@ -577,8 +577,10 @@ const COARENA = {
   limits: { kind: 'daily', resetsAt: '00:00Z', perMinute: 10, concurrent: 2, usdPerDay: 1 },
   // The owner, 2026-11-23: "Only if they pick it". Its terms keep every prompt and reply and may
   // license them on, and nothing sent can be withdrawn — so Auto, suggestions, defaults, fallbacks,
-  // borrowed eyes and guests never route here, on anybody's key. Only a person's own pick does, and
-  // the picker says what it keeps (provider-facts.js `pickNote`).
+  // borrowed eyes and guests never route here, on anybody's key. Only a person's own pick does — and
+  // with it the work that follows their default model: schedules, automations, bots, summaries,
+  // research, sub-agents (the owner, 2026-11-25: "Everything, with a notice"). The picker says both
+  // before the press (provider-facts.js `pickNote`).
   onlyWhenPicked: true,
   // Its docs: a call "that ends early: Billed for the input sent and for the whole output limit the
   // call was given", and each call in flight holds dollars of the day's $1 by its max_tokens. With

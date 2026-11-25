@@ -341,6 +341,33 @@ section('the guide: the models suggested, and nothing else to choose between');
   await page.evaluate(() => document.getElementById('onboarding').close());
 }
 
+section('choosing a model: what CoArena keeps, and what goes there with the default, before the press');
+{
+  await store.setSetting('model_library_shape', 2);
+  await store.upsertModels([{ id: 'coarena/gpt-6-luna', provider: 'coarena', model: 'gpt-6-luna', family: 'other', label: 'GPT-6 Luna', context: 200_000, priceIn: 0.06, priceOut: 0.3, isFree: true, vision: false, releasedAt: new Date().toISOString() }]);
+  for (const language of ['en', 'vi']) {
+    await page.evaluate(async (wanted) => (await import('/js/i18n.js')).setLanguage(wanted), language);
+    await page.evaluate(() => document.getElementById('model-chip').click());
+    await page.waitForSelector('#models[open]');
+    await page.waitForSelector('#provider-filter [data-provider="coarena"]:not([hidden])');
+    await page.click('#provider-filter [data-provider="coarena"]');
+    await page.waitForSelector('#model-results [data-model="coarena/gpt-6-luna"]');
+    const seen = await page.evaluate(() => {
+      const card = document.querySelector('#model-results [data-model="coarena/gpt-6-luna"]');
+      const note = card.querySelector('.model-card__note');
+      const box = note.getBoundingClientRect();
+      const described = (card.getAttribute('aria-describedby') || '').split(' ').map((id) => document.getElementById(id)?.textContent || '').join(' ');
+      return { text: note.textContent, drawn: box.height > 0 && box.width > 0 && getComputedStyle(note).visibility === 'visible', described, name: document.getElementById(card.getAttribute('aria-labelledby'))?.textContent || '', current: card.classList.contains('is-current') };
+    });
+    const want = language === 'vi' ? [/giữ lại/, /mặc định/, /lịch hẹn, tự động hoá, bot, bản tóm tắt và nghiên cứu/] : [/keeps what it is sent/, /default model/, /schedules, automations, bots, summaries and research/];
+    check(`${language}: the note is on the card, shown without hovering, before it is pressed`, seen.drawn && !seen.current && want.every((re) => re.test(seen.text)), JSON.stringify(seen));
+    check(`${language}:   and it is in the option's description, its name the model's`, want.every((re) => re.test(seen.described)) && /GPT-6 Luna/.test(seen.name), JSON.stringify([seen.name, seen.described.slice(0, 80)]));
+    await shot(`picker-${language}`);
+    await page.evaluate(() => document.getElementById('models').close());
+  }
+  await page.evaluate(async () => (await import('/js/i18n.js')).setLanguage('en'));
+}
+
 section('Usage: one line for all of it');
 {
   const now = Date.now();

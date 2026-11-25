@@ -63,11 +63,67 @@ export function priceLine(model) {
   return [fmtPrice(model.price), ...over].filter(Boolean).join(' · ') || null;
 }
 
-// The line on a model's card that says what its provider keeps, for one a person has to pick
-// themselves (provider-facts.js `pickNote`); empty for every other.
-export function pickNoteHtml(model) {
+// The line on a model's card that says what its provider keeps, and what else goes there once it is
+// the account's default, for one a person has to pick themselves (provider-facts.js `pickNote`);
+// empty for every other. The owner, 2026-11-25: "Everything, with a notice", before the pick.
+export function pickNoteHtml(model, id = '') {
   const note = FACT_OF.get(String(model?.provider || ''))?.pickNote;
-  return note ? `<span class="model-card__note">${escapeHtml(t(note))}</span>` : '';
+  return note ? `<span class="model-card__note"${id ? ` id="${id}"` : ''}>${escapeHtml(t(note))}</span>` : '';
+}
+
+/**
+ * One model, as the picker lists it. Apart from the browser so the suites can draw it. One with a note
+ * is named by its name and described by the rest, the note last: somebody who hears the option hears
+ * what picking it does before they press it.
+ *
+ * @param {any} model
+ * @param {{ current?: string, mark?: string, builtin?: boolean }} how
+ */
+export function modelCard(model, { current = '', mark = '', builtin = false } = {}) {
+  const tags = [];
+  if (mark) tags.push(mark);
+  if (model.isFree) tags.push(`<span class="tag tag--free">${escapeHtml(t('models.tagFree'))}</span>`);
+  if (isRecent(model.releasedAt)) tags.push(`<span class="tag tag--new">${escapeHtml(t('models.tagNew'))}</span>`);
+  // The one capability that fails loudly rather than quietly: send a picture
+  // to a model without it and the provider rejects the whole request.
+  if (model.vision !== false) tags.push(`<span class="tag tag--vision">${escapeHtml(t('models.seesImages'))}</span>`);
+  if (model.hears) tags.push(`<span class="tag tag--vision">${escapeHtml(t('models.hearsAudio'))}</span>`);
+  if (model.watches) tags.push(`<span class="tag tag--vision">${escapeHtml(t('models.watchesVideo'))}</span>`);
+  if (model.stealth) tags.push(`<span class="tag tag--warn">${escapeHtml(t('models.stealth'))}</span>`);
+  if (builtin) tags.push(`<span class="tag">${escapeHtml(t('models.tagBuiltIn'))}</span>`);
+  // The provider has announced an end date — OpenRouter's "Going away". Said
+  // before it happens, so nobody builds a daily job on a model with a week left.
+  if (model.expiresAt) {
+    const day = new Date(model.expiresAt).toLocaleDateString(currentLanguage() === 'vi' ? 'vi-VN' : 'en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    tags.push(`<span class="tag tag--ending">${escapeHtml(t('models.goingAway', { day }))}</span>`);
+  }
+
+  const meta = [
+    fmtContext(model.context),
+    priceLine(model),
+    model.releasedAt ? t('models.released', { when: relative(model.releasedAt) }) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const id = `mc-${String(model.id).replace(/[^a-z0-9]+/gi, '-')}`;
+  const note = pickNoteHtml(model, `${id}-note`);
+  const read = note ? ` aria-labelledby="${id}-name" aria-describedby="${meta ? `${id}-meta ` : ''}${id}-note"` : '';
+  return `
+      <button class="model-card ${model.id === current ? 'is-current' : ''}"
+              data-model="${escapeHtml(model.id)}" type="button"${read}>
+        <span class="model-card__main">
+          <span class="model-card__name"${note ? ` id="${id}-name"` : ''}>${escapeHtml(model.label)} ${tags.join(' ')}</span>
+          <span class="model-card__id">${escapeHtml(model.id)}</span>
+          ${meta ? `<span class="model-card__meta"${note ? ` id="${id}-meta"` : ''}>${escapeHtml(meta)}</span>` : ''}
+          ${note}
+        </span>
+      </button>`;
 }
 
 /**
@@ -261,50 +317,7 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
     );
   }
 
-  function card(model, isBuiltin) {
-    const tags = [];
-    const mark = suggestedTag(model.id);
-    if (mark) tags.push(mark);
-    if (model.isFree) tags.push(`<span class="tag tag--free">${escapeHtml(t('models.tagFree'))}</span>`);
-    if (isRecent(model.releasedAt)) tags.push(`<span class="tag tag--new">${escapeHtml(t('models.tagNew'))}</span>`);
-    // The one capability that fails loudly rather than quietly: send a picture
-    // to a model without it and the provider rejects the whole request.
-    if (model.vision !== false) tags.push(`<span class="tag tag--vision">${escapeHtml(t('models.seesImages'))}</span>`);
-    if (model.hears) tags.push(`<span class="tag tag--vision">${escapeHtml(t('models.hearsAudio'))}</span>`);
-    if (model.watches) tags.push(`<span class="tag tag--vision">${escapeHtml(t('models.watchesVideo'))}</span>`);
-    if (model.stealth) tags.push(`<span class="tag tag--warn">${escapeHtml(t('models.stealth'))}</span>`);
-    if (isBuiltin) tags.push(`<span class="tag">${escapeHtml(t('models.tagBuiltIn'))}</span>`);
-    // The provider has announced an end date — OpenRouter's "Going away". Said
-    // before it happens, so nobody builds a daily job on a model with a week left.
-    if (model.expiresAt) {
-      const day = new Date(model.expiresAt).toLocaleDateString(currentLanguage() === 'vi' ? 'vi-VN' : 'en-GB', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        timeZone: 'UTC',
-      });
-      tags.push(`<span class="tag tag--ending">${escapeHtml(t('models.goingAway', { day }))}</span>`);
-    }
-
-    const meta = [
-      fmtContext(model.context),
-      priceLine(model),
-      model.releasedAt ? t('models.released', { when: relative(model.releasedAt) }) : null,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-
-    return `
-      <button class="model-card ${model.id === state.current ? 'is-current' : ''}"
-              data-model="${escapeHtml(model.id)}" type="button">
-        <span class="model-card__main">
-          <span class="model-card__name">${escapeHtml(model.label)} ${tags.join(' ')}</span>
-          <span class="model-card__id">${escapeHtml(model.id)}</span>
-          ${meta ? `<span class="model-card__meta">${escapeHtml(meta)}</span>` : ''}
-          ${pickNoteHtml(model)}
-        </span>
-      </button>`;
-  }
+  const card = (model, isBuiltin) => modelCard(model, { current: state.current, mark: suggestedTag(model.id), builtin: isBuiltin });
 
   /**
    * The "I don't know which model is strong" answer, always at the top.

@@ -859,6 +859,48 @@ section('CoArena is used only when a person picks it: one check for every choose
   check('a turn whose free model stops answering never moves to CoArena', entries.length > 0 && entries.every((id) => !id.startsWith('coarena/')), entries.join());
   await store.setSetting('recommended_models', { free: 'auto', freeSecond: null, paid: null, version: 'after' });
 
+  // The owner's ruling, 2026-11-25: "Everything, with a notice". What follows the person's own default follows it
+  // there; nothing else does, whatever keys they hold.
+  const { modelForRole } = await import('../server/roleModel.js');
+  const { askModel } = await import('../server/research/llm.js');
+  const { compact } = await import('../server/compact.js');
+  const { runParallel } = await import('../server/subagents.js');
+  const { setPrefs, getPrefs: prefsOf } = await import('../server/settings.js');
+  const { resolve: modelOf } = await import('../server/models.js');
+  const followed = async (person, pick) => {
+    await setPrefs(person.id, { defaultModel: pick });
+    const entry = await modelOf((await prefsOf(person.id)).defaultModel);
+    const went = {};
+    for (const role of ['compaction', 'web_extract', 'research.plan', 'action_monitor', 'research.propose', 'qc']) went[role] = (await modelForRole(person.id, role, entry))?.provider;
+    const note = (name) => async function* (opts) {
+      went[name] = opts.entry.provider;
+      yield { type: 'text', delta: 'Said.' };
+      yield { type: 'done', stopReason: 'stop', stop: { kind: 'end_turn', raw: 'stop', message: null, detail: null }, toolCalls: [], usage: { input: 1, output: 1 } };
+    };
+    await askModel({ userId: person.id, entry, system: 'x', prompt: 'y', stream: note('research') });
+    const own = await store.createChat(person.id, { id: `c-follow-${person.id}`, title: 'Follow' });
+    const many = Array.from({ length: 40 }, (_, i) => ({ id: `fw-${person.id}-${i}`, seq: i + 1, role: i % 2 ? 'assistant' : 'user', text: `turn ${i} ${'words '.repeat(2_000)}` }));
+    await compact({ userId: person.id, chatId: own.id, entry, prefs: {}, messages: many, stream: note('summary') }).catch((err) => (went.summary = err.message));
+    await runParallel({ user: person, chatId: own.id, tasks: ['Look at this.'], modelId: entry.id, stream: note('sub-agent') }).catch((err) => (went['sub-agent'] = err.message));
+    return went;
+  };
+  const toCoarena = await followed(only, LUNA);
+  check('a person\'s CoArena pick is followed by the work that follows their default: summaries, research, sub-agents, the side roles', Object.keys(toCoarena).length === 9 && Object.values(toCoarena).every((provider) => provider === 'coarena'), JSON.stringify(toCoarena));
+  const elsewhere = await followed(both, FLASH);
+  check('  and a pick elsewhere is not, though they hold a CoArena key', Object.keys(elsewhere).length === 9 && Object.values(elsewhere).every((provider) => provider === 'runcrate'), JSON.stringify(elsewhere));
+  // A schedule, an automation and a bot run on the same default (no model of their own, above): what that resolves to.
+  const { resolveForUser: resolveTask } = await import('../server/autoPick.js');
+  check('  a schedule or an automation starts on it too', (await resolveTask(only.id, (await prefsOf(only.id)).defaultModel)).provider === 'coarena' && (await resolveTask(both.id, (await prefsOf(both.id)).defaultModel)).provider === 'runcrate' && /model: prefs\.defaultModel/.test(read('server/scheduler.js')) && /model: prefs\.defaultModel/.test(read('server/workflows.js')));
+
+  // A model that is gone: what replaces it is nobody's pick, so it is never CoArena's.
+  const { settleAccountModel } = await import('../server/modelRetirement.js');
+  for (const [gone, person] of [['coarena/withdrawn', withRouter], ['runcrate/withdrawn', withRouter], ['openrouter/lab/withdrawn:free', withRouter], ['runcrate/withdrawn', both], ['coarena/withdrawn', only]]) {
+    await setPrefs(person.id, { defaultModel: gone });
+    const settled = (await settleAccountModel(person.id, { defaultModel: gone })).defaultModel;
+    const turned = (await modelOf(gone)).provider;
+    check(`a withdrawn model (${gone}) is never replaced by one of CoArena's`, turned === 'openrouter' && (settled === 'auto' || settled === gone), `${settled} ${turned}`);
+  }
+
   // And a person's own pick does go there, on their key or on the shared one.
   const { streamCompletion } = await import('../server/providers/index.js');
   const fake = fakeOpenAI({ base: ENTRY('coarena').baseURL, turns: [{ text: 'Hello.' }] });
@@ -881,9 +923,32 @@ section('CoArena is used only when a person picks it: one check for every choose
   for (const id of TABLE.filter((one) => ENTRY(one).onlyWhenPicked)) {
     const note = FACT(id)?.pickNote;
     check(`${id}: the picker says, in one line, what is kept — in both languages`, !!note && /keeps what it is sent/.test(en[note] || '') && /datasets it licenses/.test(en[note]) && /withdrawn/.test(en[note]) && /giữ lại/.test(vi[note] || '') && /bộ dữ liệu/.test(vi[note]) && /rút lại/.test(vi[note]), en[note] || '(none)');
-    const html = models.pickNoteHtml?.({ provider: id }) || '';
-    check(`${id}:   drawn on its models' cards`, /model-card__note/.test(html) && /keeps what it is sent/.test(html) && /\$\{pickNoteHtml\(model\)\}/.test(read('public/js/models.js')), html);
+    // The owner, 2026-11-25: everything that follows the default model goes there too, "with a notice" — so the note
+    // says so before the person chooses. Two sentences, in both languages.
+    check(`${id}:   and that picking it sends the work that follows the default model there too`, /default model/.test(en[note] || '') && ['schedules', 'automations', 'bots', 'summaries', 'research'].every((word) => en[note].includes(word)) && /mặc định/.test(vi[note] || '') && ['lịch hẹn', 'tự động hoá', 'bot', 'bản tóm tắt', 'nghiên cứu'].every((word) => vi[note].includes(word)), vi[note]);
+    check(`${id}:   in two short sentences`, [en[note], vi[note]].every((text) => (text.match(/[.!?](?=\s|$)/g) || []).length === 2 && text.length < 260), `${en[note]?.length} ${vi[note]?.length}`);
+    // Drawn on every card that would pick it, before the press: part of the card, and of how the option is described.
+    for (const language of ['en', 'vi']) {
+      await speak(language);
+      for (const model of [{ id: `${id}/a-free`, provider: id, model: 'a-free', label: 'A Free', isFree: true, context: 200_000 }, { id: `${id}/a-paid`, provider: id, model: 'a-paid', label: 'A Paid', isFree: false, price: { in: 1, out: 2 }, expiresAt: new Date(Date.now() + DAY).toISOString() }]) {
+        const html = models.modelCard?.(model, {}) || '';
+        const words = (language === 'vi' ? vi : en)[note];
+        const noteId = /class="model-card__note" id="([^"]+)"/.exec(html)?.[1];
+        const described = /aria-describedby="([^"]+)"/.exec(html)?.[1]?.split(' ') || [];
+        const labelled = /aria-labelledby="([^"]+)"/.exec(html)?.[1];
+        check(`${id}:   on its card in ${language} (${model.isFree ? 'free' : 'paid'}), shown before the press and in the option's description`, html.includes(words) && !!noteId && described.includes(noteId) && html.includes(`id="${labelled}"`) && /<button[^>]*data-model=/.test(html) && !/title="[^"]*\bkeeps\b|hidden/.test(html), html.replace(/\s+/g, ' ').slice(0, 160));
+      }
+    }
+    await hush();
   }
+  // The one control that lists the library, and it sets the account's default model: no bot, schedule, automation,
+  // conversation or project has a model control of its own. One added without the note fails here.
+  const listers = fs.readdirSync(new URL('../public/js/', import.meta.url)).filter((file) => file.endsWith('.js') && /\bapi\.models\(/.test(read(`public/js/${file}`)));
+  check('the model browser is the one control that lists the library', same(listers, ['models.js']), listers.join());
+  check('  what it picks is the account\'s default model, which is what the note says', /onPick: \(modelId\) => chooseModel\(modelId\)/.test(read('public/js/app.js')) && /api\.savePrefs\(\{ defaultModel: modelId \}\)/.test(read('public/js/app.js')));
+  const made = ['server/app.js', 'server/tools/cloud.js', 'server/bots/porting.js', 'server/bots/team.js', 'server/routes/bots.js'].flatMap((file) => [...read(file).matchAll(/createTask\((?:req\.user\.id|userId), \{[\s\S]{0,400}?model: ([^,]+),/g)].map((match) => match[1]));
+  check('  and every schedule, automation and bot is made with no model of its own', made.length >= 6 && made.every((value) => value === 'null'), made.join());
+  for (const [name, html] of [['another provider\'s card', models.modelCard?.({ id: 'runcrate/x', provider: 'runcrate', model: 'x', label: 'X', isFree: true }, {}) || 'missing']]) check(`  ${name} has no such note`, !/model-card__note/.test(html) && !/aria-describedby/.test(html));
   check('  and on no other provider\'s', ['openrouter', 'runcrate', 'google'].every((id) => (models.pickNoteHtml?.({ provider: id }) ?? 'missing') === ''));
 }
 
