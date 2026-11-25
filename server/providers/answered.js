@@ -20,17 +20,26 @@ export function standsFor(asked) {
   return /^(?:openrouter|orcarouter)\//.test(id) ? 'router' : null;
 }
 
-// A model's name as two providers may each spell it: without the vendor in front, a `:free` or other variant, `-free`, or the
-// date or revision of the build that serves it; and by its letters and digits alone, so "v4.1" is "v4-1". A short number at
-// the end stays: lists carry DeepSeek-V4.1-Flash and DeepSeek-V4.1-Flash-1017 as two models.
-function bare(id) {
+// The date or revision of one build of a model, at the end of its name. A short number there is not one: lists carry
+// DeepSeek-V4.1-Flash and DeepSeek-V4.1-Flash-1017 as two models.
+const BUILD = /-(\d{4}-\d{2}-\d{2}|\d{8}|\d{2}-\d{4}|00\d)$/;
+
+// A model's name as two providers may each spell it: without the vendor in front, a `:free` or other variant, or `-free`, and
+// by its letters and digits alone, so "v4.1" is "v4-1"; and its build, apart.
+function spelled(id) {
   let name = String(id ?? '').toLowerCase().replace(/^~/, '').split('/').pop().replace(/:[a-z0-9._-]+$/, '').replace(/-free$/, '');
-  name = name.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8}|00\d)$/, '').replace(/-free$/, '');
-  return (name.match(/[a-z]+|\d+/g) || []).join('-');
+  const build = BUILD.exec(name)?.[1] ?? '';
+  if (build) name = name.slice(0, -build.length - 1).replace(/-free$/, '');
+  return { name: (name.match(/[a-z]+|\d+/g) || []).join('-'), build: build.replace(/\D/g, '') };
 }
 
-// Whether the model that answered is the one asked for, however each is spelled.
-export const sameModel = (asked, answered) => bare(asked) !== '' && bare(asked) === bare(answered);
+// Whether the model that answered is the one asked for, however each is spelled. A build only one of them names is that
+// model's; two builds, each named, are two.
+export function sameModel(asked, answered) {
+  const a = spelled(asked);
+  const b = spelled(answered);
+  return a.name !== '' && a.name === b.name && (!a.build || !b.build || a.build === b.build);
+}
 
 /**
  * What a reply says of who answered it, or null where there is nothing to say: the model that was asked, with no host named.

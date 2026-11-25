@@ -984,6 +984,12 @@ section('the same model, however it is spelled');
     ['openai/gpt-4o', 'gpt-4o-2024-08-06', true],
     ['anthropic/claude-opus-5', 'claude-opus-5-20260115', true],
     ['gemini-2.0-flash', 'gemini-2.0-flash-001', true],
+    ['gemini-2.5-flash-preview', 'gemini-2.5-flash-preview-09-2025', true],
+    ['openai/gpt-4o-2024-08-06', 'gpt-4o-2024-08-06', true],
+    // Two builds, each asked for or named by its own date, are two.
+    ['openai/gpt-4o-2024-05-13', 'gpt-4o-2024-08-06', false],
+    ['gemini-2.0-flash-001', 'gemini-2.0-flash-002', false],
+    ['gemini-2.5-flash', 'gemini-2.5-flash-preview-09-2025', false],
     ['gemini-3-8-flash', 'gemini-3.8-flash', true],
     ['DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash', true],
     ['deepseek/deepseek-v4.1-flash:nitro', 'deepseek/deepseek-v4.1-flash', true],
