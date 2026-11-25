@@ -2446,7 +2446,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
      */
     // A fold is made at an earlier cut when its own prompt would leave the summary too little of the window, and the
     // next one takes the rest (compact.js): a step makes a few, and no more. One that could not finish is not asked for
-    // again this turn, nor on a later one until something has changed, and the person is told.
+    // again this turn, nor on a later one until something has changed, and the person is told. One held since an earlier
+    // turn is looked at again each step, which costs no call: enough may have been added to ask.
     for (let folds = 0; folds < MAX_FOLDS_PER_STEP && prefs.autoCompact !== false && !foldRefused && shouldCompact(view.messages, entry, sizing); folds += 1) {
       if (folds && deadline - Date.now() < FOLD_AGAIN_MS) break;
       try {
@@ -2476,7 +2477,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         // A conversation that cannot be summarised is still a conversation. Let
         // the turn proceed and fail on its own terms, which at least says what
         // the actual limit was.
-        if (err?.code === 'summary_cut' || err?.code === 'summary_held') foldRefused = true;
+        if (err?.code === 'summary_cut') foldRefused = true;
         // Said once: one that was refused a while ago was said then, and would be again at every turn.
         if (err?.code === 'summary_cut' && !signal?.aborted) emit('status', { phase: 'compact_failed', message: err.message });
         if (err?.code !== 'summary_held') log.error('compaction failed', err, { step: step + 1 });

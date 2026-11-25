@@ -3677,13 +3677,18 @@ section('a late fold finishes within the step, and one that cannot is paid for o
     for (let i = 0; i * 4_000 < budget * fill; i += 1) await put({ id: `${chatId}-${i}`, role: i % 2 ? 'assistant' : 'user', text: 'x'.repeat(16_000) });
     await put({ id: `${chatId}-q`, role: 'user', text: 'and then?' });
   };
-  const turn = async (chatId, how) => {
+  const turn = async (chatId, how, onFirstReply = null) => {
     const events = [];
     const folds = [];
     const replies = [];
     const stream = async function* (opts) {
       const folding = FOLD.test(String(opts.system));
       (folding ? folds : replies).push(opts);
+      if (!folding && replies.length === 1 && onFirstReply) {
+        await onFirstReply();
+        yield { type: 'done', stopReason: 'tool_use', stop: { kind: 'tool_use', raw: 'tool_calls', message: null, detail: null }, toolCalls: [{ id: 'grow-1', name: 'skill_read', input: { name: 'docx' } }], usage: { input: 0, output: 5 } };
+        return;
+      }
       if (folding && how === 'cut') {
         yield { type: 'text', delta: '1. The goal. 2. Half of wh' };
         yield { type: 'done', stopReason: 'length', stop: { kind: 'truncated', raw: 'length', message: 'cut', detail: null }, toolCalls: [], usage: { input: 1_000, output: 1_000 } };
@@ -3713,6 +3718,12 @@ section('a late fold finishes within the step, and one that cannot is paid for o
   check('  and no bar is started for one that is not asked for', turns.slice(1).every((t) => !t.events.some((e) => e.type === 'status' && e.p.phase === 'compacting')), '');
   check('  while every turn is still answered', turns.every((t) => t.replies.length === 1), JSON.stringify(turns.map((t) => t.replies.length)));
   check('  and nothing was folded', !(await store.listMessages(owner.id, 'c-late-cut')).some((m) => m.role === 'summary'));
+
+  // Held at the turn's first step, and grown by a quarter before its second: asked for then, not left for the next turn (round 3).
+  await seed('c-late-grow', 0.8);
+  await turn('c-late-grow', 'cut');
+  const grown = await turn('c-late-grow', 'whole', () => store.appendMessage(owner.id, 'c-late-grow', { id: 'c-late-grow-more', role: 'user', text: 'y'.repeat(140_000) }));
+  check('a held fold is asked for again in the same turn once there is a quarter more to fold', grown.replies.length === 2 && grown.folds.length >= 1 && grown.events.some((e) => e.type === 'compacted'), JSON.stringify([grown.replies.length, grown.folds.length]));
 
   // A late one, whose fold finishes: at an earlier cut, and the next takes the rest, in the same step.
   for (const fill of [1.05, 1.4]) {
