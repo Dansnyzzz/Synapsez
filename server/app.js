@@ -31,7 +31,7 @@ import { publicUrlFor } from './util/net.js';
 import { emailBackend, senderAddress } from './email.js';
 import { summary as usageSummary, limitFor } from './usage.js';
 import { getPrefs, setPrefs, setApiKey, addApiKey, removeApiKey, providerStatus, DEFAULT_PREFS } from './settings.js';
-import { MODEL_GONE, settleAccountModel } from './modelRetirement.js';
+import { MODEL_GONE, isModelGoneError, settleAccountModel } from './modelRetirement.js';
 import { stdioPlace } from './mcp/cloud.js';
 import { forgetMcp } from './mcp/registry.js';
 import { getStore, initStore, isServerless } from './store/index.js';
@@ -214,13 +214,9 @@ async function zoneOf(req, prefs = null) {
   return asked || null;
 }
 
-export function readableFailure(error) {
-  // A store failure inside a turn reached the browser over the stream in the
-  // database's own words (CODE-077); the caller has logged it.
-  if (fromTheDatabase(error)) return SERVER_TROUBLE;
-  let message = redactSecrets(String(error?.message || error || 'Something went wrong.')).text;
-
-  // Unwrap as many layers of encoded JSON as the providers have nested.
+// A message out of as many layers of encoded JSON as the providers have nested, on one line and with nothing like a secret in it.
+function unwrapped(text) {
+  let message = redactSecrets(String(text)).text;
   for (let depth = 0; depth < 4; depth += 1) {
     const start = message.indexOf('{');
     if (start === -1) break;
@@ -234,8 +230,18 @@ export function readableFailure(error) {
     if (typeof inner !== 'string' || inner === message) break;
     message = inner;
   }
+  return message.replace(/\s+/g, ' ').trim();
+}
 
-  message = message.replace(/\s+/g, ' ').trim();
+export function readableFailure(error) {
+  // A store failure inside a turn reached the browser over the stream in the
+  // database's own words (CODE-077); the caller has logged it.
+  if (fromTheDatabase(error)) return SERVER_TROUBLE;
+  const said = unwrapped(error?.message || error || 'Something went wrong.');
+  // A provider's own words, where the dispatcher kept them beside its sentence (providers/index.js `because`): looked at for the
+  // two below and never shown. One from elsewhere is all there is.
+  const theirs = error?.cause?.message ? unwrapped(error.cause.message) : '';
+  const message = theirs && (DATA_POLICY.test(theirs) || isModelGoneError(error.cause)) ? theirs : said;
 
   /*
    * Strict provider privacy found nobody to serve the model. OpenRouter says

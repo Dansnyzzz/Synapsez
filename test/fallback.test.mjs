@@ -664,7 +664,7 @@ section('what was read from Google goes only where nothing trains on it (Limited
   const noEndpoint = await run({ entry: router, googleData: true, script: { throw: policy } });
   check('no zero-retention endpoint says why, and not "set privacy back to Standard"', /holds data from your Google account/.test(noEndpoint.error?.message || '') && /Y \(free\)/.test(noEndpoint.error?.message || '') && !/Standard/.test(noEndpoint.error?.message || ''), noEndpoint.error?.message);
   const ownStrict = await run({ entry: router, googleData: false, script: { throw: policy } });
-  check('  while the account\'s own strict setting keeps its own words', /data policy/.test(ownStrict.error?.message || ''), ownStrict.error?.message);
+  check('  while the account\'s own strict setting is named as what kept it from running', /strict privacy setting/.test(ownStrict.error?.message || '') && /Standard/.test(ownStrict.error.message), ownStrict.error?.message);
 
   const scoped = [];
   await withGoogleData(true, async () => {

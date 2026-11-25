@@ -147,7 +147,8 @@ async function embedOpenAI(texts, apiKey, model) {
     body: JSON.stringify({ model, input: texts }),
     signal: AbortSignal.timeout(60_000),
   });
-  if (!res.ok) throw new Error(`The embedding request failed: HTTP ${res.status} ${await res.text().catch(() => '')}`);
+  // Its status, and none of its provider's words: they reach a person, and the model (review I-6).
+  if (!res.ok) throw new Error(`The embedding request failed: HTTP ${res.status}`);
   const json = await res.json();
 
   // Sorted by index rather than trusted to arrive in order — the API documents
@@ -175,7 +176,7 @@ async function embedGoogle(texts, apiKey, model) {
     }),
     signal: AbortSignal.timeout(60_000),
   });
-  if (!res.ok) throw new Error(`The embedding request failed: HTTP ${res.status} ${await res.text().catch(() => '')}`);
+  if (!res.ok) throw new Error(`The embedding request failed: HTTP ${res.status}`);
   const json = await res.json();
   return (json.embeddings || []).map((e) => e.values);
 }

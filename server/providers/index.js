@@ -523,10 +523,19 @@ async function* streamAny(opts) {
   const upstreamError = (failure, busy = false) => {
     let error;
     if (busy) error = new Error(`${label} is busy right now. Try again shortly.`);
-    // Inside a reply: what it was sent is the upstream's own words, or none.
     else if (failure.inStream) error = new Error(`${label} broke off before it answered. Try again, or pick another model.`);
-    else error = new Error(`${label} could not reach this model on any key: ${failure.message}`);
-    return Object.assign(error, { status: failure.status, upstream: true, ...(busy ? { code: 'overloaded' } : {}) });
+    else error = new Error(`${label} could not reach this model on any key. Try again, or pick another model.`);
+    return because(error, failure, { status: failure.status, upstream: true, ...(busy ? { code: 'overloaded' } : {}) });
+  };
+  // A request the provider would not take as it was sent: broken in a way every key shares, and said in this app's words.
+  const notTakenError = (failure) => {
+    const status = Number(failure.status) || statusIn(failure.error) || statusIn(failure);
+    let error;
+    if (DATA_POLICY_REFUSED.test(failure.message)) error = new Error('No provider serving this model promises not to store or train on what you send, so the strict privacy setting kept it from running. Pick another model, or set Provider privacy back to Standard in Settings → Memory.');
+    else if (status === 404 || status === 410) error = new Error(`${label} could not find this model. Pick another model.`);
+    else if (TOO_LONG.test(failure.message)) error = new Error(`This conversation is longer than this model takes on ${label}. Compact it, start a new one, or pick a model with a larger window.`);
+    else error = new Error(`${label} did not take this request as it was sent. Shorten it, take out a file or a picture this model may not read, or pick another model.`);
+    return because(error, failure, { status: failure.status, code: 'not_taken' });
   };
   // The answer stopped after words of it were shown, or its provider ended it itself: said in one plain sentence, and not started again.
   const cutOffError = (failure, verdict) => {
@@ -927,17 +936,15 @@ async function* streamAny(opts) {
           throw cutOffError(failure, verdict);
         }
 
-        // Broken in a way every key shares. Walking the rest turns one clear
-        // error into five slow ones — but a reader still deserves to know the
-        // others were tried at all.
-        const giveUp = () => {
-          if (refused) failure.message = `${failure.message} (${refused})`;
-          return failure;
-        };
+        // Broken in a way every key shares. Walking the rest turns one clear error into five slow ones.
         if (kind === 'FATAL') {
           // A request the provider says it cannot take as asked: noted by its code, never its words.
           if (code) log.warn('a provider refused the request as asked', { provider, code });
-          throw giveUp();
+          // Inside a reply, before its first word: an upstream's refusal, which another model may not make (review I-6).
+          if (failure.inStream) throw upstreamError(failure);
+          // This app's own error, or one that reached nobody: its words are its own.
+          if (!fromProvider(failure)) throw failure;
+          throw notTakenError(failure);
         }
         if (kind === 'UNAVAILABLE') {
           // Turned off: hidden from the picker until the catalogue is next read — for this key's owner, or for everyone on the shared one.
@@ -1046,9 +1053,8 @@ async function* streamAny(opts) {
           break;
         }
 
-        // The deployment's key is not this account's business: what its provider said
-        // about it (a balance, a project number) stays here.
-        refused = shared ? `${which} was refused` : `${which} was refused: ${failure.message}`;
+        // What its provider said of it (a balance, a project number) is not repeated: its own words reach nobody (review I-6).
+        refused = `${which} was refused`;
 
         if (kind === 'RATE_LIMITED') {
           let marked = false;
@@ -1142,12 +1148,24 @@ export async function* streamCompletion(opts) {
   try {
     yield* streamAny(strictable ? { ...opts, privacy: 'strict' } : opts);
   } catch (err) {
-    if (!strictable || !DATA_POLICY_REFUSED.test(String(err?.message ?? err))) throw err;
+    if (!strictable || !DATA_POLICY_REFUSED.test(String(err?.cause?.message ?? err?.message ?? err))) throw err;
     throw new Error(
       `This conversation holds data from your Google account, so it goes only to providers that neither keep it nor train on it, and none serving ${opts.entry?.label || 'this model'} promises that. Pick another model.`,
     );
   }
 }
+
+// An error from a provider, as against one of this app's own or one that reached nobody: it carries a status, a body or the
+// headers of an answer, or came out of a stream.
+const fromProvider = (failure) => !!(failure?.status || failure?.inStream || failure?.error || failure?.headers || failure?.response);
+const TOO_LONG = /context[ _-]length|maximum context|context window|prompt is too long|too many (?:input )?tokens|string[ _]too[ _]long/i;
+
+// Said in this app's words, with the provider's own kept on it for what reads them — whether the model is gone (modelRetirement.js),
+// the data policy — and for nobody to be shown: `cause` is in no message, no JSON and no log line.
+const because = (error, failure, more = {}) => {
+  Object.defineProperty(error, 'cause', { value: failure, enumerable: false, configurable: true });
+  return Object.assign(error, more);
+};
 
 // What a reply had said of itself before it failed: what it cost so far, and who was answering.
 const toldBefore = (failure) => ({ ...(failure.usage ? { usage: failure.usage } : {}), ...(failure.answeredBy ? { answeredBy: failure.answeredBy } : {}) });

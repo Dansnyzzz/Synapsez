@@ -447,6 +447,83 @@ section('the providers with an adapter of their own: the same rule');
   }
 }
 
+section('no path from a provider\'s error to a person carries the provider\'s own words (review I-6)');
+{
+  const OWN = ['anthropic', 'openai', 'google'];
+  const BASES = { ...BASE, openai: 'https://api.openai.com/v1', anthropic: 'https://api.anthropic.com' };
+  const entryOf = (id) => ({ ...freeEntry(id), effort: false, thinking: false });
+  // What each is answered with: a status and its body; or, where it streams, an error as its first event.
+  const answers_ = {};
+  const serverOf = (id) =>
+    id === 'google'
+      ? fakeGoogle({})
+      : id === 'anthropic'
+        ? { base: BASES.anthropic, seen: [], chats() { return this.seen; }, async handle(url) { this.seen.push(url); const a = answers_.anthropic; return a.refuse ? new Response(JSON.stringify(a.refuse.body), { status: a.refuse.status, headers: { 'content-type': 'application/json' } }) : new Response(`event: error\ndata: ${JSON.stringify(a.event)}\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } }); } }
+        : fakeOpenAI({ base: BASES[id] });
+  const servers = Object.fromEntries([...ROUTERS, ...OWN].map((id) => [id, serverOf(id)]));
+  const restore = serve(Object.values(servers));
+  const words = (status) => `${VENDOR}: ${status} your prompt "the weather" {"error":{"message":"${VENDOR}"}}`;
+  const bodyOf = (id, status) => (id === 'anthropic' ? { type: 'error', error: { type: 'invalid_request_error', message: words(status) } } : { error: { code: status, message: words(status), status: 'INVALID_ARGUMENT', type: 'invalid_request_error' } });
+  const keyOf = { ...KEYS, anthropic: 'sk-ant-honest', openai: 'sk-honest-openai' };
+  const ask = async (id, answer) => {
+    const user = await newUser({ [id]: keyOf[id] });
+    servers[id].seen.length = 0;
+    if (id === 'anthropic') answers_.anthropic = answer;
+    else servers[id].queue(answer);
+    const run = await call({ userId: user.id, entry: entryOf(id) });
+    return { ...run, requests: servers[id].chats().length, told: JSON.stringify([run.error?.message, readableFailure(run.error ?? ''), run.events]) };
+  };
+  try {
+    for (const id of [...ROUTERS, ...OWN]) {
+      for (const status of [400, 401, 403, 404, 409, 413, 422, 429, 500, 503]) {
+        const r = await ask(id, { refuse: { status, body: bodyOf(id, status) } });
+        check(`${id}, HTTP ${status}: said in this app's words, in both languages`, !!r.error && !r.told.includes(VENDOR) && !r.told.includes('the weather') && translateMessage(r.error.message, 'vi') !== r.error.message, r.error?.message ?? 'no error');
+      }
+      // The same from inside a reply, before its first word (OpenRouter's page: upstream failures before the first token arrive this way).
+      for (const code of [400, 404, 422]) {
+        const inside = { code, message: words(code), metadata: { error_type: 'invalid_request' } };
+        const answer = id === 'anthropic' ? { event: { type: 'error', error: { type: 'invalid_request_error', message: words(code) } } } : id === 'google' ? { chunks: [], raw: null, refuse: undefined } : { chunks: [{ error: inside }, '[DONE]'] };
+        if (id === 'google') continue;
+        const r = await ask(id, answer);
+        check(`${id}, a ${code} inside the reply: not a word of it`, !!r.error && !r.told.includes(VENDOR) && translateMessage(r.error.message, 'vi') !== r.error.message, r.error?.message);
+        if (ROUTERS.includes(id)) check(`${id}:   asked once, and the turn may move to another model`, r.requests === 1 && r.error.upstream === true && /broke off before it answered/.test(r.error.message), `${r.requests} ${r.error?.message}`);
+      }
+    }
+    // Two keys, one refused: which key, and no more.
+    const user = await newUser({ openrouter: KEYS.openrouter });
+    await addApiKey(user.id, 'openrouter', 'sk-or-v1-honest-two');
+    servers.openrouter.queue({ refuse: { status: 401, body: bodyOf('openrouter', 401) } });
+    const both = await call({ userId: user.id, entry: freeEntry('openrouter') });
+    check('every key refused: which, and none of what was said of them', /^OpenRouter: every key was refused \(key 2 was refused\)\.$/.test(both.error?.message || '') && plainly(both.error.message), both.error?.message);
+
+    // What depends on those words still does: a model withdrawn moves the account to Auto, and is said as withdrawn.
+    await listed('openrouter/lab/withdrawn');
+    const gone = { refuse: { status: 404, body: { error: { code: 404, message: 'Thank you for participating in the testing period. Use it now: https://openrouter.ai/z-ai/glm-5.3-flash' } } } };
+    const { setPrefs, getPrefs: prefsOf } = settings;
+    const mover = await newUser({ openrouter: KEYS.openrouter });
+    await setPrefs(mover.id, { defaultModel: 'openrouter/lab/withdrawn' });
+    servers.openrouter.queue(gone, WHOLE);
+    const moved = await turn({ user: mover, model: undefined });
+    check('a withdrawn model still moves the account to Auto, in the same turn', !moved.error && moved.stored.at(-1)?.text === 'Hello there.' && (await prefsOf(mover.id)).defaultModel === 'auto' && moved.last('model_switched'), moved.error?.message);
+    servers.openrouter.queue(gone);
+    const stuck = await call({ userId: mover.id, entry: paidEntry('openrouter', 'lab/withdrawn') });
+    check('  and is said as withdrawn, with the one its provider names', /^The model this account uses is no longer available — .* names "z-ai\/glm-5\.3-flash" as the replacement\./.test(readableFailure(stuck.error)), readableFailure(stuck.error));
+    servers.openrouter.queue({ refuse: { status: 404, body: { error: { code: 404, message: 'No endpoints found matching your data policy (Free model publication).' } } } });
+    const strict = await call({ userId: mover.id, entry: freeEntry('openrouter') });
+    check('  a data policy no endpoint meets is said as the setting doing its job', /strict privacy setting kept it from running/.test(strict.error?.message || '') && readableFailure(strict.error) === strict.error.message, strict.error?.message);
+    servers.openrouter.queue({ refuse: { status: 404, body: { error: { code: 404, message: 'No endpoints found matching your data policy (Free model publication).' } } } });
+    const withGoogle = await call({ userId: mover.id, entry: freeEntry('openrouter'), googleData: true });
+    check('  and with Google data, as that', /holds data from your Google account, so it goes only to providers/.test(withGoogle.error?.message || ''), withGoogle.error?.message);
+    servers.openrouter.queue({ refuse: { status: 400, body: { error: { code: 400, message: `${VENDOR} context_length_exceeded` } } } });
+    const long = await call({ userId: mover.id, entry: freeEntry('openrouter') });
+    check('  a conversation too long for a model is said as that', /longer than this model takes on OpenRouter/.test(long.error?.message || '') && plainly(long.error.message), long.error?.message);
+    check('  what the provider said is kept on the error for what reads it, and is in no JSON of it', long.error.cause?.message.includes(VENDOR) && !JSON.stringify(long.error).includes(VENDOR) && !Object.keys(long.error).includes('cause'));
+
+  } finally {
+    restore();
+  }
+}
+
 section('declined is declined: nothing that would try the next one is asked the same (review I-7)');
 {
   const filtered = { code: 403, message: VENDOR, metadata: { error_type: 'content_policy_violation' } };

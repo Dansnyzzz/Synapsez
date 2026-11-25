@@ -581,7 +581,12 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   '{0} could not be reached to check it — try again.': 'Không kết nối được {0} để kiểm tra key — hãy thử lại.',
   '{0} refused this key.': '{0} từ chối key này.',
   'No such key.': 'Không có key đó.',
-  '{0} could not reach this model on any key: {1}': '{0} không gọi được mô hình này bằng key nào: {1}',
+  '{0} could not reach this model on any key. Try again, or pick another model.': '{0} không gọi được mô hình này bằng key nào. Hãy thử lại, hoặc chọn model khác.',
+  '{0} could not find this model. Pick another model.': '{0} không tìm thấy model này. Hãy chọn model khác.',
+  'This conversation is longer than this model takes on {0}. Compact it, start a new one, or pick a model with a larger window.':
+    'Cuộc trò chuyện này dài hơn mức model này nhận trên {0}. Hãy rút gọn, bắt đầu cuộc mới, hoặc chọn model có cửa sổ lớn hơn.',
+  '{0} did not take this request as it was sent. Shorten it, take out a file or a picture this model may not read, or pick another model.':
+    '{0} không nhận yêu cầu này như đã gửi. Hãy rút ngắn, bỏ tệp hoặc ảnh mà model này có thể không đọc được, hoặc chọn model khác.',
   '{0}: {1} could not reach the model, trying the next key.': '{0}: {1} không gọi được mô hình, đang thử key tiếp theo.',
   '{0} is not answering right now, so this reply comes from {1}. Your chosen model is unchanged.':
     '{0} hiện không trả lời được, nên câu trả lời này do {1} viết. Mô hình bạn chọn vẫn giữ nguyên.',
@@ -652,7 +657,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   /* ── lập chỉ mục & tìm kiếm ────────────────────────────────────── */
   'Indexing documents needs an embedding model, and this account has no key that provides one. Add an OpenAI or Google key in Settings → Providers. Anthropic and OpenRouter keys cannot do this — neither serves an embedding endpoint.':
     'Lập chỉ mục tài liệu cần model embedding, mà tài khoản này không có key nào cung cấp. Thêm key OpenAI hoặc Google trong Cài đặt → Nhà cung cấp. Key Anthropic và OpenRouter không làm được việc này — cả hai đều không có endpoint embedding.',
-  'The embedding request failed: HTTP {0} {1}': 'Yêu cầu embedding thất bại: HTTP {0} {1}',
+  'The embedding request failed: HTTP {0}': 'Yêu cầu embedding thất bại: HTTP {0}',
   'The embedding API returned {0} vectors for {1} chunks.': 'API embedding trả về {0} vector cho {1} đoạn.',
   'Too many chunks in one call ({0}). Send at most {1}.': 'Quá nhiều đoạn trong một lần gọi ({0}). Tối đa {1}.',
   '{0} returned HTTP {1}{2}': '{0} trả về HTTP {1}{2}',

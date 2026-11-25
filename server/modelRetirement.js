@@ -91,7 +91,8 @@ const NO_ACCESS = /do not have access|don't have access|not have access to|permi
  * @param {unknown} error
  */
 export function isModelGoneError(error) {
-  const failure = /** @type {any} */ (error);
+  // The provider's own words, which the dispatcher keeps beside its sentence (providers/index.js `because`).
+  const failure = /** @type {any} */ (error)?.cause?.message ? /** @type {any} */ (error).cause : /** @type {any} */ (error);
   const message = String(failure?.message || error || '');
   if (!MODEL_GONE.test(message) || DATA_POLICY.test(message) || NO_ACCESS.test(message)) return false;
   const status = Number(failure?.status) || Number(/^(\d{3})\b/.exec(message)?.[1]) || 0;
