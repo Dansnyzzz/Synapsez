@@ -742,6 +742,22 @@ section('the owner decides who administers, and what each may do');
   await store.deleteUser(later.id);
 }
 
+// A model turned off on a person's own key is hidden from their list, and from nobody else's (Task 2b, review I-6).
+section('GET /api/models is the viewer\'s');
+{
+  const { setApiKey, noteModelsOff } = await import('../server/settings.js');
+  const aliceRow = await store.getUserByEmail('alice@example.com');
+  const key = `coa_${'Vv1cX2zL3k'.repeat(3)}Vv`;
+  await store.setSetting('model_library_shape', 2);
+  await store.upsertModels(['viewer-on', 'viewer-off'].map((model) => ({ id: `coarena/${model}`, provider: 'coarena', model, family: 'other', label: model, context: 128_000, priceIn: 0.1, priceOut: 0.2, isFree: true })));
+  await setApiKey(aliceRow.id, 'coarena', key);
+  await noteModelsOff(aliceRow.id, 'coarena', key, ['viewer-off']);
+  const seen = async (client) => ((await client.call('GET', '/api/models?provider=coarena&limit=300')).json?.models || []).map((one) => one.model).filter((id) => /^viewer-/.test(id)).sort().join();
+  check('the model is gone from her list', (await seen(alice)) === 'viewer-on', await seen(alice));
+  check('  and is in his', (await seen(bob)) === 'viewer-off,viewer-on', await seen(bob));
+  await setApiKey(aliceRow.id, 'coarena', '');
+}
+
 // The deployment's own provider keys (1.36.0, Task 2b): what each provider reports about its key,
 // and any refusal of its account, for an administrator with `free_tier`; asking again at once is
 // the owner's, as checking any key is. No answer carries a key or any part of one.

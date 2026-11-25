@@ -485,7 +485,8 @@ export function estimateCost(entry, usage) {
  *
  * A free model's turn costs nothing whatever its list shows: Runcrate and CoArena list their
  * free models at the paid price, and an estimate from that billed nobody and told everybody
- * they had spent money (1.36.0, Task 2b).
+ * they had spent money (1.36.0, Task 2b). Unless the provider states a cost, which is the cost:
+ * Runcrate bills a free model past its week's allowance, at half price, and says so.
  *
  * @returns {{usd: number, source: 'provider'|'estimate'}|null}
  *   null only when neither the provider said and nor we can work it out.

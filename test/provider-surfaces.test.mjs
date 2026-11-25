@@ -524,6 +524,39 @@ section('a key address that refuses: 401 is the key, and a 403 is whatever its p
   await hush();
 }
 
+section('one person\'s figures are never another\'s, whoever asked first');
+{
+  // Two people, one fetch, at the same moment: what is remembered for a few seconds is remembered by key.
+  const mine = { openrouter: `sk-or-v1-${'b2'.repeat(32)}`, orcarouter: `sk-orca-${'Qw8eR7tY6u'.repeat(4)}Qw8`, runcrate: `rc_live_${'Qw8eR7tY6u'.repeat(6)}Qw8e`, coarena: `coa_${'Qw8eR7tY6u'.repeat(3)}Qw` };
+  const theirs = { openrouter: `sk-or-v1-${'c3'.repeat(32)}`, orcarouter: `sk-orca-${'Lk3jH2gF1d'.repeat(4)}Lk3`, runcrate: `rc_live_${'Lk3jH2gF1d'.repeat(6)}Lk3j`, coarena: `coa_${'Lk3jH2gF1d'.repeat(3)}Lk` };
+  const body = (url, n) => {
+    if (url.endsWith('openrouter.ai/api/v1/key')) return { data: { ...LIVE[url].data, usage_daily: n } };
+    if (url.endsWith('/v1/tools/balance')) return { data: { wallet_usd: n, spendable_usd: n } };
+    if (url.endsWith('/billing/subscription')) return { hard_limit_usd: n };
+    if (url.endsWith('/v1/auth/key')) return { data: { usage: n, limit: null }, credits: { balance: n } };
+    if (url.endsWith('coarena.ai/api/v1/key')) return { data: { ...LIVE[url].data, usage_today: { ...LIVE[url].data.usage_today, requests: n } } };
+    return { data: {} };
+  };
+  const fetchImpl = async (url, init) => {
+    const key = new Headers(init.headers).get('authorization').slice('Bearer '.length);
+    const n = Object.values(mine).includes(key) ? 11 : Object.values(theirs).includes(key) ? 22 : NaN;
+    return new Response(JSON.stringify(body(String(url), n)), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const figure = { openrouter: (row) => row.spend.today, orcarouter: (row) => row.balance, runcrate: (row) => row.used, coarena: (row) => row.requestsToday };
+  const me = await newUser(mine);
+  const them = await newUser(theirs);
+  const [a, b] = await Promise.all([usage.usageReport(me, { fetchImpl }), usage.usageReport(them, { fetchImpl })]);
+  const again = await usage.usageReport(them, { fetchImpl });
+  for (const id of READERS) check(`${id}: each is answered for their own key, asked together or one after the other`, figure[id]?.(a.live[id][0]) === 11 && figure[id]?.(b.live[id][0]) === 22 && figure[id]?.(again.live[id][0]) === 22, JSON.stringify([figure[id]?.(a.live[id][0]), figure[id]?.(b.live[id][0])]));
+  // One person's two keys of one provider are two answers as well.
+  const { addApiKey } = await import('../server/settings.js');
+  for (const id of READERS) await addApiKey(me.id, id, theirs[id]);
+  const both = await usage.usageReport(me, { fetchImpl });
+  for (const id of READERS) check(`${id}:   and two keys of one account by key too`, same(both.live[id].map(figure[id]), [11, 22]), JSON.stringify(both.live[id].map(figure[id])));
+  const admin = await usage.deploymentFigures({ env: Object.fromEntries(TABLE.map((id) => [ENTRY(id).envKey, theirs[id]])), fetchImpl });
+  check('  and the deployment\'s key, read beside them, by its own', admin.every((row) => figure[row.provider]?.(row.figures) === 22), JSON.stringify(admin.map((row) => row.provider)));
+}
+
 section('a date that is no date costs nothing but itself');
 {
   const user = await newUser(KEYS);
@@ -933,7 +966,30 @@ section('cost: the provider\'s own figure where it gave one, our count where it 
     // Runcrate and CoArena list their free models at the paid price: a free turn is not a cost.
     const free = await run({}, { ...paid, tags: ['free'] });
     check(`${id}:   and a free model's turn costs nothing, whatever price its list shows`, free?.usd === 0, JSON.stringify(free));
+    // What the provider states wins even then: Runcrate past its week's allowance bills a free model, and says so.
+    const billed = await run({ cost: 0.004 }, { ...paid, tags: ['free'] });
+    check(`${id}:   unless its provider states a cost, which is the cost`, billed?.usd === 0.004 && billed?.source === 'provider', JSON.stringify(billed));
   }
+  // And that is what is booked, shown at the end of the turn, and counted for the month.
+  const { runAgent } = await import('../server/agent.js');
+  await store.upsertModels([{ id: 'runcrate/Billed-Free', provider: 'runcrate', model: 'Billed-Free', family: 'other', label: 'Billed Free', context: 128_000, priceIn: 5, priceOut: 25, isFree: true }]);
+  const user = await newUser({ runcrate: KEYS.runcrate });
+  const chat = await store.createChat(user.id, { id: 'c-surfaces-cost', title: 'Cost' });
+  await store.appendMessage(user.id, chat.id, { id: 'm-surfaces-cost', role: 'user', text: 'Hello.' });
+  const events = [];
+  await runAgent({
+    userId: user.id,
+    user,
+    chatId: chat.id,
+    modelId: 'runcrate/Billed-Free',
+    emit: (type, payload) => events.push({ type, payload }),
+    stream: async function* () {
+      yield { type: 'text', delta: 'Hi.' };
+      yield { type: 'done', stopReason: 'stop', stop: { kind: 'end_turn', raw: 'stop', message: null, detail: null }, toolCalls: [], usage: { input: 1_000, output: 100, costUsd: 0.004 } };
+    },
+  });
+  const spent = (await store.usageThisMonthByModel(user.id)).find((row) => row.model === 'runcrate/Billed-Free');
+  check('a free-marked turn its provider billed is booked at what it billed', Math.abs(Number(spent?.cost) - 0.004) < 1e-9, JSON.stringify(spent));
 }
 
 check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));

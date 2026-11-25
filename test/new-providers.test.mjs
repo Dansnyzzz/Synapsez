@@ -427,6 +427,14 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     check('  the refusal lasts a day, not the life of the key', Number.isFinite(until) && Math.abs(until - (Date.parse(refusedSetting.runcrate.at) + 24 * 3_600_000)) < 1_000, JSON.stringify(refusedSetting?.runcrate));
     const listed = (await tiers.deploymentRefusals?.()) || [];
     check('  the administrators can read it: which provider, why in plain words, when, until when — no key', listed.length === 1 && listed[0].provider === 'runcrate' && listed[0].why === 'card' && listed[0].until === refusedSetting?.runcrate?.until && !JSON.stringify(listed).includes(process.env.RUNCRATE_API_KEY), JSON.stringify(listed));
+    // Review I-6: the refusal is of that key's account. Another key is another account, asked at once.
+    const refusedKey = process.env.RUNCRATE_API_KEY;
+    process.env.RUNCRATE_API_KEY = `rc_live_${'Nw8kE7yV6b'.repeat(6)}Nw8k`;
+    card.queue({ text: 'Another account.' });
+    const replaced = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    check('  a replaced deployment key is asked at once, and nobody is told it is refused', !replaced.error && replaced.text === 'Another account.' && card.chats().length === 2 && !(await tiers.deploymentRefusals()).length, replaced.error?.message);
+    process.env.RUNCRATE_API_KEY = refusedKey;
+    card.seen.length = 1;
     // A day later: as if it had been written then.
     await store.setSetting('deployment_key_refused', { ...refusedSetting, runcrate: { ...refusedSetting.runcrate, at: new Date(Date.now() - 25 * 3_600_000).toISOString(), until: new Date(Date.now() - 3_600_000).toISOString() } });
     card.queue({ text: 'Free again.' });
