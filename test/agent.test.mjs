@@ -3704,7 +3704,7 @@ section('a late fold finishes within the step, and one that cannot is paid for o
     turns.push(await turn('c-late-cut', 'cut'));
     await store.appendMessage(owner.id, 'c-late-cut', { id: `c-late-cut-more-${i}`, role: 'user', text: 'go on' });
   }
-  check('a fold that cannot finish is paid for once, in four turns: two tries, the second asking for more', turns.map((t) => t.folds.length).join() === '2,0,0,0' && turns[0].folds[1].maxTokens > turns[0].folds[0].maxTokens, JSON.stringify(turns.map((t) => t.folds.map((f) => f.maxTokens))));
+  check('a fold that cannot finish is paid for once, in four turns: two tries, for all the model has', turns.map((t) => t.folds.length).join() === '2,0,0,0' && turns[0].folds.every((f) => f.maxTokens === 64_000), JSON.stringify(turns.map((t) => t.folds.map((f) => f.maxTokens))));
   // How full it says it is is the gauge's own figure, the prompt and tools counted.
   const full = Math.round((turns[0].events.find((e) => e.type === 'context')?.p?.ratio || 0) * 100);
   const line = saidIn(turns[0].events)[0] || '';

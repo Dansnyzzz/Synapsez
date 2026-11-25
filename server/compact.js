@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
 import { streamCompletion, outputBudget, estimatePromptTokens } from './providers/index.js';
 import { priceTurn } from './providers/catalog.js';
+import { providerEntry } from './providers/registry.js';
 import { log } from './util/trace.js';
 import { record as recordUsage } from './usage.js';
 import { modelForRole } from './roleModel.js';
@@ -629,8 +630,9 @@ const SYSTEM = [
 /*
  * How a fold finds room for itself (review N-3). What a summary needs of the reply: half as much again as it usually runs
  * to (a tenth of what it stands for), and never less than a floor a reasoning model can work in (15% of a small window).
- * A cut leaves room for that twice over, or for the model's whole cap. The first try asks for it, or for half of what
- * there is, and the second for all of it; a model whose cap is small is asked for all of it at once.
+ * A cut leaves room for that twice over, or for the model's whole cap. An ordinary fold asks for all there is, as any
+ * reply does. Where a cut call is billed whole (an entry's `usualMaxTokens`), or the fold is late and made at an earlier
+ * cut, the first try asks for what a summary needs, or for half, and the second for all; a small cap is asked for at once.
  */
 const SUMMARY_SHARE = 0.15;
 const SUMMARY_FLOOR = 4_000;
@@ -794,7 +796,8 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   };
   const chat = await store.getChat(userId, chatId).catch(() => null);
   if (foldHeld(chat?.fold_refused, { model: entry.id, writer: writer.id, tokens })) throw refusal('summary_held', chat.fold_refused.why);
-  if (!fits(fold.start)) {
+  const late = !fits(fold.start);
+  if (late) {
     const earlier = earlierCut(live, fold, fits);
     if (!earlier) throw await refuse('room');
     fold = earlier;
@@ -824,11 +827,11 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   const foldedTokens = Math.ceil(transcript.length / 4);
   const prompt = [{ id: 'compact', role: 'user', text: transcript }];
   // Worked out once, as the provider layer does, and handed to it, so the bound on `expected` is the real cap.
-  // `long`: a fold cannot carry on where it stopped, so a provider's usual figure is not its cap (review I-8). The first
-  // try asks for what a summary of this much needs, the second for all there is — the same only where that is the model's
-  // own cap (N-3).
+  // `long`: a fold cannot carry on where it stopped, so a provider's usual figure is not its cap (review I-8). The second
+  // try asks for all there is, and so does the first unless it would be billed whole or is late (N-3, round 3).
   const all = outputBudget(writer, estimatePromptTokens({ system: SYSTEM, messages: prompt, tools: [] }), { long: true });
-  const first = whole <= SMALL_CAP ? all : Math.min(all, Math.max(needOf(transcript.length), Math.floor(all / 2)));
+  const sparing = whole > SMALL_CAP && (late || Number(providerEntry(writer?.provider)?.usualMaxTokens) > 0);
+  const first = sparing ? Math.min(all, Math.max(needOf(transcript.length), Math.floor(all / 2))) : all;
   // A summary runs near a tenth of what it replaces; never under a short note, never over what it may ask for.
   const expected = Math.max(1, Math.min(first, Math.max(400, Math.round(foldedTokens * 0.1))));
   let reportedAt = Date.now();

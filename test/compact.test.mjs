@@ -728,7 +728,7 @@ section('a summary cut off or empty never stands in for what it was to replace, 
   // CoArena's usual 8,192 is for a reply that can carry on; a fold cannot, and the second try asks for what the model has.
   const coaEntry = { id: 'coarena/gemini-3-8-flash', provider: 'coarena', model: 'gemini-3-8-flash', context: 200_000, maxOutput: 32_000 };
   const coarena = await fold([{ text: 'half', stop: CUT }, { text: 'whole', stop: WHOLE }], coaEntry);
-  check('a fold on CoArena is not held to its usual 8,192, and the second try asks for the model\'s whole budget', coarena.asked[0].maxTokens > 8_192 && coarena.asked[1].maxTokens === 32_000, JSON.stringify(coarena.asked.map((a) => a.maxTokens)));
+  check('a fold on CoArena is not held to its usual 8,192, and the second try asks for the model\'s whole budget', coarena.asked[0].maxTokens > 8_192 && coarena.asked[0].maxTokens < 32_000 && coarena.asked[1].maxTokens === 32_000, JSON.stringify(coarena.asked.map((a) => a.maxTokens)));
   const { translateMessage } = await import('../server/i18n/index.js');
   const said = (await fold([{ text: 'half', stop: CUT }])).error?.message || '';
   check('what the person is told: on which model, how full it is, and what carries on, in both languages', /Could not shorten this conversation on y: it is \d+% full/.test(said) && /larger window/.test(said) && /new conversation/.test(said) && translateMessage(said, 'vi') !== said && /Không rút gọn được/.test(translateMessage(said, 'vi')), `${said} | ${translateMessage(said, 'vi')}`);
@@ -816,8 +816,24 @@ section('a late fold is made at an earlier cut, so a whole summary has its room'
   const afterOne = one.summary ? activeTranscript([...turn, one.summary]) : [];
   check('  put back whole behind the summary, and the rest starts at a step of its own', afterOne[1]?.id === turn[0].id && afterOne[2]?.role === 'assistant', JSON.stringify(afterOne.slice(0, 3).map((m) => m.role)));
   check('  and no tool result is left without its call', afterOne.length > 2 && afterOne.every((m, i) => m.role !== 'tool' || (afterOne[i - 1]?.toolCalls || []).some((c) => m.results.every((r) => r.toolCallId === c.id))), '');
-  // The second try asks for more than the first, at any fill: it was cut at what the first asked for (N-3).
-  for (const fill of [0.82, 0.95, 1.05]) {
+  // An ordinary fold asks for all the model has at once (round 3): half of it paid a reasoning model twice in any chat.
+  for (const [context, maxOutput] of [[128_000, 16_000], [128_000, 32_000], [200_000, 64_000]]) {
+    chats += 1;
+    await store.createChat(user.id, { id: `c-late-${chats}`, title: 'Late', model: 'm' });
+    seq = 0;
+    const rows = [];
+    while (rows.length * 3_000 < (context - maxOutput) * 0.6) rows.push(say('user', 3_000), say('assistant', 3_000));
+    rows.push(say('user', 400));
+    const asked = [];
+    await compact({ userId: user.id, chatId: `c-late-${chats}`, entry: { ...entry, context, maxOutput }, prefs: {}, messages: rows, stream: async function* (opts) {
+      asked.push(opts.maxTokens);
+      yield { type: 'text', delta: 'All six parts of a summary.' };
+      yield { type: 'done', stop: WHOLE, usage: { input: 100, output: 40 } };
+    } });
+    check(`an ordinary fold on ${context / 1000}K with a cap of ${maxOutput / 1000}K asks for the whole of it`, asked.join() === String(maxOutput), asked.join());
+  }
+  // The second try of a late one asks for more than the first: it was cut at what the first asked for (N-3).
+  for (const fill of [0.95, 1.05]) {
     chats += 1;
     await store.createChat(user.id, { id: `c-late-${chats}`, title: 'Late', model: 'm' });
     const again = await step(conversation(fill), `c-late-${chats}`, [CUT, WHOLE]);
