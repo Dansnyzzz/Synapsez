@@ -651,6 +651,21 @@ export const HANDOFF_NOTE =
   'Carry on from the exact point where it stopped, as one continuous reply: do not start over, do not repeat what is already written, and do not mention the change. ' +
   'Look at the steps and results above to see what is already done; do not repeat anything that sent, posted or changed something.)';
 
+/**
+ * A reply's words as they are stored, however it ended. True when what was shown has changed.
+ *
+ * A stray `<system>…</system>` line kept here would be replayed next turn (UX-017). And a check's
+ * line under an answer ("Source check: …") is this app speaking, shown as a note apart from the
+ * reply. One the model wrote itself would be shown the same way, as if a check had run and passed
+ * (security review, 2026-11-09), so it goes before the checks add their own.
+ */
+function asStored(assistant) {
+  assistant.text = withoutStrayTags(assistant.text);
+  if (assistant.toolCalls.length || !splitChecks(assistant.text).notes.length) return false;
+  assistant.text = splitChecks(assistant.text).body;
+  return true;
+}
+
 /** The words of the half a conversation ends on, or null. @param {any[]} messages */
 const brokenHalf = (messages) => {
   const last = messages[messages.length - 1];
@@ -2884,7 +2899,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           assistant.model = entry.id;
           assistant.toolCalls = [];
           assistant.stopped = true;
-          assistant.text = withoutStrayTags(assistant.text);
+          asStored(assistant);
           await store.appendMessage(userId, chatId, assistant).catch((e) =>
             log.error('stopped reply not saved', e, { chatId }));
         }
@@ -2919,7 +2934,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         assistant.toolCalls = [];
         assistant.stopped = true;
         assistant.cutOff = true;
-        assistant.text = withoutStrayTags(assistant.text);
+        if (asStored(assistant)) emit('answer_revised', { text: assistant.text });
         const kept = await store.appendMessage(userId, chatId, assistant).catch((e) => {
           log.error('cut-off reply not saved', e, { chatId });
           return null;
@@ -3041,17 +3056,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     else if (done?.raw && assistant.toolCalls.length) assistant.raw = withEarlierParts(done.raw, writtenBefore);
 
     if (promoteReasoning(assistant, done?.stop || null)) emit('reasoning_was_reply', { text: assistant.text });
-    // Stored as shown: a stray `<system>…</system>` line kept here would be replayed next turn (UX-017).
-    assistant.text = withoutStrayTags(assistant.text);
-    /*
-     * A check's line under an answer ("Source check: …") is this app speaking, shown as a
-     * note apart from the reply. One the model wrote itself would be shown the same way, as
-     * if a check had run and passed (security review, 2026-11-09), so it goes before the
-     * checks add their own.
-     */
-    const forgedChecks = !assistant.toolCalls.length && splitChecks(assistant.text).notes.length > 0;
-    if (forgedChecks) assistant.text = splitChecks(assistant.text).body;
-    let revised = forgedChecks;
+    let revised = asStored(assistant);
     /*
      * The quality gate (QC-001, owner 2026-11-02): a finished answer citing an
      * address the conversation does not hold goes back once, for that sentence

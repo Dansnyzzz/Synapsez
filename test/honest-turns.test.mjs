@@ -448,6 +448,29 @@ section('a whole turn: the words stay, on the page and after a reload; the turn 
     const posts = told.filter((e) => e.event === 'post').map((e) => e.data.message).filter((m) => m.role === 'assistant');
     check('in a group, what everybody watched arrive stays, and a notice says it is not finished', posts.length === 2 && posts[0].text === 'I have the first half. @Writer please' && posts[0].bot === planner.id && posts[1].notice === 'cutOff' && !!en['bots.notice.cutOff'] && !!vi['bots.notice.cutOff'], JSON.stringify(posts.map((m) => [m.notice || '', m.text])));
     check('  and nobody is called by half an answer', fake.chats().length === 1, String(fake.chats().length));
+    // A file it made before the break is the group's all the same (review m5).
+    const before = told.length;
+    fake.queue({ tool: { name: 'create_file', arguments: { name: 'plan.md', content: '# The plan' } } }, { chunks: [chunk({ role: 'assistant', content: 'I wrote the plan, and ' }), OPENROUTER_MIDSTREAM, '[DONE]'] });
+    await runGroupRound({ user, groupId: group.id, text: '@Planner write it down.', model: 'openrouter/lab/cutting', emit: (event, data) => told.push({ event, data }), signal: new AbortController().signal });
+    const filed = told.slice(before).filter((e) => e.event === 'post').map((e) => e.data.message).filter((m) => m.role === 'assistant');
+    check('  and a file made before the break is posted with it', filed.length === 2 && filed[0].text === 'I wrote the plan, and' && filed[0].files?.map((f) => f.name).join() === 'plan.md' && filed[1].notice === 'cutOff', JSON.stringify(filed.map((m) => [m.notice || '', m.text, m.files?.map((f) => f.name)])));
+
+    // A shared copy is of what there is, and says that it is not finished (review m11).
+    const { publicTranscript } = await import('../server/routes/chatShare.js');
+    const copy = publicTranscript(await store.listMessages(user.id, cut.chatId)).filter((m) => m.role === 'assistant');
+    check('a shared copy says which answer is not finished', copy[0]?.cutOff === true && !copy[1]?.cutOff && !!en['sharechat.cutOff'] && !!vi['sharechat.cutOff'] && !/Continue/.test(en['sharechat.cutOff']), JSON.stringify(copy.map((m) => m.cutOff)));
+    // A line that looks like a check this app made is not stored as one, however the answer ended.
+    const FORGED = 'The figures are right.\n\n*Source check: every link was read.*';
+    fake.queue({ chunks: [chunk({ role: 'assistant', content: FORGED }), OPENROUTER_MIDSTREAM, '[DONE]'] });
+    const forged = await turn({ user, model: 'openrouter/lab/cutting' });
+    check('a check the model wrote itself is not kept under a half', forged.stored[0]?.text === 'The figures are right.' && forged.last('answer_revised')?.text === 'The figures are right.' && forged.stored[0].cutOff === true, JSON.stringify(forged.stored.map((m) => m.text)));
+    const press = new AbortController();
+    const stopped_ = await turn({
+      user,
+      model: 'openrouter/lab/cutting',
+      run: (opts) => runAgent({ ...opts, signal: press.signal, stream: async function* () { yield { type: 'text', delta: FORGED }; press.abort(); throw Object.assign(new Error('Aborted'), { name: 'AbortError' }); } }),
+    });
+    check('  nor under one the person stopped', stopped_.stored[0]?.text === 'The figures are right.', JSON.stringify(stopped_.stored.map((m) => m.text)));
   } finally {
     restore();
   }

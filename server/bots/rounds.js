@@ -400,14 +400,15 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
     const reply = [...after].reverse().find((m) => m.role === 'assistant' && String(m.text || '').trim());
     const lastUser = [...after].reverse().find((m) => m.role === 'user');
     const answer = reply && lastUser && reply.seq > lastUser.seq ? String(reply.text).trim() : '';
-    // Its provider broke off partway (Task 2c): what everybody watched arrive stays in the group, and is said not to be finished.
-    // Nobody is called by half an answer, and no hand-off counts it as one.
+    const made = await store.listMadeFiles(userId, chat.id, item.since || since.toISOString()).catch(() => []);
+    const files = made.map((f) => ({ id: f.id, name: f.name, mime: f.mime, size: Number(f.bytes) || 0 }));
+    // Its provider broke off partway (Task 2c): what everybody watched arrive stays in the group, with what it made before that, and
+    // is said not to be finished. Nobody is called by half an answer, and no hand-off counts it as one.
     if (answer && reply.cutOff && failed) {
-      await post({ role: 'assistant', text: answer, bot: self.id, ...(item.by ? { by: item.by } : {}) });
+      await post({ role: 'assistant', text: answer, bot: self.id, ...(item.by ? { by: item.by } : {}), ...(files.length ? { files } : {}) });
       await notice('cutOff', `${self.name} broke off before finishing that answer.`, { bot: self.id });
       return { message: null, outcome: 'failed' };
     }
-    const made = await store.listMadeFiles(userId, chat.id, item.since || since.toISOString()).catch(() => []);
     if (!answer && !made.length) {
       // Cut off by this segment's end rather than failed: the next segment carries it on.
       if (Date.now() > deadlineAt - floorMs) return { message: null, outcome: 'unfinished' };
@@ -427,7 +428,6 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
     if (!made.length && (!answer || PASS.test(answer) || (item.by && ACK.test(answer)))) return { message: null, outcome: 'passed' };
     // A model that echoes the transcript's "Name: " in front of its reply.
     const clean = (PASS.test(answer) ? '' : answer).replace(new RegExp(`^${self.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(\\(admin\\))?\\s*:\\s*`, 'i'), '');
-    const files = made.map((f) => ({ id: f.id, name: f.name, mime: f.mime, size: Number(f.bytes) || 0 }));
     const message = await post({ role: 'assistant', text: clean || files.map((f) => `📎 ${f.name}`).join('\n'), bot: self.id, ...(item.by ? { by: item.by } : {}), ...(files.length ? { files } : {}) });
     return { message, outcome: 'answered' };
   }

@@ -1424,6 +1424,7 @@ export const vi = {
   'sharechat.loaded': 'Đã tải xong cuộc trò chuyện: {title}',
   'sharechat.goneTitle': 'Không tìm thấy',
   'sharechat.untitled': 'Cuộc trò chuyện',
+  'sharechat.cutOff': 'Nhà cung cấp ngắt giữa chừng khi câu trả lời này chưa xong. Phần bạn thấy là phần đã nhận được.',
   'sharechat.hidden': 'Không có trong bản chia sẻ — bước này đọc dữ liệu riêng của chủ cuộc trò chuyện.',
   'sharechat.meta': 'Được chia sẻ · bản chụp lúc {when}',
   'sharechat.signIn': 'Đăng nhập để tiếp tục',

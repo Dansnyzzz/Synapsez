@@ -2363,7 +2363,9 @@ function followBackground(id, seen) {
       followingChat = null;
       paintJump();
       setStatus(null);
-      // The run is over: a drawing it held back for a redraw that never came is shown.
+      // The run is over: an answer it broke off in is said not to be finished, and can be carried on from here.
+      if ((data.messages || []).at(-1)?.cutOff) drawTranscript($('messages'), data.messages);
+      // And a drawing it held back for a redraw that never came is shown.
       settleHeldDrawings($('messages'));
       refreshChats({ background: true }).catch(() => {});
     }

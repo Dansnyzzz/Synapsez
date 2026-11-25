@@ -11,7 +11,7 @@
  * opened there. The owner of the conversation is simply taken to it.
  */
 import { t, applyI18n, currentLanguage } from './i18n.js';
-import { userMessage, assistantMessage, settleHeldDrawings } from './render.js';
+import { userMessage, assistantMessage, settleHeldDrawings, stopNote } from './render.js';
 import { showStoredPasted } from './pasted.js';
 
 const $ = (id) => document.getElementById(id);
@@ -88,6 +88,8 @@ async function show() {
       const turn = assistantMessage();
       thread.append(turn.node);
       turn.hydrate(m, results);
+      // Its provider broke off, and nothing has been said since: read as it is, and not as a whole answer.
+      if (m.cutOff && m === data.messages.at(-1)) thread.append(stopNote('cut_off', t('sharechat.cutOff')));
     }
   }
   // A shared copy is finished: a drawing held back for a redraw that never came is shown.

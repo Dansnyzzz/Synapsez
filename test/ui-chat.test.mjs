@@ -1763,6 +1763,33 @@ section('A turn says what happened to it: cut off with Continue, declined withou
   await openRow('honest');
   await page.waitForFunction(() => /Never mind\./.test(document.querySelector('#messages')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
   check('  and once something has been said since, no note is left under it', !(await page.$('#messages .stopnote--cut_off')));
+
+  // A run with no page of its own, followed on this one to its end (review m11).
+  await seed('honest-bg', 'Honest in the background');
+  await store.appendMessage(me.id, 'honest-bg', { id: 'honest-bg-ask', role: 'user', text: 'Every morning: write it.', origin: 'task' });
+  let asked = 0;
+  const half = { id: 'honest-bg-half', role: 'assistant', text: 'Half of a morning answer', model: 'openrouter/lab/kept', stopped: true, cutOff: true, toolCalls: [], createdAt: new Date().toISOString(), seq: 99 };
+  await page.route('**/api/chats/honest-bg', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    asked += 1;
+    await route.fulfill({ response: res, json: { ...body, background: asked < 3, messages: asked < 2 ? body.messages : [...body.messages, half] } });
+  });
+  await reload();
+  await openRow('honest-bg');
+  const followed = await page.waitForSelector('#messages .stopnote--cut_off .stopnote__go', { timeout: 20_000 }).catch(() => null);
+  check('a background run followed to its end says its answer is not finished, with Continue', !!followed && asked >= 3 && /Half of a morning answer/.test((await page.textContent('#messages')) || ''), String(asked));
+  await page.unroute('**/api/chats/honest-bg');
+
+  // And a copy read by link.
+  await store.appendMessage(me.id, 'honest', { id: 'honest-last', role: 'assistant', text: 'Half of a shared answer', model: 'openrouter/lab/kept', stopped: true, cutOff: true, toolCalls: [] });
+  const link = await page.evaluate(async () => (await fetch('/api/chats/honest/share', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json());
+  const visitor = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+  const reader = await visitor.newPage();
+  await reader.goto(new URL(link.path, page.url()).href);
+  const told = await reader.waitForSelector('#share-thread .stopnote--cut_off', { timeout: 8000 }).catch(() => null);
+  check('a shared copy says it too, with nothing there to press', !!told && /broke off before this answer was finished/.test((await told.textContent()) || '') && !(await reader.$('#share-thread .stopnote__go')), told ? await told.textContent() : JSON.stringify(link));
+  await visitor.close();
 }
 
 section('The gauge says how many old tool results were cleared from what is sent');

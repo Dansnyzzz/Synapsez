@@ -957,6 +957,7 @@ export const en = {
   'sharechat.loaded': 'Conversation loaded: {title}',
   'sharechat.goneTitle': 'Not found',
   'sharechat.untitled': 'Conversation',
+  'sharechat.cutOff': 'The provider broke off before this answer was finished. What you can see is what arrived.',
   'sharechat.hidden': 'Left out of the shared copy — this step read the owner\'s own data.',
   'sharechat.meta': 'Shared · snapshot from {when}',
   'sharechat.signIn': 'Sign in to continue',

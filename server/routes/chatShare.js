@@ -154,6 +154,8 @@ function publicMessage(m, { placeholder = '', calls = new Map() } = {}) {
       id: m.id,
       role: 'assistant',
       text: m.text || '',
+      // Not finished (Task 2c, review m11): said to whoever reads it, and carried on from where it stopped by whoever copies it.
+      ...(m.cutOff ? { cutOff: true } : {}),
       toolCalls: (m.toolCalls || []).map((c) => ({
         id: c.id,
         name: c.name,
