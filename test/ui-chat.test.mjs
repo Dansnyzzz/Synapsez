@@ -1710,6 +1710,59 @@ section('A fold that could not be made is said in the transcript, and its bar go
   await page.unroute('**/api/chats/cmp-refused/run');
 }
 
+section('A turn says what happened to it: cut off with Continue, declined without, free in words, and who answered (1.36.0, Task 2c)');
+{
+  await seed('honest', 'Honest');
+  await reload();
+  await openRow('honest');
+  const frame = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const run = async (...frames) => {
+    await page.unroute('**/api/chats/honest/run').catch(() => {});
+    await page.route('**/api/chats/honest/run', (route) => route.fulfill({ status: 200, contentType: 'text/event-stream', body: frames.join('') }));
+    await page.fill('#input', 'carry on');
+    await page.click('#send');
+  };
+  const said = 'OpenRouter broke off before this answer was finished.';
+  await run(frame('text', { delta: 'Half of an answer' }), frame('message', { message: { id: 'honest-cut' } }), frame('error', { message: said }), frame('done', { stopReason: 'error' }));
+  await page.waitForSelector('.stopnote--interrupted .stopnote__go', { timeout: 8000 }).catch(() => null);
+  const cut = await page.evaluate(() => ({ words: (document.querySelector('#messages')?.textContent || '').split('Half of an answer').length - 1, line: [...document.querySelectorAll('.stopnote--interrupted .stopnote__line')].at(-1)?.textContent || '', go: !!document.querySelector('.stopnote--interrupted .stopnote__go') }));
+  check('cut off: the words stay once, with why, and Continue', cut.words === 1 && cut.line.includes(said) && cut.go, JSON.stringify(cut));
+
+  for (const [code, message] of [['declined', 'OpenRouter declined this message: a content filter flagged it. Change what it says, or pick another model.'], ['capped', 'OpenRouter: the budget this key spends from is used up. It resets 2026-12-01T00:00:00.000Z, unless whoever set it raises it.'], ['too_costly', 'This request may cost more than the credit on OpenRouter covers. Shorten the conversation, or add credit there.']]) {
+    await page.evaluate(() => document.querySelectorAll('.stopnote').forEach((n) => n.remove()));
+    await run(frame('error', { message, code }), frame('done', { stopReason: 'error' }));
+    await page.waitForSelector(`.stopnote--${code}`, { timeout: 8000 }).catch(() => null);
+    const note = await page.evaluate(() => ({ line: document.querySelector('.stopnote__line')?.textContent || '', go: !!document.querySelector('.stopnote__go') }));
+    check(`${code}: what to do, with a date in the person's own time, and no Continue that would be told the same`, note.line.startsWith(message.slice(0, 40)) && !/\d{4}-\d{2}-\d{2}T/.test(note.line) && !note.go, JSON.stringify(note));
+  }
+
+  await run(frame('text', { delta: 'Free.' }), frame('usage', { input: 5, output: 6, cacheRead: 0, estimated: false, cost: 0, priced: true, free: true, atLeast: false }), frame('done', {}));
+  await page.waitForFunction(() => /free this turn/.test(document.getElementById('composer-meta').textContent), null, { timeout: 8000 }).catch(() => {});
+  const free = await page.textContent('#composer-meta');
+  await run(frame('text', { delta: 'Who knows.' }), frame('usage', { input: 5, output: 7, cacheRead: 0, estimated: false, cost: 0, priced: false, free: false, atLeast: false }), frame('done', {}));
+  await page.waitForFunction(() => /^12 tokens/.test(document.getElementById('composer-meta').textContent), null, { timeout: 8000 }).catch(() => {});
+  const unknown = await page.textContent('#composer-meta');
+  check('a turn stated as 0 says free, and one nobody priced says no cost', /^11 tokens · free this turn$/.test(free) && /^12 tokens this turn$/.test(unknown), `${free} | ${unknown}`);
+  await page.unroute('**/api/chats/honest/run');
+
+  // Stored, and opened again: not finished, with Continue; and the model line, whose names are a provider's own words.
+  const hostile = 'lab/other"><img src=x onerror="window.__hostile=1">';
+  await store.appendMessage(me.id, 'honest', { id: 'honest-ask', role: 'user', text: 'Write it all.' });
+  await store.appendMessage(me.id, 'honest', { id: 'honest-half', role: 'assistant', text: 'Half of a stored answer', model: 'openrouter/lab/kept', stopped: true, cutOff: true, route: { provider: 'openrouter', model: 'Kept', tier: 'by_endpoint', warn: false, strict: false, masked: null, thinking: 'model_text', answeredBy: { model: hostile, host: 'Recursive', how: 'other', attempt: 3 } } });
+  await reload();
+  await openRow('honest');
+  const kept = await page.waitForSelector('#messages .stopnote--cut_off .stopnote__go', { timeout: 8000 }).catch(() => null);
+  check('a reload says the stored answer is not finished, with Continue', !!kept && /broke off before this answer was finished/.test((await page.textContent('#messages .stopnote--cut_off .stopnote__line')) || ''));
+  await page.evaluate(() => /** @type {HTMLElement} */ ([...document.querySelectorAll('#messages .route-btn')].at(-1))?.click());
+  const line = await page.evaluate(() => ({ text: [...document.querySelectorAll('#messages .route-note p')].map((p) => p.textContent), pictures: document.querySelectorAll('#messages .route-note img').length, ran: /** @type {any} */ (window).__hostile === 1, warned: !!document.querySelector('#messages .route-btn.is-warn') }));
+  check('  its model line says another model answered, who served it, and the attempts, the names as text', line.text.includes(`OpenRouter answered with ${hostile}, not the model asked for.`) && line.text.includes('Served by Recursive.') && line.text.includes('It took 3 attempts before one answered.') && line.pictures === 0 && !line.ran && line.warned, JSON.stringify(line));
+  await store.appendMessage(me.id, 'honest', { id: 'honest-next', role: 'user', text: 'Never mind.' });
+  await reload();
+  await openRow('honest');
+  await page.waitForFunction(() => /Never mind\./.test(document.querySelector('#messages')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  check('  and once something has been said since, no note is left under it', !(await page.$('#messages .stopnote--cut_off')));
+}
+
 section('The gauge says how many old tool results were cleared from what is sent');
 {
   await seed('ctx-cleared', 'Cleared');
