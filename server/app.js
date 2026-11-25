@@ -233,6 +233,15 @@ function unwrapped(text) {
   return message.replace(/\s+/g, ' ').trim();
 }
 
+// Refusals the same press would be told again — held for the hour, the day or for good, or about the message itself (Task 2c): the
+// page is told which, and offers no Continue beside them. Every key resting is said by the usage line (UX-024).
+const SAID_AGAIN = ['rate_limited', 'capped', 'declined', 'too_costly', 'shared_key', 'refused_payment', 'refused_card', 'refused_github', 'refused_terms'];
+
+/** What the page is told of a turn that failed: its words, and the code it acts on, where there is one. */
+export function failureEvent(err) {
+  return { message: readableFailure(err), ...(SAID_AGAIN.includes(err?.code) ? { code: err.code } : {}) };
+}
+
 export function readableFailure(error) {
   // A store failure inside a turn reached the browser over the stream in the
   // database's own words (CODE-077); the caller has logged it.
@@ -2783,9 +2792,8 @@ export function createApp() {
         });
       } catch (err) {
         log.error('turn failed', err, { ms: since(started) });
-        // A code the browser acts on, where there is one (`rate_limited`: every key resting — UX-024; `capped`, `declined`,
-        // `too_costly`: the same press would be told the same, so Continue is not offered — Task 2c).
-        emit('error', { message: readableFailure(err), ...(['rate_limited', 'capped', 'declined', 'too_costly'].includes(err?.code) ? { code: err.code } : {}) });
+        // A code the browser acts on, where there is one (`failureEvent`).
+        emit('error', failureEvent(err));
         emit('done', { stopReason: 'error' });
       } finally {
         log.info('turn ended', { ms: since(started) });

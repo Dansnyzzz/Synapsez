@@ -1068,6 +1068,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     '{0}: ngân sách mà key này dùng đã hết. Ngân sách được đặt lại lúc {1}; nếu được nâng sớm hơn, Ephapse sẽ hỏi lại trong vòng một giờ.',
   '{0}: the budget this key spends from is used up, and no date was given for it. Whoever set it can raise it: Ephapse asks again within an hour.':
     '{0}: ngân sách mà key này dùng đã hết, và không có ngày đặt lại. Người đặt ngân sách có thể nâng lên: Ephapse sẽ hỏi lại trong vòng một giờ.',
+  "The model's provider did not take this request as it was sent. Do not send it again as it is: make it smaller, leave out a file or a picture, or use another model.":
+    'Nhà cung cấp của model không nhận yêu cầu này như đã gửi. Đừng gửi lại y như vậy: hãy làm nhỏ lại, bỏ tệp hoặc ảnh, hoặc dùng model khác.',
   'The shared key for {0} cannot answer this. Add your own key in Settings → Providers, or pick another model.':
     'Key dùng chung cho {0} không trả lời được yêu cầu này. Hãy thêm key của bạn trong Cài đặt → Nhà cung cấp, hoặc chọn model khác.',
   '{0}: the balance on this account is below zero, which stops its free models too. Add credit there.':

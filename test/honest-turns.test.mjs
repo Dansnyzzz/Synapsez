@@ -1574,10 +1574,18 @@ section('every 429: the wait its headers state is the wait');
 section('inside a tool, the model is told what it can do, and no service is named');
 {
   const { modelFailure, plainFailure } = await import('../server/tools/plainFailure.js');
-  for (const code of ['cut_off', 'declined', 'too_costly', 'capped', 'model_not_yet', 'refused_credits', 'refused_payment', 'refused_permission', 'refused_not_allowed', 'refused_billing']) {
+  for (const code of ['cut_off', 'declined', 'too_costly', 'capped', 'model_not_yet', 'refused_credits', 'refused_payment', 'refused_permission', 'refused_not_allowed', 'refused_billing', 'not_taken', 'shared_key']) {
     const sentence = modelFailure(Object.assign(new Error(`OpenRouter: ${VENDOR}`), { code, until: iso(inTwoDays) })).message;
     check(`${code}: ${sentence}`, !/OpenRouter|OrcaRouter|CoArena|Runcrate|Google/.test(sentence) && !sentence.includes(VENDOR) && translateMessage(sentence, 'vi') !== sentence && sentence !== modelFailure(new Error('x')).message);
   }
+  check('a request not taken as it was sent is not one to send again in a moment (review N-5)', !/in a moment|try again/i.test(modelFailure(Object.assign(new Error('x'), { code: 'not_taken' })).message));
+  // What the page is told of a turn that failed: the code, where pressing Continue would be told the same (review N-5).
+  const { failureEvent } = /** @type {any} */ (await import('../server/app.js'));
+  const told = (code) => failureEvent?.(Object.assign(new Error('OpenRouter: no.'), { code }));
+  check('the page is told which refusals the same press would meet again', ['capped', 'declined', 'too_costly', 'shared_key', 'refused_payment', 'refused_card', 'refused_github', 'refused_terms', 'rate_limited'].every((code) => told(code)?.code === code), JSON.stringify(['shared_key', 'refused_payment'].map(told)));
+  check('  and not of one a press may get past, nor of a code it has no use for', ['cut_off', 'refused_credits', 'not_taken', undefined].every((code) => told(code) && !('code' in told(code))) && told('capped').message === 'OpenRouter: no.', JSON.stringify(told('cut_off')));
+  const page = (await import('node:fs')).readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  check('  and the page offers no Continue beside those', /const SAID_AGAIN = new Set\(\[[^\]]*'shared_key'[^\]]*'refused_payment'[^\]]*\]\);/.test(page) && /if \(SAID_AGAIN\.has\(code\)\) \{\s*noteStop\(\{ kind: code, message: said, detail: null, resumable: false \}, run\);/.test(page));
   // Google's day, as the dispatcher throws it: hours away, and not "busy, try in a few minutes".
   const day = Object.assign(new Error('x'), { code: 'rate_limited', resetsAt: 'day' });
   check('a day\'s allowance that comes back at some other hour is spent, and no midnight is said', /allowance for today is used/.test(modelFailure(day).message) && !/00:00/.test(modelFailure(day).message) && /allowance for this period is used/.test(plainFailure(day, { what: 'read it' }).message));
