@@ -16,7 +16,7 @@ import { withMarkup } from '../pricing.js';
 import { needsApproval } from '../agent.js';
 import { taskState } from '../../public/js/automation-status.js';
 import { listMemory, pin, remember, restoreVersion, undoForget } from '../bots/memory.js';
-import { runGroupRound, RESUMABLE } from '../bots/rounds.js';
+import { runGroupRound, unwatchedModel, RESUMABLE } from '../bots/rounds.js';
 import { chainNext } from '../bots/continue.js';
 import { nextRunOf, parseSchedule } from '../scheduler.js';
 
@@ -794,8 +794,10 @@ export function mountBotRoutes(api, { wrap, origin = () => null }) {
       const runId = /^[0-9a-f-]{36}$/i.test(String(req.body?.runId || '')) ? req.body.runId : crypto.randomUUID();
       const runSeq = await store.claimChatRun(req.user.id, chat.id, runId);
       if (!runSeq) {
+        // The chip before the line it came with: the segment that picks the line up reads both. With none sent, what the
+        // group kept is held to the rule for a round nobody watches.
+        await store.setGroupModel(req.user.id, group.id, model || (await unwatchedModel(req.user.id, group.model)));
         const message = await store.appendMessage(req.user.id, chat.id, { id: crypto.randomUUID(), role: 'user', text });
-        if (model) await store.setGroupModel(req.user.id, group.id, model);
         return res.json({ joined: true, message });
       }
       await streamRound(req, res, { group, chat, runId, runSeq, text, model });

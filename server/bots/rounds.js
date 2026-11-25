@@ -128,6 +128,11 @@ function reportWhy(report, nameOf) {
   return `What you handed on is back: ${said.join(' ') || 'nobody answered.'} Answer with what came of it — for the user, or hand on the next step with @Name.`;
 }
 
+// The model for a round nobody is watching, or that nobody said the chip of: what the group kept, unless it is one people
+// pick for themselves that is no longer their default (registry.js `keptPick`) — then null, and the account's default is
+// followed (review N-1).
+export const unwatchedModel = async (userId, kept) => keptPick(kept, (await getPrefs(userId).catch(() => /** @type {any} */ ({}))).defaultModel);
+
 /**
  * Run a segment of a group's round: for the message the person just wrote, or —
  * `resume` — from what the group has pending.
@@ -193,20 +198,20 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
       state.segments = 0;
     }
   } else {
-    if (!model && group.model) model = group.model;
     state = { messageId: null, queue: [], handoffs: 0, segments: 0, model: model || null, reason: 'running', owed: {}, working: [], called: [], lastSeq: -1 };
   }
   // Who this round is for: the person, who wrote in it or pressed Continue, or nobody watching — a schedule, Chief, a
   // segment carried on. A round from before this was kept is told by who called its members.
   if (state.person === undefined) state.person = !resume || (state.queue || []).some((q) => ['named', 'admin', 'answer'].includes(q.person));
-  if (said || fresh || (resume && model)) state.person = true;
+  // Written, or Continue pressed: on the chip the page sent with it, which is the round's from here and kept for the group.
+  // With none sent nobody says what the chip is, and what was kept is held to the rule for a round nobody watches (round 3).
+  if (model || said || fresh) {
+    state.person = !!model;
+    state.model = model || (await unwatchedModel(userId, state.model));
+    const chip = model || (await unwatchedModel(userId, group.model));
+    if (chip !== (group.model || null)) await store.setGroupModel(userId, groupId, chip);
+  }
   let lastSeq = Number.isFinite(Number(state.lastSeq)) ? Number(state.lastSeq) : -1;
-  /**
-   * The model for a round nobody is watching: what the group kept, unless it is one people pick for themselves that is
-   * no longer their default (registry.js `keptPick`) — then null, and the account's default is followed (review N-1).
-   */
-  const unwatchedModel = async (kept) => keptPick(kept, (await getPrefs(userId).catch(() => /** @type {any} */ ({}))).defaultModel);
-
   const save = async (patch = {}) => {
     Object.assign(state, patch, { lastSeq, at: new Date().toISOString() });
     await store.setGroupPending(userId, groupId, state);
@@ -262,8 +267,6 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
       state.called = state.queue.map((q) => ({ bot: q.botId, how: 'called' }));
     }
   }
-  if (!resume && model) await store.setGroupModel(userId, groupId, model);
-
   if ((state.segments || 0) >= MAX_SEGMENTS) {
     await notice('segments', 'The group has worked on this for a long while. Press Continue to let it carry on.');
     await save({ reason: 'segments' });
@@ -426,11 +429,12 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
     if (!current) break;
     group = current;
     // What the person wrote since the last batch: whom it calls answers in this round, uncounted.
+    let theirs = false;
     for (const line of await store.messagesSince(userId, log.id, lastSeq)) {
       lastSeq = Math.max(lastSeq, Number(line.seq));
       if (line.role !== 'user' || line.notice || line.id === ownLine || !String(line.text || '').trim()) continue;
       // Written by the person into a round nobody was watching: from here on they are in it, and its model is their chip's.
-      if (!line.origin || line.origin === 'person') state.person = true;
+      if (!line.origin || line.origin === 'person') theirs = true;
       const named = mentionedBots(line.text, members);
       const targets = named.length ? named.map((b) => b.id) : adminOf(group) ? [adminOf(group)] : [];
       for (const botId of targets) {
@@ -439,6 +443,11 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
           mark(botId, 'called');
         }
       }
+    }
+    if (theirs) {
+      state.person = true;
+      // Its chip was stored before it was written: read after it, whatever was read before.
+      group = (await store.getBotGroup(userId, groupId)) || group;
     }
     if (!state.queue.length) break;
     if (Date.now() > deadlineAt - floorMs) {
@@ -455,7 +464,7 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
     }
     // The chip's model now: a change while the group works is the next batch's model.
     const chip = group.model || state.model;
-    state.model = state.person ? chip : await unwatchedModel(chip);
+    state.model = state.person ? chip : await unwatchedModel(userId, chip);
 
     // Hand-offs past the ceiling wait for Continue; the person's own calls never do.
     const batch = [];
@@ -586,7 +595,7 @@ export async function startPendingRound({ userId, groupId, text, reason, by = nu
     queue,
     handoffs: 0,
     segments: 0,
-    model: keptPick(group.model, (await getPrefs(userId).catch(() => /** @type {any} */ ({}))).defaultModel),
+    model: await unwatchedModel(userId, group.model),
     person: false,
     reason,
     owed: {},

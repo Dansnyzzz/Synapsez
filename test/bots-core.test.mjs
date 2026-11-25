@@ -432,16 +432,58 @@ section('a model a group kept is used by a round nobody is watching only while i
     },
   });
   check('a line the person writes into a scheduled round makes it theirs: the batch after it is on the chip', joined.models[0] === null && joined.models.at(-1) === COA, JSON.stringify(joined.models));
-  // Continue is the person's press.
-  await cleanRoom();
-  await setPrefs(uid, { defaultModel: RUN });
-  await store.setGroupModel(uid, room.id, COA);
-  const log = await store.botChat(uid, { groupId: room.id, title: room.name });
-  const line = await store.appendMessage(uid, log.id, { id: id(), role: 'user', text: 'Review the week', origin: 'task' });
-  await store.setGroupPending(uid, room.id, { queue: [{ botId: writer.id, by: null, report: null, person: 'task' }], handoffs: 0, segments: 1, model: COA, reason: 'time', owed: {}, working: [], lastSeq: Number(line.seq), at: new Date().toISOString() });
-  const pressed = fakeAgent({ Writer: 'done' });
-  await carryOn({ userId: uid, groupId: room.id, runAgent: pressed.run, chain: () => {}, fresh: true });
-  check('  nor is Continue, when the person presses it', pressed.calls[0].modelId === COA, String(pressed.calls[0]?.modelId));
+  // Continue, or a line into a round that waits between two segments (round 3): the page sends its chip with both, and it is
+  // the chip sent that counts, not what the group kept. With none sent nobody says what it is: the rule for a round nobody watches.
+  const carried = async ({ reason = 'ceiling', person = 'task', groupModel = COA, defaultModel = RUN, plan = { Writer: ({ prompt }) => (/What you handed on/.test(prompt) ? 'ok' : '@Chief look'), Chief: 'fine' }, ...press }) => {
+    await cleanRoom();
+    await setPrefs(uid, { defaultModel });
+    await store.setGroupModel(uid, room.id, groupModel);
+    const log = await store.botChat(uid, { groupId: room.id, title: room.name });
+    const line = await store.appendMessage(uid, log.id, { id: id(), role: 'user', text: 'Review the week', origin: 'task' });
+    await store.setGroupPending(uid, room.id, { queue: [{ botId: writer.id, by: null, report: null, person }], handoffs: 0, segments: 1, model: groupModel, reason, owed: {}, working: [], lastSeq: Number(line.seq), at: new Date().toISOString() });
+    const agent = fakeAgent(plan);
+    await roundOf({ runAgent: agent.run, chain: () => {}, ...press });
+    return { models: agent.calls.map((c) => c.modelId ?? null), kept: (await store.getBotGroup(uid, room.id)).model };
+  };
+  const onward = { resume: true, fresh: true };
+  const same = (got, models, kept) => JSON.stringify(got.models) === JSON.stringify(models) && got.kept === kept;
+  const onChip = await carried({ ...onward, model: COA });
+  check('Continue, with the chip on CoArena: there', same(onChip, [COA, COA, COA], COA), JSON.stringify(onChip));
+  const moved = await carried({ ...onward, model: RUN });
+  check('  with the chip elsewhere, on the chip, every batch, and the group keeps that', same(moved, [RUN, RUN, RUN], RUN), JSON.stringify(moved));
+  const onto = await carried({ ...onward, model: COA, groupModel: RUN });
+  check('  and with the chip on CoArena and the group on another, on the chip', same(onto, [COA, COA, COA], COA), JSON.stringify(onto));
+  const silent = await carried({ ...onward });
+  check('  with none sent, it follows the default', same(silent, [null, null, null], null), JSON.stringify(silent));
+  const silentStill = await carried({ ...onward, defaultModel: COA });
+  check('    or runs there while that is the default', same(silentStill, [COA, COA, COA], COA), JSON.stringify(silentStill));
+  const inWords = await carried({ text: 'continue', model: RUN });
+  check('  written in words, the same', inWords.models.length >= 2 && inWords.models.every((m) => m === RUN) && inWords.kept === RUN, JSON.stringify(inWords));
+  const joining = await carried({ reason: 'time', text: 'and a title', model: RUN });
+  check('a line into a round between two segments, with the chip elsewhere: on the chip', joining.models.length >= 2 && joining.models.every((m) => m === RUN) && joining.kept === RUN, JSON.stringify(joining));
+  const joiningSilent = await carried({ reason: 'time', text: 'and a title' });
+  check('  with none sent, it follows the default', joiningSilent.models.length >= 2 && joiningSilent.models.every((m) => m === null), JSON.stringify(joiningSilent));
+  const anew = await carried({ reason: 'ceiling', text: 'Something else', plan: { Writer: 'done', Chief: 'done' } });
+  check('  and so does a new message with none sent', anew.models.length >= 1 && anew.models.every((m) => m === null), JSON.stringify(anew));
+  // Taken by a segment that had already read the group: the chip stored with the line is the one its batch runs on.
+  const since = store.messagesSince;
+  let wrote = false;
+  const late = await unwatched({
+    groupModel: COA,
+    plan: { Chief: ({ prompt }) => (/What you handed on|also/.test(prompt) ? 'ok' : 'Working on it.'), Writer: 'Title.' },
+    before: async () => {
+      store.messagesSince = async (...args) => {
+        if (!wrote) {
+          wrote = true;
+          await store.setGroupModel(uid, room.id, RUN);
+          await store.appendMessage(uid, args[1], { id: id(), role: 'user', text: '@Writer also add a title' });
+        }
+        return since.apply(store, args);
+      };
+    },
+  });
+  store.messagesSince = since;
+  check('a line and its chip that come while a segment reads the group: the batch is on that chip', wrote && late.models.length >= 1 && late.models.every((m) => m === RUN), JSON.stringify(late.models));
   await setPrefs(uid, { defaultModel: RUN });
   await cleanRoom();
 }

@@ -599,6 +599,29 @@ section('a round that waits, joins, carries on and is watched (owner, 2026-11-10
   check('  another account cannot watch it', (await bob.call('GET', `/api/bot-groups/${loop.id}/live?since=0`)).status === 404);
   await store.releaseChatRun(aliceId, log.chatId, runId, seq);
 
+  // The model of a group is its account's alone: another's press, line or chip changes nothing of it (round 3).
+  const modelNow = async () => (await store.getBotGroup(aliceId, loop.id)).model;
+  const kept = await modelNow();
+  const tried = [
+    await bob.call('POST', `/api/bot-groups/${loop.id}/run`, { text: 'hi', model: 'coarena/gpt-6-luna' }),
+    await bob.call('POST', `/api/bot-groups/${loop.id}/continue`, { model: 'coarena/gpt-6-luna' }),
+    await bob.call('PATCH', `/api/bot-groups/${loop.id}/model`, { model: 'coarena/gpt-6-luna' }),
+  ];
+  check('  nor may another account move its model, by a line, a press or the chip', tried.every((one) => one.status === 404) && (await modelNow()) === kept, JSON.stringify([tried.map((one) => one.status), kept, await modelNow()]));
+  // A line with no chip into a group that kept a model its person has left: what it keeps is held to the rule for a round nobody watches.
+  const { setPrefs, getPrefs } = await import('../server/settings.js');
+  const was = (await getPrefs(aliceId)).defaultModel;
+  await setPrefs(aliceId, { defaultModel: 'runcrate/DeepSeek-V4.1-Flash' });
+  await store.setGroupModel(aliceId, loop.id, 'coarena/gpt-6-luna');
+  const again = crypto.randomUUID();
+  const seqAgain = await store.claimChatRun(aliceId, log.chatId, again);
+  await alice.call('POST', `/api/bot-groups/${loop.id}/run`, { text: '@Pong and this' });
+  check('a line written with no chip leaves the group no CoArena model they have left', (await modelNow()) === null, String(await modelNow()));
+  await alice.call('POST', `/api/bot-groups/${loop.id}/run`, { text: '@Pong and that', model: 'openai/plain' });
+  check('  and one with a chip leaves it that', (await modelNow()) === 'openai/plain', String(await modelNow()));
+  await store.releaseChatRun(aliceId, log.chatId, again, seqAgain);
+  await setPrefs(aliceId, { defaultModel: was });
+
   const changed = await alice.call('PATCH', `/api/bot-groups/${loop.id}/model`, { model: 'openai/other' });
   check('the chip changed while a group is open is the group\'s model', changed.status === 200 && (await store.getBotGroup(aliceId, loop.id)).model === 'openai/other');
   check('  a model id is checked', (await alice.call('PATCH', `/api/bot-groups/${loop.id}/model`, { model: 'not a model; drop' })).status === 400);
