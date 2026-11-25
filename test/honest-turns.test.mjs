@@ -585,7 +585,7 @@ section('no path from a provider\'s error to a person carries the provider\'s ow
     const lines = [];
     const warn = console.warn;
     console.warn = (...args) => lines.push(args.map(String).join(' '));
-    servers.openrouter.queue({ refuse: { status: 400, body: { error: { code: 400, message: `${VENDOR} key sk-or-v1-${'a1B2'.repeat(16)}` } } } });
+    servers.openrouter.queue({ refuse: { status: 400, body: { error: { code: 400, message: `${VENDOR} ${'.'.repeat(261)} key sk-or-v1-${'a1B2'.repeat(16)}` } } } });
     await call({ userId: mover.id, entry: freeEntry('openrouter') });
     console.warn = warn;
     check('  the log has what it said, short, with no key in it', lines.some((line) => line.includes('a provider did not answer') && line.includes(VENDOR) && !line.includes('a1B2a1B2')), lines.find((line) => line.includes(VENDOR)) || '');
@@ -717,6 +717,13 @@ section('the request that follows a reply whose calls were dropped (review I-1)'
       const sent = adapter.sent();
       check(`${id}:   and the next request has no call without its result`, JSON.stringify(sent ?? '').includes('And then?') && JSON.stringify(sent).includes('Let me look.') && unanswered(sent).length === 0, JSON.stringify(unanswered(sent)));
     }
+
+    // The adapter says so itself, whoever reads it.
+    const { streamAnthropic } = await import('../server/providers/anthropic.js');
+    anthropic.script = [claudeReply([words, use], 'refusal')];
+    let own = null;
+    for await (const event of streamAnthropic({ apiKey: 'sk-ant-honest', model: 'claude-opus-5', entry: { effort: false, thinking: false }, messages: [{ role: 'user', text: 'Look.' }] })) if (event.type === 'done') own = event;
+    check('anthropic:   its adapter reads no call out of such a reply, and keeps no record of it', own?.stop?.kind === 'refused' && same(own.toolCalls, []) && own.raw === undefined, JSON.stringify([own?.toolCalls, own?.raw]));
 
     // A conversation already stored that way: the call goes, on the way out, and the rest of the turn is sent.
     const broken = async (raw, toolCalls = []) => {
@@ -1309,6 +1316,11 @@ section('a spent budget or limit is asked about again within the hour, and lifte
       for (const person of people) said.push(await ask(person));
       check('on the deployment\'s key it is asked once an hour for everyone', said.map((one) => one.requests).join() === '1,0,0', said.map((one) => one.requests).join());
       check('  and nobody is told of its budget, nor to wait for it: a key of their own, or another model', said.every((one) => /^The shared key for OpenRouter cannot answer this\. Add your own key in Settings → Providers, or pick another model\.$/.test(one.error?.message || '') && plainly(one.error.message)), said.map((one) => one.error?.message).join(' | '));
+      process.env.OPENROUTER_API_KEY = 'sk-or-v1-another-of-the-deployments';
+      fake.queue(WHOLE);
+      const replaced = await ask(await newUser({}));
+      check('  another key put in its place is asked at once', replaced.text === 'Hello there.' && replaced.requests === 1, JSON.stringify([replaced.requests, replaced.error?.message]));
+      process.env.OPENROUTER_API_KEY = 'sk-or-v1-the-deployments-own';
       later(61 * 60_000);
       fake.queue(WHOLE);
       check('  and answers everyone again within the hour of its being raised', (await ask(people[1])).text === 'Hello there.');
@@ -1840,6 +1852,14 @@ section('what a broken reply had said it cost is booked, once, by everything tha
     fake.queue({ chunks: [chunk({ role: 'assistant', content: 'The first part of it. ' }), chunk({}, 'length'), usageChunk(100, 10), '[DONE]'] }, lost(1_000, 50), { chunks: [chunk({ content: 'And the rest.' }), chunk({}, 'stop'), usageChunk(200, 20), '[DONE]'] });
     const parts = await turn({ user: long, model: 'openrouter/lab/spent' });
     check('a reply in two parts, the second lost once: all three', parts.stored[0]?.text === 'The first part of it. And the rest.' && same(await spentAs(long, 'turn'), [1_300, 80, 3]), JSON.stringify([parts.error?.message, parts.stored.map((m) => m.text), await spentAs(long, 'turn')]));
+    // A failure with no word and a figure of its own, whatever it is called.
+    const plain = await newUser({ openrouter: KEYS.openrouter });
+    const fails = async function* () {
+      yield { type: 'thinking', delta: 'Hm.' };
+      throw Object.assign(new Error('OpenRouter could not reach this model on any key. Try again, or pick another model.'), { usage: { input: 400, output: 7 }, spentBefore: [{ input: 300, output: 3 }] });
+    };
+    const lostAll = await turn({ user: plain, model: 'openrouter/lab/spent', run: (opts) => runAgent({ ...opts, stream: fails }) });
+    check('a failure with no word and a figure of its own: that, and what came before it', !!lostAll.error && lostAll.stored.length === 0 && same(await spentAs(plain, 'turn'), [700, 10, 2]), JSON.stringify(await spentAs(plain, 'turn')));
     // Stopped by the person during the second attempt: the first was paid for all the same.
     const stopped = await newUser({ openrouter: KEYS.openrouter });
     const stop = new AbortController();
@@ -1993,6 +2013,8 @@ section('a turn nobody is there to continue is carried on once from where it bro
 
     const twice = await go([broke(), broke('found nothing '), rest('new.')]);
     check('a second drop fails as before, with both halves kept', twice.error?.code === 'cut_off' && twice.asked === 2 && twice.stored.length === 1 && twice.stored[0].text === `${FIRST}found nothing ` && twice.stored[0].cutOff === true, JSON.stringify([twice.error?.message, twice.asked, twice.stored.map((m) => m.text)]));
+    const steps = await go([broke(), { tool: { name: 'calculate', arguments: { expression: '1+1' } } }, broke('The sum is two, and that '), rest('is all.')]);
+    check('  once in a turn, not once a step', steps.error?.code === 'cut_off' && steps.asked === 3 && steps.stored.at(-1)?.text === 'The sum is two, and that ' && steps.stored.at(-1).cutOff === true, JSON.stringify([steps.error?.message, steps.asked, steps.stored.map((m) => m.text)]));
     const refusedThen = await go([broke(), { refuse: { status: 402, body: { error: { code: 402, message: VENDOR, metadata: { limit_source: 'openrouter_credits' } } } } }]);
     check('one that cannot be carried on is kept as cut off, and fails with the reason', refusedThen.error?.code === 'refused_credits' && refusedThen.stored.length === 1 && refusedThen.stored[0].text === FIRST && refusedThen.stored[0].cutOff === true, JSON.stringify([refusedThen.error?.code, refusedThen.stored.map((m) => [m.text, m.cutOff])]));
     const declined = await go([broke(), { refuse: { status: 403, body: { error: { code: 403, message: VENDOR, metadata: { error_type: 'content_policy_violation' } } } } }]);
@@ -2110,6 +2132,8 @@ section('Continue carries a half on from its last character, and writes nothing 
     check('a reply the person stopped is carried on as before: its words are its own', stopped.next === 'Roses are red, violets are blue.' && !/very next character/.test(tell(stopped.sent.at(-1))) && /pressed Continue/.test(tell(stopped.sent.at(-1))), JSON.stringify(stopped.next));
     const again = await carry('Roses are red, viol', [{ chunks: [...NO_WORDS, OPENROUTER_MIDSTREAM, '[DONE]'] }, say(...letters('Roses are red, violets are blue.'))]);
     check('a drop before its first word is begun again, and trimmed the same', again.next === 'ets are blue.' && again.shown === 'ets are blue.', JSON.stringify([again.next, again.shown]));
+    const blank = await carry('Roses are red, viol', [{ chunks: [chunk({ role: 'assistant', content: '\n\n' }), OPENROUTER_MIDSTREAM, '[DONE]'] }, say('ets are blue.')]);
+    check('  and what a lost attempt left of itself, which was only blank, is not put in front', blank.next === 'ets are blue.' && blank.shown === 'ets are blue.', JSON.stringify([blank.next, blank.shown]));
     const twice = await carry('Roses are red, viol', [{ chunks: [chunk({ role: 'assistant', content: 'Roses are red, violets are bl' }), OPENROUTER_MIDSTREAM, '[DONE]'] }]);
     check('broken off again, only what is new is kept, and is a half of its own', twice.next === 'ets are bl' && twice.messages[1].cutOff === true && twice.events.some((e) => e.type === 'threw' && e.payload.code === 'cut_off'), JSON.stringify([twice.next, twice.messages[1]?.cutOff]));
     const block = await carry('```js\nconst a = 1;\nconst b', [{ chunks: [chunk({ role: 'assistant', content: ' = 2;\nconst c' }), OPENROUTER_MIDSTREAM, '[DONE]'] }]);
