@@ -492,24 +492,33 @@ export function rememberWorkingKey(userId, provider, index) {
 const resting = new Map();
 
 const FREE_SLOT = ':free';
-const restKey = (userId, provider, index, free = false) => `${userId}:${provider}:${index}${free ? FREE_SLOT : ''}`;
+const PAID_SLOT = ':paid';
+const restKey = (userId, provider, index, slot = '') => `${userId}:${provider}:${index}${slot}`;
+// Free models only, paid ones only, or both.
+const slotOf = ({ free = false, paid = false }) => (free ? FREE_SLOT : paid ? PAID_SLOT : '');
 
 /**
  * This key returned a rate limit; leave it alone until `untilMs`.
  *
  * `free`: the limit was a free model's, so only free models leave the key alone.
- * The same key still reaches paid models, which are counted apart.
+ * The same key still reaches paid models, which are counted apart. `paid`: the
+ * other way round. `models`: counted on these models alone, as Google counts a
+ * project's requests, and the key still reaches every other (Task 2c).
+ *
+ * @param {string} userId @param {string} provider @param {number} index @param {number} untilMs
+ * @param {{ free?: boolean, paid?: boolean, models?: string[] | null }} [options]
  */
-export function markKeyLimited(userId, provider, index, untilMs, { free = false } = {}) {
+export function markKeyLimited(userId, provider, index, untilMs, { free = false, paid = false, models = null } = {}) {
   const until = Number(untilMs);
   if (!Number.isFinite(until)) return;
-  resting.set(restKey(userId, provider, index, free), until);
+  if (models?.length) for (const model of models) resting.set(restKey(userId, provider, index, `@${model}`), until);
+  else resting.set(restKey(userId, provider, index, slotOf({ free, paid })), until);
   sweepIfCrowded();
 }
 
-/** This key is invalid or spent. It does not come back on a timer. */
-export function markKeyDead(userId, provider, index) {
-  resting.set(restKey(userId, provider, index), Infinity);
+/** This key is invalid or spent. It does not come back on a timer. `paid`: for paid models only — its free ones still answer. */
+export function markKeyDead(userId, provider, index, { paid = false } = {}) {
+  resting.set(restKey(userId, provider, index, slotOf({ paid })), Infinity);
   sweepIfCrowded();
 }
 
@@ -542,8 +551,8 @@ function sweepIfCrowded() {
   // this is a leak guard, not a cap on how many accounts may hold keys.
 }
 
-/** Whether this key is currently resting. An elapsed cooldown has lifted. */
-function isResting(userId, provider, index, { free = false } = {}) {
+/** Whether this key is currently resting, for a free model or a paid one, and for this model. An elapsed cooldown has lifted. */
+function isResting(userId, provider, index, { free = false, model = null } = {}) {
   const slotIsResting = (slot) => {
     const until = resting.get(slot);
     if (until == null) return false;
@@ -552,7 +561,7 @@ function isResting(userId, provider, index, { free = false } = {}) {
     resting.delete(slot);
     return false;
   };
-  return slotIsResting(restKey(userId, provider, index)) || (free && slotIsResting(restKey(userId, provider, index, true)));
+  return slotIsResting(restKey(userId, provider, index)) || slotIsResting(restKey(userId, provider, index, free ? FREE_SLOT : PAID_SLOT)) || (!!model && slotIsResting(restKey(userId, provider, index, `@${model}`)));
 }
 
 /**
@@ -561,7 +570,7 @@ function isResting(userId, provider, index, { free = false } = {}) {
  * Dead keys are deliberately not counted: they have no reset, and reporting
  * `Infinity` as "try again at" would be a lie with a timestamp on it.
  */
-export function keyRestingUntil(userId, provider, { free = false, own = false } = {}) {
+export function keyRestingUntil(userId, provider, { free = false, own = false, model = null } = {}) {
   const prefix = `${userId}:${provider}:`;
   const now = Date.now();
   let soonest = null;
@@ -569,7 +578,10 @@ export function keyRestingUntil(userId, provider, { free = false, own = false } 
     if (!slot.startsWith(prefix) || until === Infinity || until <= now) continue;
     // `own`: the account's own keys only; the deployment's is the slot before the first.
     if (own && slot.startsWith(`${prefix}-1`)) continue;
-    if (!free && slot.endsWith(FREE_SLOT)) continue;
+    if (slot.endsWith(free ? PAID_SLOT : FREE_SLOT)) continue;
+    // One model's limit is another's only when it is the one asked for.
+    const of = slot.indexOf('@', prefix.length);
+    if (of > 0 && slot.slice(of + 1) !== model) continue;
     if (soonest == null || until < soonest) soonest = until;
   }
   return soonest;
@@ -611,11 +623,12 @@ export const __testing = { isResting };
  *
  * @param {string} userId
  * @param {string} provider
- * @param {{ includeResting?: boolean, free?: boolean }} [options]
- *   `free`: the call is for a free model, so a key resting for free models is left out too
+ * @param {{ includeResting?: boolean, free?: boolean, model?: string | null }} [options]
+ *   `free`: the call is for a free model, so a key resting for free models is left out too;
+ *   `model`: the model it is for, so one whose limit on that model is reached is
  * @returns `[{ key, index, shared }]`
  */
-export async function getApiKeys(userId, provider, { includeResting = false, free = false } = {}) {
+export async function getApiKeys(userId, provider, { includeResting = false, free = false, model = null } = {}) {
   const list = keyList(await storedKeys(userId), provider);
 
   const own = [];
@@ -626,7 +639,7 @@ export async function getApiKeys(userId, provider, { includeResting = false, fre
     // OpenRouter the failed request it would earn still counts against the
     // day's allowance. `includeResting` exists so a caller can tell "no keys at
     // all" apart from "none free just now" — they need very different sentences.
-    if (!includeResting && (isResting(userId, provider, index, { free }) || (free && freeSpent(entry)))) return;
+    if (!includeResting && (isResting(userId, provider, index, { free, model }) || (free && freeSpent(entry)) || capOn(entry, { free }))) return;
     // Still handed over while its account is refused, with the reason: the caller says it in plain words.
     const refused = refusedFor(entry, { free });
     own.push({ key: decrypted, index, shared: false, ...(refused ? { refused } : {}) });
@@ -637,7 +650,7 @@ export async function getApiKeys(userId, provider, { includeResting = false, fre
   const ordered = from > 0 ? [...own.slice(from), ...own.slice(0, from)] : own;
 
   const environment = process.env[ENV_KEYS[provider]];
-  if (environment && (includeResting || !isResting(userId, provider, -1, { free }))) {
+  if (environment && (includeResting || !isResting(userId, provider, -1, { free, model }))) {
     ordered.push({ key: environment, index: -1, shared: true });
   }
   return ordered;
@@ -682,6 +695,7 @@ const keyMeta = (meta = {}) => ({
   ...(typeof meta.freeUntil === 'string' && Number.isFinite(Date.parse(meta.freeUntil)) ? { freeUntil: meta.freeUntil } : {}),
   ...(Array.isArray(meta.modelsOff) && Number.isFinite(Date.parse(meta.modelsOffAt)) ? { modelsOff: meta.modelsOff.map((id) => String(id).slice(0, 120)).slice(0, 100), modelsOffAt: String(meta.modelsOffAt) } : {}),
   ...(meta.refused && ['card', 'github', 'terms'].includes(meta.refused.why) && Number.isFinite(Date.parse(meta.refused.until)) ? { refused: { why: meta.refused.why, until: String(meta.refused.until) } } : {}),
+  ...(meta.cap && ['key', 'budget'].includes(meta.cap.why) && Number.isFinite(Date.parse(meta.cap.until)) ? { cap: { why: meta.cap.why, until: String(meta.cap.until), stated: meta.cap.stated === true, free: meta.cap.free === true } } : {}),
 });
 
 // A key whose provider refused its account until the account does something (a card, GitHub, the
@@ -698,6 +712,17 @@ const refusedFor = (entry, { free }, now = Date.now()) => {
 // kept beside the key, so no instance asks it for a free model again before then (Runcrate's guard
 // answers a key refused more than 20 times a minute with a wait of 300 s or more).
 const freeSpent = (entry, now = Date.now()) => typeof entry?.freeUntil === 'string' && Date.parse(entry.freeUntil) > now;
+
+// A key whose own spending limit, or a budget set for it, is spent (Task 2c): until the moment its provider gave, or the one this
+// app asks again at where it gave none (`stated`). Kept beside the key like the free allowance above, for the kind of model it was
+// said of: a limit on spending stops the paid ones.
+const capOn = (entry, { free }, now = Date.now()) => (entry?.cap && entry.cap.free === free && Date.parse(entry.cap.until) > now ? { why: entry.cap.why, until: Date.parse(entry.cap.until), stated: entry.cap.stated === true } : null);
+
+/** The first of this account's own caps to come back, for a free model or a paid one, or null. */
+export async function keyCap(userId, provider, { free = false } = {}) {
+  const caps = keyList(await storedKeys(userId), provider).map((entry) => capOn(entry, { free })).filter((cap) => cap !== null);
+  return caps.length ? caps.reduce((a, b) => (b.until < a.until ? b : a)) : null;
+}
 
 /** When the first of this account's own keys whose free allowance is spent comes back, or null. */
 export async function keyFreeUntil(userId, provider) {

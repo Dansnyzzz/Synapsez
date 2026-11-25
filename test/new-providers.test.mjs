@@ -393,7 +393,7 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     check(`${id}:   inside a tool, without its name`, modelFailure(paidTurn.error).message === "This model is not free on the user's key. Use a free model, or tell the user it needs credit.");
   }
   const openrouter402 = classify(Object.assign(new Error('Insufficient credits'), { status: 402, error: { message: 'Insufficient credits' } }), 'openrouter');
-  check('OpenRouter\'s 402 is still a spent balance: the key is done', openrouter402.kind === 'KEY_DEAD', JSON.stringify(openrouter402));
+  check('OpenRouter\'s 402 with no cause named: its paid models are done, not the key', openrouter402.kind === 'UNPAID', JSON.stringify(openrouter402));
 
   // What the account must do, said with what to do.
   const accountCases = [

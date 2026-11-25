@@ -219,7 +219,8 @@ section('each free-tier rejection is read for what it is');
   const exhausted = Object.assign(new Error('no free model'), { status: 402, code: 'free_quota_exhausted', error: { code: 'free_quota_exhausted' } });
   check('orcarouter/free finding nothing does not condemn the key', classify(exhausted).kind === 'UPSTREAM');
   const broke = Object.assign(new Error('out of credits'), { status: 402, code: 'insufficient_user_quota', error: { code: 'insufficient_user_quota' } });
-  check('a workspace out of credit still does', classify(broke).kind === 'KEY_DEAD');
+  // Task 2c: its free models never draw on the wallet (its errors page, 2026-11-24), so the key is good.
+  check('a workspace out of credit does not either: its free models still answer', classify(broke).kind === 'REFUSED' && classify(broke).why === 'credits');
 }
 
 section('the provider is wired into the app');

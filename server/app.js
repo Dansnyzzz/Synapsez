@@ -2777,8 +2777,9 @@ export function createApp() {
         });
       } catch (err) {
         log.error('turn failed', err, { ms: since(started) });
-        // A code the browser acts on, where there is one (`rate_limited`: every key resting — UX-024).
-        emit('error', { message: readableFailure(err), ...(err?.code === 'rate_limited' ? { code: err.code } : {}) });
+        // A code the browser acts on, where there is one (`rate_limited`: every key resting — UX-024; `capped`, `declined`,
+        // `too_costly`: the same press would be told the same, so Continue is not offered — Task 2c).
+        emit('error', { message: readableFailure(err), ...(['rate_limited', 'capped', 'declined', 'too_costly'].includes(err?.code) ? { code: err.code } : {}) });
         emit('done', { stopReason: 'error' });
       } finally {
         log.info('turn ended', { ms: since(started) });

@@ -28,13 +28,21 @@ import { periodOf } from '../freeTierPeriod.js';
  *   `ok`: true the key works, false it is refused, null it could not be asked — and `why` what its
  *   provider says must be done first (`keyAnswer`).
  * @typedef {(url: string, headers: Record<string, string>) => Promise<Response>} KeyGet
- * @typedef {{ kind: 'spent' | 'busy' | 'key' | 'refused' | 'unavailable' | 'fatal', retryAfterMs?: number, resetsAt?: 'monday' | '00:00Z', until?: number, stated?: boolean, saturated?: boolean, overloaded?: boolean, length?: boolean, why?: string, expired?: boolean, code?: string, unique?: boolean }} ErrorReading
+ * @typedef {{ kind: 'spent' | 'busy' | 'key' | 'refused' | 'unavailable' | 'fatal' | 'declined' | 'capped' | 'unpaid', retryAfterMs?: number, resetsAt?: 'monday' | '00:00Z', until?: number, stated?: boolean, saturated?: boolean, overloaded?: boolean, length?: boolean, why?: string, expired?: boolean, code?: string, unique?: boolean, freeOnly?: boolean, freeToo?: boolean, paidOnly?: boolean, alternative?: string, models?: string[], day?: { limit: number | null } }} ErrorReading
  *   `resetsAt`: a spent free allowance, and when it comes back (`until`, epoch ms, when the
  *   provider said; `stated`, that it is the provider's own date and not one held back here). `saturated`: the provider's capacity, not this key's window. `overloaded`:
  *   the provider says it is busy. `length`: refused for the request's length. `why`: a refusal
  *   said in plain words — of this model ('model'), of this account until it does something
- *   ('card', 'github', 'terms'), of a prompt too long for free ('too_long'); for `unavailable`,
- *   a model turned off ('off') or a free tier paused ('paused'). `expired`: a key past its date.
+ *   ('card', 'github', 'terms'), of a prompt too long for free ('too_long'), of a balance that does
+ *   not cover it ('credits'; `freeToo`, where a balance below nothing stops its free models too), of
+ *   what the key may do ('permission', 'not_allowed'), of billing a Google key lacks ('billing'); for
+ *   `unavailable`, a model turned off ('off'), not live yet ('not_yet', and the `alternative` its
+ *   provider names) or a free tier paused ('paused'). `declined`: this message, whatever key or
+ *   provider it is sent by — a content filter ('content'), the model itself ('refusal'), a rule the
+ *   account set ('guardrail') — or this one request, for what it may cost ('too_costly'). `capped`:
+ *   a limit somebody set on the key ('key') or a budget ('budget'), spent `until`. `unpaid`: a 402
+ *   that names no cause. `freeOnly`, `paidOnly`: which models it is said of. `models`: the models a
+ *   limit is counted on, and no others; `day`: that it is a day's, and how many. `expired`: a key past its date.
  *   `code`: the provider's own name for it. `unique`: a name no one else uses — only such a
  *   reading is taken from an error whose provider is not known (providers/index.js `classify`).
  * @typedef {object} ProviderEntry
@@ -112,7 +120,7 @@ function byStatus(status) {
 }
 
 // A duration as a rate-limit header writes one ("60s", "1m0s", "500ms"), in milliseconds, or null.
-function durationMs(value) {
+export function durationMs(value) {
   const text = String(value ?? '').trim();
   if (!text) return null;
   if (/^\d+(?:\.\d+)?$/.test(text)) return Number(text) * 1000;
@@ -186,6 +194,32 @@ export function statedWait(header, now = Date.now()) {
 
 const waitIn = (headers) => statedWait((name) => headerIn(headers, name));
 
+const textOf = (value) => (typeof value === 'string' ? value : '');
+// What is inside `error.metadata`, where a refusal has any.
+const metadataOf = (error) => (error?.metadata && typeof error.metadata === 'object' ? error.metadata : {});
+// The HTTP status a failure would have had, where its body carries one as its code (OpenRouter's): the only one there is for a
+// failure inside a reply, whose line had already said 200 (Task 2c).
+export const statusIn = (error) => (Number.isInteger(error?.code) && error.code >= 400 && error.code < 600 ? error.code : 0);
+
+// How long a key may be held back on a date a provider gave: no limit here is set for more than a month.
+const LONGEST_CAP_MS = 32 * 86_400_000;
+// A cap's reset, where it gave one that is still to come: kept, and said as its own only when it is the date it gave.
+const capUntil = (at, now = Date.now()) => {
+  if (at == null || !(at > now)) return {};
+  const until = Math.min(at, now + LONGEST_CAP_MS);
+  return { until, stated: until === at };
+};
+// The instant a message carries ("resets at 2026-12-01T00:00:00Z", "… 2026-12-01 00:00 UTC"), read as UTC; null without one.
+const instantIn = (message) => {
+  const found = /(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)/.exec(message);
+  return found ? moment(`${found[1]}T${found[2]}Z`) : null;
+};
+const firstOfNextMonth = (now = new Date()) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+// A reset this far off is an allowance that comes back, not a limit to wait out.
+const FAR_MS = 3_600_000;
+// A model id a provider named, to be said to a person: an id's own characters and no more.
+const modelIdIn = (value) => (/^[\w.:/@-]{1,120}$/.test(textOf(value)) ? value : null);
+
 // When a spent free allowance comes back: the next Monday at 00:00 UTC, or the next 00:00 UTC.
 export const resetMoment = (resetsAt, now = new Date()) => periodOf(resetsAt === 'monday' ? 'week' : 'day', now).ends;
 
@@ -240,6 +274,22 @@ const COARENA_BASE = 'https://coarena.ai/api/v1';
 // The values below are what the code said before the table existed; test/provider-registry
 // pins each one. A limit is the provider's published figure as the app already states it
 // (usage-math.js, the guide's `onb.3.limits`), not a measurement.
+// OpenRouter's typed errors by the status each maps to (its errors page, read 2026-11-24), for one that arrives without a code.
+const OPENROUTER_TYPES = {
+  authentication: 401,
+  payment_required: 402,
+  permission_denied: 403,
+  content_policy_violation: 403,
+  refusal: 403,
+  rate_limit_exceeded: 429,
+  server: 500,
+  unmapped: 500,
+  provider_unavailable: 502,
+  provider_overloaded: 503,
+  timeout: 504,
+};
+const OPENROUTER_CAPS = { openrouter_guardrail_budget: 'budget', openrouter_workspace_budget: 'budget', openrouter_key_limit: 'key' };
+
 const OPENROUTER = {
   id: 'openrouter',
   ...factsOf('openrouter'),
@@ -251,7 +301,41 @@ const OPENROUTER = {
   isFree: pricedAtNothing,
   // Free models: 20 requests a minute, and a day's allowance counted from midnight UTC.
   limits: { kind: 'daily', resetsAt: '00:00Z', perMinute: 20 },
-  readsError: (status) => byStatus(status),
+  // Most of its 402s and 403s say nothing of the key (its errors and limits pages, read 2026-11-24): what one means is in
+  // `error.metadata` — `limit_source`, `error_type`, `reason` — and a key is refused by a 401 alone (Task 2c).
+  readsError(status, body, headers) {
+    const error = errorOf(body);
+    const meta = metadataOf(error);
+    const type = textOf(meta.error_type);
+    const source = textOf(meta.limit_source);
+    // Inside a reply there is no status of its own: the key was taken before the line said 200.
+    const inside = !status;
+    const at = status || statusIn(error) || OPENROUTER_TYPES[type] || 0;
+    if (type === 'refusal') return { kind: 'declined', why: 'refusal', code: type };
+    if (type === 'content_policy_violation' || (at === 403 && (Array.isArray(meta.reasons) || typeof meta.flagged_input === 'string'))) return { kind: 'declined', why: 'content', code: 'content_policy_violation' };
+    // A budget or the key's own limit, spent: "resets_at", an ISO instant, or null for one that never does.
+    if (Object.hasOwn(OPENROUTER_CAPS, source)) return { kind: 'capped', why: OPENROUTER_CAPS[source], ...capUntil(moment(meta.resets_at)), code: source, unique: true };
+    if (at === 403 && (Array.isArray(meta.patterns) || /^Request blocked\b/i.test(textOf(error.message)))) return { kind: 'declined', why: 'guardrail', code: 'guardrail' };
+    if (at === 402) {
+      // This one request may cost more than the balance covers: retrying it "will not help".
+      if (meta.reason === 'weight_exceeds_budget') return { kind: 'declined', why: 'too_costly', code: 'weight_exceeds_budget', unique: true };
+      // Too much running at once, on an account that has the money: the header says when to ask again.
+      if (source === 'openrouter_in_flight_budget') return { kind: 'busy', retryAfterMs: waitIn(headers) ?? 15_000, paidOnly: true, code: source, unique: true };
+      if (source === 'openrouter_credits' || inside) return { kind: 'refused', why: 'credits', freeToo: true, code: source || 'payment_required', ...(source ? { unique: true } : {}) };
+      return { kind: 'unpaid' };
+    }
+    if (at === 403) return { kind: 'refused', why: 'permission', code: type || 'permission_denied' };
+    if (at === 401) return inside ? null : { kind: 'key' };
+    if (at === 429) {
+      const wait = waitIn(headers);
+      // Its own limit on free models, in its own header, hours away: the day's allowance, and when it comes back.
+      const reset = Number(headerIn(headers, 'x-ratelimit-reset'));
+      if (wait != null && wait >= FAR_MS && reset > 1e12) return { kind: 'spent', resetsAt: '00:00Z', until: reset, stated: true, freeOnly: true };
+      return { kind: 'busy', ...(wait != null ? { retryAfterMs: wait } : {}) };
+    }
+    if (type === 'provider_overloaded') return { kind: 'busy', saturated: true, overloaded: true, code: type };
+    return null;
+  },
   // Only as Strict: asked per request for zero-retention endpoints (googleData.js).
   mayReceiveGoogleData: true,
   offeredInSettings: true,
@@ -323,6 +407,23 @@ const ORCAROUTER = {
       const wait = waitIn(headers);
       return { kind: 'busy', saturated: true, code: 'free_quota_exhausted', unique: true, ...(wait != null ? { retryAfterMs: wait } : {}) };
     }
+    const code = textOf(error?.code);
+    const message = textOf(error?.message);
+    // Out of credit: its paid models stop, and its free ones never draw on the wallet.
+    if (code === 'insufficient_user_quota') return { kind: 'refused', why: 'credits', code, unique: true };
+    // "Which 403 is it?" (its errors page, read 2026-11-24): topping up fixes some and does nothing for others, and none but the
+    // key's own address list is the key's. Messages may be localised: a code, a stable prefix, or the instant in it, is read.
+    const cycle = /^token cycle spend limit reached\b/i.test(message);
+    if (cycle || (code === 'access_denied' && instantIn(message) != null)) return { kind: 'capped', why: 'key', ...capUntil(instantIn(message)), code: 'token_cycle_spend_limit', ...(cycle ? { unique: true } : {}) };
+    if (code === 'pre_consume_token_quota_failed') return { kind: 'capped', why: 'key', code, unique: true };
+    // A member's or an agent's monthly budget. It names no date: months here start on the 1st, UTC (its key-limits page).
+    if (code === 'budget_exceeded') return { kind: 'capped', why: 'budget', until: firstOfNextMonth(), code };
+    if (code === 'model_not_yet_available' || status === 425) return { kind: 'unavailable', why: 'not_yet', ...(modelIdIn(metadataOf(error).closest_live_alternative) ? { alternative: metadataOf(error).closest_live_alternative } : {}), code: 'model_not_yet_available', unique: true };
+    if (/^(?:prompt_blocked|sensitive_words_detected|violation_fee\b)/.test(code)) return { kind: 'declined', why: 'content', code };
+    if (/^(?:guardrail_blocked|firewall_blocked|firewall_approval_pending)$/.test(code)) return { kind: 'declined', why: 'guardrail', code };
+    if (/^This token has no access to model\b/i.test(message)) return { kind: 'refused', why: 'not_allowed', code: 'model_not_on_key', unique: true };
+    if (status === 403) return code === 'access_denied' ? { kind: 'key', code } : { kind: 'refused', why: 'permission', ...(code ? { code } : {}) };
+    if (status === 402) return { kind: 'refused', why: 'credits', ...(code ? { code } : {}) };
     return byStatus(status);
   },
   // No per-request switch keeps what it is sent out of training.

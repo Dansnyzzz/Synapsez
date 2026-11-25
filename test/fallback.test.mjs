@@ -308,23 +308,28 @@ section('the rotation reacts to what actually came out');
       { emit: [{ type: 'text', delta: 'hi' }, { type: 'done', stopReason: 'end_turn' }] },
     ]);
     check('thinking alone does not pin the turn to a dead key', run.seen.length === 2);
-    check('no prose was discarded, so no retry event', !run.events.some((e) => e.type === 'retry'));
+    // Task 2c: nothing already shown is shown twice, reasoning included — the first attempt's is cleared before the second's.
+    check('the abandoned reasoning is cleared before the next attempt draws its own', run.events.findIndex((e) => e.type === 'retry') === 1 + run.events.findIndex((e) => e.type === 'notice'), run.events.map((e) => e.type).join(','));
   }
 
-  // The case that used to end the turn and make somebody type "continue".
-  // Prose was on screen, so the restart has to say so.
+  // Words of an answer are on the screen: nothing is started over them, on this key or the next (Task 2c). They used to be
+  // thrown away and written again on another key; now they stay, and the answer is said to have been cut off.
   {
     const run = await drive([
       { emit: [{ type: 'text', delta: 'half a sen' }], throw: err(429, 'Rate limit') },
       { emit: [{ type: 'text', delta: 'a whole answer' }, { type: 'done', stopReason: 'end_turn' }] },
     ]);
-    check('a limit mid-answer still rotates', run.seen.length === 2);
-    check('and announces the discard', run.events.some((e) => e.type === 'retry'));
-    check(
-      'the retry is announced before the replacement text',
-      run.events.findIndex((e) => e.type === 'retry') <
-        run.events.findLastIndex((e) => e.type === 'text'),
-    );
+    check('a limit mid-answer ends the answer, and asks no other key', run.seen.length === 1 && run.error?.code === 'cut_off', `${run.seen.join(',')} ${run.error?.message}`);
+    check('  what was said stays said: no retry event', !run.events.some((e) => e.type === 'retry') && run.events.filter((e) => e.type === 'text').length === 1);
+    check('  and no reply ends as if it had finished', !run.events.some((e) => e.type === 'done') && /broke off before this answer was finished/.test(run.error?.message || ''), run.error?.message);
+  }
+  // Whitespace is not a word: a model that opens with a blank line has said nothing yet.
+  {
+    const run = await drive([
+      { emit: [{ type: 'text', delta: '\n\n' }], throw: err(503, 'Service unavailable') },
+      { emit: [{ type: 'text', delta: 'an answer' }, { type: 'done', stopReason: 'end_turn' }] },
+    ]);
+    check('a blank line alone does not end the attempts, and is cleared', run.seen.length === 2 && run.error === null && run.events.some((e) => e.type === 'retry'), `${run.seen.length} ${run.error?.message}`);
   }
 
   // A broken request is broken on every key. Walking the rest turns one clear

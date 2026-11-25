@@ -137,6 +137,7 @@ export const vi = {
   'bots.notice.time': 'Hết thời gian cho tin nhắn này. Nhắn tiếp để làm tiếp.',
   'bots.notice.approval': '{name} đã dừng: bước tiếp theo cần bạn đồng ý, mà nhóm chat thì không làm được. Hãy hỏi nó trong cuộc trò chuyện riêng.',
   'bots.notice.failed': '{name} không trả lời được.',
+  'bots.notice.cutOff': '{name} bị ngắt giữa chừng, câu trả lời trên chưa xong.',
   'bots.notice.made': "Đã tạo nhóm chat với {names}.",
   'bots.notice.joined': "{name} đã vào nhóm.",
   'bots.notice.left': "{name} đã rời nhóm.",
@@ -936,6 +937,14 @@ export const vi = {
     'Bộ lọc nội dung của nhà cung cấp đã chặn câu trả lời này. Phần bạn thấy chỉ là phần lọt qua được.',
   'stop.recitation':
     'Dừng lại vì câu trả lời đang chép lại tài liệu nguồn quá sát. Hỏi lại bằng lời của bạn thì thường sẽ qua.',
+  'stop.blocked':
+    'Hệ thống an toàn của nhà cung cấp đã chặn tin nhắn này trước khi model đọc được, nên không có câu trả lời. Hãy đổi nội dung, hoặc chọn model khác.',
+  'stop.language':
+    'Model dừng lại vì câu trả lời này cần một ngôn ngữ mà nó không viết được. Hãy hỏi bằng ngôn ngữ khác, hoặc chọn model khác.',
+  'stop.cut_off':
+    'Nhà cung cấp ngắt giữa chừng khi câu trả lời này chưa xong. Phần bạn thấy là phần đã nhận được — bấm Tiếp tục để viết tiếp từ đây.',
+  'stop.tool_broken':
+    'Lệnh gọi công cụ của model bị hỏng nên không được chạy, và câu trả lời này chưa xong. Bấm Tiếp tục để làm tiếp từ đây.',
   'stop.unknown': 'Nhà cung cấp kết thúc câu trả lời này mà không nói lý do.',
   'stop.max_steps':
     'Dừng ở đây vì lượt này đã dùng hết số bước công cụ được phép. Không có gì hỏng — bấm Tiếp tục để chạy tiếp từ đúng chỗ này, hoặc nâng giới hạn trong Cài đặt → Hành vi.',

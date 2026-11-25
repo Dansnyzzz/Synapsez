@@ -852,9 +852,12 @@ export async function auditCatalog(userId, { timeoutMs = 20_000 } = {}) {
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
           const res = await PROBES[provider](key.key, entry.model, controller.signal);
-          if (res.ok) return { ...summarise(entry), state: 'ok', reason: '' };
+          // An answered line is not an answer: OpenRouter's says 200 as soon as a request is accepted, and a failure after that
+          // is a body with an error in it and no reply (its errors page, read 2026-11-24).
+          const said = res.ok ? await res.clone().json().catch(() => null) : null;
+          if (res.ok && !said?.error && !said?.choices?.[0]?.error) return { ...summarise(entry), state: 'ok', reason: '' };
 
-          const reason = await reasonFrom(res);
+          const reason = res.ok ? String((said.error || said.choices[0].error).message || 'The reply ended in an error.').split('\n')[0].slice(0, 200) : await reasonFrom(res);
           // 404 and "no longer available" are the model being gone; 401/402/429
           // are the key, and saying which is the difference between changing a
           // model and topping up an account.

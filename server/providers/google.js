@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
-import { normaliseStop } from './stop.js';
+import { normaliseStop, callsMayRun, brokenStream } from './stop.js';
 
 /**
  * The effort dial, in Gemini's units.
@@ -212,9 +212,12 @@ export async function* streamGoogle({
   /** The most recent thought signature seen, for the call it belongs to. */
   let signature = null;
 
-  for await (const chunk of stream) {
+  for await (const chunk of chunksOf(stream)) {
     const candidate = chunk.candidates?.[0];
     if (candidate?.finishReason) stopReason = candidate.finishReason;
+    // The message itself blocked: no candidate, and so no finish reason. Read as a dropped stream, it was asked for again
+    // and blocked again (Task 2c).
+    else if (!candidate && !stopReason && chunk.promptFeedback?.blockReason) stopReason = 'PROMPT_BLOCKED';
     if (chunk.usageMetadata) usage = readUsage(chunk.usageMetadata);
 
     for (const part of candidate?.content?.parts || []) {
@@ -256,15 +259,33 @@ export async function* streamGoogle({
     }
   }
 
+  if (signal?.aborted && stopReason == null) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+  // "If empty, the model has not stopped generating the tokens" (its SDK's types). So without a reason the stream was lost —
+  // or failed inside: the SDK (2.20.0) drops an `error` sent as one of the stream's own events, and says nothing.
+  if (stopReason == null) throw brokenStream(null, { usage });
+  const stop = normaliseStop(stopReason);
+  // Broken off by Google itself, or a call the model got wrong. Not asked for again here: on the free tier each request is
+  // one of twenty a day, and Continue is one press.
+  if (stop.kind === 'cut_off' || stop.kind === 'tool_broken') throw brokenStream(null, { ended: stop.kind, usage });
+
   yield {
     type: 'done',
     stopReason,
     // `SAFETY`, `RECITATION` and `MAX_TOKENS` all end a reply early, and all
     // three used to reach the browser looking like a finished answer.
-    stop: normaliseStop(stopReason),
-    toolCalls,
+    stop,
+    toolCalls: callsMayRun(stop.kind) ? toolCalls : [],
     usage,
   };
+}
+
+// The reply's chunks, with a failure after it was accepted marked as one (Task 2c): the SDK throws what it can see of it.
+async function* chunksOf(stream) {
+  try {
+    yield* stream;
+  } catch (err) {
+    throw brokenStream(err);
+  }
 }
 
 /** Exposed so the suite can assert what Gemini is actually handed. */

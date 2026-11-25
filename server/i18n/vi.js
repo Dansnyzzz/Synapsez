@@ -1007,7 +1007,72 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     '{0}: hạn mức miễn phí của tuần này đã dùng hết. Hạn mức có lại lúc {1}.',
   "{0}: today's free allowance is used. It comes back after 00:00 UTC, {1}.":
     '{0}: hạn mức miễn phí của hôm nay đã dùng hết. Hạn mức có lại sau 00:00 UTC, {1}.',
+  "{0}: today's free allowance is used. It comes back {1}.":
+    '{0}: hạn mức miễn phí của hôm nay đã dùng hết. Hạn mức có lại lúc {1}.',
+  "{0}: this model's free requests for the day are used, {1} of them. It is asked again after {2}.":
+    '{0}: model này đã dùng hết {1} lượt miễn phí trong ngày. Sẽ hỏi lại sau {2}.',
+  "{0}: this model's free requests for the day are used. It is asked again after {1}.":
+    '{0}: model này đã dùng hết lượt miễn phí trong ngày. Sẽ hỏi lại sau {1}.',
   '{0} is busy right now. Try again shortly.': '{0} đang bận. Hãy thử lại sau giây lát.',
+  // The same, said to the model about one it called inside a tool (tools/plainFailure.js).
+  "This model's free allowance for today is used, and it comes back later. Do not try it again now; tell the user, or use another model.":
+    'Hạn mức miễn phí của model này hôm nay đã dùng hết, lát nữa sẽ có lại. Đừng thử lại bây giờ; hãy nói với người dùng, hoặc dùng model khác.',
+  'The model broke off before it finished. Try once more, or with a smaller request.':
+    'Model bị ngắt trước khi xong. Hãy thử thêm một lần, hoặc với yêu cầu nhỏ hơn.',
+  'The model declined this request. Do not send it again as it is: say it another way, or use another model.':
+    'Model từ chối yêu cầu này. Đừng gửi lại y nguyên: hãy diễn đạt khác đi, hoặc dùng model khác.',
+  "This request may cost more than the credit on the user's key covers. Make it smaller, or tell the user to add credit.":
+    'Yêu cầu này có thể tốn hơn số credit trên key của người dùng. Hãy làm nhỏ lại, hoặc nói người dùng nạp credit.',
+  "The spending limit on the user's key is reached. Use another model, or tell the user to check the key's limit on its provider's site.":
+    'Key của người dùng đã chạm giới hạn chi tiêu. Hãy dùng model khác, hoặc nói người dùng kiểm tra giới hạn của key trên trang của nhà cung cấp.',
+  "The user's key has no credit for this model. Use a free model, or tell the user it needs credit.":
+    'Key của người dùng không có credit cho model này. Hãy dùng một model miễn phí, hoặc nói với người dùng là cần nạp credit.',
+  "The user's key may not use this model. Use another model, or tell the user to check the key in Settings → Providers.":
+    'Key của người dùng không được phép dùng model này. Hãy dùng model khác, hoặc nói người dùng kiểm tra key trong Cài đặt → Nhà cung cấp.',
+  "This model is not on the free tier of the user's key. Use another model, or tell the user the key needs billing for it.":
+    'Model này không có trong gói miễn phí của key người dùng. Hãy dùng model khác, hoặc nói người dùng là key cần bật thanh toán.',
+  // An answer its provider broke off, and what it says of a message or of a key that is good (providers/index.js, Task 2c).
+  'The reply stopped before it was finished.': 'Câu trả lời dừng lại khi chưa xong.',
+  'The reply ended in an error.': 'Câu trả lời kết thúc bằng một lỗi.',
+  '{0} broke off before it answered. Try again, or pick another model.': '{0} bị ngắt trước khi trả lời. Hãy thử lại, hoặc chọn model khác.',
+  '{0} broke off before this answer was finished.': '{0} bị ngắt giữa chừng khi câu trả lời này chưa xong.',
+  '{0} is busy, and broke off before this answer was finished.': '{0} đang bận và bị ngắt giữa chừng khi câu trả lời này chưa xong.',
+  '{0} reached a limit, and broke off before this answer was finished.': '{0} đã chạm giới hạn và bị ngắt giữa chừng khi câu trả lời này chưa xong.',
+  "{0}: the model's call to a tool came out broken, so it was not run and this answer is not finished.":
+    '{0}: lệnh gọi công cụ của model bị hỏng nên không được chạy, và câu trả lời này chưa xong.',
+  'This request may cost more than the credit on {0} covers. Shorten the conversation, or add credit there.':
+    'Yêu cầu này có thể tốn hơn số credit trên {0}. Hãy rút ngắn cuộc trò chuyện, hoặc nạp thêm credit ở đó.',
+  'A rule set on the {0} account blocked this message. Change the message, or the rule there.':
+    'Một quy tắc đặt trên tài khoản {0} đã chặn tin nhắn này. Hãy đổi tin nhắn, hoặc đổi quy tắc ở đó.',
+  'The model declined to answer this through {0}. Say it another way, or pick another model.':
+    'Model từ chối trả lời yêu cầu này qua {0}. Hãy diễn đạt khác đi, hoặc chọn model khác.',
+  '{0} declined this message: a content filter flagged it. Change what it says, or pick another model.':
+    '{0} từ chối tin nhắn này: bộ lọc nội dung đã gắn cờ. Hãy đổi nội dung, hoặc chọn model khác.',
+  '{0}: this key has reached its own spending limit, which resets {1}. Raised before then, the key is asked again once it is removed and added again in Settings → Providers.':
+    '{0}: key này đã chạm giới hạn chi tiêu riêng của nó, giới hạn được đặt lại lúc {1}. Nếu bạn nâng giới hạn trước lúc đó, hãy xoá key rồi thêm lại trong Cài đặt → Nhà cung cấp để dùng ngay.',
+  '{0}: this key has reached its own spending limit, and no date was given for it. Raise it on {1}. Ephapse asks again after {2}, or as soon as this key is removed and added again in Settings → Providers.':
+    '{0}: key này đã chạm giới hạn chi tiêu riêng của nó, và không có ngày đặt lại. Hãy nâng giới hạn trên {1}. Ephapse sẽ hỏi lại sau {2}, hoặc ngay khi bạn xoá key này rồi thêm lại trong Cài đặt → Nhà cung cấp.',
+  '{0}: the budget this key spends from is used up. It resets {1}, unless whoever set it raises it.':
+    '{0}: ngân sách mà key này dùng đã hết. Ngân sách được đặt lại lúc {1}, trừ khi người đặt nâng lên.',
+  '{0}: the budget this key spends from is used up, and no date was given for it. Whoever set it can raise it. Ephapse asks again after {1}.':
+    '{0}: ngân sách mà key này dùng đã hết, và không có ngày đặt lại. Người đặt ngân sách có thể nâng lên. Ephapse sẽ hỏi lại sau {1}.',
+  '{0}: the balance on this account is below zero, which stops its free models too. Add credit there.':
+    '{0}: số dư của tài khoản này đang âm nên cả model miễn phí cũng bị dừng. Hãy nạp credit ở đó.',
+  'The credit on {0} does not cover this model. Add credit there, or pick a free model.':
+    'Credit trên {0} không đủ cho model này. Hãy nạp credit ở đó, hoặc chọn một model miễn phí.',
+  '{0} asked to be paid for this free model. Add credit there, or pick another model.':
+    '{0} đòi trả tiền cho model miễn phí này. Hãy nạp credit ở đó, hoặc chọn model khác.',
+  'This key is not allowed to do this on {0}. Check what the key may use there, or pick another model.':
+    'Key này không được phép làm việc này trên {0}. Hãy kiểm tra quyền của key ở đó, hoặc chọn model khác.',
+  "This key's list of allowed models on {0} does not have this one. Add it there — a router is added by its own name — or pick another model.":
+    'Danh sách model được phép của key này trên {0} không có model này. Hãy thêm vào đó — bộ định tuyến phải thêm bằng chính tên của nó — hoặc chọn model khác.',
+  "{0} is not on {1}'s free tier, so the deployment's key cannot run it. Add your own key with billing on in Settings → Providers, or pick another model.":
+    '{0} không có trong gói miễn phí của {1}, nên key của bản triển khai không chạy được. Hãy thêm key của bạn có bật thanh toán trong Cài đặt → Nhà cung cấp, hoặc chọn model khác.',
+  "{0} is not on {1}'s free tier: it needs billing on this key's project. Turn it on there, or pick another model.":
+    '{0} không có trong gói miễn phí của {1}: cần bật thanh toán cho dự án của key này. Hãy bật ở đó, hoặc chọn model khác.',
+  'This model is announced on {0} but not live yet. Until it is, {1} suggests {2}.':
+    'Model này đã được công bố trên {0} nhưng chưa mở. Trong lúc chờ, {1} gợi ý {2}.',
+  'This model is announced on {0} but not live yet. Pick another model.': 'Model này đã được công bố trên {0} nhưng chưa mở. Hãy chọn model khác.',
   // Waiting for the deployment key's place in its provider's limits (providers/index.js).
   "{0}: the deployment key's free requests are used for the moment. Waiting {1}s.":
     '{0}: key của bản triển khai đã dùng hết lượt miễn phí trong lúc này. Đang chờ {1} giây.',

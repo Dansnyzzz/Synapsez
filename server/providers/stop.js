@@ -40,6 +40,10 @@
  *   recitation    Gemini stopped because the output reproduced training data
  *   stop_sequence hit a configured stop string
  *   reasoning_cut ran out of output length still reasoning: no answer yet
+ *   blocked       the message itself was blocked before the model read it
+ *   language      Gemini stopped at a language it does not write in
+ *   cut_off       the provider broke off: an error in the middle, or no end at all
+ *   tool_broken   the model's call to a tool came out broken, and was not run
  *   unknown       the provider said something we do not have a word for
  */
 export const STOP_KINDS = [
@@ -53,6 +57,10 @@ export const STOP_KINDS = [
   'max_steps',
   'token_limit',
   'reasoning_cut',
+  'blocked',
+  'language',
+  'cut_off',
+  'tool_broken',
   'unknown',
 ];
 
@@ -70,7 +78,21 @@ export const isComplete = (kind) => COMPLETE.has(kind);
  * Continue button is honest. A reply blocked by a content filter must not get
  * one: pressing it would produce the same refusal.
  */
-const RESUMABLE = new Set(['max_steps', 'token_limit', 'reasoning_cut', 'time_limit']);
+const RESUMABLE = new Set(['max_steps', 'token_limit', 'reasoning_cut', 'time_limit', 'cut_off', 'tool_broken']);
+
+// A reply its provider ended for a reason of its own, rather than finished or reached a limit: filtered, refused, blocked, or
+// broken off. Whether a call in it arrived whole is not known, so none of them is run (Task 2c). Cut at the output limit
+// keeps its own rule (agent.js), and a reason this app has no word for is not known to be one of these.
+const ENDED_EARLY = new Set(['refused', 'filtered', 'recitation', 'blocked', 'language', 'cut_off', 'tool_broken']);
+export const callsMayRun = (kind) => !ENDED_EARLY.has(kind);
+
+// Thrown by an adapter for a reply that failed after it was accepted: the line said 200, and what went wrong is inside the
+// stream, or is that it stopped. It is never a word about the key (providers/index.js `classify`). `ended`: how, where the
+// provider said so itself and asking again at once would only spend another request. `usage`: what it had stated by then.
+export function brokenStream(cause, { ended = null, usage = null } = {}) {
+  const error = cause instanceof Error ? cause : new Error('The reply stopped before it was finished.');
+  return Object.assign(error, { inStream: true, ...(ended ? { ended } : {}), ...(usage ? { usage } : {}) });
+}
 
 /** Whether a turn that stopped this way can simply be told to carry on. */
 export const isResumable = (kind) => RESUMABLE.has(kind);
@@ -112,6 +134,8 @@ const KNOWN = new Map(
     tool_calls: 'tool_use',
     function_call: 'tool_use',
     content_filter: 'filtered',
+    // OpenRouter's, on the chunk that carries an error in the middle of a stream (its errors page, read 2026-11-24).
+    error: 'cut_off',
 
     // Google
     STOP: 'end_turn',
@@ -122,10 +146,18 @@ const KNOWN = new Map(
     SPII: 'filtered',
     BLOCKLIST: 'filtered',
     IMAGE_SAFETY: 'filtered',
-    LANGUAGE: 'filtered',
-    MALFORMED_FUNCTION_CALL: 'unknown',
-    OTHER: 'unknown',
-    FINISH_REASON_UNSPECIFIED: 'unknown',
+    IMAGE_PROHIBITED_CONTENT: 'filtered',
+    IMAGE_RECITATION: 'recitation',
+    LANGUAGE: 'language',
+    MALFORMED_FUNCTION_CALL: 'tool_broken',
+    UNEXPECTED_TOOL_CALL: 'tool_broken',
+    TOO_MANY_TOOL_CALLS: 'tool_broken',
+    OTHER: 'cut_off',
+    IMAGE_OTHER: 'cut_off',
+    NO_IMAGE: 'cut_off',
+    FINISH_REASON_UNSPECIFIED: 'cut_off',
+    // `promptFeedback.blockReason`, with no candidate and so no finish reason of its own (google.js).
+    PROMPT_BLOCKED: 'blocked',
   }).map(([raw, kind]) => [raw.toLowerCase(), kind]),
 );
 
@@ -150,6 +182,13 @@ const SENTENCE = {
   recitation:
     'The model stopped because its answer was reproducing source material too closely. ' +
     'Ask for it in your own terms and it will usually go through.',
+  blocked:
+    'The provider’s safety system blocked this message before the model read it, so there is no answer. ' +
+    'Change what it says, or pick another model.',
+  language:
+    'The model stopped because this reply needed a language it does not write in. Ask in another language, or pick another model.',
+  cut_off: 'The provider broke off before this answer was finished. What you can see is what arrived.',
+  tool_broken: 'The model’s call to a tool came out broken, so it was not run and this answer is not finished.',
   unknown: 'The provider ended this reply for a reason it did not explain.',
 };
 
@@ -158,9 +197,10 @@ const SENTENCE = {
  *
  * @param raw     whatever the provider called it, or null when it said nothing
  * @param detail  extra wording from the provider (Anthropic's `stop_details`)
- * @returns {{kind: string, raw: string|null, message: string|null, detail: string|null}}
+ * @returns {{kind: string, raw: string|null, message: string|null, detail: string|null, resumable?: boolean}}
  *   `message` is null exactly when the reply is complete — so a caller can use
  *   its presence as "is there anything to say here?" without a second check.
+ *   `resumable`, where the same turn may simply be told to carry on.
  *   `detail` is the provider's own words, kept apart from `message` because the
  *   browser translates from `kind` and would otherwise discard them; it is null
  *   whenever the provider added nothing.
@@ -195,6 +235,7 @@ export function normaliseStop(raw, detail = null) {
      * interface appends it to whichever sentence it ends up showing.
      */
     detail: extra || null,
+    ...(isResumable(kind) ? { resumable: true } : {}),
   };
 }
 

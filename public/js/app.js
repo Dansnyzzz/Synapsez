@@ -2296,6 +2296,8 @@ function drawTranscript(host, messages, { live = false, open = live } = {}) {
       turn.hydrate(m, resultsByCallId, { pending: live && i === newest, endsTurn: !next || next.role === 'user' });
       for (const [id, handle] of turn.waiting) state.waitingCalls.set(id, handle);
       if (i === newest) newestTurn = { turn, id: m.id };
+      // Its provider broke off, and nothing has been said since: not finished, and one press carries on from here (Task 2c).
+      if (m.cutOff && !live && m === messages.at(-1)) into.append(stopNote('cut_off', t('stop.cut_off'), continueHere));
     }
   });
   // A drawing held back for a redraw that never came is shown, in every turn that is over.
@@ -4711,6 +4713,11 @@ async function streamOnce(run, decision, answers, handoff = false) {
           // way until then, so it is not offered; the usage line says the rest (UX-024).
           if (code === 'rate_limited') {
             usageAlert.refresh({ soon: true });
+            return;
+          }
+          // The same press would be told the same: what to do is said, and no Continue beside it (Task 2c).
+          if (code === 'capped' || code === 'declined' || code === 'too_costly') {
+            noteStop({ kind: code, message: said, detail: null, resumable: false }, run);
             return;
           }
           // Nothing is chosen, and nothing may be: the picker, and Continue once one is picked.

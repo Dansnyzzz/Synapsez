@@ -1166,7 +1166,7 @@ export function createBotPage({ toast, openSettings, openFeedback, openAutomatio
             if (data.message.bot) working.delete(data.message.bot);
             const said = data.message;
             if (said.bot && !said.notice) markCalled(said.bot, 'answered');
-            else if (said.params?.bot && ['failed', 'paused', 'approval'].includes(said.notice)) markCalled(said.params.bot, said.notice === 'approval' ? 'waiting' : said.notice);
+            else if (said.params?.bot && ['failed', 'cutOff', 'paused', 'approval'].includes(said.notice)) markCalled(said.params.bot, said.notice === 'approval' ? 'waiting' : said.notice === 'cutOff' ? 'failed' : said.notice);
             renderLog();
             renderWorking();
           } else if (event === 'member_start') {

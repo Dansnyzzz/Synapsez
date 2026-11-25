@@ -129,6 +129,7 @@ export const en = {
   'bots.notice.time': 'Out of time for this message. Write again to carry on.',
   'bots.notice.approval': '{name} stopped: its next step needs your yes, which a group chat cannot give. Ask it in its own chat.',
   'bots.notice.failed': '{name} could not answer.',
+  'bots.notice.cutOff': '{name} broke off before finishing that answer.',
   'bots.notice.made': "Group chat made with {names}.",
   'bots.notice.joined': "{name} joined the group.",
   'bots.notice.left': "{name} left the group.",
@@ -465,6 +466,14 @@ export const en = {
     'The provider’s content filter blocked this reply. What you can see is only the part that got through.',
   'stop.recitation':
     'Stopped because the answer was reproducing source material too closely. Ask for it in your own words and it will usually go through.',
+  'stop.blocked':
+    'The provider’s safety system blocked this message before the model read it, so there is no answer. Change what it says, or pick another model.',
+  'stop.language':
+    'The model stopped because this reply needed a language it does not write in. Ask in another language, or pick another model.',
+  'stop.cut_off':
+    'The provider broke off before this answer was finished. What you can see is what arrived — press Continue to carry on from here.',
+  'stop.tool_broken':
+    'The model’s call to a tool came out broken, so it was not run and this answer is not finished. Press Continue to carry on from here.',
   'stop.unknown': 'The provider ended this reply for a reason it did not explain.',
   'stop.max_steps':
     'Stopped here because this turn used all the tool steps it is allowed. Nothing went wrong — press Continue to carry on from exactly here, or raise the limit in Settings → Behaviour.',

@@ -398,6 +398,14 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
     const reply = [...after].reverse().find((m) => m.role === 'assistant' && String(m.text || '').trim());
     const lastUser = [...after].reverse().find((m) => m.role === 'user');
     const answer = reply && lastUser && reply.seq > lastUser.seq ? String(reply.text).trim() : '';
+    // Its provider broke off partway (Task 2c): what everybody watched arrive stays in the group, and is said not to be finished.
+    // Nobody is called by half an answer, and no hand-off counts it as one.
+    if (answer && reply.cutOff && failed) {
+      if (item.seenTo != null) await store.markGroupSeen(userId, groupId, self.id, item.seenTo);
+      await post({ role: 'assistant', text: answer, bot: self.id, ...(item.by ? { by: item.by } : {}) });
+      await notice('cutOff', `${self.name} broke off before finishing that answer.`, { bot: self.id });
+      return { message: null, outcome: 'failed' };
+    }
     const made = await store.listMadeFiles(userId, chat.id, item.since || since.toISOString()).catch(() => []);
     if (!answer && !made.length) {
       // Cut off by this segment's end rather than failed: the next segment carries it on.

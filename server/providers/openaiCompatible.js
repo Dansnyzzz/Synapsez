@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import OpenAI from 'openai';
-import { normaliseStop } from './stop.js';
+import { normaliseStop, callsMayRun, brokenStream } from './stop.js';
 import { salvageArguments } from '../../public/js/tool-aliases.js';
 import { providerEntry } from './registry.js';
 
@@ -461,6 +461,26 @@ export function privacyParams({ router, privacy }) {
 /** OpenRouter's refusal when no endpoint for the model meets that policy. */
 export const DATA_POLICY_REFUSED = /matching your data policy|no endpoints? (?:found )?(?:that )?(?:match|meet)\w* (?:your )?(?:data|privacy|zdr)/i;
 
+// The chunks of one reply, with a failure inside it thrown as one (Task 2c). The SDK (7.9.0) throws a chunk that carries
+// `error` itself, with no status, since the line had already said 200. What it lets through as any other chunk is an error
+// on the choice, and `finish_reason: "error"` with nothing beside it (OpenRouter's errors page, read 2026-11-24).
+async function* chunksOf(stream) {
+  try {
+    for await (const chunk of stream) {
+      const choice = chunk.choices?.[0];
+      if (choice?.error || choice?.finish_reason === 'error') {
+        // Words that came on the same chunk were still said.
+        if (choice.delta?.content) yield { ...chunk, choices: [{ ...choice, finish_reason: null, delta: { content: choice.delta.content } }] };
+        const said = choice.error && typeof choice.error === 'object' ? choice.error : null;
+        throw Object.assign(new Error(String(said?.message || 'The reply ended in an error.')), said ? { error: said } : {});
+      }
+      yield chunk;
+    }
+  } catch (err) {
+    throw brokenStream(err);
+  }
+}
+
 export async function* streamOpenAICompatible({
   apiKey,
   baseURL,
@@ -541,7 +561,7 @@ export async function* streamOpenAICompatible({
   /** The model that actually answered, as the router names it — a router picks one (Auto). */
   let served = null;
 
-  for await (const chunk of stream) {
+  for await (const chunk of chunksOf(stream)) {
     if (!served && typeof chunk.model === 'string' && chunk.model) served = chunk.model.slice(0, 160);
     if (chunk.usage) {
       usage = readUsage(chunk.usage);
@@ -601,6 +621,12 @@ export async function* streamOpenAICompatible({
   // reasoning with no words promoted to an answer.
   if (signal?.aborted && stopReason == null) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
 
+  // Every provider in the table says why a reply ended, and closes it with its usage. One that did neither stopped in the
+  // middle: the connection closed cleanly, which nothing above reads as a failure, and half a reply was stored as a whole one.
+  if (router && stopReason == null && !usageCloses) throw brokenStream(null, { usage });
+  // Filtered, refused: a call in such a reply may not have arrived whole, so none is read out of it.
+  const whole = callsMayRun(normaliseStop(stopReason).kind);
+
   const toolCalls = [...pending.values()].map((slot, i) => {
     let input = {};
     try {
@@ -633,8 +659,8 @@ export async function* streamOpenAICompatible({
   // Withheld text becomes calls when it parses into ones this request offered
   // and the model made no real ones; otherwise it was prose after all.
   const withheld = filter ? filter.rest() : '';
-  if (withheld) {
-    const textCalls = toolCalls.length ? [] : parseTextCalls(withheld, tools);
+  if (withheld && (whole || !TEXT_CALL_OPEN.test(withheld))) {
+    const textCalls = toolCalls.length || !whole ? [] : parseTextCalls(withheld, tools);
     if (textCalls.length) {
       toolCalls.push(...textCalls);
       stopReason = 'tool_calls';
@@ -649,7 +675,7 @@ export async function* streamOpenAICompatible({
     // `length` and `content_filter` both end a reply that is not finished, and
     // both used to arrive here looking exactly like `stop`.
     stop: normaliseStop(stopReason),
-    toolCalls,
+    toolCalls: whole ? toolCalls : [],
     usage: usage || { input: 0, output: 0 },
     ...(usageCloses ? { usageCloses: true } : {}),
     // Which model a router chose (owner, 2026-11-12: "show which model Auto answered with").

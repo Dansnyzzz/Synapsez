@@ -39,6 +39,8 @@ function limitOf(err) {
   // Only the dispatcher knows a Monday when it is one; a refusal that never passed it names no day.
   if (err?.resetsAt === 'week' || /\bfree_allowance_used\b/.test(named)) return 'weekLater';
   if (err?.resetsAt === '00:00Z') return 'day';
+  // A day's that comes back at some other hour than midnight UTC.
+  if (err?.resetsAt === 'day') return 'dayLater';
   if (/\boverloaded\b/.test(named)) return 'overloaded';
   return null;
 }
@@ -48,7 +50,7 @@ function kindOf(err) {
   const status = statusOf(err);
   const said = String(err?.message || err || '');
   const limit = limitOf(err);
-  if (limit === 'week' || limit === 'weekLater' || limit === 'day') return 'spent';
+  if (limit === 'week' || limit === 'weekLater' || limit === 'day' || limit === 'dayLater') return 'spent';
   if (limit === 'overloaded') return 'busy';
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timed? ?out|aborted/i.test(said)) return 'slow';
   if (status === 402 || /per.?day|daily|limit:? ?0\b|credits?|payment|billing|insufficient/i.test(said)) return 'spent';
@@ -111,12 +113,22 @@ export function modelFailure(err) {
     );
   }
   if (limit === 'day') return new Error("This model's free allowance for today is used, and it comes back after 00:00 UTC. Do not try it again before then; tell the user, or use another model.");
+  if (limit === 'dayLater') return new Error("This model's free allowance for today is used, and it comes back later. Do not try it again now; tell the user, or use another model.");
   if (limit === 'overloaded') return new Error('The model is busy right now. Try again shortly.');
   // Refusals of something other than the key, by the dispatcher's own codes (providers/index.js).
   if (err?.code === 'model_off' || err?.code === 'free_paused') return new Error('This model is not available right now. Use another model.');
   if (err?.code === 'model_refused') return new Error("This model is not free on the user's key. Use a free model, or tell the user it needs credit.");
   if (/^refused_(?:card|github|terms)$/.test(String(err?.code || ''))) return new Error("The user's key needs a step on its provider's site before its free models answer. Tell the user to check it in Settings → Providers.");
   if (err?.code === 'refused_too_long') return new Error('This request is too long for the free model. Use another model, or a smaller request.');
+  // What a refusal says of a key that is good, or of the message itself (Task 2c).
+  if (err?.code === 'cut_off') return new Error('The model broke off before it finished. Try once more, or with a smaller request.');
+  if (err?.code === 'declined') return new Error('The model declined this request. Do not send it again as it is: say it another way, or use another model.');
+  if (err?.code === 'too_costly') return new Error("This request may cost more than the credit on the user's key covers. Make it smaller, or tell the user to add credit.");
+  if (err?.code === 'capped') return new Error("The spending limit on the user's key is reached. Use another model, or tell the user to check the key's limit on its provider's site.");
+  if (err?.code === 'model_not_yet') return new Error('This model is not available right now. Use another model.');
+  if (err?.code === 'refused_credits' || err?.code === 'refused_payment') return new Error("The user's key has no credit for this model. Use a free model, or tell the user it needs credit.");
+  if (err?.code === 'refused_permission' || err?.code === 'refused_not_allowed') return new Error("The user's key may not use this model. Use another model, or tell the user to check the key in Settings → Providers.");
+  if (err?.code === 'refused_billing') return new Error("This model is not on the free tier of the user's key. Use another model, or tell the user the key needs billing for it.");
   if (err?.code === 'rate_limited' || statusOf(err) === 429 || /rate.?limit|too many requests/i.test(said)) {
     return new Error('The model is busy right now. Try again in a few minutes.');
   }

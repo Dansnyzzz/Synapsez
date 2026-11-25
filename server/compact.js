@@ -851,6 +851,7 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
     let stop = null;
     let ended = false;
     let closed = false;
+    try {
     for await (const ev of stream({
       userId,
       entry: writer,
@@ -886,6 +887,13 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
         if (ev.usage) spent = ev.usage;
       }
     }
+    } catch (err) {
+      // It broke off partway: a drop, and asked for once more like any other (Task 2c). Declined, it would be declined again.
+      if (err?.code === 'declined') stop = { kind: 'refused', raw: 'declined' };
+      else if (err?.code === 'cut_off' || err?.inStream) stop = { kind: 'cut_off', raw: 'error' };
+      else throw err;
+      if (err.usage) spent = err.usage;
+    }
 
     /**
      * Book it. Folding a conversation up is a full model call over the whole
@@ -918,11 +926,11 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
    * thinking less, asked for a shorter one and for all the model has; anything its provider blocked it
    * would block again. Then nothing is folded, and that is remembered and said.
    */
-  const BLOCKED = ['refused', 'filtered', 'recitation'];
+  const BLOCKED = ['refused', 'filtered', 'recitation', 'blocked', 'language'];
   const shortOf = ({ text, stop, silent, closed }, again = false) => {
     if (BLOCKED.includes(stop?.kind)) return 'stopped';
     if (['truncated', 'reasoning_cut'].includes(stop?.kind)) return 'cut';
-    if (String(stop?.raw).toLowerCase() === 'error' || (silent && !(again && closed))) return 'dropped';
+    if (['cut_off', 'tool_broken'].includes(stop?.kind) || String(stop?.raw).toLowerCase() === 'error' || (silent && !(again && closed))) return 'dropped';
     return text ? null : 'cut';
   };
   let said = await write(prompt, prefs?.effort === 'low' ? 'low' : 'medium', first);

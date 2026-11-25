@@ -2858,6 +2858,30 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         emit('done', { stopReason: 'aborted' });
         return;
       }
+      /*
+       * The answer stopped partway, with words of it on the screen. They stay — on the page, and in the conversation, marked as not
+       * finished — and the turn fails with the reason, whatever it was (Task 2c). Thrown away, as they were, the words went at a
+       * reload and the next turn paid for the same answer again; started over, they were written a second time. No call of it is
+       * kept: it was never known to have arrived whole. What came is booked as the provider stated it, else as it is estimated for
+       * a reply that was stopped. A reply being carried on that could not be asked for at all keeps its own way out, below.
+       */
+      if (String(assistant.text || '').trim() && (!continuedReply || err?.code === 'cut_off')) {
+        // Only this request's: earlier parts of a long reply were booked when they ended.
+        const unbooked = { text: assistant.text.slice(writtenBefore.length), thinking: assistant.thinking.slice(thoughtBefore.length), drafted };
+        const usage = err?.usage || stoppedUsage(unbooked, Math.min(stepInput, entry.context || Infinity), lastCall?.model === entry.id ? lastCall.usage : null);
+        assistant.model = entry.id;
+        assistant.toolCalls = [];
+        assistant.stopped = true;
+        assistant.cutOff = true;
+        assistant.text = withoutStrayTags(assistant.text);
+        const kept = await store.appendMessage(userId, chatId, assistant).catch((e) => {
+          log.error('cut-off reply not saved', e, { chatId });
+          return null;
+        });
+        if (kept) emit('message', { message: { ...assistant, seq: kept.seq } });
+        await recordUsage(userId, { chatId, model: entry.id, usage, costUsd: priceTurn(entry, usage)?.usd || 0, role: 'turn', origin: turnOrigin }).catch((e) => log.error('usage not recorded', e, { role: 'turn', model: entry.id }));
+        throw err;
+      }
       /**
        * The provider says the model is gone, before it said anything else.
        *

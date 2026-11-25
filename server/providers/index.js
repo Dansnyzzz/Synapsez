@@ -15,9 +15,12 @@ import {
   setKeyMeta,
   noteModelsOff,
   keyFreeUntil,
+  keyCap,
 } from '../settings.js';
 import { resolveModel, PROVIDERS, isFreeEntry } from './catalog.js';
-import { providerEntry, readRefusal, resetMoment, statedWait } from './registry.js';
+import { providerEntry, readRefusal, resetMoment, statedWait, statusIn } from './registry.js';
+import { readGoogleError } from './googleErrors.js';
+import { normaliseStop, callsMayRun } from './stop.js';
 import { freeTierOnly, takeProviderCall, providerSpent, markKeyRefused, REFUSAL_HOLD_MS } from '../freeTier.js';
 import { noteModelOff } from '../providerLive.js';
 import { log } from '../util/trace.js';
@@ -275,34 +278,57 @@ const TRANSIENT =
  *
  * @param {any} error
  * @param {string | null} [provider]
+ * @param {string | null} [model]  the model asked for, which a limit may be counted on
  * - `REFUSED`      — the provider refused something other than the key, said in plain words
- *                    by `why`: this model ('model'), this account until it acts ('card',
- *                    'github', 'terms'), a prompt too long for free ('too_long'). No rest, no
- *                    dead key; another key may be another account's.
- * - `UNAVAILABLE`  — the model is turned off ('off'), or the free tier paused ('paused'): the
- *                    same on every key, so said at once, and the turn may move model.
+ *                    by `why` (registry.js `ErrorReading`): this model, this account until it
+ *                    acts, a balance, what the key may do. No rest, no dead key; another key
+ *                    may be another account's.
+ * - `UNAVAILABLE`  — the model is turned off ('off') or not live yet ('not_yet'), or the free
+ *                    tier paused ('paused'): said at once, and the turn may move model.
+ * - `DECLINED`     — this message, by a filter, the model or a rule of the account's, or this one
+ *                    request for its cost. The same by any key or provider: never asked again.
+ * - `CAPPED`       — a limit set on the key, or a budget, is spent `until`. The key is good.
+ * - `UNPAID`       — a 402 that names no cause: this key's paid models are done, not its free ones.
  *
- * @returns {{ kind: string, retryAfterMs: number | null, resetsAt?: 'monday' | '00:00Z', until?: number, stated?: boolean, overloaded?: boolean, why?: string, expired?: boolean, code?: string }}
+ * What failed inside a reply (`inStream`, stop.js `brokenStream`) is read by what is in its body
+ * and is never the key's: the line had said 200 by then, so the key was good (Task 2c).
+ *
+ * @returns {{ kind: string, retryAfterMs: number | null, resetsAt?: 'monday' | '00:00Z', until?: number, stated?: boolean, overloaded?: boolean, why?: string, expired?: boolean, code?: string, freeOnly?: boolean, freeToo?: boolean, paidOnly?: boolean, alternative?: string, models?: string[], day?: { limit: number | null } }}
  */
-export function classify(error, provider = null) {
-  const status = Number(error?.status || error?.statusCode || error?.response?.status) || 0;
+export function classify(error, provider = null, model = null) {
+  const line = Number(error?.status || error?.statusCode || error?.response?.status) || 0;
+  const inBody = statusIn(error?.error) || statusIn(error);
+  // Known hosts only: what an OpenAI-compatible server of somebody's own puts inside a 200 is read by its words, as before.
+  const inside = !!error?.inStream && (provider === 'google' || !!providerEntry(provider));
+  const status = line || inBody;
   const message = String(error?.message || '').toLowerCase();
   const retryAfterMs = waitFrom(error);
 
-  const reading = readRefusal(provider, status, refusalBody(error), { get: (name) => headerOf(error, name) });
-  if (reading?.kind === 'refused' && reading.why) return { kind: 'REFUSED', retryAfterMs: null, why: reading.why, ...(reading.code ? { code: reading.code } : {}) };
+  const reading = provider === 'google' ? readGoogleError(error, model) : readRefusal(provider, inside ? 0 : status, refusalBody(error), { get: (name) => headerOf(error, name) });
+  if (reading?.kind === 'declined') return { kind: 'DECLINED', retryAfterMs: null, why: reading.why, ...(reading.code ? { code: reading.code } : {}) };
+  if (reading?.kind === 'capped') {
+    // The moment it gave, else the boundary its entry names, where it is asked again.
+    const until = reading.until ?? resetMoment(providerEntry(provider)?.limits?.resetsAt ?? '00:00Z').getTime();
+    return { kind: 'CAPPED', retryAfterMs: Math.max(1, until - Date.now()), why: reading.why, until, stated: !!reading.stated, ...(reading.code ? { code: reading.code } : {}) };
+  }
+  if (reading?.kind === 'unpaid') return { kind: 'UNPAID', retryAfterMs: null };
+  if (reading?.kind === 'refused' && reading.why) return { kind: 'REFUSED', retryAfterMs: null, why: reading.why, ...(reading.code ? { code: reading.code } : {}), ...(reading.freeToo ? { freeToo: true } : {}) };
   if (reading?.kind === 'refused') return { kind: reading.length ? 'FREE_PROMPT_CAP' : 'FREE_DENIED', retryAfterMs: null };
-  if (reading?.kind === 'unavailable') return { kind: 'UNAVAILABLE', retryAfterMs: null, why: reading.why };
+  if (reading?.kind === 'unavailable') return { kind: 'UNAVAILABLE', retryAfterMs: null, why: reading.why, ...(reading.alternative ? { alternative: reading.alternative } : {}) };
   if (reading?.kind === 'fatal') return { kind: 'FATAL', retryAfterMs: null, ...(reading.code ? { code: reading.code } : {}) };
   if (reading?.kind === 'key' && reading.expired) return { kind: 'KEY_DEAD', retryAfterMs: null, expired: true };
   if (reading?.kind === 'spent' && reading.resetsAt) {
     // When the provider said it comes back, else the boundary its entry names.
     const until = reading.until ?? resetMoment(reading.resetsAt).getTime();
-    return { kind: 'RATE_LIMITED', retryAfterMs: Math.max(1, until - Date.now()), resetsAt: reading.resetsAt, until, stated: !!reading.stated };
+    return { kind: 'RATE_LIMITED', retryAfterMs: Math.max(1, until - Date.now()), resetsAt: reading.resetsAt, until, stated: !!reading.stated, ...(reading.freeOnly ? { freeOnly: true } : {}) };
   }
   // The provider's capacity, not this key: a pause, then the same key or another way.
   if (reading?.kind === 'busy' && reading.saturated) return { kind: 'UPSTREAM', retryAfterMs: reading.retryAfterMs ?? null, ...(reading.overloaded ? { overloaded: true } : {}) };
-  if (reading?.kind === 'busy' && reading.retryAfterMs != null) return { kind: 'RATE_LIMITED', retryAfterMs: reading.retryAfterMs };
+  if (reading?.kind === 'busy' && (reading.retryAfterMs != null || reading.models)) {
+    return { kind: 'RATE_LIMITED', retryAfterMs: reading.retryAfterMs ?? retryAfterMs, ...(reading.paidOnly ? { paidOnly: true } : {}), ...(reading.models ? { models: reading.models } : {}), ...(reading.day ? { day: reading.day } : {}) };
+  }
+  // Inside a reply, and nothing above knew it: a request this app made wrong stays that, and the rest is the upstream's stumble.
+  if (inside) return { kind: [400, 404, 405, 409, 413, 415, 422].includes(status) ? 'FATAL' : 'UPSTREAM', retryAfterMs: null };
 
   // Status first. Plenty of 429 bodies say "quota", and reading that as a spent
   // key is exactly the misgrading this function exists to stop.
@@ -412,14 +438,13 @@ const ROUNDS = 3;
  * malformed request wants reporting rather than four more attempts.
  *
  * **What had already come out** — counted per kind rather than flagged. A
- * failure before the first word of prose can be retried invisibly, and most
- * can: the model was still thinking, or still announcing a tool call. Only
- * prose somebody has actually read makes a restart visible, and then it is
- * announced with a `retry` event so the half-sentence is cleared rather than
- * being written over or grown a duplicate. Resuming instead of restarting would
- * be better still, and is not available: assistant prefill returns 400 on every
- * Anthropic model in the catalogue, and is honoured inconsistently behind
- * OpenRouter. One predictable path beats two that differ by provider.
+ * failure before the first word of prose is retried, on this key or the next:
+ * the model was still thinking, or still announcing a tool call, and a `retry`
+ * event clears what was drawn of that. After the first word nothing is started
+ * again (Task 2c): the words stay, the answer is said to have been cut off, and
+ * Continue is the way on. A restart wrote them a second time, and an answer that
+ * vanished while it was being read is the worse of the two. No tool call of a
+ * reply that ended that way is run.
  *
  * **Whether anything else could work** — a key known to be resting is skipped
  * rather than probed, because on OpenRouter a failed request still spends the
@@ -428,7 +453,7 @@ const ROUNDS = 3;
  *
  * Yields: {type:'text'|'thinking', delta} · {type:'tool_call_start', id, name}
  *       · {type:'tool_call_progress', id, name, chars}
- *       · {type:'notice', text} · {type:'retry', reason}
+ *       · {type:'notice', text} · {type:'retry', reason} (before the first word only)
  *       · {type:'done', stopReason, toolCalls, usage, usageCloses?, raw?}
  */
 async function* streamAny(opts) {
@@ -494,11 +519,32 @@ async function* streamAny(opts) {
   let upstreamFailures = 0;
   // A provider that says it is overloaded is busy, and said so in plain words: its own reply is not for a person.
   let lastOverloaded = false;
-  const upstreamError = (failure, busy = false) =>
-    Object.assign(
-      new Error(busy ? `${label} is busy right now. Try again shortly.` : `${label} could not reach this model on any key: ${failure.message}`),
-      { status: failure.status, upstream: true, ...(busy ? { code: 'overloaded' } : {}) },
-    );
+  const upstreamError = (failure, busy = false) => {
+    let error;
+    if (busy) error = new Error(`${label} is busy right now. Try again shortly.`);
+    // Inside a reply: what it was sent is the upstream's own words, or none.
+    else if (failure.inStream) error = new Error(`${label} broke off before it answered. Try again, or pick another model.`);
+    else error = new Error(`${label} could not reach this model on any key: ${failure.message}`);
+    return Object.assign(error, { status: failure.status, upstream: true, ...(busy ? { code: 'overloaded' } : {}) });
+  };
+  // The answer stopped after words of it were shown, or its provider ended it itself: said in one plain sentence, and not started again.
+  const cutOffError = (failure, verdict) => {
+    let error;
+    if (failure.ended === 'tool_broken') error = new Error(`${label}: the model's call to a tool came out broken, so it was not run and this answer is not finished.`);
+    else if (verdict.overloaded) error = new Error(`${label} is busy, and broke off before this answer was finished.`);
+    else if (verdict.kind === 'RATE_LIMITED' || verdict.kind === 'CAPPED') error = new Error(`${label} reached a limit, and broke off before this answer was finished.`);
+    else error = new Error(`${label} broke off before this answer was finished.`);
+    return Object.assign(error, { code: 'cut_off', ...(failure.usage ? { usage: failure.usage } : {}) });
+  };
+  // This message, whoever it is sent by, or this one request for its cost: said at once, and asked of nobody else.
+  const declinedError = (why) => {
+    let error;
+    if (why === 'too_costly') error = new Error(`This request may cost more than the credit on ${label} covers. Shorten the conversation, or add credit there.`);
+    else if (why === 'guardrail') error = new Error(`A rule set on the ${label} account blocked this message. Change the message, or the rule there.`);
+    else if (why === 'refusal') error = new Error(`The model declined to answer this through ${label}. Say it another way, or pick another model.`);
+    else error = new Error(`${label} declined this message: a content filter flagged it. Change what it says, or pick another model.`);
+    return Object.assign(error, { code: why === 'too_costly' ? 'too_costly' : 'declined' });
+  };
   /*
    * Until when the keys tried here are held back by a limit that comes back on its own —
    * a free allowance the provider says is spent (Runcrate's week, CoArena's day), or the
@@ -519,16 +565,40 @@ async function* streamAny(opts) {
   let modelOff = false;
   let othersBack = null;
   let expiredKey = false;
-  const refusalError = (why) => {
+  // A limit set on an own key, or a budget, that is spent: what is said when no other key of theirs answered.
+  let capped = null;
+  const cap = (until, why, stated) => {
+    if (!capped || until < capped.until) capped = { until, why, stated };
+  };
+  const capError = () => {
+    const at = new Date(capped.until).toISOString();
     let error;
-    if (why === 'card') error = new Error(`${label}'s free models need an account made with a GitHub account at least 30 days old, or a card on file. Sign in to ${label} with GitHub and make the key there, or add a card.`);
+    if (capped.why === 'key' && capped.stated) error = new Error(`${label}: this key has reached its own spending limit, which resets ${at}. Raised before then, the key is asked again once it is removed and added again in Settings → Providers.`);
+    else if (capped.why === 'key') error = new Error(`${label}: this key has reached its own spending limit, and no date was given for it. Raise it on ${label}. Ephapse asks again after ${at}, or as soon as this key is removed and added again in Settings → Providers.`);
+    else if (capped.stated) error = new Error(`${label}: the budget this key spends from is used up. It resets ${at}, unless whoever set it raises it.`);
+    else error = new Error(`${label}: the budget this key spends from is used up, and no date was given for it. Whoever set it can raise it. Ephapse asks again after ${at}.`);
+    return Object.assign(error, { code: 'capped', until: at });
+  };
+  // The deployment key's own refusals that another key would not meet: said as what the person can do.
+  let sharedRefusal = null;
+  let balanceStopsFree = false;
+  const refusalError = (why, shared = false) => {
+    let error;
+    if (why === 'credits' && freeModel && balanceStopsFree) error = new Error(`${label}: the balance on this account is below zero, which stops its free models too. Add credit there.`);
+    else if (why === 'credits') error = new Error(`The credit on ${label} does not cover this model. Add credit there, or pick a free model.`);
+    else if (why === 'payment') error = new Error(`${label} asked to be paid for this free model. Add credit there, or pick another model.`);
+    else if (why === 'permission') error = new Error(`This key is not allowed to do this on ${label}. Check what the key may use there, or pick another model.`);
+    else if (why === 'not_allowed') error = new Error(`This key's list of allowed models on ${label} does not have this one. Add it there — a router is added by its own name — or pick another model.`);
+    else if (why === 'billing' && shared) error = new Error(`${entry.label || entry.model} is not on ${label}'s free tier, so the deployment's key cannot run it. Add your own key with billing on in Settings → Providers, or pick another model.`);
+    else if (why === 'billing') error = new Error(`${entry.label || entry.model} is not on ${label}'s free tier: it needs billing on this key's project. Turn it on there, or pick another model.`);
+    else if (why === 'card') error = new Error(`${label}'s free models need an account made with a GitHub account at least 30 days old, or a card on file. Sign in to ${label} with GitHub and make the key there, or add a card.`);
     else if (why === 'github') error = new Error(`${label}'s free models need a GitHub account linked to yours. Link one on ${label}, or pick another model.`);
     else if (why === 'terms') error = new Error(`${label} needs its API terms accepted before this key works. Open its API page, accept the terms, and try again.`);
     else if (why === 'too_long') error = new Error(`${label}'s free models do not take a conversation this long. Shorten it, start a new one, or pick another model.`);
     else error = new Error(`This model is not free on ${label}: pick one of its free models, or add credit there.`);
     if (askedAgainAt) error = new Error(`${error.message} Ephapse asks again after ${askedAgainAt}, or as soon as this key is removed and added again in Settings → Providers.`);
     // Too long for free is the one another free model may take: the turn may move.
-    return Object.assign(error, { code: why === 'card' || why === 'github' || why === 'terms' || why === 'too_long' ? `refused_${why}` : 'model_refused', ...(why === 'too_long' ? { upstream: true } : {}) });
+    return Object.assign(error, { code: why === 'model' ? 'model_refused' : `refused_${why}`, ...(why === 'too_long' ? { upstream: true } : {}) });
   };
   /*
    * The deployment key's share, taken now — or after a wait, when its limit comes back soon and
@@ -553,40 +623,55 @@ async function* streamAny(opts) {
     }
   }
   const expiredError = () => new Error(`${label}: your key has expired. Make a new one on ${label}, and add it in Settings → Providers.`);
-  // The model turned off, or the free tier paused: every key would say the same, so said at once.
-  const unavailableError = (why) =>
-    Object.assign(new Error(why === 'paused' ? `${label} has paused its free models for now. Pick another model.` : `This model is not available on ${label} right now. Pick another model.`), {
+  // The model turned off or not live yet, or the free tier paused: every key would say the same, so said at once.
+  const unavailableError = (why, alternative = null) => {
+    if (why === 'not_yet') {
+      const error = alternative
+        ? new Error(`This model is announced on ${label} but not live yet. Until it is, ${label} suggests ${alternative}.`)
+        : new Error(`This model is announced on ${label} but not live yet. Pick another model.`);
+      return Object.assign(error, { code: 'model_not_yet' });
+    }
+    return Object.assign(new Error(why === 'paused' ? `${label} has paused its free models for now. Pick another model.` : `This model is not available on ${label} right now. Pick another model.`), {
       upstream: true,
       code: why === 'paused' ? 'free_paused' : 'model_off',
     });
-  const hold = (until, resetsAt = null) => {
-    if (!held || until.getTime() < held.until.getTime()) held = { until, resetsAt };
+  };
+  const hold = (until, resetsAt = null, day = null) => {
+    if (!held || until.getTime() < held.until.getTime()) held = { until, resetsAt, day };
   };
   // "Next Monday" only when it is one: a provider's own resets_at may name another day (review m4).
   const mondayMidnight = (date) => date.getUTCDay() === 1 && date.getUTCHours() === 0 && date.getUTCMinutes() === 0 && date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0;
   // A week's allowance tagged 'monday' only when it does come back on a Monday at 00:00 UTC, and
   // 'week' otherwise, so no sentence downstream says "next Monday" of a Thursday (Task 2b).
-  const heldTag = () => (held.resetsAt === 'monday' && !mondayMidnight(held.until) ? 'week' : held.resetsAt);
+  // And a day's, "after 00:00 UTC" only when that is when it comes back.
+  const midnight = (date) => Math.abs(date.getTime() - Math.round(date.getTime() / 86_400_000) * 86_400_000) <= 120_000;
+  const heldTag = () => (held.resetsAt === 'monday' && !mondayMidnight(held.until) ? 'week' : held.resetsAt === '00:00Z' && !midnight(held.until) ? 'day' : held.resetsAt);
   const heldError = () =>
     Object.assign(
       new Error(
-        heldTag() === 'monday'
+        held.day
+          ? held.day.limit > 0
+            ? `${label}: this model's free requests for the day are used, ${held.day.limit} of them. It is asked again after ${held.until.toISOString()}.`
+            : `${label}: this model's free requests for the day are used. It is asked again after ${held.until.toISOString()}.`
+          : heldTag() === 'monday'
           ? `${label}: this week's free allowance is used. It comes back next Monday, ${held.until.toISOString()}.`
           : heldTag() === 'week'
             ? `${label}: this week's free allowance is used. It comes back ${held.until.toISOString()}.`
-            : held.resetsAt === '00:00Z'
+            : heldTag() === '00:00Z'
             ? `${label}: today's free allowance is used. It comes back after 00:00 UTC, ${held.until.toISOString()}.`
+            : heldTag() === 'day'
+            ? `${label}: today's free allowance is used. It comes back ${held.until.toISOString()}.`
             : `${label}: every key is rate limited until ${held.until.toISOString()}.`,
       ),
       { code: 'rate_limited', until: held.until.toISOString(), ...(held.resetsAt ? { resetsAt: heldTag() } : {}) },
     );
 
   for (let round = 0; round < ROUNDS; round += 1) {
-    const keys = await getApiKeys(userId, provider, { free: freeModel });
+    const keys = await getApiKeys(userId, provider, { free: freeModel, model: entry.model });
 
     // Off on every key asked, and the rest of the person's own only resting: one of them may have it on.
     if (modelOff && !keys.some((one) => !one.shared && !gaveUp.has(one.key))) {
-      const until = keyRestingUntil(userId, provider, { free: freeModel, own: true });
+      const until = keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model });
       const left = until == null ? Infinity : until - Date.now();
       if (left > MAX_WAIT_MS || round >= ROUNDS - 1 || deadline - Date.now() - left < MIN_ATTEMPT_MS) {
         othersBack = until;
@@ -605,7 +690,11 @@ async function* streamAny(opts) {
       const all = await getApiKeys(userId, provider, { includeResting: true });
       if (!all.length) throw new Error(`No API key for ${label}. Add one in Settings → Providers.`);
 
-      const until = keyRestingUntil(userId, provider, { free: freeModel });
+      const until = keyRestingUntil(userId, provider, { free: freeModel, model: entry.model });
+      // A limit set on a key of theirs, or a budget, kept beside it as spent (Task 2c): said as that, unless another comes back sooner.
+      const stopped = await keyCap(userId, provider, { free: freeModel }).catch(() => null);
+      if (stopped && (until == null || stopped.until <= until + 60_000)) cap(stopped.until, stopped.why, stopped.stated);
+      if (capped && (until == null || capped.until <= until + 60_000)) throw capError();
       // A free allowance kept beside a key as spent (another instance was told so): said as that,
       // and not asked again before it comes back.
       const stored = freeModel ? await keyFreeUntil(userId, provider).catch(() => null) : null;
@@ -692,8 +781,10 @@ async function* streamAny(opts) {
       for (let attempt = 0; attempt < tries; attempt += 1) {
         // Counted rather than flagged. "Something came out" lumps a discarded
         // thinking delta in with a paragraph somebody is reading, and only one
-        // of those makes a restart visible.
-        const emitted = { text: 0, thinking: 0, toolCalls: 0 };
+        // of those ends the attempts at this answer. Text with no word in it is not one.
+        const emitted = { words: 0, blank: 0, thinking: 0, toolCalls: 0 };
+        // What was drawn of an attempt with no word in it, cleared before the next one draws its own.
+        const drawn = () => emitted.blank || emitted.thinking || emitted.toolCalls;
         let failure = null;
         // Each attempt is its own span (HAR-004): a retried call is two calls.
         const span = startChatSpan({ provider, model: entry.model, maxTokens, shared });
@@ -728,8 +819,9 @@ async function* streamAny(opts) {
           // No attempt waits for a first word past what is left of the request (HAR-012).
           const first = Math.max(MIN_ATTEMPT_MS, Math.min(STALL_FIRST_MS, deadline - Date.now()));
           for await (const incoming of stallGuard(dispatch(entry, common), { first })) {
-            for (const event of restored(incoming)) {
-              if (event.type === 'text') emitted.text += 1;
+            for (const said of restored(incoming)) {
+              const event = said.type === 'done' ? withRunnableCalls(said) : said;
+              if (event.type === 'text') /\S/.test(event.delta ?? '') ? (emitted.words += 1) : (emitted.blank += 1);
               else if (event.type === 'thinking') emitted.thinking += 1;
               else if (event.type === 'tool_call_start') emitted.toolCalls += 1;
               else if (event.type === 'done') done = event;
@@ -768,7 +860,7 @@ async function* streamAny(opts) {
          * word — so nobody sees anything but a reply. Only when the prompt
          * itself leaves no room is it an error, and then it says so plainly.
          */
-        const overflow = !emitted.text && !emitted.toolCalls ? contextRefusal(failure) : null;
+        const overflow = !emitted.words && !emitted.toolCalls ? contextRefusal(failure) : null;
         if (overflow && !shrunk) {
           const fits = overflow.context - overflow.input - 512;
           if (fits >= 1024 && fits < maxTokens) {
@@ -786,8 +878,34 @@ async function* streamAny(opts) {
           }
         }
 
-        const { kind, retryAfterMs, resetsAt, until: comesBack, stated, overloaded, why, expired, code } = classify(failure, provider);
+        const verdict = classify(failure, provider, entry.model);
+        const { kind, retryAfterMs, until: comesBack, stated, overloaded, why, expired, code, models, day } = verdict;
+        // A free allowance is spent for free models: said of a paid one, the limit is only a limit.
+        const resetsAt = verdict.freeOnly && !freeModel ? undefined : verdict.resetsAt;
         if (kind === 'UPSTREAM') lastOverloaded = !!overloaded;
+        const only = { free: freeModel, paid: !!verdict.paidOnly && !freeModel, models };
+
+        if (kind === 'DECLINED') {
+          log.warn('a provider declined this message', { provider, why, code });
+          // Words of it were shown: they stay, and the reply ends as one its provider filtered (stop.js), not as one that failed.
+          if (emitted.words && why !== 'too_costly') {
+            const stopReason = why === 'refusal' ? 'refusal' : 'content_filter';
+            yield { type: 'done', stopReason, stop: normaliseStop(stopReason), toolCalls: [], ...(failure.usage ? { usage: failure.usage } : {}) };
+            return;
+          }
+          throw declinedError(why);
+        }
+
+        /*
+         * Words of this answer are on the screen. Nothing is started over them, on this key or another: they stay, and the answer
+         * is said to have been cut off (Task 2c). What it says of the key's limits is kept for the next request, and nothing else
+         * of the key is: it was good enough to answer. The same for one its provider ended itself, words or none (`ended`).
+         */
+        if (emitted.words || failure.ended) {
+          log.warn('an answer was cut off', { provider, kind, ended: failure.ended || null, status: Number(failure.status) || null });
+          if ((kind === 'RATE_LIMITED' || kind === 'CAPPED') && retryAfterMs != null) markKeyLimited(userId, provider, index, Date.now() + retryAfterMs, kind === 'CAPPED' ? { free: freeModel, paid: !freeModel } : only);
+          throw cutOffError(failure, verdict);
+        }
 
         // Broken in a way every key shares. Walking the rest turns one clear
         // error into five slow ones — but a reader still deserves to know the
@@ -804,7 +922,7 @@ async function* streamAny(opts) {
         if (kind === 'UNAVAILABLE') {
           // Turned off: hidden from the picker until the catalogue is next read — for this key's owner, or for everyone on the shared one.
           if (why === 'off') await (shared ? noteModelOff(provider, entry.model) : noteModelsOff(userId, provider, key, [entry.model], { add: true })).catch(() => {});
-          if (why !== 'off' || emitted.text) throw unavailableError(why);
+          if (why !== 'off') throw unavailableError(why, verdict.alternative);
           // Off for this key's account; another of the person's own may be another account's, and have it on. The
           // deployment's is not asked in its place: it is everyone's day (review N-7). A paused tier is everybody's.
           gaveUp.add(key);
@@ -820,9 +938,11 @@ async function* streamAny(opts) {
         // account's. The deployment key's account refused for free models stops being offered.
         if (kind === 'REFUSED') {
           gaveUp.add(key);
+          if (verdict.freeToo) balanceStopsFree = true;
           if (shared) {
             otherRefusal = true;
             refused = `${which} was refused`;
+            if (why === 'billing') sharedRefusal = why;
             if (why === 'card' || why === 'github' || why === 'terms') await markKeyRefused(provider, key, code || why);
           } else {
             ownRefusal = why;
@@ -832,6 +952,38 @@ async function* streamAny(opts) {
               await setKeyMeta(userId, provider, key, { refused: { why, until: new Date(Date.now() + REFUSAL_HOLD_MS).toISOString() } }).catch(() => {});
             }
           }
+          yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
+          break;
+        }
+
+        /*
+         * A limit somebody set on this key, or a budget, is spent: the key is good, and is not asked again before the moment its
+         * provider gave (or the one this app picked, where it gave none). For the kind of model it was said of: a limit on
+         * spending stops the paid ones. Kept beside an own key, so no other instance asks either.
+         */
+        if (kind === 'CAPPED') {
+          gaveUp.add(key);
+          markKeyLimited(userId, provider, index, comesBack, { free: freeModel, paid: !freeModel });
+          if (shared) {
+            otherRefusal = true;
+            refused = `${which} was refused`;
+          } else {
+            cap(comesBack, why, !!stated);
+            await setKeyMeta(userId, provider, key, { cap: { why, until: new Date(comesBack).toISOString(), stated: !!stated, free: freeModel } }).catch(() => {});
+          }
+          yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
+          break;
+        }
+
+        // A 402 that names no cause. A free model is not paid for, so it says nothing of this key there; its paid models are done.
+        if (kind === 'UNPAID') {
+          gaveUp.add(key);
+          if (freeModel && !shared) {
+            ownRefusal = 'payment';
+            askedAgainAt = null;
+          } else otherRefusal = true;
+          refused = `${which} was refused`;
+          if (!freeModel) markKeyDead(userId, provider, index, { paid: true });
           yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
           break;
         }
@@ -859,12 +1011,7 @@ async function* streamAny(opts) {
           const pause = Math.min(retryAfterMs ?? backoff(attempt), MAX_WAIT_MS);
           const timeLeft = deadline - Date.now();
           if (attempt < tries - 1 && timeLeft - pause >= MIN_ATTEMPT_MS) {
-            if (emitted.text) {
-              yield {
-                type: 'retry',
-                reason: `${label}: the provider dropped that reply; starting it again.`,
-              };
-            }
+            if (drawn()) yield { type: 'retry', reason: `${label}: the provider dropped that reply; starting it again.` };
             await wait(pause, signal);
             continue;
           }
@@ -881,9 +1028,7 @@ async function* streamAny(opts) {
             !keys.slice(position + 1).some((next) => !gaveUp.has(next.key))
           ) throw upstreamError(failure, lastOverloaded);
           yield { type: 'notice', text: `${label}: ${which} could not reach the model, trying the next key.` };
-          if (emitted.text) {
-            yield { type: 'retry', reason: `${label}: ${which} stopped mid-answer; starting that reply again.` };
-          }
+          if (drawn()) yield { type: 'retry', reason: `${label}: ${which} stopped mid-answer; starting that reply again.` };
           break;
         }
 
@@ -902,9 +1047,10 @@ async function* streamAny(opts) {
             hold(back, resetsAt);
             if (shared) marked = await providerSpent(provider, { key, until: back, stated }).catch(() => false);
             else await setKeyMeta(userId, provider, key, { freeUntil: back.toISOString() }).catch(() => {});
-          } else otherRefusal = true;
+          } else if (day && retryAfterMs != null) hold(new Date(Date.now() + retryAfterMs), null, day);
+          else otherRefusal = true;
           // Not beside the mark as well: an administrator may let the mark go, and this instance would not hear of it.
-          if (!marked) markKeyLimited(userId, provider, index, Date.now() + (retryAfterMs ?? MAX_WAIT_MS), { free: freeModel });
+          if (!marked) markKeyLimited(userId, provider, index, Date.now() + (retryAfterMs ?? MAX_WAIT_MS), only);
         } else if (kind === 'KEY_DEAD') {
           markKeyDead(userId, provider, index);
           if (expired && !shared) expiredKey = true;
@@ -915,12 +1061,7 @@ async function* streamAny(opts) {
         // indistinguishable from the first key having worked, right up until the
         // bill or the outage says otherwise.
         yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
-        if (emitted.text) {
-          yield {
-            type: 'retry',
-            reason: `${label}: ${which} stopped mid-answer; starting that reply again.`,
-          };
-        }
+        if (drawn()) yield { type: 'retry', reason: `${label}: ${which} stopped mid-answer; starting that reply again.` };
         break;
       }
     }
@@ -943,10 +1084,13 @@ async function* streamAny(opts) {
   // An own key refused for something it can be put right: what to do, in plain words.
   if (ownRefusal) throw refusalError(ownRefusal);
   if (lastUpstream) throw upstreamError(lastUpstream, lastOverloaded);
+  // A limit set on their own key is what there is to raise or wait for, whatever else a key said.
+  if (capped) throw capError();
+  if (sharedRefusal) throw refusalError(sharedRefusal, true);
   // Off on one key, and the others held back by what lifts on its own: that is what there is to wait for.
   if (modelOff) {
     // Limited again after a wait: the loop ended with nobody having looked.
-    othersBack ??= keyRestingUntil(userId, provider, { free: freeModel, own: true });
+    othersBack ??= keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model });
     const stored = freeModel ? await keyFreeUntil(userId, provider).catch(() => null) : null;
     if (stored != null) hold(new Date(stored), providerEntry(provider)?.limits?.resetsAt ?? null);
     if (held && (othersBack == null || held.until.getTime() <= othersBack + 60_000)) throw heldError();
@@ -987,6 +1131,10 @@ export async function* streamCompletion(opts) {
     );
   }
 }
+
+// A reply its provider ended for a reason of its own may hold calls that did not arrive whole: none of them is run, by the turn or
+// by anything else that reads one (Task 2c). Here, so no caller has to know.
+const withRunnableCalls = (done) => (done.toolCalls?.length && done.stop && !callsMayRun(done.stop.kind) ? { ...done, toolCalls: [] } : done);
 
 /**
  * One attempt's events with the shield's placeholders given back (PRV-003): the

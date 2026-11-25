@@ -159,16 +159,18 @@ section('each refusal read in plain kinds, agreeing with how the key loop grades
     ['orcarouter', 'the prompt cap', failure(400, { code: 'free_rate_limited', metadata: { reason: 'err_free_prompt_cap' } }), 'refused'],
     ['orcarouter', 'a workspace not yet allowed', failure(429, { code: 'free_rate_limited', metadata: { reason: 'err_free_access_denied' } }), 'refused'],
     ['orcarouter', 'orcarouter/free finding nothing', failure(402, { code: 'free_quota_exhausted' }), 'busy'],
-    ['orcarouter', 'a workspace out of credit', failure(402, { code: 'insufficient_user_quota' }), 'spent'],
+    ['orcarouter', 'a workspace out of credit', failure(402, { code: 'insufficient_user_quota' }), 'refused'],
     ['orcarouter', 'a key refused', failure(401, { message: 'invalid key' }), 'key'],
     ['openrouter', 'a limit', failure(429, { message: 'Rate limit exceeded' }), 'busy'],
-    ['openrouter', 'no credit', failure(402, { message: 'Insufficient credits' }), 'spent'],
-    ['openrouter', 'a key refused', failure(403, { message: 'forbidden' }), 'key'],
+    // Task 2c: most of its 402s and 403s say nothing of the key (test/honest-turns.test.mjs, row by row).
+    ['openrouter', 'a 402 that names no cause', failure(402, { message: 'Insufficient credits' }), 'unpaid'],
+    ['openrouter', 'a 403 that names no cause', failure(403, { message: 'forbidden' }), 'refused'],
+    ['openrouter', 'a key refused', failure(401, { message: 'Invalid credentials' }), 'key'],
   ];
   for (const [id, label, err, kind, wait] of cases) {
     const reading = entry(id)?.readsError?.(err.status, { error: err.error });
-    const graded = classify(err);
-    const agrees = kind === 'busy' ? BUSY.includes(graded.kind) : kind === 'refused' ? /^FREE_/.test(graded.kind) : graded.kind === 'KEY_DEAD';
+    const graded = classify(err, id);
+    const agrees = kind === 'busy' ? BUSY.includes(graded.kind) : kind === 'refused' ? /^(?:FREE_|REFUSED$)/.test(graded.kind) : kind === 'unpaid' ? graded.kind === 'UNPAID' : graded.kind === 'KEY_DEAD';
     check(`${id}: ${label} reads as ${kind}${wait ? ` after ${wait / 1000}s` : ''}`, reading?.kind === kind && (wait ? reading?.retryAfterMs === wait && graded.retryAfterMs === wait : true) && agrees, `${JSON.stringify(reading)} / ${graded.kind}`);
   }
   check('a refusal neither reads is left to the caller', or().readsError?.(400, { error: { message: 'bad request' } }) === null && orca().readsError?.(500, null) === null);
