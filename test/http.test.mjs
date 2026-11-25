@@ -1139,13 +1139,19 @@ section('Compact now: a fold that cannot finish is said, in both languages, and 
     check('a press whose summary is cut twice says which model, how full, and what carries on', asked.length === 2 && first.at(-1)?.event === 'error' && /^Could not shorten this conversation on [^:]+: it is \d+% full, and no whole summary could be written\. Pick a model with a larger window, or start a new conversation\.$/.test(first.at(-1).data.error) && !first.some((f) => f.event === 'compacted'), `${asked.length} ${JSON.stringify(first.at(-1))}`);
     const again = await press(half, 'vi');
     check('  a second press pays nothing, and says the same in Vietnamese', asked.length === 2 && again.length === 1 && /^Không rút gọn được cuộc trò chuyện này trên [^:]+: đã đầy \d+%/.test(again[0].data.error || ''), `${asked.length} ${JSON.stringify(again)}`);
-    // Late: 420,000 tokens of 368,000. One press folds at an earlier cut, then the rest, and answers once.
+    const opened = await owner.call('GET', `/api/chats/${half}`);
+    check('  and what is remembered of it is not sent to the page', (await store.getChat(id, half))?.fold_refused?.why === 'cut' && opened.json?.chat && !('fold_refused' in opened.json.chat), JSON.stringify(Object.keys(opened.json?.chat || {})));
+    // Far past it: 800,000 tokens of 368,000. One press folds at an earlier cut, then the rest, and answers once.
     finish = 'stop';
     asked.length = 0;
-    const late = await conversation(105);
+    const late = await conversation(200);
     const frames = await press(late);
     const folded = frames.filter((f) => f.event === 'compacted');
-    check('a press on a late conversation folds it, under the line, and answers once', asked.length >= 1 && asked.length <= 3 && folded.length === 1 && folded[0].data.context.ratio < 0.82 && asked.every((a) => Number(a.max_completion_tokens ?? a.max_tokens) >= 8_000), JSON.stringify([asked.length, folded.length, folded[0]?.data?.context?.ratio, asked.map((a) => a.max_completion_tokens ?? a.max_tokens)]));
+    // How many messages it folded: each once, and no summary among them.
+    const kept = (await store.listMessages(id, late)).filter((m) => m.role === 'summary');
+    const covered = (await store.listMessages(id, late)).filter((m) => m.role !== 'summary' && Number(m.seq) <= Number(kept.at(-1)?.covers)).length;
+    check('  and says how many messages it folded, in all its folds', kept.length >= 2 && kept.length === asked.length && folded[0]?.data.summary.replaced === covered, JSON.stringify([kept.length, folded[0]?.data.summary.replaced, covered]));
+    check('a press on a late conversation folds it, under the line, and answers once', asked.length >= 2 && asked.length <= 3 && folded.length === 1 && folded[0].data.context.ratio < 0.82 && asked.every((a) => Number(a.max_completion_tokens ?? a.max_tokens) >= 8_000), JSON.stringify([asked.length, folded.length, folded[0]?.data?.context?.ratio, asked.map((a) => a.max_completion_tokens ?? a.max_tokens)]));
   } finally {
     if (savedBase === undefined) delete process.env.OPENAI_BASE_URL;
     else process.env.OPENAI_BASE_URL = savedBase;

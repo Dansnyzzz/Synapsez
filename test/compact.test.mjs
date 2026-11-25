@@ -847,7 +847,8 @@ section('a fold that could not finish is remembered on the conversation');
   await run(chatId, build(), [{ text: 'half', stop: dropped, usage: { input: 0, output: 0 } }]);
   const short = Date.parse((await store.getChat(user.id, chatId)).fold_refused.until) - Date.now();
   check('  one dropped twice is tried again sooner than one that had no room', short > 0 && short < 3_600_000 && Date.parse(mark.until) - Date.now() > 12 * 3_600_000, String(short));
-  // No time left in this turn for the second try says nothing of the model: said, not remembered.
+  // No time left in this turn for the second try says nothing of the model — but the next turn would pay for it again, cut
+  // at the same length, so it is remembered for a while.
   await store.setFoldRefused(user.id, chatId, null);
   const hurried = await (async () => {
     let error = null;
@@ -859,7 +860,17 @@ section('a fold that could not finish is remembered on the conversation');
     } }).catch((err) => (error = err));
     return { error, asked };
   })();
-  check('a turn with no time left for the second try says so and remembers nothing', hurried.asked === 1 && hurried.error?.code === 'summary_cut' && (await store.getChat(user.id, chatId)).fold_refused == null, JSON.stringify([hurried.asked, hurried.error?.code]));
+  const rushed = (await store.getChat(user.id, chatId)).fold_refused;
+  check('a turn with no time left for the second try says so, and the next one does not pay for it again at once', hurried.asked === 1 && hurried.error?.code === 'summary_cut' && rushed?.why === 'time' && Date.parse(rushed.until) - Date.now() < 3_600_000 && (await run(chatId, build(), [{ text: 'whole', stop: WHOLE }])).asked.length === 0, JSON.stringify([hurried.asked, rushed]));
+  await store.setFoldRefused(user.id, chatId, null);
+  // Stopped by the person: nothing is said of the model, and nothing remembered.
+  const stop = new AbortController();
+  const stopped = await compact({ userId: user.id, chatId, entry, prefs: {}, messages: build(), signal: stop.signal, stream: async function* () {
+    yield { type: 'text', delta: 'half' };
+    stop.abort();
+    yield { type: 'done', stop: CUT, usage: { input: 100, output: 40 } };
+  } }).catch((err) => err);
+  check('  one stopped by the person is not remembered', stopped?.code === 'summary_cut' && (await store.getChat(user.id, chatId)).fold_refused == null, String(stopped?.code));
   // A stream that stops without ever saying it ended is a drop too (N-5).
   const endless = await (async () => {
     let asked = 0;

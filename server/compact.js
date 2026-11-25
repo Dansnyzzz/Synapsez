@@ -642,7 +642,7 @@ export const MAX_FOLDS_PER_STEP = 3;
  * model is another one, there is a good deal more of the conversation (or less), or this long has passed. A reply with no
  * room has nothing to do with the hour; one its provider dropped may be answered in a while.
  */
-const FOLD_HOLD_MS = { cut: 24 * 3_600_000, room: 24 * 3_600_000, stopped: 6 * 3_600_000, dropped: 30 * 60_000 };
+const FOLD_HOLD_MS = { cut: 24 * 3_600_000, room: 24 * 3_600_000, stopped: 6 * 3_600_000, dropped: 30 * 60_000, time: 30 * 60_000 };
 const FOLD_CHANGED = 0.25;
 /** Whether that mark still holds: the same models, not yet `until`, and about as much of the conversation as then. */
 export function foldHeld(mark, { model, writer, tokens, now = Date.now() }) {
@@ -915,8 +915,9 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   let short = shortOf(said);
   if (short === 'cut' || short === 'dropped') {
     const timeLeft = Number.isFinite(Number(deadline)) ? Number(deadline) - Date.now() : Infinity;
-    // No time for the second try is this turn's, not the model's: said, and not remembered.
-    if (timeLeft <= SECOND_TRY_MS || signal?.aborted) throw refusal('summary_cut', 'time');
+    // Stopped by the person: theirs, and not the model's.
+    if (signal?.aborted) throw refusal('summary_cut', 'time');
+    if (timeLeft <= SECOND_TRY_MS) throw await refuse('time', said.stop);
     // One message, not two of the person's in a row: what to do is at the end of the transcript it is about.
     said = await write([{ id: 'compact', role: 'user', text: `${transcript}\n\n${SHORTER_NOTE}` }], 'low', all);
     short = shortOf(said);

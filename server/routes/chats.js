@@ -256,8 +256,8 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
       // page follows the transcript as each step is saved instead.
       const background = !running && (await store.chatHasBackgroundRun(req.user.id, req.params.id));
 
-      // The raw parts went into `context`; they are not part of the conversation.
-      const { context_parts: _parts, ...shown } = chat;
+      // The raw parts went into `context`; they are not part of the conversation, nor is a fold that could not be made.
+      const { context_parts: _parts, fold_refused: _fold, ...shown } = chat;
       res.json({ chat: shown, messages, pendingApproval: pending, pendingQuestion: question, context, project, files, running, background });
     }),
   );
@@ -505,6 +505,8 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
         let all = messages;
         let current = view;
         let summary = null;
+        // Messages of the conversation folded in all: a later fold counts the summary before it as one.
+        let replaced = 0;
         for (let folds = 0; folds < MAX_FOLDS_PER_STEP; folds += 1) {
           let next = null;
           try {
@@ -525,6 +527,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
             break;
           }
           if (!next) break;
+          replaced += next.replaced - (summary ? 1 : 0);
           summary = next;
           all = [...all, next];
           current = viewToSend(all, entry, prefs, sizing);
@@ -537,7 +540,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
           const context = measureContext(folded.messages, entry, sizing);
           context.breakdown = contextBreakdown(context, chat.context_parts, transcriptTokens(folded.messages));
           context.cleared = folded.cleared;
-          send('compacted', { summary: { id: summary.id, text: summary.text, replaced: summary.replaced }, context });
+          send('compacted', { summary: { id: summary.id, text: summary.text, replaced }, context });
         }
       } catch (err) {
         send('error', { error: translateMessage(clientError(err), languageOf(req)) });
