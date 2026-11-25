@@ -1755,6 +1755,8 @@ section('A turn says what happened to it: cut off with Continue, declined withou
   check('a reload says the stored answer is not finished, with Continue', !!kept && /broke off before this answer was finished/.test((await page.textContent('#messages .stopnote--cut_off .stopnote__line')) || ''));
   await page.evaluate(() => /** @type {HTMLElement} */ ([...document.querySelectorAll('#messages .route-btn')].at(-1))?.click());
   const line = await page.evaluate(() => ({ text: [...document.querySelectorAll('#messages .route-note p')].map((p) => p.textContent), pictures: document.querySelectorAll('#messages .route-note img').length, ran: /** @type {any} */ (window).__hostile === 1, warned: !!document.querySelector('#messages .route-btn.is-warn') }));
+  const shield = await page.evaluate(() => { const b = [...document.querySelectorAll('#messages .route-btn')].at(-1); return { label: b?.getAttribute('aria-label') || '', title: /** @type {HTMLElement} */ (b)?.title || '' }; });
+  check('  which its button says before it is pressed, to a screen reader as to a mouse (review m10)', shield.label.includes('not the model asked for') && shield.label === shield.title, JSON.stringify(shield));
   check('  its model line says another model answered, who served it, and the attempts, the names as text', line.text.includes(`OpenRouter answered with ${hostile}, not the model asked for.`) && line.text.includes('Served by Recursive.') && line.text.includes('It took 3 attempts before one answered.') && line.pictures === 0 && !line.ran && line.warned, JSON.stringify(line));
   await store.appendMessage(me.id, 'honest', { id: 'honest-next', role: 'user', text: 'Never mind.' });
   await reload();

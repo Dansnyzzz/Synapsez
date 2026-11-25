@@ -1956,6 +1956,7 @@ export const en = {
   'route.via': "{model}, through {provider}",
   'route.answeredBy': "Answered by {model} — the router chose it for this reply.",
   'route.answeredAs': "Answered by {model}, which is what the name picked stands for today.",
+  'route.answered': "Answered by {model}.",
   'route.answeredOther': "{provider} answered with {model}, not the model asked for.",
   'route.servedBy': "Served by {host}.",
   'route.attempts': "It took {n} attempts before one answered.",

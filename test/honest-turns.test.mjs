@@ -1477,6 +1477,10 @@ section('the same model, however it is spelled');
     ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', false],
     ['x/model-1.5', 'x/model-15', false],
     ['openrouter/free', 'recursive/flint-v1.0:free', false],
+    // A size is part of a name written with a colon; only a router's own variants are not (review m6).
+    ['llama3.2:3b', 'llama3.2:1b', false],
+    ['llama3.2:3b', 'llama3.2:3b', true],
+    ['deepseek/deepseek-v4.1-flash:floor', 'deepseek-v4.1-flash:online', true],
     ['a/b', '', false],
     ['', '', false],
   ];
@@ -1484,6 +1488,45 @@ section('the same model, however it is spelled');
   for (const [asked, kind] of [['openrouter/free', 'router'], ['orcarouter/auto', 'router'], ['orcarouter/free', 'router'], ['gemini-flash-latest', 'alias'], ['~anthropic/claude-sonnet-latest', 'alias'], ['openrouter/sonoma-dusk-alpha', 'alias'], ['openai/gpt-4o', null], ['tencent/hy4-preview-free', null], ['latest-news/model', null], ['', null]]) {
     check(`${asked || '(nothing)'} stands for ${kind ?? 'itself'}`, answers.standsFor?.(asked) === kind);
   }
+}
+
+section('where all that differs is a short date, a build\'s tag or how it was packed, nothing is claimed of it (review m6)');
+{
+  const how = (asked, model) => answers.answeredBy?.(asked, { model })?.how ?? 'same';
+  for (const [asked, model, expected] of [
+    ['gpt-4', 'gpt-4-0613', 'build'],
+    ['gpt-3.5-turbo', 'gpt-3.5-turbo-0125', 'build'],
+    ['gemini-2.5-flash-preview', 'gemini-2.5-flash-preview-05-20', 'build'],
+    ['DeepSeek-V4.1-Flash', 'DeepSeek-V4.1-Flash-1017', 'build'],
+    ['mistralai/mistral-large', 'mistral-large-2411', 'build'],
+    ['gpt-4-0613', 'gpt-4', 'build'],
+    ['deepseek/deepseek-v4.1', 'deepseek-ai/DeepSeek-V4.1-fp8', 'build'],
+    ['qwen/qwen-3-32b', 'Qwen-3-32B-AWQ', 'build'],
+    ['qwen/qwen-3-32b', 'qwen-3-32b-int4', 'build'],
+    ['llama3.2', 'llama3.2:3b', 'build'],
+    ['llama3.2', 'llama3.2:latest', 'same'],
+    // Each names one, and not the same one.
+    ['gpt-4-0613', 'gpt-4-0314', 'other'],
+    ['llama3.2:3b', 'llama3.2:1b', 'other'],
+    ['lab/flint-fp8', 'lab/flint-int4', 'other'],
+    // More than that differs.
+    ['openai/gpt-4o', 'gpt-4o-mini-0718', 'other'],
+    ['gpt-4', 'gpt-4-32k-0613', 'other'],
+    ['gemini-2.5-flash', 'gemini-2.5-flash-preview-05-20', 'other'],
+    ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'other'],
+    // A router, whoever's: what it chose is what it is for.
+    ['switchpoint/router', 'anthropic/claude-sonnet-5', 'router'],
+    ['some/auto', 'gpt-4o', 'router'],
+    ['lab/autopilot', 'gpt-4o', 'other'],
+  ]) check(`${asked} / ${model}: ${expected}`, how(asked, model) === expected, how(asked, model));
+  const line = (language, by, provider = 'openrouter') => {
+    page.adoptLanguage?.(language);
+    return answeredLines({ provider, answeredBy: by });
+  };
+  const said = line('en', { model: 'gpt-4-0613', host: null, how: 'build' });
+  const noi = line('vi', { model: 'gpt-4-0613', host: null, how: 'build' });
+  page.adoptLanguage?.('en');
+  check('it says who answered and no more, in both languages, and does not warn', same(said.lines, ['Answered by gpt-4-0613.']) && !said.switched && same(noi.lines, ['Trả lời bởi gpt-4-0613.']) && !noi.switched, JSON.stringify([said, noi]));
 }
 
 section('who answered, from each provider');

@@ -2382,8 +2382,9 @@ function routeButton(route, wrap) {
   const who = answeredLines(route);
   const button = el('button', `msg__action route-btn${route.warn || who.switched ? ' is-warn' : ''}`);
   button.type = 'button';
+  // Said before it is pressed, and to whoever cannot see a title (review m10).
   button.title = who.switched ? `${label} — ${who.lines[0]}` : label;
-  button.setAttribute('aria-label', label);
+  button.setAttribute('aria-label', button.title);
   button.setAttribute('aria-expanded', 'false');
   button.innerHTML =
     '<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +

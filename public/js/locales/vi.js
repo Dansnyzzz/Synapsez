@@ -1941,6 +1941,7 @@ export const vi = {
   'route.via': "{model}, qua {provider}",
   'route.answeredBy': 'Trả lời bởi {model} — bộ định tuyến chọn model này cho câu trả lời này.',
   'route.answeredAs': 'Trả lời bởi {model}, là model mà tên đã chọn đang trỏ tới hôm nay.',
+  'route.answered': 'Trả lời bởi {model}.',
   'route.answeredOther': '{provider} trả lời bằng {model}, không phải model đã chọn.',
   'route.servedBy': 'Chạy tại {host}.',
   'route.attempts': 'Phải thử {n} lần mới có nơi trả lời.',

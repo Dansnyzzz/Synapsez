@@ -48,6 +48,7 @@ export function answeredLines(route) {
   const name = t(`cloak.provider.${route.provider}`);
   if (by.model && by.how === 'router') lines.push(t('route.answeredBy', { model: by.model }));
   else if (by.model && by.how === 'alias') lines.push(t('route.answeredAs', { model: by.model }));
+  else if (by.model && by.how === 'build') lines.push(t('route.answered', { model: by.model }));
   else if (by.model && by.how === 'other') lines.push(t('route.answeredOther', { model: by.model, provider: name.startsWith('cloak.') ? route.provider : name }));
   if (by.host) lines.push(t('route.servedBy', { host: by.host }));
   if (by.attempt > 1) lines.push(t('route.attempts', { n: String(by.attempt) }));
