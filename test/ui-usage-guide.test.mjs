@@ -382,7 +382,30 @@ section('an account whose only key is CoArena\'s is asked to pick, and the picke
   const said = await page.evaluate(() => document.body.innerText);
   check('  its first message opens the picker, and nothing is said of an Anthropic key', opened && !/API key for Anthropic/.test(said), String(opened));
   await shot('pick-needed');
+  // N-6: the card is pressed, as a person does. The chip said "Choose a model" until a reload.
   await page.evaluate(() => document.getElementById('models').close());
+  await store.upsertModels([{ id: 'coarena/gpt-6-luna', provider: 'coarena', model: 'gpt-6-luna', family: 'other', label: 'GPT-6 Luna', description: null, context: 200_000, maxOutput: 32_000, priceIn: 1, priceOut: 8, isFree: true, vision: false, releasedAt: '2026-11-01T00:00:00.000Z' }]);
+  await page.click('#model-chip');
+  const CARD = '#models [data-model="coarena/gpt-6-luna"]';
+  const listed = await page.waitForSelector(CARD, { timeout: 10_000 }).then(() => true, () => false);
+  check('  the picker lists what its key runs', listed);
+  const chipText = () => page.evaluate(() => document.getElementById('model-chip').textContent.trim());
+  if (listed) {
+    // Refused first: the chip asks again, rather than claim a model that was not stored.
+    await page.route('**/api/prefs', (route) => (route.request().method() === 'GET' ? route.continue() : route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Not now."}' })));
+    await page.click(CARD);
+    await page.waitForTimeout(700);
+    check('  a pick that could not be saved: the chip asks for one again', /Choose a model/.test(await chipText()), await chipText());
+    await page.unroute('**/api/prefs');
+    await page.click('#model-chip');
+    await page.waitForSelector(CARD, { timeout: 10_000 });
+    await page.click(CARD);
+    const painted = await page.waitForFunction(() => document.getElementById('model-chip').textContent.trim() === 'gpt-6-luna', null, { timeout: 3_000 }).then(() => true, () => false);
+    check('  pressed, the chip says the model at once, with no reload', painted, await chipText());
+    await page.waitForTimeout(500);
+    check('  and it is what the account keeps', (await (await import('../server/settings.js')).getPrefs('u-usage')).defaultModel === 'coarena/gpt-6-luna' && (await chipText()) === 'gpt-6-luna', await chipText());
+  }
+  await setPrefs('u-usage', { defaultModel: 'auto' });
   await setApiKey('u-usage', 'coarena', '');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#account-button', { state: 'attached' });

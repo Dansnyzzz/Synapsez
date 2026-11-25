@@ -7465,6 +7465,9 @@ async function chooseModel(modelId) {
     // Repaint first: the press should feel immediate, and this is a preference
     // rather than something that can be refused halfway.
     const previous = state.model;
+    // Picked now, whatever the chip asked for (N-6); asked again if it could not be kept.
+    const asking = !!state.boot.prefs.pickNeeded;
+    state.boot.prefs.pickNeeded = false;
     state.model = modelId;
     renderTopbar();
     refreshModelFacts();
@@ -7490,6 +7493,7 @@ async function chooseModel(modelId) {
       // Put it back rather than leaving the chip claiming something that was
       // never stored — that is exactly the disagreement this change removes.
       state.model = previous;
+      state.boot.prefs.pickNeeded = asking;
       renderTopbar();
       refreshModelFacts();
       toast(err.message, 'error');
