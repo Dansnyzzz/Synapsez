@@ -5,7 +5,7 @@ import { maybeReview } from './bots/review.js';
 import { getPrefs, getPauses, usesSharedKey, providerStatus } from './settings.js';
 import { checkQuota, record as recordUsage, turnTokenLimit } from './usage.js';
 import { booked, statedBy } from './callSpend.js';
-import { overlapAtSeam, continueNote, mayRepeat, whatFollows } from './continueHalf.js';
+import { overlapAtSeam, continueNote, mayRepeat, whatFollows, notRepeated } from './continueHalf.js';
 export { overlapAtSeam };
 import { normaliseQuestions, askLayout } from './tools/askOptions.js';
 import { streamCompletion } from './providers/index.js';
@@ -2697,10 +2697,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         // The first words of a continuation are held until there are enough to
         // compare with where the reply stopped.
         let seam = carryOn === null && half === null ? null : '';
+        // One rule at every seam, in this message or the next (continueHalf.js, review N-1).
         const releaseSeam = () => {
           if (seam === null) return;
-          const held = seam.replace(/^\s*(?:…|\.\.\.)\s*/, '');
-          const rest = half === null ? held.slice(overlapAtSeam(assistant.text, held)) : whatFollows(half, seam);
+          const rest = half === null ? notRepeated(assistant.text, seam) : whatFollows(half, seam);
           seam = null;
           if (rest) applyStreamEvent({ type: 'text', delta: rest }, assistant, emit);
         };
@@ -2758,7 +2758,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
             emit('answer_revised', { text: carryOn });
           } else if (seam !== null && ev.type === 'text') {
             seam += ev.delta ?? '';
-            if (half === null ? seam.length >= 200 : !mayRepeat(half, seam)) releaseSeam();
+            if (!mayRepeat(half ?? assistant.text, seam)) releaseSeam();
           } else if (ev.type === 'text' || ev.type === 'retry') {
             if (ev.type === 'retry' && half !== null) seam = '';
             applyStreamEvent(ev, assistant, emit);

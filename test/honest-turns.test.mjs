@@ -2011,6 +2011,19 @@ section('a turn nobody is there to continue is carried on once from where it bro
       check(`${name}: one answer, whole, in one message`, !run.error && run.asked === 2 && run.stored.length === 1 && run.stored[0].text === `${FIRST}found nothing new.` && !run.stored[0].cutOff && !run.stored[0].stopped, JSON.stringify([run.error?.message, run.asked, run.stored.map((m) => [m.text, m.cutOff])]));
       check('  asked for what follows the half, in the note that says so', run.sent[1]?.at(-2)?.role === 'assistant' && String(run.sent[1].at(-2).content).trim() === FIRST.trim() && JSON.stringify(run.sent[1].at(-1)?.content).includes(CUT_OFF_NOTE.slice(0, 40)), JSON.stringify(run.sent[1]?.slice(-2)));
     }
+    // A long half, past where the seam used to look (review N-1, reproduced: 700 characters, stored as 2,083 with "Point 1:" twice).
+    const POINTS = Array.from({ length: 30 }, (_, i) => `Point ${i + 1}: the figure for item ${i + 1} is checked against its source.`).join(' ');
+    const pieces = (text, size = 48) => text.match(new RegExp(`[^]{1,${size}}`, 'g')).map((content, i) => chunk(i ? { content } : { role: 'assistant', content }));
+    const longHalf = POINTS.slice(0, 700);
+    const sayAll = (text, finish = 'stop') => ({ chunks: [...pieces(text), chunk({}, finish), usageOf(900, 9), '[DONE]'] });
+    const longBroke = { chunks: [...pieces(longHalf), OPENROUTER_MIDSTREAM, '[DONE]'] };
+    for (const [how, said] of [['started over from the beginning', POINTS], ['started over from mid-way', POINTS.slice(180)], ['carried on as asked', POINTS.slice(700)]]) {
+      const run = await go([longBroke, sayAll(said)]);
+      check(`a long half, ${how}: stored once, whole, in one message (review N-1)`, !run.error && run.stored.length === 1 && run.stored[0].text === POINTS && run.stored[0].text.split('Point 1:').length === 2, JSON.stringify([run.error?.message, run.stored[0]?.text.length, POINTS.length]));
+    }
+    // The same for a reply the output limit cut, which is carried on in the same message by the same rule.
+    const limited = await go([{ chunks: [...pieces(longHalf), chunk({}, 'length'), usageOf(900, 9), '[DONE]'] }, sayAll(POINTS)], { run: runAgent });
+    check('  and the output limit\'s carry-on, by the same rule', !limited.error && limited.stored.length === 1 && limited.stored[0].text === POINTS, JSON.stringify([limited.error?.message, limited.stored[0]?.text.length, POINTS.length]));
     const seam = await go([broke(), rest('every page of the report and found nothing new.')]);
     check('words it starts again with are not written twice', seam.stored[0]?.text === `${FIRST}found nothing new.`, JSON.stringify(seam.stored.map((m) => m.text)));
     const paid = await go([broke(FIRST, [usageOf(800, 8), OPENROUTER_MIDSTREAM, '[DONE]']), rest('found nothing new.')]);
@@ -2099,7 +2112,9 @@ section('Continue carries a half on from its last character, and writes nothing 
     ['it goes on as it was asked to', 'Roses are red, viol', ['ets are ', 'blue.'], 'ets are blue.'],
     ['in Vietnamese', 'Hoa hồng thì đỏ, hoa viol', letters('Hoa hồng thì đỏ, hoa violet thì xanh.'), 'et thì xanh.'],
     ['the last sentence again', 'It was late. We left the house and', ['We left the house and', ' walked home.'], ' walked home.'],
-    ['a few words back, after a line', 'It was late.\n\nWe left the house and', ['left the house and walked home.'], ' walked home.'],
+    ['a few words back, after a line', 'It was late.\n\nWe left the old house and', ['left the old house and walked home.'], ' walked home.'],
+    // Fewer than 20 characters is not taken for a repeat: words do come twice (review N-6).
+    ['a short run of words that really comes twice', 'I said it twice. I said it', [' twice. I said it twice.'], ' twice. I said it twice.'],
     ['an ellipsis first', 'We left the house and', ['…walked home.'], 'walked home.'],
     ['a short half started over', 'Xin ch', letters('Xin chào bạn.'), 'ào bạn.'],
     ['the whole of a long half started over', `${'One sentence after another, and none the same as number '.repeat(1)}${Array.from({ length: 60 }, (_, i) => `Sentence number ${i} says its own thing. `).join('')}And then`, letters(`${'One sentence after another, and none the same as number '.repeat(1)}${Array.from({ length: 60 }, (_, i) => `Sentence number ${i} says its own thing. `).join('')}And then it ends.`), ' it ends.'],

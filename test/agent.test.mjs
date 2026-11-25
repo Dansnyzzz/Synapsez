@@ -2511,6 +2511,8 @@ section('a reply cut off by the output limit carries on by itself');
     check('a table rule at the seam is not repeated words', overlapAtSeam('| a | b |\n| --- | --- | --- | --- |', '| --- | --- | --- | --- |\n| c |') === 0);
     check('  nor is a short repeated line', overlapAtSeam('  doThing();\n  doThing();\n', '  doThing();\n  doThing();\n') === 0);
     check('  words the model really did start over are', overlapAtSeam('Sentence two is what the reader sees here', 'Sentence two is what the reader sees here, and then') === 41);
+    const { SEAM_LEAST } = await import('../server/continueHalf.js');
+    check('  one minimum for every seam, and it is 20 characters (review N-6)', SEAM_LEAST === 20 && overlapAtSeam('I said it twice. I said it', 'twice. I said it twice.') === 0);
     check('  in Vietnamese too', overlapAtSeam('Đây là câu trả lời đang viết dở cho người', 'câu trả lời đang viết dở cho người dùng') > 20);
   }
   {

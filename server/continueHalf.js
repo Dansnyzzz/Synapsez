@@ -1,6 +1,10 @@
-// A reply its provider broke off, carried on in a message of its own when the person presses Continue (1.36.0, Task 2c, review I-8).
-// The model is asked for what follows the last character, and what it writes again all the same is taken off before it is shown.
-// Pure, so every way a half can end is tested without a provider.
+// Where a reply is carried on, and what the model writes again all the same is taken off before it is shown (1.36.0, Task 2c):
+// in the same message, after the output limit or a dropped connection (agent.js), or in a message of its own when the person
+// presses Continue on a half its provider broke off (review I-8). One rule for every seam (review N-1). Pure, so every way a
+// reply can end is tested without a provider.
+
+// The fewest characters taken for words written again (review N-6): fewer do come twice in what a person writes.
+export const SEAM_LEAST = 20;
 
 /**
  * How much of what comes next the reply already ends with. A model picking up a
@@ -8,9 +12,12 @@
  * of dashes or a line of code that repeats really does come twice, and dropping one
  * would eat what was written. So it has to be long, and hold at least three words.
  */
-export function overlapAtSeam(tail, head, { least = 20, most = 400 } = {}) {
+export function overlapAtSeam(tail, head, { least = SEAM_LEAST, most = 400 } = {}) {
   const limit = Math.min(most, tail.length, head.length);
+  const last = tail[tail.length - 1];
   for (let n = limit; n >= least; n -= 1) {
+    // Only where the last character could meet: a long reply is not copied once for each length.
+    if (head[n - 1] !== last) continue;
     const said = head.slice(0, n);
     if (tail.endsWith(said)) return (said.match(/\p{L}{2,}/gu) || []).length >= 3 ? n : 0;
   }
@@ -69,7 +76,8 @@ export const continueNote = (half) => CUT_OFF_CONTINUE_NOTE + (INSIDE_NOTE[endsI
 // started over is followed to where it stopped.
 export const mayRepeat = (half, held) => held.length < 200 || String(half).includes(held.trimStart());
 
-// Where the words that follow begin, of what came: what the half already says is left off.
+// Where the words that follow begin, of what came: what the half already says is left off — the whole of it started over, the line
+// it stopped in, or the words at its end, however far back the model began.
 function afterHalf(half, came, inside) {
   // In code, three dots are code.
   let next = inside?.kind === 'fence' ? came : came.replace(/^\s*(?:…|\.\.\.)\s*/, '');
@@ -81,12 +89,15 @@ function afterHalf(half, came, inside) {
   const from = next.trimStart();
   // A line of code or a row of a table may really come twice: there, only the one it stopped in is looked for, or more than one.
   const line = inside ? half.slice(half.lastIndexOf('\n') + 1).trim() : '';
-  const again = overlapAtSeam(half, from, { least: inside ? 40 : 12, most: from.length });
+  const again = overlapAtSeam(half, from, { least: inside ? SEAM_LEAST * 2 : SEAM_LEAST, most: from.length });
   if (whole.length >= 4 && /\p{L}{2,}/u.test(whole) && from.startsWith(whole)) next = from.slice(whole.length);
   else if (line.length >= 4 && /[\p{L}\p{N}]{2,}/u.test(line) && !inside?.cut && from.startsWith(line)) next = from.slice(line.length);
   else if (again) next = from.slice(again);
   return !inside && /\s$/.test(half) ? next.replace(/^[ \t]+/, '') : next;
 }
+
+/** What follows a reply carried on in the same message: what came, without what it already says. @param {string} written @param {string} came */
+export const notRepeated = (written, came) => afterHalf(written, came, endsInside(written));
 
 /**
  * The start of the message that carries a half on: what came, without what the half already says, and with the code block or the
