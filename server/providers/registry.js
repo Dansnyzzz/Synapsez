@@ -324,7 +324,8 @@ const OPENROUTER = {
       if (meta.reason === 'weight_exceeds_budget') return { kind: 'declined', why: 'too_costly', code: 'weight_exceeds_budget', unique: true };
       // Too much running at once, on an account that has the money: the header says when to ask again.
       if (source === 'openrouter_in_flight_budget') return { kind: 'busy', retryAfterMs: waitIn(headers) ?? 15_000, paidOnly: true, code: source, unique: true };
-      if (source === 'openrouter_credits' || inside) return { kind: 'refused', why: 'credits', freeToo: true, code: source || 'payment_required', ...(source ? { unique: true } : {}) };
+      // Its page: `payment_required` is "insufficient credits", as `limit_source` says it in other words.
+      if (source === 'openrouter_credits' || type === 'payment_required' || inside) return { kind: 'refused', why: 'credits', freeToo: true, code: source || 'payment_required', ...(source ? { unique: true } : {}) };
       return { kind: 'unpaid' };
     }
     if (at === 403) return { kind: 'refused', why: 'permission', code: type || 'permission_denied' };

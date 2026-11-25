@@ -823,7 +823,26 @@ section('OpenRouter: a 402 or a 403 is read for what it says, and a good key sta
   {
     const body = with_(undefined, 402, 'Insufficient credits. Add more using https://openrouter.ai/credits');
     const r = await refused('openrouter', refusal(402, body));
-    check('402 that names no cause: its paid models are done, as before, and its free ones are not', !r.here.paid.asked && r.here.free.asked, JSON.stringify([r.here.paid.asked, r.here.free.asked]));
+    check('402 that names no cause: its paid models are done for now, and its free ones are not', !r.here.paid.asked && !r.elsewhere.paid.asked && r.here.free.asked && r.elsewhere.free.asked, JSON.stringify([r.here.paid.asked, r.here.free.asked]));
+    const reason = /^OpenRouter would not run this model without payment, and gave no more reason\. Add credit there, or pick a free model\./;
+    check('  said as what it is, on this turn and the next, here and on another instance (review I-3)', r.code === 'refused_payment' && reason.test(r.sentence) && plainly(r.sentence, body) && r.here.paid.code === 'refused_payment' && reason.test(r.here.paid.sentence) && reason.test(r.elsewhere.paid.sentence), JSON.stringify([r.sentence, r.here.paid.sentence]));
+    const realNow = Date.now;
+    const fake = fakeOpenAI({ base: BASE.openrouter });
+    const restore = serve([fake]);
+    try {
+      const user = await newUser({ openrouter: KEYS.openrouter });
+      fake.queue(refusal(402, body), WHOLE);
+      await call({ userId: user.id, entry: paidEntry('openrouter') });
+      Date.now = () => realNow() + 61 * 60_000;
+      check('  and asked again within the hour: credit added is found', (await call({ userId: user.id, entry: paidEntry('openrouter') })).text === 'Hello there.');
+    } finally {
+      Date.now = realNow;
+      restore();
+    }
+    // Its page defines `payment_required` as insufficient credits: the same as inside a reply, and as limit_source says it.
+    const named = with_({ error_type: 'payment_required' }, 402, 'Insufficient credits. Add more using https://openrouter.ai/credits');
+    const credits = await refused('openrouter', refusal(402, named));
+    check('402, error_type payment_required (DOCS): the balance does not cover it, and the key is asked next time', credits.code === 'refused_credits' && /does not cover this model\. Add credit there, or pick a free model\./.test(credits.sentence) && plainly(credits.sentence, named) && credits.here.paid.asked && credits.here.free.asked, credits.sentence);
     const free = await refused('openrouter', refusal(402, body), { free: true });
     check('  on a free model the key stays, and the sentence says what to do', free.here.free.asked && free.here.paid.asked && free.code === 'refused_payment' && plainly(free.sentence, body), free.sentence);
   }

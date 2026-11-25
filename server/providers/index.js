@@ -575,6 +575,7 @@ async function* streamAny(opts) {
   const capError = () => {
     const at = capped.until ? new Date(capped.until).toISOString() : null;
     let error;
+    if (capped.why === 'unpaid') return Object.assign(new Error(`${label} would not run this model without payment, and gave no more reason. Add credit there, or pick a free model. Ephapse asks again within an hour.`), { code: 'refused_payment' });
     if (capped.why === 'key' && at) error = new Error(`${label}: this key has reached its own spending limit. It resets ${at}; if it is raised sooner, Ephapse asks again within an hour.`);
     else if (capped.why === 'key') error = new Error(`${label}: this key has reached its own spending limit, and no date was given for it. Raise it on ${label}: Ephapse asks again within an hour.`);
     else if (at) error = new Error(`${label}: the budget this key spends from is used up. It resets ${at}; if it is raised sooner, Ephapse asks again within an hour.`);
@@ -987,15 +988,16 @@ async function* streamAny(opts) {
           break;
         }
 
-        // A 402 that names no cause. A free model is not paid for, so it says nothing of this key there; its paid models are done.
+        // A 402 that names no cause. A free model is not paid for, so it says nothing of this key there; its paid models are done,
+        // and asked about again within the hour like any limit (review I-3: said as what it is, on this turn and the next).
         if (kind === 'UNPAID') {
           gaveUp.add(key);
-          if (freeModel && !shared) {
+          if (shared) sharedRefusal = 'unpaid';
+          else if (freeModel) {
             ownRefusal = 'payment';
             askedAgainAt = null;
-          } else otherRefusal = true;
-          refused = `${which} was refused`;
-          if (!freeModel) markKeyDead(userId, provider, index, { paid: true });
+          }
+          if (!freeModel) await keepCap(key, shared, { why: 'unpaid', retryAfterMs: CAP_ASK_MS });
           yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
           break;
         }

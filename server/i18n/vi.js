@@ -1068,6 +1068,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     '{0}: số dư của tài khoản này đang âm nên cả model miễn phí cũng bị dừng. Hãy nạp credit ở đó.',
   'The credit on {0} does not cover this model. Add credit there, or pick a free model.':
     'Credit trên {0} không đủ cho model này. Hãy nạp credit ở đó, hoặc chọn một model miễn phí.',
+  '{0} would not run this model without payment, and gave no more reason. Add credit there, or pick a free model. Ephapse asks again within an hour.':
+    '{0} không chạy model này khi chưa được trả tiền, và không nói thêm lý do. Hãy nạp credit ở đó, hoặc chọn một model miễn phí. Ephapse sẽ hỏi lại trong vòng một giờ.',
   '{0} asked to be paid for this free model. Add credit there, or pick another model.':
     '{0} đòi trả tiền cho model miễn phí này. Hãy nạp credit ở đó, hoặc chọn model khác.',
   'This key is not allowed to do this on {0}. Check what the key may use there, or pick another model.':

@@ -516,9 +516,9 @@ export function markKeyLimited(userId, provider, index, untilMs, { free = false,
   sweepIfCrowded();
 }
 
-/** This key is invalid or spent. It does not come back on a timer. `paid`: for paid models only — its free ones still answer. */
-export function markKeyDead(userId, provider, index, { paid = false } = {}) {
-  resting.set(restKey(userId, provider, index, slotOf({ paid })), Infinity);
+/** This key is invalid or spent. It does not come back on a timer. */
+export function markKeyDead(userId, provider, index) {
+  resting.set(restKey(userId, provider, index), Infinity);
   sweepIfCrowded();
 }
 
@@ -707,8 +707,8 @@ const keyMeta = (meta = {}) => ({
     ? { cap: { why: meta.cap.why, free: meta.cap.free === true, at: String(meta.cap.at), askAt: String(meta.cap.askAt), until: Number.isFinite(Date.parse(meta.cap.until)) ? String(meta.cap.until) : null } }
     : {}),
 });
-// What holds a key back that is good: its own limit, or a budget it spends from.
-const CAPS = ['key', 'budget'];
+// What holds a key back that is good: its own limit, a budget it spends from, or a 402 that named no cause.
+const CAPS = ['key', 'budget', 'unpaid'];
 
 // A key whose provider refused its account until the account does something (a card, GitHub, the
 // API terms; providers/index.js), remembered for a day so each turn does not spend a failed
