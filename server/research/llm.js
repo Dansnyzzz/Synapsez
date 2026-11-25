@@ -76,8 +76,10 @@ export async function askModelReply({
   // model reads of the failure — extract's answer, the debate's transcript — is modelFailure's (fix round 1).
   // The caller's own Stop is passed through as it came.
   try {
-    for await (const ev of booked(stream({ userId, entry, system, messages, effort, signal: bounded }), { userId, entry, chatId, role, onSpent })) {
+    for await (const ev of booked(stream({ userId, entry, system, messages, effort, signal: bounded, unread: true }), { userId, entry, chatId, role, onSpent })) {
       if (ev.type === 'text') text += ev.delta ?? '';
+      // Begun again: what came before is dropped, and never joined to what comes after (Task 2c).
+      if (ev.type === 'retry') text = '';
       if (ev.type === 'done') stop = ev.stop || null;
     }
   } catch (err) {

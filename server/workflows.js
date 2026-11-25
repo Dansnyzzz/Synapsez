@@ -204,6 +204,7 @@ async function runStep({ user, chatId, runId = null, modelId, instruction, resum
       // one, the account's default otherwise — the same rule as a task's.
       policy,
       unattended: true,
+      unread: true,
       runNote,
       signal: controller.signal,
       emit(event, data) {

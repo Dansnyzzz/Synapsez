@@ -263,9 +263,11 @@ export async function see({ userId, chatId = null, images = [], pdf = null, ques
         // words, not on deliberating about them.
         effort: 'low',
         signal: engineSignal,
+        unread: true,
       });
       for await (const ev of booked(events, { userId, entry, chatId, role: 'vision' })) {
         if (ev.type === 'text') text += ev.delta ?? '';
+        else if (ev.type === 'retry') text = '';
         else if (ev.type === 'done') declined = !text.trim() && declinedKind(ev.stop?.kind);
       }
       if (declined) throw Object.assign(new Error('it declined the picture'), { code: 'declined' });

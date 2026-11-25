@@ -112,10 +112,11 @@ export async function maybeReview({ userId, chatId, stream = streamCompletion, r
     const prompt = `<entries>\n${listed}\n</entries>\n\n<conversation>\n${transcript || '(nothing said)'}\n</conversation>`;
 
     let answer = '';
-    const events = stream({ userId, entry, system: SYSTEM, messages: [{ id: 'review', role: 'user', text: prompt }], tools: [], effort: 'low', maxTokens: 700, signal: AbortSignal.timeout(60_000) });
+    const events = stream({ userId, entry, system: SYSTEM, messages: [{ id: 'review', role: 'user', text: prompt }], tools: [], effort: 'low', maxTokens: 700, signal: AbortSignal.timeout(60_000), unread: true });
     // Booked to the bot, as its turns are (the conversation names it).
     for await (const ev of booked(events, { userId, entry, chatId, role: 'memory_review' })) {
       if (ev.type === 'text') answer += ev.delta ?? '';
+      else if (ev.type === 'retry') answer = '';
     }
 
     const plan = parseReview(answer);

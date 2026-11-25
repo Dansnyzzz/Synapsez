@@ -164,9 +164,10 @@ export async function proposeTidy({ userId, stream = streamCompletion, resolve =
     const lines = listed.map(({ id, bucket, key, note }) => `[${id}] (${place(bucket)}, ${kindOf(note)}) ${key}: ${redactSecrets(note.content).text.replace(/\s+/g, ' ').slice(0, NOTE_CLIP)}`);
 
     let said = '';
-    const events = stream({ userId, entry, system: SYSTEM, messages: [{ id: 'tidy', role: 'user', text: `<notes>\n${lines.join('\n')}\n</notes>` }], tools: [], effort: 'low', maxTokens: 1500, signal: AbortSignal.timeout(40_000), privacy, maskPersonal });
+    const events = stream({ userId, entry, system: SYSTEM, messages: [{ id: 'tidy', role: 'user', text: `<notes>\n${lines.join('\n')}\n</notes>` }], tools: [], effort: 'low', maxTokens: 1500, signal: AbortSignal.timeout(40_000), privacy, maskPersonal, unread: true });
     for await (const ev of booked(events, { userId, entry, role: 'memory_tidy' })) {
       if (ev.type === 'text') said += ev.delta ?? '';
+      else if (ev.type === 'retry') said = '';
     }
 
     const byId = new Map(listed.map((n) => [n.id, n]));

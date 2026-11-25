@@ -1788,8 +1788,10 @@ export async function runAgent(options) {
  * @param stream  the provider call, injectable so the loop can be driven in a
  *   test with no network — see `compact()` and `runParallel` for the same seam.
  *   Defaults to the real `streamCompletion`.
+ * @param unread  nobody's page is told the words as they come, so nobody is there to press Continue (Task 2c): a schedule,
+ *   a workflow, a group round with no page, Telegram. `unattended` alone says only that nobody can answer a question.
  */
-async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, answers, handoff = false, emit, signal, deviceHint, origin = null, whereabouts = null, policy: policyOverride = null, unattended = false, runNote = null, stream = streamCompletion, deadlineAt = Infinity, turnId = null, turnOrigin: originGiven = null, turnInfo = null, runControl = false, sideSpend = { tokens: 0 }, canContinue = false }) {
+async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, answers, handoff = false, emit, signal, deviceHint, origin = null, whereabouts = null, policy: policyOverride = null, unattended = false, unread = false, runNote = null, stream = streamCompletion, deadlineAt = Infinity, turnId = null, turnOrigin: originGiven = null, turnInfo = null, runControl = false, sideSpend = { tokens: 0 }, canContinue = false }) {
   const store = getStore();
   // This turn's deadline on this function, handed to every model call (HAR-015).
   // A group round runs several turns in one function's life, and hands each the time that is left (bots/rounds.js).
@@ -2206,6 +2208,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   let stepInput = 0;
   /** The provider's last figures for this conversation, for how much of a stopped request was cached. */
   let lastCall = lastCallIn(messages);
+  /** Whether an answer of this turn that broke off has been carried on already: once, and no more. */
+  let carriedOn = false;
   // One request's figures, counted in the turn and said under it. What is returned goes in the books (`writeSpend`).
   const countSpend = (usage) => {
     totals.input += usage.input || 0;
@@ -2528,8 +2532,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     let done = null;
     /** What to book once the reply itself is safely stored. See below. */
     let pendingUsage = null;
-    /** Whether this reply took more than one request, because the output limit cut it off. */
+    /** Whether this reply took more than one request: the output limit cut it off, or its provider did with nobody reading. */
     let continuedReply = false;
+    /** Whether what is being read carries on a half its provider broke off. */
+    let dropped = false;
     /** What was written before the request being read, when there were several. */
     let writtenBefore = '';
     /** The same for its reasoning. */
@@ -2560,6 +2566,14 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
      */
     let started = false;
     let lastDraftAt = 0;
+    // About what the request being read has cost, where its provider has not said. Only this one's: the parts before it were
+    // booked as they ended. Another model's cache is not this one's.
+    const partCost = () =>
+      stoppedUsage(
+        { text: assistant.text.slice(writtenBefore.length), thinking: assistant.thinking.slice(thoughtBefore.length), drafted },
+        Math.min(stepInput, entry.context || Infinity),
+        lastCall?.model === entry.id ? lastCall.usage : null,
+      );
     const waitedFrom = Date.now();
     const waiting = setInterval(() => {
       if (started) return;
@@ -2765,7 +2779,47 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         }
       };
 
-      await readPart(outgoing, prefs.effort);
+      /** The half as it stands, and what is asked of the model about it. */
+      const carryingOn = (asked) => [
+        ...outgoing,
+        ...(assistant.text.trim() ? [{ id: `${assistant.id}-so-far`, role: 'assistant', text: assistant.text }] : []),
+        { id: `${assistant.id}-carry-on`, role: 'user', text: asked },
+      ];
+      // What was written before the request about to be made, which starts with nothing of its own.
+      const nextPart = () => {
+        continuedReply = true;
+        writtenBefore = assistant.text;
+        thoughtBefore = assistant.thinking;
+        answered = false;
+        drafted = 0;
+        done = null;
+      };
+      /*
+       * One dropped connection is not the end of work nobody is watching (Task 2c, review I-4): with nobody there to press Continue,
+       * a schedule failed on it, and a workflow's later steps did not run. Carried on once in a turn, from the half and not over it;
+       * a second drop fails as it does in a turn somebody reads.
+       */
+      const readThrough = async (...request) => {
+        try {
+          await readPart(...request);
+        } catch (err) {
+          if (!unread || carriedOn || err?.code !== 'cut_off' || signal?.aborted || !assistant.text.trim()) throw err;
+          const spent = statedBy(err.usage ? err : { ...err, usage: partCost() });
+          const tokens = spent.reduce((total, usage) => total + (Number(usage.input) || 0) + (Number(usage.output) || 0), 0);
+          if (turnLimit && spentThisTurn() + tokens >= turnLimit) throw err;
+          if (Number(deadline) - Date.now() < MIN_CONTINUATION_MS) throw err;
+          carriedOn = true;
+          for (const usage of spent) await writeSpend(countSpend(usage));
+          emit('status', { phase: 'continuing' });
+          const sending = carryingOn(CUT_OFF_NOTE);
+          nextPart();
+          dropped = true;
+          await readPart(sending, 'low', assistant.text);
+          dropped = false;
+        }
+      };
+
+      await readThrough(outgoing, prefs.effort);
 
       /**
        * The output limit is the model's, not the person's: a reply it cut off is
@@ -2792,22 +2846,11 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         if (done.usage) lastCall = { model: entry.id, usage: done.usage };
         for (const usage of statedBy(done)) await writeSpend(countSpend(usage));
         emit('status', { phase: 'continuing' });
-        const written = assistant.text;
-        const asked = cut === 'text' ? CUT_OFF_NOTE : cut === 'tool_call' ? CUT_TOOL_CALL_NOTE : CUT_WHILE_REASONING_NOTE;
+        const sending = carryingOn(cut === 'text' ? CUT_OFF_NOTE : cut === 'tool_call' ? CUT_TOOL_CALL_NOTE : CUT_WHILE_REASONING_NOTE);
         // Set before it can fail, and `done` is what this part says: the last one
         // has been booked, and a part ending with no word must not be booked again.
-        continuedReply = true;
-        writtenBefore = written;
-        thoughtBefore = assistant.thinking;
-        answered = false;
-        drafted = 0;
-        done = null;
-        await readPart(
-          [...outgoing, ...(written.trim() ? [{ id: `${assistant.id}-so-far`, role: 'assistant', text: written }] : []), { id: `${assistant.id}-carry-on`, role: 'user', text: asked }],
-          'low',
-          written,
-          cut !== 'text',
-        );
+        nextPart();
+        await readThrough(sending, 'low', assistant.text, cut !== 'text');
       }
       // A call still cut in half when it stopped trying: nothing can run it.
       if (done?.toolCalls?.some((call) => call.input?.__malformed) && done.stop?.kind === 'truncated') {
@@ -2838,8 +2881,6 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
          * this fragment would land in the transcript beside the live answer.
          * `liveRuns.js` puts the reason on the signal when the run loses the lease.
          */
-        // Only this request's: earlier parts of a long reply were booked when they ended.
-        const unbooked = { text: assistant.text.slice(writtenBefore.length), thinking: assistant.thinking.slice(thoughtBefore.length), drafted };
         if ((assistant.text.trim() || assistant.thinking.trim()) && signal?.reason !== 'superseded') {
           assistant.model = entry.id;
           assistant.toolCalls = [];
@@ -2857,8 +2898,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
          * likelier truth. A provider that answered took no more than its window.
          */
         if (answered || err?.usage) {
-          // Another model's cache is not this one's.
-          await writeSpend(countSpend(err?.usage || stoppedUsage(unbooked, Math.min(stepInput, entry.context || Infinity), lastCall?.model === entry.id ? lastCall.usage : null)));
+          await writeSpend(countSpend(err?.usage || partCost()));
         }
         emit('done', { stopReason: 'aborted' });
         return;
@@ -2868,13 +2908,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
        * finished — and the turn fails with the reason, whatever it was (Task 2c). Thrown away, as they were, the words went at a
        * reload and the next turn paid for the same answer again; started over, they were written a second time. No call of it is
        * kept: it was never known to have arrived whole. What came is booked as the provider stated it, else as it is estimated for
-       * a reply that was stopped. A reply being carried on that could not be asked for at all keeps its own way out, below.
-       * One that only reasoned before its provider ended it keeps that (review I-5).
+       * a reply that was stopped. A reply being carried on from the output limit that could not be asked for at all keeps its own
+       * way out, below. One that only reasoned before its provider ended it keeps that (review I-5).
        */
-      if ((String(assistant.text || '').trim() && (!continuedReply || err?.code === 'cut_off')) || (err?.code === 'cut_off' && assistant.thinking.trim())) {
-        // Only this request's: earlier parts of a long reply were booked when they ended.
-        const unbooked = { text: assistant.text.slice(writtenBefore.length), thinking: assistant.thinking.slice(thoughtBefore.length), drafted };
-        const usage = err?.usage || stoppedUsage(unbooked, Math.min(stepInput, entry.context || Infinity), lastCall?.model === entry.id ? lastCall.usage : null);
+      if ((String(assistant.text || '').trim() && (!continuedReply || dropped || err?.code === 'cut_off')) || (err?.code === 'cut_off' && assistant.thinking.trim())) {
         if (err?.answeredBy && assistant.route) {
           assistant.route = { ...assistant.route, answeredBy: err.answeredBy };
           emit('data_route', assistant.route);
@@ -2889,7 +2926,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           return null;
         });
         if (kept) emit('message', { message: { ...assistant, seq: kept.seq } });
-        await writeSpend(countSpend(usage));
+        // A part that was never answered cost nothing that is known: the half before it has been booked.
+        if (err?.usage || !dropped || answered) await writeSpend(countSpend(err?.usage || partCost()));
         throw err;
       }
       if (err?.usage) await writeSpend(countSpend(err.usage));
@@ -3032,9 +3070,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       const moreSources = () => pdfTextsOf(shownFiles, { deadline });
       const ask = async (system, prompt) => {
         let said = '';
-        const events = stream({ userId, entry, system, messages: [{ role: 'user', text: prompt }], tools: [], effort: 'low', signal, googleData, deadline });
+        const events = stream({ userId, entry, system, messages: [{ role: 'user', text: prompt }], tools: [], effort: 'low', signal, googleData, deadline, unread: true });
         for await (const ev of booked(events, { userId, entry, chatId, role: 'qc' })) {
           if (ev.type === 'text') said += ev.delta ?? '';
+          else if (ev.type === 'retry') said = '';
         }
         return said;
       };

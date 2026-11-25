@@ -151,13 +151,14 @@ export const unwatchedModel = async (userId, kept) => keptPick(kept, (await getP
  *   fresh?: boolean,
  *   chain?: ((userId: string, groupId: string) => void) | null,
  *   floorMs?: number,
- * }} options  `model`: the header chip's, which every member answers on; `resume`: carry
+ *   unread?: boolean,
+ * }} options  `unread`: no page is told what the members write as they write it; `model`: the header chip's, which every member answers on; `resume`: carry
  *   on what is pending; `fresh`: the person pressed Continue, so the ceiling and the
  *   segments start again; `chain`: ask for the next segment (once, when this one runs
  *   short of time)
  * @returns {Promise<{ stopReason: string, turns: number, handoffs: number, pending: boolean }>}
  */
-export async function runGroupRound({ user, groupId, text = '', emit, signal, deadlineAt = Date.now() + ROUND_BUDGET_MS, runAgent = realRunAgent, origin = null, model = undefined, resume = false, fresh = false, chain = null, floorMs = TURN_FLOOR_MS }) {
+export async function runGroupRound({ user, groupId, text = '', emit, signal, deadlineAt = Date.now() + ROUND_BUDGET_MS, runAgent = realRunAgent, origin = null, model = undefined, resume = false, fresh = false, chain = null, floorMs = TURN_FLOOR_MS, unread = false }) {
   const store = getStore();
   const userId = user.id;
   let group = await store.getBotGroup(userId, groupId);
@@ -370,6 +371,7 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
         deviceHint: undefined,
         // Nobody can answer a question card or press Connect inside a group.
         unattended: true,
+        unread,
         turnOrigin: originOf(item),
         origin,
         signal,

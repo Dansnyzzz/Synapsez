@@ -347,15 +347,16 @@ section('Telegram to Chief: turned on, linked, gated, answered once');
     return { ok: true, result: method === 'sendMessage' ? { message_id: 900 } : true };
   });
   let origin = '';
-  const fakeAgent = async ({ chatId, turnOrigin, unattended }) => {
-    origin = `${turnOrigin}:${unattended}`;
+  const fakeAgent = async ({ chatId, turnOrigin, unattended, unread }) => {
+    // Sent whole, with nobody watching it being written: one that drops is carried on once (1.36.0, Task 2c).
+    origin = `${turnOrigin}:${unattended}:${unread}`;
     await store.appendMessage(uid, chatId, { id: id(), role: 'assistant', text: 'Here is your day: write, then walk.' });
   };
   const job = { ...turns[1], runAgent: fakeAgent, fetchImpl: live.fetchImpl };
   const ran = await tg.runTelegramTurn(job);
   const chiefChat = await store.botChat(uid, { botId: chief.id, title: 'Chief' });
   const lines = await store.listMessages(uid, chiefChat.id);
-  check('the message is a turn in Chief\'s chat, started by a webhook, unattended', lines.some((m) => m.role === 'user' && m.text === 'Plan my day' && m.origin === 'webhook' && m.via === 'telegram') && origin === 'webhook:true', origin);
+  check('the message is a turn in Chief\'s chat, started by a webhook, unattended', lines.some((m) => m.role === 'user' && m.text === 'Plan my day' && m.origin === 'webhook' && m.via === 'telegram') && origin === 'webhook:true:true', origin);
   const replies = live.calls.filter((c) => c.method === 'sendMessage');
   check('  the answer goes back once, as a reply to the message', ran.status === 'ran' && replies.length === 1 && replies[0].body.text === 'Here is your day: write, then walk.' && replies[0].body.reply_parameters?.message_id === turns[1].message.message_id);
   check('  👀 while it works, ✅ at the end', reactions.join() === '👀,✅', reactions.join());

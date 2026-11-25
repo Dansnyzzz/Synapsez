@@ -213,6 +213,8 @@ export async function runTelegramTurn({ userId, message, text, key, botUsername 
       deviceHint: undefined,
       // Nobody can press a card or say yes on Telegram: a step that needs one stops.
       unattended: true,
+      // The answer is sent when it is whole: nobody sees it being written.
+      unread: true,
       turnOrigin: 'webhook',
       signal: controller.signal,
       emit: (event, data) => {

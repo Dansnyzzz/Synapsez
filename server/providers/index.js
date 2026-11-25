@@ -446,7 +446,9 @@ const ROUNDS = 3;
  * again (Task 2c): the words stay, the answer is said to have been cut off, and
  * Continue is the way on. A restart wrote them a second time, and an answer that
  * vanished while it was being read is the worse of the two. No tool call of a
- * reply that ended that way is run.
+ * reply that ended that way is run. Where nobody reads the words as they come
+ * (`unread`: a sub-agent, a research role, a check), there is nothing to take
+ * back: it begins again after words as it does before them, as often and no more.
  *
  * **Whether anything else could work** — a key known to be resting is skipped
  * rather than probed, because on OpenRouter a failed request still spends the
@@ -455,11 +457,11 @@ const ROUNDS = 3;
  *
  * Yields: {type:'text'|'thinking', delta} · {type:'tool_call_start', id, name}
  *       · {type:'tool_call_progress', id, name, chars}
- *       · {type:'notice', text} · {type:'retry', reason} (before the first word only)
+ *       · {type:'notice', text} · {type:'retry', reason} (before the first word, or `unread`: what came is to be dropped)
  *       · {type:'done', stopReason, toolCalls, usage, usageCloses?, raw?}
  */
 async function* streamAny(opts) {
-  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, lost, ...rest } = opts;
+  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, lost, unread = false, ...rest } = opts;
   const entry = opts.entry;
   const provider = entry.provider;
   const label = PROVIDERS[provider]?.label || provider;
@@ -935,8 +937,9 @@ async function* streamAny(opts) {
          * Words of this answer are on the screen. Nothing is started over them, on this key or another: they stay, and the answer
          * is said to have been cut off (Task 2c). What it says of the key's limits is kept for the next request, and nothing else
          * of the key is: it was good enough to answer. The same for one its provider ended itself, words or none (`ended`).
+         * Words nobody read as they came are dropped instead, and it begins again below (`unread`).
          */
-        if (emitted.words || failure.ended) {
+        if ((emitted.words && !unread) || failure.ended) {
           log.warn('an answer was cut off', { provider, kind, ended: failure.ended || null, status: Number(failure.status) || null });
           if (kind === 'RATE_LIMITED' && retryAfterMs != null) markKeyLimited(userId, provider, index, Date.now() + retryAfterMs, only);
           if (kind === 'CAPPED') await keepCap(key, shared, verdict);

@@ -143,10 +143,13 @@ async function checkOne({ call, request, readOutside, thought, userId, chatId, w
       maxTokens: 600,
       signal: signal ? AbortSignal.any([signal, limit]) : limit,
       googleData,
+      unread: true,
     });
     // Booked like any other call: on a shared key the monthly limit has to see it.
     for await (const ev of booked(events, { userId, entry: writer, chatId, role: 'action_monitor' })) {
       if (ev.type === 'text') said += ev.delta ?? '';
+      // Half a verdict and a whole one are never read as one.
+      else if (ev.type === 'retry') said = '';
     }
   } catch (err) {
     log.warn('action monitor could not finish', { tool: call.name, error: err?.message });

@@ -192,8 +192,11 @@ async function runOne({ userId, user, chatId = null, entry, prefs, tools, task, 
         effort: subagentEffort(prefs?.effort),
         signal,
         deadline: deadline - SUBAGENT_RESERVE_MS,
+        // Its words reach nobody as they come: one that drops begins again, and the half is dropped (Task 2c).
+        unread: true,
       })) {
         if (ev.type === 'text') assistant.text += ev.delta ?? '';
+        else if (ev.type === 'retry') assistant.text = '';
         else if (ev.type === 'done') done = ev;
       }
     } catch (err) {

@@ -717,6 +717,7 @@ async function runTask(task, { endsAt = Infinity } = {}) {
       // one, the account's default otherwise — see `policyFor` in the loop.
       policy: task.policy || null,
       unattended: true,
+      unread: true,
       // `no_update` and `run_failed`: a run may say it has nothing new, or failed (tools/runControl.js).
       runControl: true,
       // The day and hour of this run, in the task's zone — see `scheduledRunNote`; and a bot's open waits (spec C.2).

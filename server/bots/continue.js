@@ -72,7 +72,7 @@ export function chainNext(userId, groupId) {
  *   lease the segment before this one is still letting go of
  * @returns {Promise<{ status: 'ran' | 'busy' | 'nothing', stopReason?: string, pending?: boolean }>}
  */
-export async function continueGroup({ userId, groupId, budgetMs = ROUND_BUDGET_MS, runAgent = realRunAgent, chain = chainNext, staleMs = undefined, claimWaitMs = 8_000, floorMs = undefined, emit = () => {}, fresh = false }) {
+export async function continueGroup({ userId, groupId, budgetMs = ROUND_BUDGET_MS, runAgent = realRunAgent, chain = chainNext, staleMs = undefined, claimWaitMs = 8_000, floorMs = undefined, emit = null, fresh = false }) {
   const store = getStore();
   const [user, group] = await Promise.all([store.getUserById(userId), store.getBotGroup(userId, groupId)]);
   if (!user || !group?.pending) return { status: 'nothing' };
@@ -96,7 +96,9 @@ export async function continueGroup({ userId, groupId, budgetMs = ROUND_BUDGET_M
     result = await runGroupRound({
       user,
       groupId,
-      emit,
+      emit: emit || (() => {}),
+      // No page is attached to a segment the heartbeat, a schedule or the one before it starts.
+      unread: !emit,
       signal: controller.signal,
       deadlineAt: Date.now() + budgetMs,
       runAgent,

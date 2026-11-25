@@ -63,10 +63,11 @@ export async function askAside({ user, botId, question, model = null, signal = A
 
   let said = '';
   try {
-    const events = stream({ userId, entry, system, messages: [...history, { id: 'aside', role: 'user', text: asked }], tools: [], effort: 'low', maxTokens: 1200, signal });
+    const events = stream({ userId, entry, system, messages: [...history, { id: 'aside', role: 'user', text: asked }], tools: [], effort: 'low', maxTokens: 1200, signal, unread: true });
     // Booked to the bot (the conversation names it), on its own line.
     for await (const ev of booked(events, { userId, entry, chatId: chat.id, role: 'ask_aside', origin: 'person' })) {
       if (ev.type === 'text') said += ev.delta ?? '';
+      else if (ev.type === 'retry') said = '';
     }
   } catch (err) {
     throw new BotError(`The model did not answer: ${String(err?.message || err).slice(0, 160)}`, 502, 'model_failed');

@@ -1504,12 +1504,13 @@ const BESIDE = {
   },
   'the monthly tidy': {
     role: 'memory_tidy',
-    answer: JSON.stringify({ proposals: [] }),
+    answer: JSON.stringify({ proposals: [{ type: 'remove', notes: ['n1'], why: 'An old one.' }] }),
     run: async (user, stream) => {
       const { stampNote } = await import('../server/memory.js');
       await settings.setPrefs(user.id, { memoryTidy: true });
       await store.mergeUserSetting(user.id, 'memory', { coffee: stampNote('Coffee black.', { by: 'assistant' }), sugar: stampNote('No sugar.', { by: 'assistant' }) });
-      return (await (await import('../server/memoryTidy.js')).proposeTidy({ userId: user.id, stream, resolve: async () => paidEntry('openrouter') })).status;
+      const done = await (await import('../server/memoryTidy.js')).proposeTidy({ userId: user.id, stream, resolve: async () => paidEntry('openrouter') });
+      return [done.status, done.proposals].join();
     },
   },
   'the check before an action': {
@@ -1694,6 +1695,157 @@ section('what a broken reply had said it cost is booked, once, by everything tha
   };
   await BESIDE['a picture looked at'].run(eyes, nothing).catch(() => {});
   check('a picture answered with nothing is booked', same(await spentAs(eyes, 'vision'), [800, 4, 1]), JSON.stringify(await spentAs(eyes, 'vision')));
+}
+
+section('work nobody reads as it comes is not ended by one dropped connection (review I-4)');
+{
+  await listed('openrouter/lab/unread', { priceIn: 5, priceOut: 25, isFree: false });
+  const fake = fakeOpenAI({ base: BASE.openrouter });
+  const restore = serve([fake]);
+  const kept = (events) => events.slice(events.findLastIndex((e) => e.type === 'retry') + 1).filter((e) => e.type === 'text').map((e) => e.delta).join('');
+  try {
+    // A call whose words no person sees: begun again, the half dropped, as often as any other failure is.
+    for (const name of Object.keys(CUTS)) {
+      const user = await newUser({ openrouter: KEYS.openrouter });
+      fake.seen.length = 0;
+      fake.queue(cutBy(name), WHOLE);
+      const run = await call({ userId: user.id, entry: paidEntry('openrouter'), unread: true });
+      check(`${name}: begun again, and the half is dropped`, !run.error && fake.chats().length === 2 && run.events.filter((e) => e.type === 'retry').length === 1 && kept(run.events) === 'Hello there.', JSON.stringify([run.error?.message, fake.chats().length, kept(run.events)]));
+    }
+    const user = await newUser({ openrouter: KEYS.openrouter });
+    await addApiKey(user.id, 'openrouter', 'sk-or-v1-honest-two');
+    const cut = cutBy('OpenRouter\'s error chunk (DOCS)');
+    fake.seen.length = 0;
+    fake.queue(cut, cut, cut, WHOLE);
+    const next = await call({ userId: user.id, entry: paidEntry('openrouter'), unread: true });
+    check('three on one key, and the next key: a clean start each time', kept(next.events) === 'Hello there.' && fake.chats().length === 4 && next.events.filter((e) => e.type === 'retry').length === 3, JSON.stringify([next.error?.message, fake.chats().length]));
+    fake.seen.length = 0;
+    fake.queue(cut);
+    const never = await call({ userId: user.id, entry: paidEntry('openrouter'), unread: true });
+    check('  and bounded as ever: it ends in a failure, with nothing kept', !!never.error && never.error.upstream === true && fake.chats().length <= 4, JSON.stringify([never.error?.message, fake.chats().length]));
+    // One the provider ended itself is not asked again: a filter, or a call that came out broken.
+    fake.seen.length = 0;
+    fake.queue({ chunks: [...HALF, chunk({}, 'content_filter'), '[DONE]'] }, WHOLE);
+    const filtered = await call({ userId: user.id, entry: paidEntry('openrouter'), unread: true });
+    check('  a filter is an answer, not a drop', filtered.done?.stop?.kind === 'filtered' && fake.chats().length === 1);
+    fake.seen.length = 0;
+    fake.queue(cut, WHOLE);
+    const read = await call({ userId: user.id, entry: paidEntry('openrouter') });
+    check('a call somebody reads: as before, cut off and not begun again', read.error?.code === 'cut_off' && fake.chats().length === 1, read.error?.message);
+
+    // The review's: a sub-agent's one sentence, and then the connection.
+    const helper = await newUser({ openrouter: KEYS.openrouter });
+    fake.seen.length = 0;
+    fake.queue({ chunks: [chunk({ role: 'assistant', content: 'I will look into it.' }), OPENROUTER_MIDSTREAM, '[DONE]'] }, WHOLE);
+    const { runParallel } = await import('../server/subagents.js');
+    const report = await runParallel({ user: helper, chatId: null, tasks: ['Find it.'], modelId: 'openrouter/lab/unread' });
+    check('a sub-agent, after a sentence: two requests, and the answer is the whole one', fake.chats().length === 2 && /Hello there\./.test(report) && !/I will look into it|Failed/.test(report), report);
+  } finally {
+    restore();
+  }
+
+  // Every one of them says nobody reads it, and drops the half when it is told to begin again.
+  const ending = { type: 'done', stopReason: 'stop', stop: { kind: 'end_turn', raw: 'stop', message: null, detail: null }, toolCalls: [], usage: { input: 1, output: 1 } };
+  for (const [name, { answer = 'The whole answer.', run, role }] of Object.entries(BESIDE)) {
+    if (role === 'compaction') continue; // It asks again itself, thinking less (compact.js).
+    const asked = [];
+    const whole = async function* (opts) {
+      asked.push(opts);
+      yield { type: 'text', delta: answer };
+      yield ending;
+    };
+    const again = async function* (opts) {
+      asked.push(opts);
+      yield { type: 'text', delta: 'THE-HALF {"' };
+      yield { type: 'retry', reason: 'x' };
+      yield { type: 'text', delta: answer };
+      yield ending;
+    };
+    const once = await run(await newUser({ openrouter: KEYS.openrouter }), whole);
+    const twice = await run(await newUser({ openrouter: KEYS.openrouter }), again);
+    check(`${name}: says nobody reads it, and keeps only the whole answer`, asked.length >= 2 && asked.every((opts) => opts.unread === true) && !!once && String(twice).replace(/in [\d.]+s/, '') === String(once).replace(/in [\d.]+s/, ''), JSON.stringify([asked.map((opts) => opts.unread), once, twice]).slice(0, 300));
+  }
+}
+
+section('a turn nobody is there to continue is carried on once from where it broke off (review I-4)');
+{
+  await listed('openrouter/lab/unread', { priceIn: 5, priceOut: 25, isFree: false });
+  const { CUT_OFF_NOTE } = await import('../server/agent.js');
+  const fake = fakeOpenAI({ base: BASE.openrouter });
+  const restore = serve([fake]);
+  const FIRST = 'I read every page of the report and ';
+  const usageOf = (input, output) => ({ ...chunk({}), choices: [], usage: { prompt_tokens: input, completion_tokens: output, total_tokens: input + output } });
+  const broke = (words = FIRST, after = [OPENROUTER_MIDSTREAM, '[DONE]']) => ({ chunks: [chunk({ role: 'assistant', content: words }), ...after] });
+  const rest = (words) => ({ chunks: [chunk({ role: 'assistant', content: words }), chunk({}, 'stop'), usageOf(900, 9), '[DONE]'] });
+  const alone = (opts) => runAgent({ ...opts, unattended: true, unread: true });
+  const go = async (turns, { run = alone, more = {} } = {}) => {
+    const user = await newUser({ openrouter: KEYS.openrouter });
+    fake.seen.length = 0;
+    fake.queue(...turns);
+    const out = await turn({ user, model: 'openrouter/lab/unread', run: (opts) => run({ ...opts, ...more }) });
+    return { ...out, user, asked: fake.chats().length, sent: fake.chats().map((c) => c.body?.messages || []) };
+  };
+  try {
+    for (const name of Object.keys(CUTS)) {
+      const run = await go([{ chunks: [chunk({ role: 'assistant', content: FIRST }), ...CUTS[name].after], dropped: !!CUTS[name].dropped }, rest('found nothing new.')]);
+      check(`${name}: one answer, whole, in one message`, !run.error && run.asked === 2 && run.stored.length === 1 && run.stored[0].text === `${FIRST}found nothing new.` && !run.stored[0].cutOff && !run.stored[0].stopped, JSON.stringify([run.error?.message, run.asked, run.stored.map((m) => [m.text, m.cutOff])]));
+      check('  asked for what follows the half, in the note that says so', run.sent[1]?.at(-2)?.role === 'assistant' && String(run.sent[1].at(-2).content).trim() === FIRST.trim() && JSON.stringify(run.sent[1].at(-1)?.content).includes(CUT_OFF_NOTE.slice(0, 40)), JSON.stringify(run.sent[1]?.slice(-2)));
+    }
+    const seam = await go([broke(), rest('every page of the report and found nothing new.')]);
+    check('words it starts again with are not written twice', seam.stored[0]?.text === `${FIRST}found nothing new.`, JSON.stringify(seam.stored.map((m) => m.text)));
+    const paid = await go([broke(FIRST, [usageOf(800, 8), OPENROUTER_MIDSTREAM, '[DONE]']), rest('found nothing new.')]);
+    check('both halves are booked, each once', same(await spentAs(paid.user, 'turn'), [1_700, 17, 2]), JSON.stringify(await spentAs(paid.user, 'turn')));
+
+    const twice = await go([broke(), broke('found nothing '), rest('new.')]);
+    check('a second drop fails as before, with both halves kept', twice.error?.code === 'cut_off' && twice.asked === 2 && twice.stored.length === 1 && twice.stored[0].text === `${FIRST}found nothing ` && twice.stored[0].cutOff === true, JSON.stringify([twice.error?.message, twice.asked, twice.stored.map((m) => m.text)]));
+    const refusedThen = await go([broke(), { refuse: { status: 402, body: { error: { code: 402, message: VENDOR, metadata: { limit_source: 'openrouter_credits' } } } } }]);
+    check('one that cannot be carried on is kept as cut off, and fails with the reason', refusedThen.error?.code === 'refused_credits' && refusedThen.stored.length === 1 && refusedThen.stored[0].text === FIRST && refusedThen.stored[0].cutOff === true, JSON.stringify([refusedThen.error?.code, refusedThen.stored.map((m) => [m.text, m.cutOff])]));
+    const declined = await go([broke(), { refuse: { status: 403, body: { error: { code: 403, message: VENDOR, metadata: { error_type: 'content_policy_violation' } } } } }]);
+    check('  nor one declined', declined.error?.code === 'declined' && declined.stored[0]?.cutOff === true, JSON.stringify([declined.error?.code, declined.stored.map((m) => [m.text, m.cutOff])]));
+    const reasoned = await go([{ chunks: [...NO_WORDS, chunk({}, 'content_filter'), '[DONE]'] }]);
+    check('  and a filter is not carried on', reasoned.asked === 1, String(reasoned.asked));
+    const late = await go([broke(), rest('found nothing new.')], { more: { deadlineAt: Date.now() + 20_000 } });
+    check('with too little of the turn left it fails plainly', late.error?.code === 'cut_off' && late.asked === 1 && late.stored[0]?.cutOff === true, JSON.stringify([late.error?.message, late.asked]));
+    const page = await go([broke(), rest('found nothing new.')], { run: runAgent });
+    check('a turn somebody reads: as before', page.error?.code === 'cut_off' && page.asked === 1 && page.stored[0]?.cutOff === true, JSON.stringify([page.error?.message, page.asked]));
+    const group = await go([broke(), rest('found nothing new.')], { run: (opts) => runAgent({ ...opts, unattended: true }) });
+    check('unattended alone is not enough: a group somebody watches is', group.error?.code === 'cut_off' && group.asked === 1, JSON.stringify([group.error?.message, group.asked]));
+    // Cut at the output limit, and then dropped: the same.
+    const long = await go([{ chunks: [chunk({ role: 'assistant', content: 'The first part of it all. ' }), chunk({}, 'length'), '[DONE]'] }, broke(), rest('found nothing new.')]);
+    check('a part being carried on that drops is carried on too', !long.error && long.stored[0]?.text === `The first part of it all. ${FIRST}found nothing new.`, JSON.stringify([long.error?.message, long.stored.map((m) => m.text)]));
+
+    // Whatever starts one: a schedule, a workflow, a round the heartbeat found, a message on Telegram.
+    const owner = await newUser({ openrouter: KEYS.openrouter });
+    await settings.setPrefs(owner.id, { defaultModel: 'openrouter/lab/unread' });
+    const { runTaskNow } = await import('../server/scheduler.js');
+    const task = await store.createTask(owner.id, { id: 'task-unread', title: 'Morning', prompt: 'Read the report.', cron: null, nextRunAt: null });
+    fake.queue(broke(), rest('found nothing new.'));
+    const ran = await runTaskNow(await store.getTask(owner.id, task?.id || 'task-unread'));
+    const said = (await store.listMessages(owner.id, ran.chatId)).filter((m) => m.role === 'assistant');
+    check('a schedule: ok, with the whole answer', ran.status === 'ok' && said.length === 1 && said[0].text === `${FIRST}found nothing new.`, JSON.stringify([ran.status, said.map((m) => m.text)]));
+    fake.queue(broke());
+    const bad = await runTaskNow(await store.getTask(owner.id, task?.id || 'task-unread'));
+    check('  and one that drops twice says it broke off', /^error: OpenRouter broke off before this answer was finished/.test(bad.status), bad.status);
+
+    const { normaliseSteps, runWorkflowNow } = await import('../server/workflows.js');
+    const flow = await store.createWorkflow(owner.id, { id: 'wf-unread', title: 'Two steps', steps: normaliseSteps(['Read the report.', 'Sum it up.']), nextRunAt: null });
+    fake.queue(broke(), rest('found nothing new.'), rest('Nothing new.'));
+    const flowed = await runWorkflowNow(owner.id, flow.id);
+    check('a workflow: both its steps run', same(flowed?.steps?.map((s) => s.status), ['done', 'done']), JSON.stringify(flowed?.steps));
+
+    const { startPendingRound } = await import('../server/bots/rounds.js');
+    const { resumeGroupRounds } = await import('../server/bots/continue.js');
+    const lead = await store.createBot(owner.id, { id: 'bot-unread-lead', name: 'Lead', role: 'Plans', avatar: 'cosmic-whale', isMain: true });
+    const desk = await store.createBotGroup(owner.id, { id: 'group-unread', name: 'Desk', adminBotId: lead.id, members: [lead.id] });
+    await startPendingRound({ userId: owner.id, groupId: desk.id, text: 'Read the report.', reason: 'task' });
+    fake.queue(broke(), rest('found nothing new.'));
+    await resumeGroupRounds({ staleMs: 0, chain: () => {} });
+    const log = await store.botChat(owner.id, { groupId: desk.id, title: 'Desk' });
+    const posts = (await store.listMessages(owner.id, log.id)).filter((m) => m.role === 'assistant');
+    check('a round the heartbeat starts: the whole answer, and no notice', posts.length === 1 && posts[0].text === `${FIRST}found nothing new.` && !posts[0].notice, JSON.stringify(posts.map((m) => [m.notice || '', m.text])));
+  } finally {
+    restore();
+  }
 }
 
 section('kept with the reply and its usage, shown again after a reload, and nowhere else');
