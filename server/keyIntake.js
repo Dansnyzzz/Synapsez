@@ -57,13 +57,13 @@ const checksOn = () => !/^(0|false|no|off)$/i.test(String(process.env.KEY_CHECKS
 /**
  * Ask the provider about a key. `ok` is true (it answers), false (it refuses
  * the key) or null (it could not be asked — a key is never refused for an
- * outage). `paid` is true when the account has paid for credit, false when it
+ * outage; `unasked` when there was nothing to ask). `paid` is true when the account has paid for credit, false when it
  * never has, null when the provider does not say.
  *
- * @returns {Promise<{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string, why?: string, modelsOff?: string[] }>}
+ * @returns {Promise<{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string, why?: string, unasked?: boolean, modelsOff?: string[] }>}
  */
 export async function inspectKey(provider, key, { fetchImpl = fetch } = {}) {
-  if (!checksOn()) return { ok: null };
+  if (!checksOn()) return { ok: null, unasked: true };
   const get = (url, headers) => fetchImpl(url, { headers, signal: AbortSignal.timeout(8_000) });
   try {
     // A provider in the table asks in its own way (registry.js `checkKey`); awaited here, so a throw is "could not ask".
@@ -102,7 +102,7 @@ export async function inspectKey(provider, key, { fetchImpl = fetch } = {}) {
   } catch {
     return { ok: null };
   }
-  return { ok: null };
+  return { ok: null, unasked: true };
 }
 
 const fail = (message) => Object.assign(new Error(message), { status: 400 });
@@ -110,7 +110,10 @@ const fail = (message) => Object.assign(new Error(message), { status: 400 });
 /**
  * Take a key pasted in a provider's box: recognise it, check it, keep it.
  *
- * @returns {Promise<{ kind: 'provider' | 'service', id: string, moved: boolean, from: string, account?: string | null, paid?: boolean | null }>}
+ * `checked` is whether the provider answered for it: false when it was kept without, with `why` when the provider
+ * gave a cause, and null when there was nothing to ask.
+ *
+ * @returns {Promise<{ kind: 'provider' | 'service', id: string, moved: boolean, from: string, account?: string | null, paid?: boolean | null, checked?: boolean | null, why?: string }>}
  */
 export async function intakeKey(userId, asked, value, { fetchImpl = fetch } = {}) {
   const secret = String(value || '').trim();
@@ -164,7 +167,7 @@ export async function intakeKey(userId, asked, value, { fetchImpl = fetch } = {}
     // Added to the list as it is now, read again inside addApiKey — not set over
     // a list read before the checks above, which could be seconds old (HAR-008).
     await addApiKey(userId, provider, secret, meta);
-    return { kind: 'provider', id: provider, moved: provider !== asked, from: asked, account: null, paid: check.paid ?? null };
+    return { kind: 'provider', id: provider, moved: provider !== asked, from: asked, account: null, paid: check.paid ?? null, checked: check.unasked ? null : check.ok === true, ...(check.why ? { why: check.why } : {}) };
   });
 }
 

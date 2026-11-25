@@ -6,6 +6,7 @@ import { mountTelegramInbound } from './telegram-inbound.js';
 import { PLUGINS } from './plugins.js';
 import { CONNECTORS, CONNECTOR_BY_ID, CATEGORIES, relatedTo } from './connector-catalog.js';
 import { PROVIDER_FACTS } from './provider-facts.js';
+import { uncheckedNote } from './key-saved.js';
 
 /**
  * Settings → Customize: Skills, Connectors and Plugins, after Claude's (owner,
@@ -952,7 +953,7 @@ export function createCustomize(deps) {
         // token went to that connector, a provider's key to Providers — said so.
         if (saved?.kind === 'provider') {
           const names = { google: 'Google Gemini', anthropic: 'Anthropic', openai: 'OpenAI', ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label])) };
-          toast(t('conn.wasProviderKey', { provider: names[saved.id] || saved.id }), 'ok', { ms: 9000 });
+          toast([t('conn.wasProviderKey', { provider: names[saved.id] || saved.id }), uncheckedNote(saved, names[saved.id] || saved.id)].filter(Boolean).join(' '), 'ok', { ms: 9000 });
           await deps.keySaved();
           field.value = '';
           button.disabled = false;

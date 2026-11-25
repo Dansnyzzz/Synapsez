@@ -1787,6 +1787,7 @@ export const vi = {
   'keys.triedInOrder': 'thử lần lượt — nếu khoá 1 bị từ chối thì khoá 2 trả lời',
   'keys.addFallback': 'thêm khoá thứ hai và nó thành khoá dự phòng cho khoá này',
   'keys.savedFor': 'Đã lưu khoá {provider}.',
+  'keys.unchecked': 'Hiện chưa kiểm tra được khoá này.',
   'keys.removedFor': 'Đã xoá khoá {provider}.',
   'keys.removedFrom': 'Đã xoá khoá khỏi {provider}.',
   'keys.removeAria': 'Xoá khoá {position}',

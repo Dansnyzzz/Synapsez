@@ -574,6 +574,38 @@ section('a key address that refuses: 401 is the key, and a 403 is whatever its p
     process.env.KEY_CHECKS = 'off';
     check(`${id}:   and adding such a key keeps it, where a 401 does not`, kept === id && /refused that key/.test(thrown), `${kept} | ${thrown}`);
   }
+  // What is said of a key kept without an answer: that it could not be checked, and why when its provider said (review
+  // round 2). Measured 2026-11-25: a key that does not exist is answered 401 by OrcaRouter at both /v1/tools/balance and
+  // /v1/dashboard/billing/subscription, so a 403 read as "not checked" cannot keep a wrong OrcaRouter key.
+  const { uncheckedNote } = await load('../public/js/key-saved.js');
+  const note = (out, label) => uncheckedNote?.(out, label) ?? 'missing';
+  const intake = async (id, over) => {
+    process.env.KEY_CHECKS = 'on';
+    const out = await intakeKey((await newUser()).id, id, KEYS[id], { fetchImpl: answering(over) }).catch((err) => ({ error: err.message }));
+    process.env.KEY_CHECKS = 'off';
+    return out;
+  };
+  for (const id of TABLE) {
+    const label = FACT(id).label;
+    const unread = await intake(id, refusing(ADDRESS[id], 403, { code: 403, message: 'Key limit exceeded' }));
+    const down = await intake(id, refusing(ADDRESS[id], 503, { code: 'server_busy' }));
+    const fine = await intake(id, {});
+    await speak('en');
+    check(`${id}: a key kept on a 403 or an outage is said to be kept and not checked`, unread.checked === false && down.checked === false && !unread.why && note(unread, label) === 'It could not be checked just now.' && note(down, label) === 'It could not be checked just now.', JSON.stringify([unread, down]));
+    check(`${id}:   one that answered is not`, fine.checked === true && note(fine, label) === '', JSON.stringify(fine));
+  }
+  for (const [code, why, words, inVi] of [['account_blocked', 'blocked', /^It could not be checked just now\. CoArena says the account of this key is blocked\./, /^Hiện chưa kiểm tra được khoá này\. .*CoArena/], ['model_api_terms_required', 'terms', /^It could not be checked just now\. CoArena says nothing of this key until its account accepts the API terms/, /^Hiện chưa kiểm tra được khoá này\. .*CoArena/]]) {
+    const out = await intake('coarena', refusing(ADDRESS.coarena, 403, { code, message: 'x' }));
+    await speak('en');
+    const said = note(out, 'CoArena');
+    await speak('vi');
+    const saidVi = note(out, 'CoArena');
+    await speak('en');
+    check(`CoArena's ${code} at intake: kept, and the cause said, in both languages`, out.checked === false && out.why === why && words.test(said) && inVi.test(saidVi), `${said} | ${saidVi}`);
+  }
+  const unasked = await intakeKey((await newUser()).id, 'coarena', KEYS.coarena, { fetchImpl: answering() });
+  check('  with checks off nothing was asked, and nothing is said of it', unasked.checked === null && note(unasked, 'CoArena') === '' && note({ kind: 'service', id: 'github' }, 'GitHub') === '', JSON.stringify(unasked));
+  check('  it is said wherever a key is saved: Settings, the guide, and a key pasted among the connectors', ['public/js/app.js', 'public/js/onboarding-keys.js', 'public/js/customize.js'].every((file) => /uncheckedNote\(/.test(read(file))));
   const CAUSES = [['model_api_terms_required', 'terms', /accepts the API terms/], ['account_blocked', 'blocked', /is blocked/], ['billing_suspended', 'suspended', /billing is suspended/], ['insufficient_scope', 'scope', /has no permission to read this/]];
   for (const [code, why, words] of CAUSES) {
     const said = await seen('coarena', 403, { code, message: 'x' });

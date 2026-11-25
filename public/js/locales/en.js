@@ -1802,6 +1802,7 @@ export const en = {
   'keys.triedInOrder': 'tried in order — if key 1 is refused, key 2 answers',
   'keys.addFallback': 'add a second key and it becomes the fallback for this one',
   'keys.savedFor': '{provider} key saved.',
+  'keys.unchecked': 'It could not be checked just now.',
   'keys.removedFor': '{provider} key removed.',
   'keys.removedFrom': 'Key removed from {provider}.',
   'keys.removeAria': 'Remove key {position}',

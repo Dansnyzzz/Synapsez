@@ -35,6 +35,7 @@ import { createProjectPage } from './project-page.js';
 import { t, applyI18n, adoptLanguage, setLanguage, currentLanguage, LANGUAGES, localeTag } from './i18n.js';
 import { createOnboarding } from './onboarding.js';
 import { hintText } from './key-hint.js';
+import { uncheckedNote } from './key-saved.js';
 import { humanSize, localMoment, localTimes } from './format.js';
 import { normalisePlan, planItemHtml } from './plan.js';
 import { planWindow, samePlan } from './plan-window.js';
@@ -6547,8 +6548,10 @@ function fillSettings() {
         onboarding.refresh();
         const saved = result.saved;
         const nameOf = (id) => state.boot.providerMeta?.[id]?.label || id;
+        const note = uncheckedNote(saved, nameOf(saved.id));
         if (saved.kind === 'service') toast(t('keys.wasConnector', { service: CONNECTOR_BY_ID.get(saved.id)?.name || saved.id }), 'ok', { ms: 9000 });
-        else if (saved.moved) toast(t('keys.movedTo', { from: nameOf(saved.from), to: nameOf(saved.id) }), 'ok', { ms: 9000 });
+        else if (saved.moved) toast([t('keys.movedTo', { from: nameOf(saved.from), to: nameOf(saved.id) }), note].filter(Boolean).join(' '), 'ok', { ms: 9000 });
+        else if (note) toast(`${t('keys.savedFor', { provider: nameOf(saved.id) })} ${note}`, 'info', { ms: 12000 });
         else toast(t('keys.savedFor', { provider: nameOf(saved.id) }));
         fillSettings();
         if (saved.kind === 'provider') {

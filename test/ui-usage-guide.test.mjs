@@ -368,6 +368,26 @@ section('choosing a model: what CoArena keeps, and what goes there with the defa
   await page.evaluate(async () => (await import('/js/i18n.js')).setLanguage('en'));
 }
 
+section('a key kept without its provider having answered for it: said in the guide and in Settings');
+{
+  const KEY = `coa_${'Zx6cV7bN8m'.repeat(3)}Zx`;
+  const answer = { providers: {}, saved: { kind: 'provider', id: 'coarena', moved: false, from: 'coarena', account: null, paid: null, checked: false, why: 'blocked' }, suggestion: null };
+  await page.route('**/api/providers/intake', (route) => route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify(answer) }));
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+  await page.waitForSelector('#onboarding[open]');
+  await page.click('#onb-steps [data-step="2"]');
+  await page.click('.onbk__card[data-key-provider="coarena"]');
+  await page.fill('[data-key-box]', KEY);
+  const said = await page.waitForFunction(() => /could not be checked/.test(document.getElementById('onboarding').innerText), null, { timeout: 8_000 }).then(() => page.evaluate(() => document.getElementById('onboarding').innerText.split('\n').find((line) => /could not be checked/.test(line))), () => null);
+  check('the guide: added, could not be checked, and the cause', /Added\. It could not be checked just now\. CoArena says the account of this key is blocked\./.test(said || ''), said);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  await page.unroute('**/api/providers/intake');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#account-button', { state: 'attached' });
+  await page.waitForTimeout(600);
+}
+
 section('an account whose only key is CoArena\'s is asked to pick, and the picker opens');
 {
   const { setApiKey } = await import('../server/settings.js');

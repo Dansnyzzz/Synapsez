@@ -2,6 +2,7 @@ import { t } from './i18n.js';
 import { escapeHtml } from './markdown.js';
 import { looksLikeKey, looksWhole } from './key-shapes.js';
 import { hintText } from './key-hint.js';
+import { uncheckedNote } from './key-saved.js';
 import { CONNECTOR_BY_ID } from './connector-catalog.js';
 import { PROVIDER_FACTS, POSTER } from './provider-facts.js';
 
@@ -237,12 +238,13 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
       row.state = 'ok';
       row.tail = key.slice(-4);
       row.key = '';
-      row.text = saved.moved ? t(/^[AEIOU]/i.test(where) ? 'onb.keys.movedAn' : 'onb.keys.movedA', { where }) : t('onb.keys.added');
+      const note = uncheckedNote(saved, where);
+      row.text = [saved.moved ? t(/^[AEIOU]/i.test(where) ? 'onb.keys.movedAn' : 'onb.keys.movedA', { where }) : t('onb.keys.added'), note].filter(Boolean).join('. ');
       if (row === rows[rows.length - 1]) rows.push(blankRow());
       // Keeping a key redraws the step (its "done" line, the card's count); the rows come back from here.
       onSaved();
       focusBox();
-      announce(row.extra ? `${row.text}. ${row.extra}` : row.text);
+      announce(row.extra ? `${row.text.replace(/\.$/, '')}. ${row.extra}` : row.text);
     } catch (err) {
       if (turn !== epoch) return;
       if (row.key.trim() !== key) return settle(row);
