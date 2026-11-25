@@ -1147,6 +1147,10 @@ section('Compact now: a fold that cannot finish is said, in both languages, and 
     check('  and is kept as said: no turn says it again', (await store.getChat(id, half))?.fold_refused?.said === true);
     const opened = await owner.call('GET', `/api/chats/${half}`);
     check('  and what is remembered of it is not sent to the page', (await store.getChat(id, half))?.fold_refused?.why === 'cut' && opened.json?.chat && !('fold_refused' in opened.json.chat), JSON.stringify(Object.keys(opened.json?.chat || {})));
+    // Whichever route sends the conversation: opened, renamed, or made (round 3). Nor the gauge's parts, which leaked there too.
+    const renamed = await owner.call('PATCH', `/api/chats/${half}`, { title: 'Renamed' });
+    const made = await owner.call('POST', '/api/chats', { model: 'openai/gpt-5-mini' });
+    check('  nor by a rename, nor when it is made, and the gauge\'s parts with it', renamed.json?.chat?.title === 'Renamed' && !!made.json?.chat?.id && [opened, renamed, made].every((one) => !('fold_refused' in one.json.chat) && !('context_parts' in one.json.chat)), JSON.stringify([opened, renamed, made].map((one) => Object.keys(one.json?.chat || {}).filter((key) => /fold_refused|context_parts/.test(key)))));
     // Far past it: 800,000 tokens of 368,000. One press folds at an earlier cut, then the rest, and answers once.
     finish = 'stop';
     asked.length = 0;

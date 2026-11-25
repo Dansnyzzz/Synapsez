@@ -18,6 +18,10 @@ import { languageOf, translateMessage } from '../i18n/index.js';
 import { clientError } from '../util/clientError.js';
 import { keepNewest, mayPin, PIN_LIMIT } from '../chatLimit.js';
 
+// A conversation as the page is sent it, whichever route sends it: without the gauge's raw parts, which are in `context`, and
+// without a fold that could not be made. Neither is part of the conversation.
+const shownChat = ({ context_parts: _parts, fold_refused: _fold, ...chat }) => chat;
+
 /**
  * Lifted out of server/app.js — see the note on mountWorkspaceRoutes for why.
  *
@@ -120,7 +124,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
       // Twenty conversations an account keeps, the oldest past that deleted (chatLimit.js) —
       // and the page says how many went, so nobody finds them gone without a word.
       const removed = incognito ? 0 : await keepNewest(req.user, store);
-      res.status(201).json({ chat, removed });
+      res.status(201).json({ chat: shownChat(chat), removed });
     }),
   );
 
@@ -256,9 +260,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
       // page follows the transcript as each step is saved instead.
       const background = !running && (await store.chatHasBackgroundRun(req.user.id, req.params.id));
 
-      // The raw parts went into `context`; they are not part of the conversation, nor is a fold that could not be made.
-      const { context_parts: _parts, fold_refused: _fold, ...shown } = chat;
-      res.json({ chat: shown, messages, pendingApproval: pending, pendingQuestion: question, context, project, files, running, background });
+      res.json({ chat: shownChat(chat), messages, pendingApproval: pending, pendingQuestion: question, context, project, files, running, background });
     }),
   );
 
@@ -328,7 +330,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
 
       const chat = await store.updateChat(req.user.id, req.params.id, patch);
       if (!chat) return res.status(404).json({ error: 'Chat not found' });
-      res.json({ chat });
+      res.json({ chat: shownChat(chat) });
     }),
   );
 
