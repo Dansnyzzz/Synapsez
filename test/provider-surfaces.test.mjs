@@ -830,6 +830,8 @@ section('choosing a model: the live minute\'s ceiling, and models the provider h
     check('  and says it beside the price, with the length it starts at', /128K/.test(line) && line.includes((markedPrice({ in: 0.36, out: 1.44 }).in).toFixed(3).replace(/0+$/, '')) && /256K/.test(line), line);
     const million = models.priceLine?.({ isFree: false, price: { in: 1, out: 2 }, priceOver: [{ from: 1_048_576, price: { in: 3, out: 4 } }, { from: 1_500_000, price: { in: 5, out: 6 } }] }) || '';
     check('  a million is said as one', /from 1M tokens/.test(million) && /from 1\.5M tokens/.test(million) && !/1000K|1049K/.test(million), million);
+    const edge = models.priceLine?.({ isFree: false, price: { in: 1, out: 2 }, priceOver: [999_499, 999_500, 999_999].map((from) => ({ from, price: { in: 3, out: 4 } })) }) || '';
+    check('  and so is what rounds to one', (edge.match(/from 1M tokens/g) || []).length === 2 && /from 999K tokens/.test(edge) && !/1000K/.test(edge), edge);
     check('  and nothing of the kind where there is none', !/K tokens/.test(models.priceLine?.({ isFree: false, price: { in: 1, out: 2 }, priceOver: null }) ?? '128K tokens'));
 
     // Models it has off are hidden from whoever is choosing, and stay in the library: off is not gone.
