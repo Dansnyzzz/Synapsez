@@ -204,14 +204,9 @@ const metadataOf = (error) => (error?.metadata && typeof error.metadata === 'obj
 // failure inside a reply, whose line had already said 200 (Task 2c).
 export const statusIn = (error) => (Number.isInteger(error?.code) && error.code >= 400 && error.code < 600 ? error.code : 0);
 
-// How long a key may be held back on a date a provider gave: no limit here is set for more than a month.
-const LONGEST_CAP_MS = 32 * 86_400_000;
-// A cap's reset, where it gave one that is still to come: kept, and said as its own only when it is the date it gave.
-const capUntil = (at, now = Date.now()) => {
-  if (at == null || !(at > now)) return {};
-  const until = Math.min(at, now + LONGEST_CAP_MS);
-  return { until, stated: until === at };
-};
+// A cap's reset, where it gave one that is still to come: the date it gave, however far off. It is only what is said; the key is
+// asked again within the hour whatever it is (providers/index.js `classify`, review N-4).
+const capUntil = (at, now = Date.now()) => (at == null || !(at > now) ? {} : { until: at, stated: true });
 // The instant a message carries ("resets at 2026-12-01T00:00:00Z", "… 2026-12-01 00:00 UTC"), read as UTC; null without one.
 const instantIn = (message) => {
   const found = /(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)/.exec(message);

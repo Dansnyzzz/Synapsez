@@ -1015,8 +1015,26 @@ section('OpenRouter: a 402 or a 403 is read for what it says, and a good key sta
   {
     const past = await refused('openrouter', refusal(403, BUDGET));
     check('  and the page\'s own date, which has passed, is none', !past.run.error?.until && /no date was given/.test(past.sentence), past.sentence);
-    const far = await refused('openrouter', refusal(403, { error: { ...BUDGET.error, metadata: { ...BUDGET.error.metadata, resets_at: '2059-01-01T00:00:00.000Z' } } }));
-    check('  nor one years away', far.code === 'capped' && !far.run.error?.until && /no date was given/.test(far.sentence), far.run.error?.until);
+    // A date past a month is the date it gave: the hour does the holding, and the date is only what is said (review N-4).
+    const later = new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1)).toISOString();
+    const far = await refused('openrouter', refusal(403, { error: { ...BUDGET.error, metadata: { ...BUDGET.error.metadata, resets_at: later } } }));
+    check('  one months away is said as the date it gave, and still asked again within the hour', far.code === 'capped' && far.run.error?.until === later && far.sentence.includes(`resets ${later}; if it is raised sooner, Ephapse asks again within an hour.`) && !far.here.paid.asked, JSON.stringify([far.run.error?.until, far.sentence]));
+    const realNow = Date.now;
+    try {
+      const fake = fakeOpenAI({ base: BASE.openrouter });
+      const restore = serve([fake]);
+      try {
+        const user = await newUser({ openrouter: KEYS.openrouter });
+        fake.queue(refusal(403, { error: { ...BUDGET.error, metadata: { ...BUDGET.error.metadata, resets_at: later } } }), WHOLE);
+        await call({ userId: user.id, entry: paidEntry('openrouter') });
+        Date.now = () => realNow() + 61 * 60_000;
+        check('  an hour on it is asked again', (await call({ userId: user.id, entry: paidEntry('openrouter') })).text === 'Hello there.');
+      } finally {
+        restore();
+      }
+    } finally {
+      Date.now = realNow;
+    }
   }
   for (const [label, body, words] of [
     ['error_type content_policy_violation', with_({ error_type: 'content_policy_violation' }, 403), /a content filter flagged it/],
