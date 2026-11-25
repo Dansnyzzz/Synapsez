@@ -432,6 +432,11 @@ section('a figure nobody stated is never drawn as a zero, for any provider');
   const missing = await usage.usageReport(user, { fetchImpl: answering({ 'https://coarena.ai/api/v1/key': { data: { limits: LIVE['https://coarena.ai/api/v1/key'].data.limits } } }) });
   const bare = await drawPage(missing, 'coarena', { status });
   check('CoArena answering its limits and nothing of today: no spend, no refusal and no model is spoken of', !/\$0\.00 of \$1\.00/.test(bare) && !/no model turned off/.test(bare) && !/Nothing was refused/.test(bare) && missing.live.coarena[0].modelsOff === null && missing.live.coarena[0].usedUsd === null, JSON.stringify(missing.live.coarena[0]));
+  check('  nor is there a line of what was spent, in either place it is drawn', !/Spent today, as CoArena reports it/.test(bare) && !/Spent today, as CoArena reports it/.test(await drawPage(missing, 'all', { status })), (bare.match(/Spent today[^<]*/g) || []).join(' | '));
+  // "Nothing was refused" is a claim about every kind: said only when each is stated, and as none.
+  const COA = 'https://coarena.ai/api/v1/key';
+  const refusals = async (refused) => drawPage(await usage.usageReport(user, { fetchImpl: answering({ [COA]: { data: { ...LIVE[COA].data, usage_today: { ...LIVE[COA].data.usage_today, refused } } } }) }), 'coarena', { status });
+  check('  and nothing is said not to have been refused of a kind nobody stated', !/Nothing was refused/.test(await refusals({ rate: 0 })) && !/Nothing was refused/.test(await refusals({ rate: 0, concurrency: 0, quota: 0 })) && /Nothing was refused/.test(await refusals({ rate: 0, concurrency: 0, quota: 0, shared: 0 })));
   await speak('en');
   const lined = (await import('../public/js/provider-figures.js')).figureLines({ usdPerDay: 1, usedUsd: null, freeToday: { limit: 50, used: null } }, { count: String, money: (n) => `$${n}`, when: String });
   check('  and the administrators\' lines say a figure is not reported rather than nothing used', lined.every(([, value]) => !/\$0|^0 /.test(value)) && lined.some(([, value]) => /not reported/.test(value)), JSON.stringify(lined));
