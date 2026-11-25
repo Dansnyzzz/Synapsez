@@ -1256,6 +1256,70 @@ section('a spent budget or limit is asked about again within the hour, and lifte
   }
 }
 
+section('what was said of the deployment\'s key is not this account\'s business (review m1)');
+{
+  const router = fakeOpenAI({ base: BASE.openrouter });
+  const orca = fakeOpenAI({ base: BASE.orcarouter });
+  const restore = serve([router, orca]);
+  const of = (metadata, code = 402) => ({ error: { code, message: VENDOR, metadata } });
+  const cases = {
+    'a request that costs more than its credit': ['openrouter', 402, of({ reason: 'weight_exceeds_budget', limit_source: 'openrouter_credits' })],
+    'a rule set on its account': ['openrouter', 403, of({ patterns: ['ignore all previous instructions'] }, 403)],
+    'a balance that does not cover the model': ['openrouter', 402, of({ limit_source: 'openrouter_credits' })],
+    'a limit of its own': ['openrouter', 402, of({ limit_source: 'openrouter_key_limit' })],
+    'a 402 that names no cause': ['openrouter', 402, { error: { code: 402, message: VENDOR } }],
+    'something it may not do': ['openrouter', 403, of({ error_type: 'permission_denied' }, 403)],
+    'a free tier that will not take it': ['orcarouter', 429, { error: { message: 'Free model capacity is limited right now.', type: 'rate_limit_error', code: 'free_rate_limited', metadata: { reason: 'err_free_access_denied', retryable: false } } }],
+  };
+  let keys = 0;
+  process.env.ORCAROUTER_API_KEY = 'sk-orca-the-deployments-own';
+  process.env.FREE_TIER_ONLY = 'false';
+  // A key of its own for each: what is kept of one for the hour is not the next one's.
+  const another = () => {
+    keys += 1;
+    process.env.OPENROUTER_API_KEY = `sk-or-v1-deployment-${keys}`;
+  };
+  try {
+    for (const [name, [id, status, body]] of Object.entries(cases)) {
+      const fake = id === 'openrouter' ? router : orca;
+      const said = [];
+      for (const entry of id === 'orcarouter' ? [freeEntry(id)] : [paidEntry(id), freeEntry(id)]) {
+        another();
+        const user = await newUser({});
+        fake.queue(refusal(status, body));
+        const run = await call({ userId: user.id, entry });
+        said.push(run.error?.message || run.text);
+      }
+      const label = id === 'openrouter' ? 'OpenRouter' : 'OrcaRouter';
+      check(`${name}: the shared key cannot answer, and what the person can do`, said.every((one) => one === `The shared key for ${label} cannot answer this. Add your own key in Settings → Providers, or pick another model.` && plainly(one, body)), JSON.stringify(said));
+    }
+    const tier = await newUser({});
+    orca.queue(refusal(429, cases['a free tier that will not take it'][2]));
+    const moved = await call({ userId: tier.id, entry: freeEntry('orcarouter') });
+    check('  a free tier\'s no still lets the turn move to another free model', moved.error?.upstream === true, JSON.stringify([moved.error?.message, moved.error?.upstream]));
+    // The message itself is the person's, whoever's key it went out on.
+    another();
+    const author = await newUser({});
+    router.queue(refusal(403, of({ error_type: 'content_policy_violation' }, 403)));
+    const filtered = await call({ userId: author.id, entry: freeEntry('openrouter') });
+    check('a message a filter declined is said as that: it is theirs to change', filtered.error?.code === 'declined' && /a content filter flagged it\. Change what it says/.test(filtered.error.message), filtered.error?.message);
+    // Beside a key of their own, theirs is what there is to act on.
+    another();
+    const own = await newUser({ openrouter: KEYS.openrouter });
+    router.queue(refusal(402, of({ limit_source: 'openrouter_credits' })));
+    const mine = await call({ userId: own.id, entry: paidEntry('openrouter') });
+    check('with a key of their own beside it, its own reason is what is said', mine.error?.code === 'refused_credits' && /Add credit there/.test(mine.error.message), mine.error?.message);
+    another();
+    const resting = await newUser({ openrouter: KEYS.openrouter });
+    router.queue({ refuse: { status: 429, body: { error: { code: 429, message: VENDOR } }, headers: { 'Retry-After': '900' } } }, refusal(402, of({ limit_source: 'openrouter_credits' })));
+    const waits = await call({ userId: resting.id, entry: paidEntry('openrouter') });
+    check('  and while it only rests, when it is back, not to add one', waits.error?.code === 'rate_limited' && /rate limited until \d{4}-/.test(waits.error.message) && plainly(waits.error.message), waits.error?.message);
+  } finally {
+    restore();
+    for (const name of ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'FREE_TIER_ONLY']) delete process.env[name];
+  }
+}
+
 section('Google: a limit of 0 is no limit to wait out, and a real one is waited for on the models it is counted on');
 {
   const { classify } = await import('../server/providers/index.js');
@@ -1575,7 +1639,16 @@ section('what a broken reply had said it cost is booked, once, by everything tha
     await store.appendMessage(user.id, run.chatId, { id: 'm-honest-spent', role: 'user', text: 'And now?' });
     await runAgent({ userId: user.id, user, chatId: run.chatId, modelId: 'google/gemini-flash-latest', emit: () => true });
     const contents = google.chats().at(-1)?.body?.contents || [];
-    check('  the next turn is sent no answer that is only reasoning', contents.length > 0 && contents.every((c) => c.role !== 'model' || c.parts?.some((p) => p.text?.trim() || p.functionCall)), JSON.stringify(contents).slice(0, 300));
+    const bare = (list) => list.length === 0 || list.some((c) => c.role === 'model' && !c.parts?.some((p) => p.text?.trim() || p.functionCall));
+    check('  the next turn is sent no answer that is only reasoning', !bare(contents), JSON.stringify(contents).slice(0, 300));
+    const night = await newUser({ google: KEYS.google, openrouter: KEYS.openrouter });
+    google.queue({ chunks: malformed });
+    const first = await turn({ user: night, model: 'google/gemini-flash-latest', run: (opts) => runAgent({ ...opts, unattended: true, unread: true }) });
+    fake.queue(WHOLE);
+    await store.appendMessage(night.id, first.chatId, { id: 'm-honest-night', role: 'user', text: 'And now?' });
+    await runAgent({ userId: night.id, user: night, chatId: first.chatId, modelId: 'openrouter/lab/spent', emit: () => true, unattended: true, unread: true });
+    const sent = fake.chats().at(-1)?.body?.messages || [];
+    check('  nor a scheduled one, on whichever provider', first.stored[0]?.thinking === 'Weighing it up.' && sent.length > 0 && sent.every((m) => m.role !== 'assistant' || String(m.content || '').trim()), JSON.stringify(sent.slice(1)).slice(0, 300));
     const shared = await newUser();
     process.env.GOOGLE_API_KEY = 'AIza-honest-deployment';
     google.queue({ chunks: malformed });

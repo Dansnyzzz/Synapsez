@@ -552,8 +552,10 @@ async function* streamAny(opts) {
     return Object.assign(error, { code: 'cut_off', ...toldBefore(failure) });
   };
   // This message, whoever it is sent by, or this one request for its cost: said at once, and asked of nobody else.
-  const declinedError = (why) => {
+  const declinedError = (why, shared = false) => {
     let error;
+    // Its credit, or its account's rule: not this account's to change, and not its business (review m1).
+    if (shared && (why === 'too_costly' || why === 'guardrail')) return sharedError();
     if (why === 'too_costly') error = new Error(`This request may cost more than the credit on ${label} covers. Shorten the conversation, or add credit there.`);
     else if (why === 'guardrail') error = new Error(`A rule set on the ${label} account blocked this message. Change the message, or the rule there.`);
     else if (why === 'refusal') error = new Error(`The model declined to answer this through ${label}. Say it another way, or pick another model.`);
@@ -930,7 +932,7 @@ async function* streamAny(opts) {
             yield { type: 'done', stopReason, stop: normaliseStop(stopReason), toolCalls: [], ...toldBefore(failure) };
             return;
           }
-          throw declinedError(why);
+          throw declinedError(why, shared);
         }
 
         /*
@@ -977,9 +979,7 @@ async function* streamAny(opts) {
           gaveUp.add(key);
           if (verdict.freeToo) balanceStopsFree = true;
           if (shared) {
-            otherRefusal = true;
-            refused = `${which} was refused`;
-            if (why === 'billing') sharedRefusal = why;
+            sharedRefusal = why === 'billing' || why === 'too_long' ? why : 'refused';
             if (why === 'card' || why === 'github' || why === 'terms') await markKeyRefused(provider, key, code || why);
           } else {
             ownRefusal = why;
@@ -1029,7 +1029,8 @@ async function* streamAny(opts) {
          */
         if (kind === 'FREE_PROMPT_CAP' || kind === 'FREE_DENIED') {
           gaveUp.add(key);
-          freeRefusal = kind;
+          if (shared) sharedRefusal = 'free';
+          else freeRefusal = kind;
           if (!shared) await setKeyMeta(userId, provider, key, { freeTier: 'low', freeTierAt: new Date().toISOString() }).catch(() => {});
           break;
         }
@@ -1117,7 +1118,14 @@ async function* streamAny(opts) {
   const stopped = capped ? null : await keyCap(userId, provider, { free: freeModel }).catch(() => null);
   if (stopped) cap(stopped);
   if (capped) throw capError();
-  if (sharedRefusal) throw sharedRefusal === 'billing' ? refusalError(sharedRefusal, true) : sharedError();
+  if (sharedRefusal) {
+    // A key of their own that only rests is what there is to wait for.
+    const back = keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model });
+    if (held && back != null) throw heldError();
+    if (back != null) throw Object.assign(new Error(`${label}: every key is rate limited until ${new Date(back).toISOString()}.`), { code: 'rate_limited' });
+    if (sharedRefusal === 'billing' || sharedRefusal === 'too_long') throw refusalError(sharedRefusal, true);
+    throw Object.assign(sharedError(), sharedRefusal === 'free' ? { upstream: true } : {});
+  }
   // Off on one key, and the others held back by what lifts on its own: that is what there is to wait for.
   if (modelOff) {
     // Limited again after a wait: the loop ended with nobody having looked.
