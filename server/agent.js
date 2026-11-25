@@ -2232,6 +2232,12 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     turnTokens += (Number(usage.input) || 0) + (Number(usage.output) || 0);
     return { chatId, model: entry.id, usage, costUsd: priced?.usd || 0, role: 'turn', origin: turnOrigin };
   };
+  // Priced when we have a rate card *or* the provider invoiced us. The second
+  // half is what makes a cost appear at all for the large part of the library
+  // whose price was never verified.
+  // The cost as charged: the provider's figure plus this service's share
+  // (pricing.js). `totals.cost` itself stays the provider's, as recorded.
+  const sayUsage = () => emit('usage', { input: totals.input, output: totals.output, cacheRead: totals.cacheRead, estimated: totals.estimated, cost: withMarkup(totals.cost), ...costSaid(totals) });
   const writeSpend = (row) => recordUsage(userId, row).catch((err) => log.error('usage not recorded', err, { role: row.role, model: row.model }));
 
   // ── Resume: the previous run ended with tool calls still outstanding ──
@@ -2942,6 +2948,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         if (kept) emit('message', { message: { ...assistant, seq: kept.seq } });
         // A part that was never answered cost nothing that is known: the half before it has been booked.
         if (err?.usage || !dropped || answered) await writeSpend(countSpend(err?.usage || partCost()));
+        sayUsage();
         throw err;
       }
       if (err?.usage) await writeSpend(countSpend(err.usage));
@@ -3112,15 +3119,14 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       }
     }
     if (revised) emit('answer_revised', { text: assistant.text });
-    // Declined partway: its figures never came, and the words that did were written. An estimate, as for a reply stopped (Task 2c).
-    if (done && !done.usage && !continuedReply && ['filtered', 'refused'].includes(done.stop?.kind) && assistant.text.trim()) {
-      done.usage = stoppedUsage({ text: assistant.text, thinking: assistant.thinking, drafted }, Math.min(stepInput, entry.context || Infinity), lastCall?.model === entry.id ? lastCall.usage : null);
-    }
+    // Declined partway: its figures never came, and the words that did were written. An estimate, as for a reply stopped (Task 2c) —
+    // booked, and not kept as the provider's figure: the gauge and the next estimate read those (review m12).
+    const unsaid = done && !done.usage && !continuedReply && ['filtered', 'refused'].includes(done.stop?.kind) && assistant.text.trim() ? partCost() : null;
     if (done?.usage) {
       assistant.usage = done.usage;
       lastCall = { model: entry.id, usage: done.usage };
     }
-    const rows = statedBy(done).map(countSpend);
+    const rows = [...statedBy(done), ...(unsaid ? [unsaid] : [])].map(countSpend);
     if (rows.length) {
       /**
        * Booked *after* the reply is safely stored — see the append below.
@@ -3155,12 +3161,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     pendingUsage = null;
     messages.push(assistant);
     emit('message', { message: assistant });
-    // Priced when we have a rate card *or* the provider invoiced us. The second
-    // half is what makes a cost appear at all for the large part of the library
-    // whose price was never verified.
-    // The cost as charged: the provider's figure plus this service's share
-    // (pricing.js). `totals.cost` itself stays the provider's, as recorded.
-    emit('usage', { input: totals.input, output: totals.output, cacheRead: totals.cacheRead, estimated: totals.estimated, cost: withMarkup(totals.cost), ...costSaid(totals) });
+    sayUsage();
 
     if (!assistant.toolCalls.length) {
       /**

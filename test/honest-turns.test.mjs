@@ -172,8 +172,6 @@ section('a stated cost beats "this model is free", in both directions; nothing s
 section('and what the turn says: free in words, "~" for arithmetic, nothing where nobody said');
 {
   const { turnCost } = await import('../public/js/format.js');
-  const i18n = await import('../public/js/i18n.js');
-  const { setLanguage } = /** @type {any} */ (i18n);
   // Each call of a turn, and what the turn says once they have ended.
   const said = (...calls) => {
     const totals = { cost: 0, estimated: false, known: false, unknown: false };
@@ -193,7 +191,6 @@ section('and what the turn says: free in words, "~" for arithmetic, nothing wher
   check('our own arithmetic is marked', /^~\$/.test(words(said([paidEntry('openrouter'), { input: 1_000_000, output: 0 }]) || {}) || ''));
   check('a cost too small for the figure is not shown as nothing', words({ cost: 0.00001, priced: true }) === '<$0.0001', words({ cost: 0.00001, priced: true }));
   check('both languages have the word', en['usage.turnFree'] === 'free' && vi['usage.turnFree'] === 'miễn phí');
-  void setLanguage;
 
   // A whole turn, stored and said, on a model listed at a price whose provider states it cost nothing.
   await listed('openrouter/lab/listed', { priceIn: 5, priceOut: 25, isFree: false });
@@ -406,6 +403,7 @@ section('a whole turn: the words stay, on the page and after a reload; the turn 
     check('  and the page was told which message that is', !!cut.stored[0] && cut.last('message')?.message?.id === cut.stored[0].id);
     const row = (await store.usageThisMonthByModel(user.id)).find((r) => r.model === 'openrouter/lab/cutting');
     check('  what came is booked, as an estimate', Number(row?.calls) === 1 && Number(row?.cost) > 0, JSON.stringify(row));
+    check('  and said under the half, as one (review m13)', cut.last('usage')?.output > 0 && cut.last('usage').priced === true && cut.last('usage').estimated === true && cut.events.findIndex((e) => e.type === 'usage') > cut.events.findIndex((e) => e.type === 'message'), JSON.stringify(cut.last('usage')));
     // Continue: no new message of the person's.
     fake.seen.length = 0;
     await runAgent({ userId: user.id, user, chatId: cut.chatId, modelId: 'openrouter/lab/cutting', emit: () => true });
@@ -424,7 +422,12 @@ section('a whole turn: the words stay, on the page and after a reload; the turn 
     // Declined partway, its figures never come either: the words that did are booked as an estimate.
     fake.queue({ chunks: [chunk({ role: 'assistant', content: 'Half of an answer' }, null, { provider: 'Recursive' }, 'recursive/flint-v1.0:free'), { ...OPENROUTER_MIDSTREAM, error: { code: 403, message: VENDOR, metadata: { error_type: 'content_policy_violation' } } }, '[DONE]'] });
     const half = await turn({ user, model: 'openrouter/lab/cutting' });
-    check('a reply declined partway is kept as filtered, with who answered, and what came is booked', !half.error && half.last('done')?.stop?.kind === 'filtered' && half.stored[0]?.text === 'Half of an answer' && !half.stored[0].cutOff && half.stored[0].route?.answeredBy?.host === 'Recursive' && half.stored[0].usage?.output > 0, JSON.stringify([half.error?.message, half.last('done')?.stop?.kind, half.stored[0]?.usage]));
+    check('a reply declined partway is kept as filtered, with who answered, and what came is booked', !half.error && half.last('done')?.stop?.kind === 'filtered' && half.stored[0]?.text === 'Half of an answer' && !half.stored[0].cutOff && half.stored[0].route?.answeredBy?.host === 'Recursive' && Number((await store.usageThisMonthByModel(user.id)).find((r) => r.model === 'openrouter/lab/cutting')?.calls) === 4 && half.last('usage')?.output > 0, JSON.stringify([half.error?.message, half.last('done')?.stop?.kind, half.last('usage')]));
+    check('  as this app\'s estimate, not kept as the provider\'s figure', half.stored.length === 1 && half.stored[0].usage == null, JSON.stringify(half.stored[0]?.usage));
+    // The next one stopped or broken off is not worked out from a figure nobody stated (review m12).
+    const { measure } = await import('../server/compact.js');
+    const gauge = measure(await store.listMessages(user.id, half.chatId), paidEntry('openrouter'));
+    check('  so the gauge says it is an estimate still', gauge.exact === false && gauge.provided !== true, JSON.stringify(gauge));
 
     // A part of a reply being carried on that breaks off is cut off too, and nothing of it is written twice.
     fake.queue({ chunks: [chunk({ role: 'assistant', content: 'The first part of a long answer. ' }), chunk({}, 'length'), '[DONE]'] }, { chunks: [chunk({ content: 'And the second par' }), OPENROUTER_MIDSTREAM, '[DONE]'] }, WHOLE);
