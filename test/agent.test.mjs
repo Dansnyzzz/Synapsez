@@ -3697,9 +3697,11 @@ section('a late fold finishes within the step, and one that cannot is paid for o
       yield { type: 'text', delta: folding ? 'All six parts of a summary.' : 'An answer.' };
       yield { type: 'done', stopReason: 'end_turn', stop: { kind: 'end_turn', raw: 'stop', message: null, detail: null }, toolCalls: [], usage: folding ? { input: 1_000, output: 400 } : { input: 0, output: 5 } };
     };
-    await runAgent({ userId: owner.id, user: owner, chatId, modelId: MODEL, emit: (type, p) => events.push({ type, p }), stream });
+    // As the page's emitter does: whether what was sent went out. Nobody there, and it did not.
+    await runAgent({ userId: owner.id, user: owner, chatId, modelId: MODEL, emit: (type, p) => (events.push({ type, p }), watched), stream });
     return { events, folds, replies };
   };
+  let watched = true;
   const saidIn = (events) => events.filter((e) => e.type === 'status' && e.p.phase === 'compact_failed').map((e) => e.p.message);
 
   // Four one-step turns on a conversation whose fold is cut at any length: it used to pay for eight.
@@ -3718,6 +3720,18 @@ section('a late fold finishes within the step, and one that cannot is paid for o
   check('  and no bar is started for one that is not asked for', turns.slice(1).every((t) => !t.events.some((e) => e.type === 'status' && e.p.phase === 'compacting')), '');
   check('  while every turn is still answered', turns.every((t) => t.replies.length === 1), JSON.stringify(turns.map((t) => t.replies.length)));
   check('  and nothing was folded', !(await store.listMessages(owner.id, 'c-late-cut')).some((m) => m.role === 'summary'));
+
+  // Refused in a turn nobody watched (round 3): said in the first that somebody does, once, though nothing is asked for in it.
+  await seed('c-late-alone', 0.8);
+  watched = false;
+  const alone = await turn('c-late-alone', 'cut');
+  const aloneAgain = await turn('c-late-alone', 'cut');
+  watched = true;
+  const there = await turn('c-late-alone', 'cut');
+  const after = await turn('c-late-alone', 'cut');
+  check('refused with the page closed, it is said in the first turn somebody watches, and not again', alone.folds.length === 2 && [aloneAgain, there, after].every((t) => t.folds.length === 0) && saidIn(there.events).length === 1 && saidIn(after.events).length === 0 && /Could not shorten/.test(saidIn(there.events)[0]), JSON.stringify([alone, aloneAgain, there, after].map((t) => [t.folds.length, saidIn(t.events).length])));
+  const marked = (await store.getChat(owner.id, 'c-late-alone')).fold_refused;
+  check('  and the mark it keeps is the same one, said', marked?.said === true && marked.why === 'cut' && Date.parse(marked.until) > Date.now() + 20 * 3_600_000, JSON.stringify(marked));
 
   // Held at the turn's first step, and grown by a quarter before its second: asked for then, not left for the next turn (round 3).
   await seed('c-late-grow', 0.8);

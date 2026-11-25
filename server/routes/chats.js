@@ -6,7 +6,7 @@ import { pastedOpening, verifyOwned } from '../attachments.js';
 import { deriveTitle, needsApproval as pendingApproval, normaliseOrder, TURN_BUDGET_MS } from '../agent.js';
 import { changesRule, ruleNotesInReach, RULE_REASON } from '../memory.js';
 import { normaliseQuestions, askLayout } from '../tools/askOptions.js';
-import { compact as compactChat, measure as measureContext, transcriptTokens, viewToSend, shouldCompact, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS } from '../compact.js';
+import { compact as compactChat, measure as measureContext, transcriptTokens, viewToSend, shouldCompact, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS, foldSaid } from '../compact.js';
 import { contextBreakdown, fixedPart } from '../contextParts.js';
 import { settledAfterStop } from '../liveRuns.js';
 
@@ -548,6 +548,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
         }
       } catch (err) {
         send('error', { error: translateMessage(clientError(err), languageOf(req)) });
+        await foldSaid(req.user.id, chatId, err);
       }
       res.end();
     }),

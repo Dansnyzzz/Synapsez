@@ -26,7 +26,7 @@ import { priceTurn, isFreeEntry } from './providers/catalog.js';
 import { loadForTranscript, pdfTextsOf, toParts } from './attachments.js';
 import { projectPrompt } from './projects.js';
 import { freeFallbackFor } from './recommend.js';
-import { compact, shouldCompact, measure, activeTranscript, transcriptTokens, viewToSend, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS } from './compact.js';
+import { compact, shouldCompact, measure, activeTranscript, transcriptTokens, viewToSend, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS, foldSaid } from './compact.js';
 import { promptParts, contextBreakdown, fixedPart } from './contextParts.js';
 import { log, annotate, currentTrace, withTrace } from './util/trace.js';
 import { mapWithLimit, MAX_PARALLEL_TOOLS } from './util/parallel.js';
@@ -2366,8 +2366,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   let movedToAuto = false;
   /** How many times this turn has left a failing free model: to the second, then to Auto. See the `upstream` catch. */
   let movedThisTurn = 0;
-  // Set when a summary of this conversation could not be finished (compact.js): this turn asks for no more.
+  // Set when a summary of this conversation could not be finished (compact.js): this turn asks for no more. And once it was said.
   let foldRefused = false;
+  let refusalSent = false;
   /** A change of model carries on a stopped reply; whether there is one is looked at once. */
   let handoffToCheck = handoff;
   for (let step = 0; step < prefs.maxSteps; step += 1) {
@@ -2478,8 +2479,11 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         // the turn proceed and fail on its own terms, which at least says what
         // the actual limit was.
         if (err?.code === 'summary_cut') foldRefused = true;
-        // Said once: one that was refused a while ago was said then, and would be again at every turn.
-        if (err?.code === 'summary_cut' && !signal?.aborted) emit('status', { phase: 'compact_failed', message: err.message });
+        // Said once, to somebody: in the turn it was refused in, or the first that a page is there to hear.
+        if (err?.mark && !err.mark.said && !refusalSent && !signal?.aborted) {
+          refusalSent = true;
+          if (emit('status', { phase: 'compact_failed', message: err.message })) await foldSaid(userId, chatId, err);
+        }
         if (err?.code !== 'summary_held') log.error('compaction failed', err, { step: step + 1 });
         break;
       }

@@ -1144,6 +1144,7 @@ section('Compact now: a fold that cannot finish is said, in both languages, and 
     check('a press whose summary is cut twice says which model, how full, and what carries on', asked.length === 2 && first.at(-1)?.event === 'error' && /^Could not shorten this conversation on [^:]+: it is \d+% full, and no whole summary could be written\. Pick a model with a larger window, or start a new conversation\.$/.test(first.at(-1).data.error) && !first.some((f) => f.event === 'compacted'), `${asked.length} ${JSON.stringify(first.at(-1))}`);
     const again = await press(half, 'vi');
     check('  a second press pays nothing, and says the same in Vietnamese', asked.length === 2 && again.length === 1 && /^Không rút gọn được cuộc trò chuyện này trên [^:]+: đã đầy \d+%/.test(again[0].data.error || ''), `${asked.length} ${JSON.stringify(again)}`);
+    check('  and is kept as said: no turn says it again', (await store.getChat(id, half))?.fold_refused?.said === true);
     const opened = await owner.call('GET', `/api/chats/${half}`);
     check('  and what is remembered of it is not sent to the page', (await store.getChat(id, half))?.fold_refused?.why === 'cut' && opened.json?.chat && !('fold_refused' in opened.json.chat), JSON.stringify(Object.keys(opened.json?.chat || {})));
     // Far past it: 800,000 tokens of 368,000. One press folds at an earlier cut, then the rest, and answers once.

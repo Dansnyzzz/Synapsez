@@ -655,6 +655,11 @@ export function foldHeld(mark, { model, writer, tokens, now = Date.now() }) {
   return Math.abs(tokens - then) <= then * FOLD_CHANGED;
 }
 
+// The person has been told of it: kept on the mark, so it is said once, to somebody, and not at every turn it holds.
+export async function foldSaid(userId, chatId, err) {
+  if (err?.mark && !err.mark.said) await getStore().setFoldRefused(userId, chatId, { ...err.mark, said: true }).catch(() => {});
+}
+
 // Too little of a turn left to write a summary a second time.
 const SECOND_TRY_MS = 60_000;
 const SHORTER_NOTE =
@@ -780,10 +785,10 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   };
   // Said of the conversation's own model, which is the one to change: no service behind it is named.
   const label = String(entry?.label || entry?.model || entry?.id || '').split('/').pop();
-  const refusal = (code, why) =>
+  const refusal = (code, why, mark = null) =>
     Object.assign(
       new Error(`Could not shorten this conversation on ${label}: it is ${Math.round(gauge.ratio * 100)}% full, and no whole summary could be written. Pick a model with a larger window, or start a new conversation.`),
-      { code, why },
+      { code, why, mark },
     );
   // How much of the conversation there is, by the estimate alone: the provider's figure comes and goes, and is not the same measure.
   const tokens = live.reduce((sum, m) => sum + estimateTokens(m), 0);
@@ -791,13 +796,12 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   const refuse = async (why, stop = null) => {
     log.warn('a summary was not finished, and nothing was folded', { model: writer.id, why, stop: stop?.kind || null });
     const now = Date.now();
-    await store
-      .setFoldRefused(userId, chatId, { model: entry.id, writer: writer.id, tokens, why, at: new Date(now).toISOString(), until: new Date(now + FOLD_HOLD_MS[why]).toISOString() })
-      .catch((err) => log.error('a refused fold was not kept', err, { chatId }));
-    return refusal('summary_cut', why);
+    const mark = { model: entry.id, writer: writer.id, tokens, why, at: new Date(now).toISOString(), until: new Date(now + FOLD_HOLD_MS[why]).toISOString() };
+    await store.setFoldRefused(userId, chatId, mark).catch((err) => log.error('a refused fold was not kept', err, { chatId }));
+    return refusal('summary_cut', why, mark);
   };
   const chat = await store.getChat(userId, chatId).catch(() => null);
-  if (foldHeld(chat?.fold_refused, { model: entry.id, writer: writer.id, tokens })) throw refusal('summary_held', chat.fold_refused.why);
+  if (foldHeld(chat?.fold_refused, { model: entry.id, writer: writer.id, tokens })) throw refusal('summary_held', chat.fold_refused.why, chat.fold_refused);
   const late = !fits(fold.start);
   if (late) {
     const earlier = earlierCut(live, fold, fits);

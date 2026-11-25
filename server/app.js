@@ -2702,11 +2702,14 @@ export function createApp() {
       let carryOn = false;
       const emit = (event, data) => {
         if (event === 'done' && data?.stop?.continuing) carryOn = true;
-        if (res.writableEnded || res.destroyed || res.closed) return;
+        if (res.writableEnded || res.destroyed || res.closed) return false;
         try {
           res.write(`event: ${event}\ndata: ${JSON.stringify(translateEvent(data, language) ?? {})}\n\n`);
+          // Somebody's page was there to hear it, as far as a server can tell.
+          return true;
         } catch {
           /* the socket went between the check and the write; the step is saved anyway */
+          return false;
         }
       };
 
