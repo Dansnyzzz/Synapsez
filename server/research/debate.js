@@ -166,7 +166,7 @@ export async function runDebate({
   // Tokens or the clock, whichever runs out first — see deadline in index.js.
   const overBudget = () => !!budget && ((!!budget.cap && budget.spent >= budget.cap) || timeLeft() <= 0);
   const ask = (system, prompt, role) =>
-    askModel({ userId, entry, system, prompt, stream, budget, signal, chatId, role });
+    askModel({ userId, entry, system, prompt, stream, budget, signal, chatId, role, long: true });
 
   let draft = '';
   try {

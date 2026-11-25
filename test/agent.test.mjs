@@ -2324,6 +2324,39 @@ section('the step ceiling reaches the browser, not just the descriptor');
  * as the answer. A reply that hits the output limit is carried on by itself, in
  * the same message; reasoning stays reasoning.
  */
+section('a conversation whose summary cannot be finished is not folded, and not asked for at every step');
+{
+  // 1.36.0, Task 2b, review I-8.
+  const foldUser = await store.createUser({ id: 'u-fold', email: 'fold@example.com', name: 'Fold', passwordHash: await hashPassword('a-sufficiently-long-password'), role: 'admin' });
+  const chat = await store.createChat(foldUser.id, { id: 'c-fold', title: 'Fold', model: 'anthropic/claude-haiku-4-5' });
+  for (let i = 0; i < 40; i += 1) await store.appendMessage(foldUser.id, chat.id, { id: `fold-${i}`, role: i % 2 ? 'assistant' : 'user', text: `turn ${i} ${'words and more '.repeat(1_800)}` });
+  await store.appendMessage(foldUser.id, chat.id, { id: 'fold-last', role: 'user', text: 'Go on.' });
+  const CUT = { kind: 'truncated', raw: 'length', message: 'cut', detail: null };
+  let folds = 0;
+  let steps = 0;
+  const stream = async function* fake(opts) {
+    if (/^You are compacting/.test(String(opts.system))) {
+      folds += 1;
+      yield { type: 'text', delta: '1. The goal. 2. Half of' };
+      yield { type: 'done', stopReason: 'length', stop: CUT, toolCalls: [], usage: { input: 10, output: 10 } };
+      return;
+    }
+    steps += 1;
+    if (steps < 4) {
+      yield { type: 'done', stopReason: 'tool_use', stop: { kind: 'tool_use', raw: 'tool_calls', message: null, detail: null }, toolCalls: [{ id: `t-${steps}`, name: 'update_plan', input: { steps: [{ title: 'a', status: 'pending' }, { title: 'b', status: 'pending' }] } }], usage: { input: 190_000, output: 40 } };
+      return;
+    }
+    yield { type: 'text', delta: 'Done.' };
+    yield { type: 'done', stopReason: 'stop', stop: { kind: 'end_turn', raw: 'stop', message: null, detail: null }, toolCalls: [], usage: { input: 190_000, output: 40 } };
+  };
+  const before = (await store.listMessages(foldUser.id, chat.id)).length;
+  await runAgent({ userId: foldUser.id, user: foldUser, chatId: chat.id, modelId: 'anthropic/claude-haiku-4-5', emit: () => {}, stream });
+  const after = await store.listMessages(foldUser.id, chat.id);
+  check('the fold is tried, and once more, in the whole turn — not at every step', folds === 2 && steps >= 4, `${folds} folds over ${steps} steps`);
+  check('  no summary is stored, and every message it would have stood for is there', !after.some((m) => m.role === 'summary') && after.length > before && after.slice(0, 3).every((m) => /^turn /.test(m.text)), after.map((m) => m.role).join().slice(0, 80));
+  check('  and the turn goes on and answers', after.at(-1)?.text === 'Done.', after.at(-1)?.text);
+}
+
 section('a reply cut off by the output limit carries on by itself');
 {
   const contUser = await store.createUser({

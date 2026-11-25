@@ -608,6 +608,75 @@ section('the summary request asks for what its figure is measured against');
 }
 
 /*
+ * 1.36.0, Task 2b, review I-8: a summary replaces the messages it stands for, for good. One cut at the
+ * output limit was stored as the summary, and what it had not reached yet — the work still open, the
+ * things asked for and not delivered, last in its order — was gone. So a summary is whole or it is
+ * not stored: one more try, shorter and thinking less, then the conversation stays as it is.
+ */
+section('a summary cut off or empty never stands in for what it was to replace, on any provider');
+{
+  const CUT = { kind: 'truncated', raw: 'length', message: 'cut', detail: null };
+  const WHOLE = { kind: 'end_turn', raw: 'stop', message: null, detail: null };
+  const build = () => {
+    seq = 0;
+    const m = [];
+    for (let i = 0; i < 12; i += 1) m.push(say('user', 3_000), say('assistant', 3_000));
+    return m;
+  };
+  let chats = 0;
+  // Plays the parts in order; each is what one attempt says and how it ends.
+  const fold = async (parts, entry = { id: 'x/y', provider: 'anthropic', model: 'y', context: 100_000, maxOutput: 4_000 }) => {
+    chats += 1;
+    const chatId = `c-cut-${chats}`;
+    await store.createChat(user.id, { id: chatId, title: 'Cut', model: 'm' });
+    const asked = [];
+    const stream = async function* (opts) {
+      asked.push(opts);
+      const part = parts[Math.min(asked.length, parts.length) - 1];
+      if (part.text) yield { type: 'text', delta: part.text };
+      yield { type: 'done', stop: part.stop, stopReason: part.stop?.raw, usage: { input: 100, output: 40 } };
+    };
+    let error = null;
+    const summary = await compact({ userId: user.id, chatId, entry, prefs: {}, messages: build(), stream }).catch((err) => {
+      error = err;
+      return null;
+    });
+    const stored = (await store.listMessages(user.id, chatId)).filter((one) => one.role === 'summary');
+    return { summary, error, asked, stored, chatId };
+  };
+  for (const provider of ['anthropic', 'openrouter', 'google', 'runcrate', 'coarena']) {
+    const entry = { id: `${provider}/y`, provider, model: 'y', context: 100_000, maxOutput: 4_000 };
+    const cut = await fold([{ text: '1. The goal. 2. Decisions. 3. Facts: the first half', stop: CUT }], entry);
+    check(`${provider}: a summary cut at the limit, twice, is refused — nothing is stored in place of the messages`, cut.summary === null && cut.stored.length === 0 && cut.error?.code === 'summary_cut' && cut.asked.length === 2, `${cut.stored.length} stored, ${cut.asked.length} asked, ${cut.error?.message}`);
+    const mended = await fold([{ text: 'the first half', stop: CUT }, { text: 'All six parts, shorter.', stop: WHOLE }], entry);
+    check(`${provider}:   cut once and whole the next time, the whole one is stored and nothing of the other`, mended.summary?.text === 'All six parts, shorter.' && mended.stored.length === 1 && mended.asked.length === 2, JSON.stringify(mended.summary?.text));
+  }
+  const second = (await fold([{ text: 'half', stop: CUT }, { text: 'whole', stop: WHOLE }])).asked[1];
+  check('the second try thinks less and is asked for a shorter one, with the same transcript', second.effort === 'low' && /ran out of output length/.test(second.messages.at(-1).text) && second.messages[0].text.length > 10_000, JSON.stringify([second.effort, second.messages.length]));
+  // A reasoning model that spent it all thinking: no word of a summary.
+  const thought = await fold([{ text: '', stop: CUT }, { text: 'Now a summary.', stop: WHOLE }]);
+  check('reasoning that left no room is tried once more too', thought.summary?.text === 'Now a summary.' && thought.asked.length === 2);
+  const empty = await fold([{ text: '   ', stop: WHOLE }]);
+  check('an empty summary, twice, is refused and said to be', empty.summary === null && empty.stored.length === 0 && empty.error?.code === 'summary_cut' && empty.asked.length === 2, empty.error?.message);
+  const filtered = await fold([{ text: '1. The goal', stop: { kind: 'filtered', raw: 'content_filter', message: 'x', detail: null } }]);
+  check('one its provider would not finish is refused, and not asked for again: it would say the same', filtered.summary === null && filtered.stored.length === 0 && filtered.error?.code === 'summary_cut' && filtered.asked.length === 1, `${filtered.asked.length}`);
+  // A stream that ended with no reason given may be a connection that dropped: asked once more, and believed the second time.
+  const DROPPED = { kind: 'end_turn', raw: null, message: null, detail: null };
+  const dropped = await fold([{ text: 'half of a', stop: DROPPED }, { text: 'a whole one', stop: WHOLE }]);
+  const silent = await fold([{ text: 'a whole one', stop: DROPPED }, { text: 'a whole one again', stop: DROPPED }]);
+  check('one that ended with no reason given is asked for once more', dropped.summary?.text === 'a whole one' && silent.summary?.text === 'a whole one again' && silent.asked.length === 2);
+  check('an adapter that says nothing of how it stopped is believed', (await fold([{ text: 'fine', stop: undefined }])).asked.length === 1);
+  const booked = await fold([{ text: 'half', stop: CUT }, { text: 'whole', stop: WHOLE }]);
+  check('both tries are booked', (await store.usageByModel(user.id, 1)).find((row) => row.model === 'x/y')?.calls >= 2 && booked.asked.length === 2);
+  // CoArena's usual 8,192 is for a reply that can carry on; a fold cannot, and asks for what the model has.
+  const coarena = await fold([{ text: 'whole', stop: WHOLE }], { id: 'coarena/gemini-3-8-flash', provider: 'coarena', model: 'gemini-3-8-flash', context: 200_000, maxOutput: 32_000 });
+  check('a fold on CoArena asks for the model\'s whole budget, not its usual 8,192', coarena.asked[0].maxTokens === 32_000, String(coarena.asked[0].maxTokens));
+  const { translateMessage } = await import('../server/i18n/index.js');
+  const said = (await fold([{ text: 'half', stop: CUT }])).error?.message || '';
+  check('what the person is told says the conversation is as it was, in both languages', /nothing was folded/.test(said) && translateMessage(said, 'vi') !== said, translateMessage(said, 'vi'));
+}
+
+/*
  * Task 6b (owner, 2026-11-16): before a summary is ever needed, old tool results in
  * what is sent become a short stub. What is stored is never touched.
  */

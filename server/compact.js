@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
 import { streamCompletion, outputBudget, estimatePromptTokens } from './providers/index.js';
 import { priceTurn } from './providers/catalog.js';
+import { isComplete } from './providers/stop.js';
+import { log } from './util/trace.js';
 import { record as recordUsage } from './usage.js';
 import { modelForRole } from './roleModel.js';
 import { carriesGoogleData } from './googleData.js';
@@ -625,11 +627,19 @@ const SYSTEM = [
   'tokens it saved. No preamble — start with the summary itself.',
 ].join('\n');
 
+// Too little of a turn left to write a summary a second time.
+const SECOND_TRY_MS = 60_000;
+const SHORTER_NOTE =
+  '[System note: your last attempt ran out of output length before the summary was finished, so none of it was kept. ' +
+  'Write it again, whole and much shorter: all six parts, the last two above all, each in as few words as keep its facts.]';
+
 /**
  * Fold the older part of a conversation into a summary message.
  *
  * @returns the summary message that was appended, or null when there was
  *   nothing worth folding.
+ * @throws with code 'summary_cut' when the summary could not be finished: nothing
+ *   is stored, and the messages it would have stood for stay (review I-8).
  */
 /**
  * @param {{
@@ -724,62 +734,92 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   // A summary runs near a tenth of what it replaces; never under a short note, never over what it may ask for.
   const prompt = [{ id: 'compact', role: 'user', text: transcript }];
   // Worked out once, as the provider layer does, and handed to it, so the bound on `expected` is the real cap.
-  const maxTokens = outputBudget(writer, estimatePromptTokens({ system: SYSTEM, messages: prompt, tools: [] }));
+  // `long`: a fold cannot carry on where it stopped, so a provider's usual figure is not its cap (review I-8).
+  const maxTokens = outputBudget(writer, estimatePromptTokens({ system: SYSTEM, messages: prompt, tools: [] }), { long: true });
   const expected = Math.max(1, Math.min(maxTokens, Math.max(400, Math.round(foldedTokens * 0.1))));
-  let summary = '';
-  let spent = null;
   let reportedAt = Date.now();
   let reported = 0;
   onProgress?.({ folding: folded.length, written: 0, expected });
-  for await (const ev of stream({
-    userId,
-    entry: writer,
-    system: SYSTEM,
-    messages: prompt,
-    maxTokens,
-    googleData,
-    // The turn's deadline, when a turn is folding its own conversation (HAR-016).
-    deadline,
-    // No tools: this is a writing job, and a summariser that starts running
-    // commands is a summariser that has misunderstood the assignment.
-    tools: [],
-    effort: prefs?.effort === 'low' ? 'low' : 'medium',
-    // Cancellable. Somebody pressing stop means the whole turn, and a
-    // compaction is the one call in it that can run for a while on a long
-    // transcript — carrying on with it after the stop spends money on a
-    // summary that nobody is waiting for.
-    signal,
-  })) {
-    if (ev.type === 'text') {
-      summary += ev.delta;
-      // Throttled: a model streams dozens of chunks a second and each one would be a status event.
-      const written = Math.ceil(summary.length / 4);
-      if (written > reported && Date.now() - reportedAt >= progressEveryMs) {
-        reported = written;
-        reportedAt = Date.now();
-        onProgress?.({ folding: folded.length, written, expected });
+  // One try at it: what it wrote, and how it stopped.
+  const write = async (messages, effort) => {
+    let text = '';
+    let spent = null;
+    let stop = null;
+    for await (const ev of stream({
+      userId,
+      entry: writer,
+      system: SYSTEM,
+      messages,
+      maxTokens,
+      googleData,
+      // The turn's deadline, when a turn is folding its own conversation (HAR-016).
+      deadline,
+      // No tools: this is a writing job, and a summariser that starts running
+      // commands is a summariser that has misunderstood the assignment.
+      tools: [],
+      effort,
+      // Cancellable. Somebody pressing stop means the whole turn, and a
+      // compaction is the one call in it that can run for a while on a long
+      // transcript — carrying on with it after the stop spends money on a
+      // summary that nobody is waiting for.
+      signal,
+    })) {
+      if (ev.type === 'text') {
+        text += ev.delta;
+        // Throttled: a model streams dozens of chunks a second and each one would be a status event.
+        const written = Math.ceil(text.length / 4);
+        if (written > reported && Date.now() - reportedAt >= progressEveryMs) {
+          reported = written;
+          reportedAt = Date.now();
+          onProgress?.({ folding: folded.length, written, expected });
+        }
+      } else if (ev.type === 'done') {
+        stop = ev.stop || null;
+        if (ev.usage) spent = ev.usage;
       }
-    } else if (ev.type === 'done' && ev.usage) spent = ev.usage;
-  }
+    }
 
-  /**
-   * Book it. Folding a conversation up is a full model call over the whole
-   * transcript — routinely the largest single prompt the account sends — and it
-   * was recorded nowhere. On a deployment sharing one key that made the monthly
-   * limit enforceable only against the visible half of the spend.
+    /**
+     * Book it. Folding a conversation up is a full model call over the whole
+     * transcript — routinely the largest single prompt the account sends — and it
+     * was recorded nowhere. On a deployment sharing one key that made the monthly
+     * limit enforceable only against the visible half of the spend.
+     */
+    if (spent) {
+      await recordUsage(userId, {
+        chatId,
+        model: writer.id,
+        usage: spent,
+        costUsd: priceTurn(writer, spent)?.usd || 0,
+        role: 'compaction',
+      }).catch(() => {});
+    }
+    return { text: text.trim(), stop };
+  };
+
+  /*
+   * Whole, or not stored. A summary stands in for its messages for good, and its order puts what is
+   * still open last — so one cut off loses exactly that (review I-8, reproduced: items 5 and 6 of six).
+   * Cut at the limit, empty (a reasoning model that spent it all thinking), or ended with no reason
+   * given: one more try, thinking less and asked for a shorter one. Anything its provider would not
+   * finish for another reason it would not finish again. Then nothing is folded, and that is said.
    */
-  if (spent) {
-    await recordUsage(userId, {
-      chatId,
-      model: writer.id,
-      usage: spent,
-      costUsd: priceTurn(writer, spent)?.usd || 0,
-      role: 'compaction',
-    }).catch(() => {});
+  const shortOf = ({ text, stop }) =>
+    !text || ['truncated', 'reasoning_cut'].includes(stop?.kind) ? 'cut' : stop && !isComplete(stop.kind) ? 'stopped' : stop && stop.raw == null ? 'dropped' : null;
+  let said = await write(prompt, prefs?.effort === 'low' ? 'low' : 'medium');
+  let short = shortOf(said);
+  const timeLeft = Number.isFinite(Number(deadline)) ? Number(deadline) - Date.now() : Infinity;
+  if ((short === 'cut' || short === 'dropped') && timeLeft > SECOND_TRY_MS && !signal?.aborted) {
+    said = await write([...prompt, { id: 'compact-again', role: 'user', text: SHORTER_NOTE }], 'low');
+    short = shortOf(said);
+    // Two in a row with no reason given is a provider that gives none, not a connection that dropped twice.
+    if (short === 'dropped') short = null;
   }
-
-  summary = summary.trim();
-  if (!summary) return null;
+  if (short) {
+    log.warn('a summary was not finished, and nothing was folded', { model: writer.id, why: short, stop: said.stop?.kind || null });
+    throw Object.assign(new Error('The summary could not be finished, so nothing was folded and the conversation is as it was. Try again later, or start a new one.'), { code: 'summary_cut' });
+  }
+  const summary = said.text;
 
   // The largest seq folded, not the last message's: after a reorder the two differ, and the cut is only legal where every folded seq is below every kept one.
   const seqs = older.filter((m) => !m.summary).map((m) => Number(m.seq)).filter(Number.isFinite);

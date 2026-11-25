@@ -102,7 +102,7 @@ export async function extractFromPage({
 
   const reply = await askModel({
     userId, entry: reader, system: SYSTEM, prompt, stream, budget, signal,
-    chatId, role: 'web_extract', effort: 'low',
+    chatId, role: 'web_extract', effort: 'low', long: true,
   });
   return present(target, wanted, extractJson(reply), reply);
 }

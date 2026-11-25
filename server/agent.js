@@ -2359,6 +2359,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   let movedToAuto = false;
   /** How many times this turn has left a failing free model: to the second, then to Auto. See the `upstream` catch. */
   let movedThisTurn = 0;
+  // Set when a summary of this conversation could not be finished this turn (compact.js, 'summary_cut').
+  let foldRefused = false;
   /** A change of model carries on a stopped reply; whether there is one is looked at once. */
   let handoffToCheck = handoff;
   for (let step = 0; step < prefs.maxSteps; step += 1) {
@@ -2435,7 +2437,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
      * *before* the request is what makes it work at all. Waiting until the
      * provider refuses means the compaction call has no room either.
      */
-    if (prefs.autoCompact !== false && shouldCompact(view.messages, entry, sizing)) {
+    // A summary that could not be finished is not asked for again this turn: every step would pay for it twice.
+    if (prefs.autoCompact !== false && !foldRefused && shouldCompact(view.messages, entry, sizing)) {
       emit('status', { phase: 'compacting' });
       try {
         const summary = await compact({
@@ -2452,6 +2455,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           // than a spinner while the conversation appears to stall.
           onProgress: (p) => emit('status', { phase: 'compacting', ...p }),
           deadline,
+          stream,
         });
         if (summary) {
           messages.push(summary);
@@ -2462,6 +2466,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         // A conversation that cannot be summarised is still a conversation. Let
         // the turn proceed and fail on its own terms, which at least says what
         // the actual limit was.
+        if (err?.code === 'summary_cut') foldRefused = true;
         log.error('compaction failed', err, { step: step + 1 });
       }
     }

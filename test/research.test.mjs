@@ -520,6 +520,27 @@ section('deep_research is a top-level tool, never handed to a sub-agent');
   check('nor run_parallel — a sub-agent does not spawn sub-agents', !forSub.includes('run_parallel'));
 }
 
+// 1.36.0, Task 2b, review I-8: a draft or a verdict is kept whole and cannot be carried on, so it is not held
+// to a provider's usual output figure (CoArena's 8,192); a handful of search queries is.
+section('what writes the report may have a long output');
+{
+  const { planQuestions } = await import('../server/research/plan.js');
+  const { runDebate } = await import('../server/research/debate.js');
+  const ledger = new Map([['S1', { url: 'https://www.reuters.com/a', rank: 'reputable' }]]);
+  const findings = [{ id: 'S1', query: 'q', snippet: 'evidence' }];
+  const asked = [];
+  const stream = async function* (opts) {
+    asked.push([String(opts.system).slice(0, 30), opts.longOutput === true]);
+    yield { type: 'text', delta: '{"claims":[{"text":"x","sources":[1]}],"objections":[]}' };
+    yield { type: 'done', usage: { input: 1, output: 1 } };
+  };
+  await runDebate({ question: 'Q', findings, ledger, userId: 'u', entry: {}, stream, budget: { spent: 0, cap: 1e9 }, rounds: 1 });
+  check('every role of the debate may', asked.length >= 3 && asked.every(([, long]) => long), JSON.stringify(asked));
+  asked.length = 0;
+  await planQuestions('Q', { userId: 'u', entry: {}, stream, budget: { spent: 0, cap: 1e9 } }).catch(() => {});
+  check('  the planner asks for no more than usual', asked.length > 0 && asked.every(([, long]) => !long), JSON.stringify(asked));
+}
+
 removeTemp(process.env.DATA_DIR);
 console.log(
   failures === 0 ? '\n\x1b[32mAll research checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`,
