@@ -26,7 +26,7 @@ import { priceTurn, isFreeEntry } from './providers/catalog.js';
 import { loadForTranscript, pdfTextsOf, toParts } from './attachments.js';
 import { projectPrompt } from './projects.js';
 import { freeFallbackFor } from './recommend.js';
-import { compact, shouldCompact, measure, activeTranscript, transcriptTokens, viewToSend, MAX_FOLDS_PER_STEP } from './compact.js';
+import { compact, shouldCompact, measure, activeTranscript, transcriptTokens, viewToSend, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS } from './compact.js';
 import { promptParts, contextBreakdown, fixedPart } from './contextParts.js';
 import { log, annotate, currentTrace, withTrace } from './util/trace.js';
 import { mapWithLimit, MAX_PARALLEL_TOOLS } from './util/parallel.js';
@@ -1208,8 +1208,6 @@ export function promoteReasoning(assistant, stop = null) {
 const MAX_REPLY_CONTINUATIONS = 3;
 /** Too little of the turn left to start another part. */
 const MIN_CONTINUATION_MS = 30_000;
-/** Too little of it left to fold a second time in one step. */
-const FOLD_AGAIN_MS = 60_000;
 
 export const CUT_OFF_NOTE =
   "[System note: your last reply reached this model's output limit and was cut off. Continue from the very next character. " +
@@ -1716,7 +1714,7 @@ export function readTheWeb(messages) {
 // call. A provider's own request budget (HAR-012) restarts with every call, so
 // on its own it let a stall on a late step, or the move to Auto after one, run
 // past the function's life.
-const TURN_BUDGET_MS = 270_000;
+export const TURN_BUDGET_MS = 270_000;
 /** Less than this left of the turn and no new step starts: a model call and a tool rarely fit in less. */
 const STEP_RESERVE_MS = 45_000;
 /** How many times one message's turn carries itself on past a function's time — a guard, about three hours. */

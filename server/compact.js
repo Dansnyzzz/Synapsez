@@ -637,8 +637,10 @@ const SYSTEM = [
 const SUMMARY_SHARE = 0.15;
 const SUMMARY_FLOOR = 4_000;
 const SMALL_CAP = 8_192;
-/** How many folds one step may make: an earlier cut takes only a part, and the rest is the next one's. */
+// How many folds one step, or one press, may make: an earlier cut takes only a part, and the rest is the next one's. And
+// too little time left to make another.
 export const MAX_FOLDS_PER_STEP = 3;
+export const FOLD_AGAIN_MS = 60_000;
 /*
  * A fold that could not finish is remembered on the conversation (`chats.fold_refused`): not asked for again until the
  * model is another one, there is a good deal more of the conversation (or less), or this long has passed. A reply with no

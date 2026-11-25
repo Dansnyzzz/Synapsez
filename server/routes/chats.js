@@ -3,10 +3,10 @@ import { riskReason } from '../tools/definitions.js';
 import { resolveForUser } from '../autoPick.js';
 import { getStore } from '../store/index.js';
 import { pastedOpening, verifyOwned } from '../attachments.js';
-import { deriveTitle, needsApproval as pendingApproval, normaliseOrder } from '../agent.js';
+import { deriveTitle, needsApproval as pendingApproval, normaliseOrder, TURN_BUDGET_MS } from '../agent.js';
 import { changesRule, ruleNotesInReach, RULE_REASON } from '../memory.js';
 import { normaliseQuestions, askLayout } from '../tools/askOptions.js';
-import { compact as compactChat, measure as measureContext, transcriptTokens, viewToSend, shouldCompact, MAX_FOLDS_PER_STEP } from '../compact.js';
+import { compact as compactChat, measure as measureContext, transcriptTokens, viewToSend, shouldCompact, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS } from '../compact.js';
 import { contextBreakdown, fixedPart } from '../contextParts.js';
 import { settledAfterStop } from '../liveRuns.js';
 
@@ -445,6 +445,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
   api.post(
     '/chats/:id/compact',
     wrap(async (req, res) => {
+      const deadline = Date.now() + TURN_BUDGET_MS;
       const store = getStore();
       const chatId = req.params.id;
       const chat = await store.getChat(req.user.id, chatId);
@@ -501,13 +502,15 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
         res.write('event: ' + event + '\ndata: ' + JSON.stringify(data ?? {}) + '\n\n');
       };
       try {
-        // A late fold is made at an earlier cut and the next one takes the rest (compact.js): a press makes a few, as a step does.
+        // A late fold is made at an earlier cut and the next one takes the rest (compact.js): a press makes a few, as a step
+        // does, and within the time a turn has.
         let all = messages;
         let current = view;
         let summary = null;
         // Messages of the conversation folded in all: a later fold counts the summary before it as one.
         let replaced = 0;
         for (let folds = 0; folds < MAX_FOLDS_PER_STEP; folds += 1) {
+          if (folds && deadline - Date.now() < FOLD_AGAIN_MS) break;
           let next = null;
           try {
             next = await compactChat({
@@ -519,6 +522,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
               stored: all,
               clearedTo: current.line,
               sizing,
+              deadline,
               onProgress: (p) => send('status', { phase: 'compacting', ...p }),
             });
           } catch (err) {

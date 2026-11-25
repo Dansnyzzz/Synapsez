@@ -1101,11 +1101,16 @@ section('Compact now: a fold that cannot finish is said, in both languages, and 
   const { setApiKey, setPrefs } = await import('../server/settings.js');
   const asked = [];
   let finish = 'length';
+  // What each call takes of the clock: none, until the clock is what is looked at.
+  let slow = 0;
+  let skew = 0;
+  const now = Date.now;
   const provider = createServer((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {
       asked.push(JSON.parse(body || '{}'));
+      skew += slow;
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'The user asked for a report.' } }] })}\n\n`);
       res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finish }], usage: { prompt_tokens: 100, completion_tokens: 9 } })}\n\n`);
@@ -1151,8 +1156,22 @@ section('Compact now: a fold that cannot finish is said, in both languages, and 
     const kept = (await store.listMessages(id, late)).filter((m) => m.role === 'summary');
     const covered = (await store.listMessages(id, late)).filter((m) => m.role !== 'summary' && Number(m.seq) <= Number(kept.at(-1)?.covers)).length;
     check('  and says how many messages it folded, in all its folds', kept.length >= 2 && kept.length === asked.length && folded[0]?.data.summary.replaced === covered, JSON.stringify([kept.length, folded[0]?.data.summary.replaced, covered]));
-    check('a press on a late conversation folds it, under the line, and answers once', asked.length >= 2 && asked.length <= 3 && folded.length === 1 && folded[0].data.context.ratio < 0.82 && asked.every((a) => Number(a.max_completion_tokens ?? a.max_tokens) >= 8_000), JSON.stringify([asked.length, folded.length, folded[0]?.data?.context?.ratio, asked.map((a) => a.max_completion_tokens ?? a.max_tokens)]));
+    check('a press on a late conversation folds it, under the line, and answers once', asked.length >= 2 && asked.length <= 3 && skew === 0 && folded.length === 1 && folded[0].data.context.ratio < 0.82 && asked.every((a) => Number(a.max_completion_tokens ?? a.max_tokens) >= 8_000), JSON.stringify([asked.length, folded.length, folded[0]?.data?.context?.ratio, asked.map((a) => a.max_completion_tokens ?? a.max_tokens)]));
+    // A press runs on the function's clock, as a step does (round 3): three folds of up to two calls each went past it, and
+    // the page was told that folds which were kept had failed.
+    Date.now = () => now() + skew;
+    asked.length = 0;
+    slow = 220_000;
+    const tight = await press(await conversation(200));
+    check('a press with no time for another fold answers with what it made', asked.length === 1 && tight.at(-1)?.event === 'compacted' && !tight.some((f) => f.event === 'error'), JSON.stringify([asked.length, tight.map((f) => f.event).slice(-2)]));
+    skew = 0;
+    asked.length = 0;
+    finish = 'length';
+    slow = 230_000;
+    const cutShort = await press(await conversation(50));
+    check('  and one with no time for a second try says so, and does not make it', asked.length === 1 && cutShort.at(-1)?.event === 'error', JSON.stringify([asked.length, cutShort.at(-1)]));
   } finally {
+    Date.now = now;
     if (savedBase === undefined) delete process.env.OPENAI_BASE_URL;
     else process.env.OPENAI_BASE_URL = savedBase;
     await new Promise((r) => provider.close(r));
