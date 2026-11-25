@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { normaliseStop, refusalDetail } from './stop.js';
+import { answeredBy } from './answered.js';
 import { EFFORTS } from './openaiCompatible.js';
 
 // The level each model last took after refusing a higher one, for the life of
@@ -214,7 +215,7 @@ export async function* streamAnthropic({
   if ((params.output_config?.effort ?? null) !== askedLevel) acceptedEffort.set(model, params.output_config?.effort ?? null);
 
   const final = await stream.finalMessage();
-  yield* finish(final);
+  yield* finish(final, model);
 }
 
 /** The live half: every event of one attempt, translated. */
@@ -249,11 +250,12 @@ async function* relay(stream, onFirst) {
 }
 
 /** The closing half: the finished message as a `done` event. */
-async function* finish(final) {
+async function* finish(final, model) {
   const toolCalls = final.content
     .filter((b) => b.type === 'tool_use')
     .map((b) => ({ id: b.id, name: b.name, input: b.input ?? {} }));
 
+  const answered = answeredBy(model, { model: final.model });
   yield {
     type: 'done',
     stopReason: final.stop_reason,
@@ -267,6 +269,7 @@ async function* finish(final) {
      * turn otherwise "succeeds" and leaves an empty message on screen.
      */
     stop: normaliseStop(final.stop_reason, refusalDetail(final.stop_details)),
+    ...(answered ? { answeredBy: answered } : {}),
     toolCalls,
     raw: { anthropic: final.content },
     /**

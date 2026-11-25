@@ -1,6 +1,6 @@
 import { renderMarkdown, escapeHtml } from './markdown.js';
 import { t, currentLanguage } from './i18n.js';
-import { humanSize, repeatsAs, cronParts, counted, oneDecimal, tookText, clockText } from './format.js';
+import { humanSize, repeatsAs, cronParts, counted, oneDecimal, tookText, clockText, answeredLines } from './format.js';
 import { isPastedName, pastedExcerpt, readPasted } from './pasted.js';
 import { chartFigure } from './chart.js';
 import { richWidget } from './cards.js';
@@ -2379,9 +2379,10 @@ let lastStepRun = null;
  */
 function routeButton(route, wrap) {
   const label = t('route.label');
-  const button = el('button', `msg__action route-btn${route.warn ? ' is-warn' : ''}`);
+  const who = answeredLines(route);
+  const button = el('button', `msg__action route-btn${route.warn || who.switched ? ' is-warn' : ''}`);
   button.type = 'button';
-  button.title = label;
+  button.title = who.switched ? `${label} — ${who.lines[0]}` : label;
   button.setAttribute('aria-label', label);
   button.setAttribute('aria-expanded', 'false');
   button.innerHTML =
@@ -2402,8 +2403,8 @@ function routeButton(route, wrap) {
     };
     const provider = t(`cloak.provider.${route.provider}`);
     line(t('route.via', { model: route.model, provider: provider.startsWith('cloak.') ? route.provider : provider }), 'route-note__head');
-    // A router (Auto) picked the model that answered: named.
-    if (route.answeredBy) line(t('route.answeredBy', { model: route.answeredBy }));
+    // Which model answered where a router or an alias was asked, that it was another than the one asked for, and who served it.
+    who.lines.forEach((words, i) => line(words, who.switched && i === 0 ? 'route-note__warn' : ''));
     line(t(`route.tier.${route.tier}`), route.warn ? 'route-note__warn' : '');
     const kinds = Object.entries(route.masked || {});
     if (kinds.length) line(t('route.hidden', { list: kinds.map(([kind, n]) => `${t(`route.kind.${kind}`)} ×${n}`).join(', ') }));

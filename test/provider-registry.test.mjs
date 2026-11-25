@@ -115,7 +115,7 @@ section('OpenRouter, as the code had it');
     const set = e.headers?.() || {};
     if (before === undefined) delete process.env.PUBLIC_URL;
     else process.env.PUBLIC_URL = before;
-    check('its attribution headers, read per call', same(bare, { 'HTTP-Referer': 'https://github.com/', 'X-Title': 'Ephapse' }) && set['HTTP-Referer'] === 'https://ephapse.example', JSON.stringify(bare));
+    check('its attribution headers, read per call, and the one that asks what its router did', same(bare, { 'HTTP-Referer': 'https://github.com/', 'X-Title': 'Ephapse', 'X-OpenRouter-Metadata': 'enabled' }) && set['HTTP-Referer'] === 'https://ephapse.example', JSON.stringify(bare));
   }
   check('the prompt cache is marked, Strict reaches the wire, and reasoning is replayed', e.markCache === true && e.dataPolicy === true && e.replaysReasoning === true);
   check('the effort dial is its `reasoning` object, and no family is a switch', e.effortParam === 'reasoning' && e.thinkingSwitch === null);

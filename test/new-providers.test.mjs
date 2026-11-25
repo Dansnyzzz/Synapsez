@@ -651,7 +651,7 @@ section('what reaches each provider: Runcrate keeps no log, CoArena\'s answering
     await turn({ userId: await newUser({ runcrate: KEYS.runcrate }), entry: freeEntry('runcrate') });
     check('every Runcrate request says X-Runcrate-Log: off', fakes.runcrate.chats().length === 1 && fakes.runcrate.chats().every((r) => r.headers.get('x-runcrate-log') === 'off'));
     const swapped = await turn({ userId: await newUser({ coarena: KEYS.coarena }), entry: freeEntry('coarena', 'gpt-6-luna') });
-    check('CoArena answering with a cheaper model: the model that answered is what the turn records', swapped.done?.servedModel === 'gpt-6-luna-lite' && fakes.coarena.chats()[0]?.body?.model === 'gpt-6-luna', JSON.stringify(swapped.done?.servedModel));
+    check('CoArena answering with a cheaper model: the model that answered is what the turn records', swapped.done?.answeredBy?.model === 'gpt-6-luna-lite' && swapped.done.answeredBy.how === 'other' && fakes.coarena.chats()[0]?.body?.model === 'gpt-6-luna', JSON.stringify(swapped.done?.answeredBy));
     check('  and no CoArena request goes without a max_tokens', fakes.coarena.chats().every((r) => Number(r.body?.max_tokens) > 0), JSON.stringify(fakes.coarena.chats().map((r) => r.body?.max_tokens)));
 
     // Task 2b, item 2: CoArena holds, and bills a call that stops early for, its whole max_tokens.

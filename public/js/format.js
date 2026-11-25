@@ -33,6 +33,27 @@ export const localTimes = (text) =>
     return Number.isNaN(at.getTime()) ? iso : localMoment(at);
   });
 
+/**
+ * Who answered a reply, as lines for its model line (1.36.0, Task 2c): the model a router chose or an alias stands for, or that
+ * another than the one asked for answered (`switched`); who served it, where a host is named; and the attempts it took. The
+ * names are a provider's words: drawn as text, never as markup. A reply kept before 1.36.0 has the router's choice alone.
+ *
+ * @param {{ provider?: string, answeredBy?: any } | null | undefined} route
+ * @returns {{ lines: string[], switched: boolean }}
+ */
+export function answeredLines(route) {
+  const by = typeof route?.answeredBy === 'string' ? { model: route.answeredBy, how: 'router' } : route?.answeredBy;
+  if (!by || typeof by !== 'object') return { lines: [], switched: false };
+  const lines = [];
+  const name = t(`cloak.provider.${route.provider}`);
+  if (by.model && by.how === 'router') lines.push(t('route.answeredBy', { model: by.model }));
+  else if (by.model && by.how === 'alias') lines.push(t('route.answeredAs', { model: by.model }));
+  else if (by.model && by.how === 'other') lines.push(t('route.answeredOther', { model: by.model, provider: name.startsWith('cloak.') ? route.provider : name }));
+  if (by.host) lines.push(t('route.servedBy', { host: by.host }));
+  if (by.attempt > 1) lines.push(t('route.attempts', { n: String(by.attempt) }));
+  return { lines, switched: by.how === 'other' && !!by.model };
+}
+
 // What a turn cost, in words (1.36.0, Task 2c): free where every call of it was stated or priced at nothing, "~" for this
 // app's own arithmetic, "≥" where nobody priced part of it, and nothing at all where nobody said.
 export function turnCost({ cost = 0, priced = false, estimated = false, free = false, atLeast = false }) {

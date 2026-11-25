@@ -305,10 +305,10 @@ section('the model a router chose is named');
   };
   try {
     const routed = await doneOf('openrouter/free');
-    check('Auto: the model that answered is on the step', routed?.servedModel === 'google/gemma-4-31b-it:free', JSON.stringify(routed?.servedModel));
+    check('Auto: the model that answered is on the step', routed?.answeredBy?.model === 'google/gemma-4-31b-it:free' && routed.answeredBy.how === 'router', JSON.stringify(routed?.answeredBy));
     answering = 'vendor/plain';
     const plain = await doneOf('vendor/plain');
-    check('  a model asked for by name is not repeated', plain && !('servedModel' in plain));
+    check('  a model asked for by name is not repeated', plain && !('answeredBy' in plain));
   } finally {
     server.close();
   }

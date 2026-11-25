@@ -3,6 +3,7 @@ import OpenAI from 'openai';
 import { normaliseStop, callsMayRun, brokenStream } from './stop.js';
 import { salvageArguments } from '../../public/js/tool-aliases.js';
 import { providerEntry } from './registry.js';
+import { answeredBy } from './answered.js';
 
 /**
  * What one usage block from a Chat-Completions-shaped API is worth.
@@ -534,9 +535,12 @@ export async function* streamOpenAICompatible({
   const asked = effortOf(params);
 
   let stream;
+  let answerHeaders = null;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      stream = await client.chat.completions.create(params, { signal });
+      const answer = await client.chat.completions.create(params, { signal }).withResponse();
+      stream = answer.data;
+      answerHeaders = answer.response?.headers ?? null;
       break;
     } catch (err) {
       // A level this model does not take: try one lower rather than fail.
@@ -558,11 +562,13 @@ export async function* streamOpenAICompatible({
   const filter = tools?.length ? textCallFilter() : null;
   /** OpenRouter's structured reasoning, kept whole so the next step can replay it. */
   const details = [];
-  /** The model that actually answered, as the router names it — a router picks one (Auto). */
-  let served = null;
+  /** The model that actually answered, as the stream names it, with the host and the routing where it says those (answered.js). */
+  const said = { model: null, provider: null, metadata: null };
 
   for await (const chunk of chunksOf(stream)) {
-    if (!served && typeof chunk.model === 'string' && chunk.model) served = chunk.model.slice(0, 160);
+    if (!said.model && typeof chunk.model === 'string' && chunk.model) said.model = chunk.model;
+    said.provider ??= /** @type {any} */ (chunk).provider ?? null;
+    said.metadata ??= /** @type {any} */ (chunk).openrouter_metadata ?? null;
     if (chunk.usage) {
       usage = readUsage(chunk.usage);
       usageCloses = !running;
@@ -669,6 +675,8 @@ export async function* streamOpenAICompatible({
     }
   }
 
+  const wire = providerEntry(router);
+  const answered = answeredBy(model, wire?.answered ? wire.answered(said, (name) => answerHeaders?.get(name) ?? null) : { model: said.model });
   yield {
     type: 'done',
     stopReason,
@@ -678,9 +686,8 @@ export async function* streamOpenAICompatible({
     toolCalls: whole ? toolCalls : [],
     usage: usage || { input: 0, output: 0 },
     ...(usageCloses ? { usageCloses: true } : {}),
-    // Which model a router chose (owner, 2026-11-12: "show which model Auto answered with").
-    // Only when it is not the one asked for, which is every case but a router's.
-    ...(served && served !== model ? { servedModel: served } : {}),
+    // Which model answered (owner, 2026-11-12: "show which model Auto answered with"), and where, for every provider (Task 2c).
+    ...(answered ? { answeredBy: answered } : {}),
     // Stored with the assistant turn and replayed on the next step — see
     // `replayReasoning`. Only where it can be replayed, and only when there is any.
     // Kept under `openrouter`: the key stored turns already carry, and `toMessages` reads.

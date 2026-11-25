@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { normaliseStop, callsMayRun, brokenStream } from './stop.js';
+import { answeredBy } from './answered.js';
 
 /**
  * The effort dial, in Gemini's units.
@@ -211,8 +212,11 @@ export async function* streamGoogle({
   let stopReason = null;
   /** The most recent thought signature seen, for the call it belongs to. */
   let signature = null;
+  /** The model behind the name asked for: "-latest" is whichever it is today (answered.js). */
+  let version = null;
 
   for await (const chunk of chunksOf(stream)) {
+    version ??= chunk.modelVersion ?? null;
     const candidate = chunk.candidates?.[0];
     if (candidate?.finishReason) stopReason = candidate.finishReason;
     // The message itself blocked: no candidate, and so no finish reason. Read as a dropped stream, it was asked for again
@@ -268,6 +272,7 @@ export async function* streamGoogle({
   // one of twenty a day, and Continue is one press.
   if (stop.kind === 'cut_off' || stop.kind === 'tool_broken') throw brokenStream(null, { ended: stop.kind, usage });
 
+  const answered = answeredBy(model, { model: version });
   yield {
     type: 'done',
     stopReason,
@@ -276,6 +281,7 @@ export async function* streamGoogle({
     stop,
     toolCalls: callsMayRun(stop.kind) ? toolCalls : [],
     usage,
+    ...(answered ? { answeredBy: answered } : {}),
   };
 }
 

@@ -2740,9 +2740,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           } else if (ev.type === 'done') {
             releaseSeam();
             done = ev;
-            // A router (Auto) chose the model: said beside where the reply went.
-            if (ev.servedModel && assistant.route && assistant.route.answeredBy !== ev.servedModel) {
-              assistant.route = { ...assistant.route, answeredBy: String(ev.servedModel) };
+            // Which model answered, and where (answered.js): said beside where the reply went, and kept with it and its usage.
+            if (ev.answeredBy && assistant.route) {
+              assistant.route = { ...assistant.route, answeredBy: ev.answeredBy };
               emit('data_route', assistant.route);
             }
           }

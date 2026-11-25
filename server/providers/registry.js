@@ -68,6 +68,9 @@ import { periodOf } from '../freeTierPeriod.js';
  *   addresses of the same key, whole, each read as it answers (`readMore`). `reportsNothing`: what
  *   none of them says ('free': the free allowance), counted here instead and said so. `live`: its
  *   limits and the models it has off are read with the catalogue too (providerLive.js).
+ * @property {(said: { model: string | null, provider: unknown, metadata: any }, header: (name: string) => string | null) => { model?: unknown, host?: unknown, attempt?: unknown }} [answered]
+ *   who answered, from what its stream said (`model`, and OpenRouter's `provider` and `openrouter_metadata`)
+ *   and its headers; without one, the stream's `model`. Cleaned and bounded by answered.js.
  * @property {(status: number, body: any, headers?: Headers | Record<string, string> | null) => ErrorReading | null} readsError
  * @property {boolean} mayReceiveGoogleData
  * @property {boolean} offeredInSettings
@@ -345,7 +348,14 @@ const OPENROUTER = {
     quote: 'we take a conservative stance and assume that the endpoint both retains and trains on data',
     checked: '2026-11-06',
   },
-  headers: attribution,
+  // Asked for what its router did, which comes back as `openrouter_metadata` (seen live, 2026-11-24).
+  headers: () => ({ ...attribution(), 'X-OpenRouter-Metadata': 'enabled' }),
+  // The host that served it is in the stream's own `provider`, and in the metadata with the attempt that did.
+  answered: ({ model, provider, metadata }) => ({
+    model,
+    host: provider ?? (Array.isArray(metadata?.endpoints?.available) ? metadata.endpoints.available.find((one) => one?.selected === true)?.provider : null),
+    attempt: metadata?.attempt,
+  }),
   markCache: true,
   dataPolicy: true,
   replaysReasoning: true,
@@ -433,6 +443,9 @@ const ORCAROUTER = {
   // Without the cost header `usage.cost_usd` is stripped, and every turn was priced from
   // our own table (docs: operations/per-request-cost). Its peak-hour rates are not in it.
   headers: () => ({ ...attribution(), 'X-OrcaRouter-Include-Cost': 'true' }),
+  // Its stream names the bare upstream model; its headers name the one it routed to, in full (its response-headers page, read
+  // 2026-11-24). `x-orca-route` was seen live that day; the router's own and the fallback's are from the page, not seen yet.
+  answered: ({ model }, header) => ({ model: header('x-orca-resolved-model') || header('x-orca-fallback-model') || /(?:^|;)\s*model=([^;]+)/.exec(header('x-orca-route') ?? '')?.[1] || model }),
   markCache: false,
   dataPolicy: false,
   replaysReasoning: false,
@@ -735,6 +748,8 @@ const COARENA = {
         return status === 402 ? { kind: 'refused', why: 'model' } : byStatus(status);
     }
   },
+  // Its answering model is in a header (seen live, 2026-11-24), and so is one it put in another's place (its docs).
+  answered: ({ model }, header) => ({ model: header('x-coarena-substituted-to') || header('x-coarena-model') || model }),
   // Its terms (read 2026-11-23): "Coarena stores every prompt you send and every reply you
   // receive through the Model API … may use them, including in datasets it licenses to others."
   policy: { tier: 'may_train', source: 'https://coarena.ai/terms', quote: 'stores every prompt you send and every reply you receive through the Model API', checked: '2026-11-23' },
