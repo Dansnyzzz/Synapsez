@@ -865,6 +865,38 @@ section('CoArena is used only when a person picks it: one check for every choose
   check('the default of an account that chose none: not CoArena, even when it is its only key', !String(firstOnly).startsWith('coarena/'), firstOnly);
   check('  and another provider\'s free model where there is one', String(firstBoth).startsWith('runcrate/'), firstBoth);
 
+  // ...so nothing runs on its own there, and that is said — not that a key for another provider is missing.
+  const { PICK_A_MODEL } = await load('../server/autoPick.js');
+  const { runAgent: runOn } = await import('../server/agent.js');
+  const asks = async (person, modelId, keep = {}) => {
+    const own = await store.createChat(person.id, { id: `c-pick-${person.id}-${Math.random().toString(36).slice(2, 7)}`, title: 'Pick' });
+    await store.appendMessage(person.id, own.id, { id: `m-${own.id}`, role: 'user', text: 'Hello.' });
+    const seen = [];
+    const sent = [];
+    await runOn({ userId: person.id, user: person, chatId: own.id, ...(modelId ? { modelId } : {}), emit: (type, payload) => seen.push({ type, payload }), stream: async function* (opts) {
+      sent.push(opts.entry.id);
+      yield { type: 'text', delta: 'Hi.' };
+      yield { type: 'done', stopReason: 'stop', stop: { kind: 'end_turn', raw: 'stop', message: null, detail: null }, toolCalls: [], usage: { input: 1, output: 1 } };
+    }, ...keep });
+    return { error: seen.find((one) => one.type === 'error')?.payload || null, sent };
+  };
+  check('    the account is told it has one to pick', (await getPrefs(only.id)).pickNeeded === true);
+  for (const modelId of [null, firstOnly]) {
+    const first = await asks(only, modelId);
+    check(`    its first message says so (${modelId ? 'sent with the default' : 'sent with none'}), and is sent nowhere`, first.error?.code === 'no_model_picked' && first.error.message === PICK_A_MODEL && !/Anthropic/.test(first.error.message) && first.sent.length === 0, JSON.stringify(first));
+  }
+  const { translateMessage: inVi } = await import('../server/i18n/index.js');
+  check('    in Vietnamese too', !!PICK_A_MODEL && inVi(PICK_A_MODEL, 'vi') !== PICK_A_MODEL && /chọn/.test(inVi(PICK_A_MODEL, 'vi')), PICK_A_MODEL && inVi(PICK_A_MODEL, 'vi'));
+  const picked = await asks(only, LUNA);
+  check('    one sent with a CoArena model goes there', !picked.error && same(picked.sent, [LUNA]), JSON.stringify(picked));
+  const askedClaude = await asks(only, 'anthropic/claude-haiku-4-5');
+  check('    and one sent with a model they chose elsewhere is that model\'s to answer or refuse', askedClaude.error?.code !== 'no_model_picked');
+  check('    nobody with another key, or with none, is asked to pick', (await getPrefs(both.id)).pickNeeded === undefined && (await getPrefs((await newUser()).id)).pickNeeded === undefined && (await getPrefs((await newUser({ openrouter: KEYS.openrouter, coarena: KEYS.coarena })).id)).pickNeeded === undefined);
+  const { setPrefs: choose } = await import('../server/settings.js');
+  const chooser = await newUser({ coarena: KEYS.coarena });
+  check('    and once one is picked, nobody is', (await choose(chooser.id, { language: 'en' })).pickNeeded === true && (await choose(chooser.id, { defaultModel: LUNA })).pickNeeded === undefined && (await getPrefs(chooser.id)).pickNeeded === undefined);
+  check('    the page opens the picker for it, and the chip says to choose', /code === 'no_model_picked'[\s\S]{0,120}browser\.open\(/.test(read('public/js/app.js')) && /pickNeeded[\s\S]{0,80}t\('model\.choose'\)/.test(read('public/js/app.js')) && !!en['model.choose'] && !!vi['model.choose']);
+
   // 6. Eyes lent to a model that has none.
   const { visionEngines } = await import('../server/vision.js');
   const eyes = (await visionEngines(both.id)).map((entry) => entry.provider);

@@ -44,6 +44,10 @@ export const NO_AUTO_MESSAGE =
   'Auto uses OpenRouter\'s free router, so it needs an OpenRouter key. ' +
   'Add one in Settings → Providers, or pick a specific model.';
 
+// Said to an account none of whose keys runs a model that may be chosen for it: its one key is a provider's
+// people pick for themselves (settings.js `pickNeeded`), so the built-in default would only fail on a key it has not.
+export const PICK_A_MODEL = 'None of the models that can be chosen for you run on your keys. Pick one yourself, then press Continue.';
+
 /**
  * The router entry when the account can reach OpenRouter right now, else null.
  *

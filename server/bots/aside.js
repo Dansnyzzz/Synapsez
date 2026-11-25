@@ -2,7 +2,7 @@ import { getStore } from '../store/index.js';
 import { streamCompletion } from '../providers/index.js';
 import { priceTurn } from '../providers/catalog.js';
 import { checkQuota, record as recordUsage } from '../usage.js';
-import { resolveForUser } from '../autoPick.js';
+import { resolveForUser, PICK_A_MODEL } from '../autoPick.js';
 import { getPrefs, usesSharedKey } from '../settings.js';
 import { botPersona } from './prompt.js';
 import { BotError } from './team.js';
@@ -44,6 +44,7 @@ export async function askAside({ user, botId, question, model = null, signal = A
   const persona = await botPersona(userId, chat);
   const prefs = await getPrefs(userId).catch(() => /** @type {any} */ ({}));
   let entry;
+  if (prefs.pickNeeded && (!model || model === prefs.defaultModel)) throw new BotError(PICK_A_MODEL, 409, 'no_model_picked');
   try {
     entry = await resolve(userId, String(model || prefs.defaultModel || 'auto'));
   } catch {

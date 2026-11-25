@@ -5,7 +5,7 @@ import { CATALOG } from './providers/catalog.js';
 import { openAiCompatibleIds, providerEntry, mayBeChosenFor } from './providers/registry.js';
 import { catalogueAt } from './providerLive.js';
 import { PLUGIN_IDS } from '../public/js/plugins.js';
-import { suggestionFor } from './recommend.js';
+import { suggestionFor, runnable } from './recommend.js';
 
 const PREFS_KEY = 'prefs';
 const KEYS_KEY = 'providerKeys';
@@ -227,13 +227,21 @@ export async function getPauses(userId) {
  * So an unchosen default resolves to a provider that is configured. An explicit
  * choice is never second-guessed: picking a model and finding it swapped would
  * be far worse than an error message.
+ *
+ * Where nothing can be chosen for the account, though it holds a key — its one
+ * provider is one people pick for themselves (registry.js `mayBeChosenFor`) —
+ * `pickNeeded` says so: the turn asks for a pick instead of failing on a key for
+ * the built-in default that nobody gave.
  */
 export async function getPrefs(userId) {
   const stored = (await getStore().getUserSetting(userId, PREFS_KEY)) || {};
   const prefs = { ...DEFAULT_PREFS, ...stored };
 
   if (!stored.defaultModel) {
-    prefs.defaultModel = await usableDefaultModel(userId, prefs.defaultModel);
+    /** @type {Record<string, any>} */
+    const status = await providerStatus(userId).catch(() => ({}));
+    prefs.defaultModel = await usableDefaultModel(prefs.defaultModel, status);
+    if (!runnable(prefs.defaultModel, status) && Object.keys(status).some((id) => status[id]?.configured && !mayBeChosenFor(id))) prefs.pickNeeded = true;
   }
   return prefs;
 }
@@ -260,10 +268,7 @@ export async function getPrefs(userId) {
  * The invariant that matters more than any of this: **an explicit choice is never
  * second-guessed.** Only `getPrefs` calls this, and only when nothing is stored.
  */
-async function usableDefaultModel(userId, fallback) {
-  /** @type {Record<string, any>} */
-  const status = await providerStatus(userId).catch(() => ({}));
-
+async function usableDefaultModel(fallback, status) {
   // The administrators' suggestion first (recommend.js, owner 2026-11-02): the
   // paid one for an account whose key has paid for credit, the free one —
   // Auto, unless they chose another — for everyone else. Only what the
@@ -345,6 +350,8 @@ export async function maskPersonalFor(userId) {
 export async function setPrefs(userId, patch) {
   PRIVACY_CACHE.delete(userId);
   const next = { ...(await getPrefs(userId)), ...patch };
+  // A model picked is the pick that was needed.
+  if (patch.defaultModel) delete next.pickNeeded;
 
   // Validated here rather than at the route, because this is the only way into
   // the stored object and an unknown language would leave the interface asking

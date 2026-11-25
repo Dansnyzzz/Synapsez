@@ -3068,6 +3068,7 @@ export const vi = {
   'models.contextM': 'ngữ cảnh {n}M',
   'models.contextK': 'ngữ cảnh {n}K',
   'models.context': 'ngữ cảnh {n}',
+  'model.choose': 'Chọn model',
   'models.priceFrom': 'từ {n} token: {price}',
   'models.pricePer1M': '${in} / ${out} mỗi 1M',
   'models.today': 'hôm nay',

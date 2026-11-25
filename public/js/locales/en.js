@@ -3083,6 +3083,7 @@ export const en = {
   'models.contextM': '{n}M context',
   'models.contextK': '{n}K context',
   'models.context': '{n} context',
+  'model.choose': 'Choose a model',
   'models.priceFrom': 'from {n} tokens: {price}',
   'models.pricePer1M': '${in} / ${out} per 1M',
   'models.today': 'today',

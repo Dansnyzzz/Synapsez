@@ -9,7 +9,7 @@ import { streamCompletion } from './providers/index.js';
 import { withMarkup } from './pricing.js';
 import { budgetStop, normaliseStop } from './providers/stop.js';
 import { resolve as resolveModelId } from './models.js';
-import { AUTO_ID, isAuto, pickAutoModel, NO_AUTO_MESSAGE } from './autoPick.js';
+import { AUTO_ID, isAuto, pickAutoModel, NO_AUTO_MESSAGE, PICK_A_MODEL } from './autoPick.js';
 import { settleAccountModel, goneModel, isModelGoneError, isLibraryModel, moveAccountToAuto } from './modelRetirement.js';
 import { availableTools, assessRisk, riskReason, TOOLS_BY_NAME, URL_ARGUMENT } from './tools/definitions.js';
 import { routeFor } from './dataRoute.js';
@@ -1898,6 +1898,13 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
    * plain message rather than quietly falling back to a paid model.
    */
   const wantModel = followsAccount ? prefs.defaultModel : modelId;
+  // Nothing may be chosen for this account, and it has chosen nothing: asked to, rather than failed on a
+  // key for the built-in default. A model it did name, here or before, is its own to answer or refuse.
+  if (prefs.pickNeeded && wantModel === prefs.defaultModel) {
+    emit('error', { message: PICK_A_MODEL, code: 'no_model_picked' });
+    emit('done', { stopReason: 'no_model_picked' });
+    return;
+  }
   let entry;
   if (isAuto(wantModel)) {
     entry = await pickAutoModel(userId);

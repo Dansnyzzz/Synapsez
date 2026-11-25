@@ -692,6 +692,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'The summary could not be finished, so nothing was folded and the conversation is as it was. Try again later, or start a new one.':
     'Bản tóm tắt không hoàn thành được nên chưa gộp gì, cuộc trò chuyện vẫn nguyên như cũ. Hãy thử lại sau, hoặc bắt đầu cuộc mới.',
   '{0}: this model is turned off on {1}, trying the next one.': '{0}: model này đang tắt trên {1}, đang thử khoá kế tiếp.',
+  'None of the models that can be chosen for you run on your keys. Pick one yourself, then press Continue.':
+    'Không có model nào có thể chọn sẵn cho bạn chạy được với các khoá của bạn. Hãy tự chọn một model, rồi bấm Tiếp tục.',
   '{0} Ephapse asks again after {1}, or as soon as this key is removed and added again in Settings → Providers.':
     '{0} Ephapse sẽ hỏi lại sau {1}, hoặc ngay khi khoá này được gỡ rồi thêm lại trong Cài đặt → Nhà cung cấp.',
   "{0}'s models are used only when a person picks one, so they cannot be suggested to everyone.":

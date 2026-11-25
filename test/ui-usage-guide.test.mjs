@@ -368,6 +368,27 @@ section('choosing a model: what CoArena keeps, and what goes there with the defa
   await page.evaluate(async () => (await import('/js/i18n.js')).setLanguage('en'));
 }
 
+section('an account whose only key is CoArena\'s is asked to pick, and the picker opens');
+{
+  const { setApiKey } = await import('../server/settings.js');
+  await setApiKey('u-usage', 'coarena', `coa_${'Pq7rS2tU5v'.repeat(3)}Pq`);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => /choose/i.test(document.getElementById('model-chip')?.textContent || ''), null, { timeout: 15_000 }).catch(() => {});
+  const chip = await page.evaluate(() => document.getElementById('model-chip').textContent);
+  check('the chip says to choose a model, not the name of one that cannot run', /Choose a model/.test(chip), chip);
+  await page.fill('#input', 'Hello there.');
+  await page.press('#input', 'Enter');
+  const opened = await page.waitForSelector('#models[open]', { timeout: 10_000 }).then(() => true, () => false);
+  const said = await page.evaluate(() => document.body.innerText);
+  check('  its first message opens the picker, and nothing is said of an Anthropic key', opened && !/API key for Anthropic/.test(said), String(opened));
+  await shot('pick-needed');
+  await page.evaluate(() => document.getElementById('models').close());
+  await setApiKey('u-usage', 'coarena', '');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#account-button', { state: 'attached' });
+  await page.waitForTimeout(600);
+}
+
 section('the administrators\' provider keys: asking again keeps its place and says what it found');
 {
   // Drawn in a real page with the calls it makes stood in for: the owner presses, the report comes back changed.

@@ -4703,6 +4703,8 @@ async function streamOnce(run, decision, answers, handoff = false) {
             usageAlert.refresh({ soon: true });
             return;
           }
+          // Nothing is chosen, and nothing may be: the picker, and Continue once one is picked.
+          if (code === 'no_model_picked') browser.open(state.model);
           // A quota or a missing model will say the same thing again; anything
           // else — a provider hiccup, every key failing, a stall — is worth
           // one press to carry on from where it stopped.
@@ -4993,7 +4995,8 @@ function renderTopbar() {
 
   // The id's last segment reads better than the whole path in a narrow chip.
   const chip = $('model-chip');
-  chip.textContent = state.model === 'auto' ? 'Auto' : String(state.model || '').split('/').pop();
+  // Nothing may be chosen for this account and it has not picked: the chip asks, rather than name a model that cannot run.
+  chip.textContent = state.boot?.prefs?.pickNeeded ? t('model.choose') : state.model === 'auto' ? 'Auto' : String(state.model || '').split('/').pop();
 
   /**
    * Say when the model is a free one.
@@ -7438,6 +7441,7 @@ async function takeKey(provider, value) {
   // An account that never chose a model is on the suggestion from now on.
   if (result.suggestion?.inUse && result.suggestion.id !== before) {
     state.boot.prefs.defaultModel = result.suggestion.id;
+    state.boot.prefs.pickNeeded = false;
     state.model = result.suggestion.id;
     renderTopbar();
     refreshModelFacts();
