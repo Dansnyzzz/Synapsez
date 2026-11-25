@@ -628,7 +628,7 @@ async function* streamAny(opts) {
 
     for (let position = 0; position < keys.length; position += 1) {
       const { key, index, shared, refused: accountRefused } = keys[position];
-      if (gaveUp.has(key)) continue;
+      if (gaveUp.has(key) || (shared && modelOff)) continue;
       // An own key whose account its provider refused in the last day (settings.js): not asked
       // again, and said in the same plain words as when it was refused (Task 2b).
       if (accountRefused) {
@@ -788,8 +788,9 @@ async function* streamAny(opts) {
         if (kind === 'UNAVAILABLE') {
           // Turned off: hidden from the picker until the catalogue is next read — for this key's owner, or for everyone on the shared one.
           if (why === 'off') await (shared ? noteModelOff(provider, entry.model) : noteModelsOff(userId, provider, key, [entry.model], { add: true })).catch(() => {});
-          // Off for this key's account; another key may be another's, and have it on. A paused tier is everybody's.
-          if (why === 'off' && !emitted.text && keys.slice(position + 1).some((next) => !gaveUp.has(next.key))) {
+          // Off for this key's account; another of the person's own may be another account's, and have it on. The
+          // deployment's is not asked in its place: it is everyone's day (review N-7). A paused tier is everybody's.
+          if (why === 'off' && !emitted.text && keys.slice(position + 1).some((next) => !next.shared && !gaveUp.has(next.key))) {
             gaveUp.add(key);
             modelOff = true;
             yield { type: 'notice', text: `${label}: this model is turned off on ${which}, trying the next one.` };

@@ -525,6 +525,22 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     restore();
     check('a model off on one of a person\'s keys is asked for on the next', !run.error && run.text === 'On for this one.' && fake.chats()[0].headers.get('authorization') !== fake.chats()[1].headers.get('authorization'), run.error?.message);
     check('  and off on them all is said as before, each asked once', bothOff.error?.code === 'model_off' && bothOff.error?.upstream === true && fake.chats().length === 4, `${bothOff.error?.message} ${fake.chats().length}`);
+    // N-7: never on the deployment's key, which is everyone's day: one that is off on a person's own is said at once.
+    process.env.COARENA_API_KEY = `coa_${'Nq8wE5rT1y'.repeat(3)}Nq`;
+    const shared = `Bearer ${process.env.COARENA_API_KEY}`;
+    const lone = fakeOpenAI({ base: BASE.coarena, turns: [refusal(400, { error: { code: 'model_off', message: VENDOR } }), { text: 'From everyone\'s key.' }] });
+    const restoreLone = serve([lone]);
+    const alone = await turn({ userId: await newUser({ coarena: KEYS.coarena }), entry: freeEntry('coarena', 'kimi-k3') });
+    restoreLone();
+    check('  nor is the deployment\'s key asked for one that is off on a person\'s own: said at once', alone.error?.code === 'model_off' && lone.chats().length === 1 && lone.chats().every((one) => one.headers.get('authorization') !== shared) && !alone.events.some((e) => e.type === 'notice'), `${lone.chats().length} ${alone.error?.message}`);
+    const several = fakeOpenAI({ base: BASE.coarena, turns: [refusal(400, { error: { code: 'model_off', message: VENDOR } }), refusal(400, { error: { code: 'model_off', message: VENDOR } }), { text: 'From everyone\'s key.' }] });
+    const restoreSeveral = serve([several]);
+    const many = await newUser({ coarena: KEYS.coarena });
+    await addApiKey(many, 'coarena', second);
+    const none = await turn({ userId: many, entry: freeEntry('coarena', 'kimi-k3') });
+    restoreSeveral();
+    check('  nor after the last of several of their own', none.error?.code === 'model_off' && several.chats().length === 2 && several.chats().every((one) => one.headers.get('authorization') !== shared), `${several.chats().length} ${none.error?.message}`);
+    delete process.env.COARENA_API_KEY;
   }
 
   // CoArena's expired key: said as expired.
