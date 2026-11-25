@@ -709,15 +709,19 @@ export async function noteModelsOff(userId, provider, key, modelsOff, { add = fa
   await setKeyMeta(userId, provider, key, { modelsOff: next, modelsOffAt: new Date().toISOString() });
 }
 
-/** What this account's own keys have said is off since the catalogue was last refreshed, by provider; a provider whose keys have not been asked since is left out. */
+/**
+ * What this account's own keys have said is off since the catalogue was last refreshed, by provider: a model off on
+ * every key it has there, since one it is on for still answers it. A provider none of whose keys has said is left out.
+ */
 export async function ownModelsOff(userId) {
   const since = await catalogueAt();
   const keys = await storedKeys(userId);
   /** @type {Record<string, string[]>} */
   const said = {};
   for (const provider of openAiCompatibleIds()) {
-    const fresh = keyList(keys, provider).filter((entry) => Array.isArray(entry.modelsOff) && Date.parse(entry.modelsOffAt) >= since);
-    if (fresh.length) said[provider] = [...new Set(fresh.flatMap((entry) => entry.modelsOff))];
+    const held = keyList(keys, provider);
+    const fresh = held.filter((entry) => Array.isArray(entry.modelsOff) && Date.parse(entry.modelsOffAt) >= since);
+    if (fresh.length) said[provider] = fresh.length === held.length ? fresh[0].modelsOff.filter((model) => fresh.every((entry) => entry.modelsOff.includes(model))) : [];
   }
   return said;
 }

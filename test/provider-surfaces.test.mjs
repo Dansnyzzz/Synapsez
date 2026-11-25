@@ -247,6 +247,11 @@ section('Usage, live: a person\'s own keys, read from each provider, each figure
   delete process.env.COARENA_API_KEY;
   delete process.env.COARENA_FREE_MINUTE;
 
+  // What is held by requests still open is spoken for: CoArena's used leaves it out (2026-11-24).
+  const held = (used, kept) => ({ 'https://coarena.ai/api/v1/key': { data: { ...LIVE['https://coarena.ai/api/v1/key'].data, usage_today: { ...LIVE['https://coarena.ai/api/v1/key'].data.usage_today, used_usd: used, cost_usd: used, held_usd: kept } } } });
+  const inUse = async (over) => (await usage.usageReport(await newUser({ coarena: KEYS.coarena }), { fetchImpl: answering(over) })).inUse.coarena;
+  check('a day used and held to its dollar has no room, though the part used alone is under it', (await inUse(held(0.6, 0.4))) === null && (await inUse(held(0.6, 0.1))) === 0 && (await inUse(held(1, 0))) === null, JSON.stringify([await inUse(held(0.6, 0.4)), await inUse(held(0.6, 0.1))]));
+
   // CoArena's dollar is a bar of its own: not a request, and not part of a spending limit's total.
   const day = math.knownLimits(report, 'coarena').find((row) => row.kind === 'day');
   check('CoArena\'s day is a bar in dollars, from its own reset backwards', day?.used === 0.25 && day.limit === 1 && day.unit === 'usd' && day.to?.getTime() === tomorrow.getTime() && day.from?.getTime() === tomorrow.getTime() - DAY, JSON.stringify(day));
@@ -542,6 +547,10 @@ section('one person\'s figures are never another\'s, whoever asked first');
     const n = Object.values(mine).includes(key) ? 11 : Object.values(theirs).includes(key) ? 22 : NaN;
     return new Response(JSON.stringify(body(String(url), n)), { status: 200, headers: { 'content-type': 'application/json' } });
   };
+  // A key's own label can hold part of it, and nothing in the page reads one: it is not sent.
+  const rowsOf = async (id) => (await usage.usageReport(await newUser({ [id]: KEYS[id] }), { fetchImpl: answering() })).live[id];
+  const labelled = (await Promise.all(TABLE.map(rowsOf))).flat().filter((row) => !row.ok || 'label' in row);
+  check('no label a provider gives a key goes to the browser', labelled.length === 0, JSON.stringify(labelled).slice(0, 120));
   const figure = { openrouter: (row) => row.spend.today, orcarouter: (row) => row.balance, runcrate: (row) => row.used, coarena: (row) => row.requestsToday };
   const me = await newUser(mine);
   const them = await newUser(theirs);
@@ -742,6 +751,16 @@ section('choosing a model: the live minute\'s ceiling, and models the provider h
     check('a person\'s own key decides for them, once it has been asked', same(await shown(own), ['glm-5-3-flash', 'gpt-6-luna', 'kimi-k3']), (await shown(own)).join());
     check('  and for nobody else', same(await shown(rider), ['gemini-3-8-flash', 'gpt-6-luna']), (await shown(rider)).join());
 
+    // Several keys: an account that still has it on is a key it works on.
+    const { addApiKey: addKey, noteModelsOff: note } = await import('../server/settings.js');
+    const several = await newUser({ coarena: KEYS.coarena });
+    const other = `coa_${'Yt2rE3wQ4a'.repeat(3)}Yt`;
+    await addKey(several.id, 'coarena', other);
+    await note(several.id, 'coarena', KEYS.coarena, ['gemini-3-8-flash', 'kimi-k3']);
+    check('a model off on one of a person\'s two keys, the other not asked, is shown', (await shown(several)).includes('gemini-3-8-flash'), (await shown(several)).join());
+    await note(several.id, 'coarena', other, ['kimi-k3']);
+    check('  off on both is hidden, off on one is shown', same(await shown(several), ['gemini-3-8-flash', 'glm-5-3-flash', 'gpt-6-luna']), (await shown(several)).join());
+
     // A refusal as turned off: hidden until the catalogue is read again.
     const turn = async (user, model) => {
       const entry = { id: `coarena/${model}`, provider: 'coarena', model, label: model, context: 128_000, maxOutput: 1_000, price: { in: 0.1, out: 0.2 }, tags: ['free'] };
@@ -842,6 +861,10 @@ section('CoArena is used only when a person picks it: one check for every choose
   const { pendingAnnouncement } = await import('../server/modelNews.js');
   const news = await pendingAnnouncement(both.id, { tier: 'free', current: 'auto' });
   const paidNews = await pendingAnnouncement(both.id, { tier: 'paid', current: 'auto' });
+  // Filtered before the newest few are taken: a dozen of CoArena's, all newer, starve nobody of the one that may be.
+  await store.upsertModels(Array.from({ length: 14 }, (_, i) => listed(`coarena/flood-${i}`, true, new Date(Date.now() - i * 1_000).toISOString())));
+  const starved = await pendingAnnouncement((await newUser({ runcrate: KEYS.runcrate })).id, { tier: 'free', current: 'auto' });
+  check('  nor do the newest of CoArena\'s, however many, keep another provider\'s from being announced', starved?.id === FLASH, String(starved?.id));
   check('an announced model is never one of CoArena\'s, however new', news?.id !== LUNA && String(news?.id || 'runcrate/').startsWith('runcrate/') && !String(paidNews?.id || '').startsWith('coarena/'), `${news?.id} ${paidNews?.id}`);
 
   // 8. The turn itself: a free model that stops answering is followed by another, never CoArena's.

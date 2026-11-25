@@ -691,6 +691,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại lúc {0}. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
   'The summary could not be finished, so nothing was folded and the conversation is as it was. Try again later, or start a new one.':
     'Bản tóm tắt không hoàn thành được nên chưa gộp gì, cuộc trò chuyện vẫn nguyên như cũ. Hãy thử lại sau, hoặc bắt đầu cuộc mới.',
+  '{0}: this model is turned off on {1}, trying the next one.': '{0}: model này đang tắt trên {1}, đang thử khoá kế tiếp.',
   '{0} Ephapse asks again after {1}, or as soon as this key is removed and added again in Settings → Providers.':
     '{0} Ephapse sẽ hỏi lại sau {1}, hoặc ngay khi khoá này được gỡ rồi thêm lại trong Cài đặt → Nhà cung cấp.',
   "{0}'s models are used only when a person picks one, so they cannot be suggested to everyone.":

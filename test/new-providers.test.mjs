@@ -511,6 +511,22 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     check('Runcrate free_tier_paused: its free models are unavailable for now, asked once', run.error?.message === 'Runcrate has paused its free models for now. Pick another model.' && run.error?.upstream === true && fake.chats().length === 1 && translateMessage(run.error.message, 'vi') === 'Runcrate đang tạm dừng các model miễn phí. Hãy chọn model khác.', `${run.error?.message} (${fake.chats().length})`);
   }
 
+  // A model off on one key's account and on for another's: the next key is asked before it is said to be off.
+  {
+    const { addApiKey } = await import('../server/settings.js');
+    const second = `coa_${'Sd5fG6hJ7k'.repeat(3)}Sd`;
+    const fake = fakeOpenAI({ base: BASE.coarena, turns: [refusal(400, { error: { code: 'model_off', message: VENDOR } }), { text: 'On for this one.' }] });
+    const restore = serve([fake]);
+    const uid = await newUser({ coarena: KEYS.coarena });
+    await addApiKey(uid, 'coarena', second);
+    const run = await turn({ userId: uid, entry: freeEntry('coarena', 'kimi-k3') });
+    fake.queue(refusal(400, { error: { code: 'model_off', message: VENDOR } }));
+    const bothOff = await turn({ userId: uid, entry: freeEntry('coarena', 'glm-5-3-flash') });
+    restore();
+    check('a model off on one of a person\'s keys is asked for on the next', !run.error && run.text === 'On for this one.' && fake.chats()[0].headers.get('authorization') !== fake.chats()[1].headers.get('authorization'), run.error?.message);
+    check('  and off on them all is said as before, each asked once', bothOff.error?.code === 'model_off' && bothOff.error?.upstream === true && fake.chats().length === 4, `${bothOff.error?.message} ${fake.chats().length}`);
+  }
+
   // CoArena's expired key: said as expired.
   {
     const fake = fakeOpenAI({ base: BASE.coarena, turns: [refusal(401, { error: { code: 'api_key_expired', message: VENDOR } })] });
@@ -896,6 +912,10 @@ section('nothing a model reads names them');
   ];
   const named = said.filter((text) => /runcrate|coarena/i.test(text) || INTERNALS.test(text));
   check('the sentences a model reads name no provider and none of the machinery', named.length === 0, named.join(' | '));
+  // Task 2b, review minor: a refusal that never passed the dispatcher names no day either. When it says the instant, that.
+  const raw = modelFailure(Object.assign(new Error('x'), { status: 429, error: { code: 'free_allowance_used' } })).message;
+  const stated = modelFailure(Object.assign(new Error('x'), { status: 429, error: { code: 'free_allowance_used', free_tier: { resets_at: '2026-12-03T09:00:00Z' } } })).message;
+  check('a raw free_allowance_used names no day, and the instant where it states one', !/Monday/.test(raw) && /free allowance for the week is used/.test(raw) && !/Monday/.test(stated) && /2026-12-03T09:00:00\.000Z/.test(stated), `${raw} | ${stated}`);
   const { plainFailure } = await import('../server/tools/plainFailure.js');
   const week = plainFailure(Object.assign(new Error(`${VENDOR} free_allowance_used`), { status: 429, error: { code: 'free_allowance_used' } }), { what: 'read the page', tool: 'test' }).message;
   const busy = plainFailure(Object.assign(new Error(`${VENDOR} overloaded`), { status: 503, error: { code: 'overloaded' } }), { what: 'read the page', tool: 'test' }).message;

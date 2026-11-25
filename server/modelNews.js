@@ -2,7 +2,7 @@ import { getStore } from './store/index.js';
 import { familyOf } from './models.js';
 import { FAMILY_LABELS } from '../public/js/search.js';
 import { markedPrice } from './pricing.js';
-import { mayBeChosenFor } from './providers/registry.js';
+import { openAiCompatibleIds, mayBeChosenFor } from './providers/registry.js';
 
 /**
  * "There is a new model" — the newest model in the tier somebody uses, once.
@@ -67,10 +67,11 @@ export async function pendingAnnouncement(userId, { tier = 'free', current = nul
 
   // The list's own order and tier. A few rows, only to step past models that are
   // already going away — a withdrawal date is not a release.
-  const rows = await store.listSharedModels({ sort: 'new', limit: 10, tier: wanted });
+  // Not one people pick for themselves: an announcement puts it in front of them with one press to take it.
+  // Left out at the database, so a run of its new models cannot fill the few rows looked at.
+  const rows = await store.listSharedModels({ sort: 'new', limit: 10, tier: wanted, without: openAiCompatibleIds().filter((id) => !mayBeChosenFor(id)) });
   const now = Date.now();
-  // Nor one people pick for themselves: an announcement puts it in front of them with one press to take it.
-  const newest = rows.find((r) => !!r.is_free === (wanted === 'free') && !r.expires_at && mayBeChosenFor(r.id));
+  const newest = rows.find((r) => !!r.is_free === (wanted === 'free') && !r.expires_at);
   if (!newest?.released_at || now - new Date(newest.released_at).getTime() > RECENT_MS) return null;
 
   const state = await newsState(userId);

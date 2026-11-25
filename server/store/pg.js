@@ -7087,7 +7087,7 @@ export function createPgStore(connectionString) {
      * vendor's release date, which is what people actually want when scanning
      * for something new to try.
      */
-    async listSharedModels({ query, family, tier, sort = 'new', limit = 300, provider } = {}) {
+    async listSharedModels({ query, family, tier, sort = 'new', limit = 300, provider, without = [] } = {}) {
       // A model past its end date is gone, whatever the last refresh said —
       // see shared_models.expires_at.
       const where = ['(expires_at IS NULL OR expires_at > NOW())'];
@@ -7099,6 +7099,10 @@ export function createPgStore(connectionString) {
       if (provider && provider !== 'all') {
         values.push(provider);
         where.push(`provider = $${values.length}`);
+      }
+      if (without.length) {
+        values.push(without);
+        where.push(`NOT (provider = ANY($${values.length}::text[]))`);
       }
       if (query) {
         values.push(`%${String(query).toLowerCase()}%`);

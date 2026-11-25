@@ -69,7 +69,8 @@ const intervalOf = (value) => (['daily', 'weekly', 'monthly'].includes(value) ? 
  * OpenRouter's answer about one key, reduced to what the page shows. Anything
  * missing stays null — shown as "not reported", never as zero. What it says is none —
  * no limit, one that never resets — is said in a field of its own (`noLimit`, `never`),
- * so silence is never read as that either.
+ * so silence is never read as that either. Its label is not read: OpenRouter makes one of
+ * the key's own ends, nothing here shows it, and what is not read is not sent.
  *
  * @param {any} data  the `data` object of `GET /api/v1/key`
  */
@@ -77,7 +78,6 @@ export function readOpenRouterKey(data) {
   const free = data?.free_model_daily_requests;
   const budget = data?.effective_budget;
   return {
-    label: typeof data?.label === 'string' ? data.label.slice(0, 80) : null,
     freeToday: free && num(free.limit) != null ? { used: num(free.used), limit: num(free.limit), remaining: num(free.remaining) } : null,
     spend: { today: num(data?.usage_daily), week: num(data?.usage_weekly), month: num(data?.usage_monthly), total: num(data?.usage) },
     limit: num(data?.limit) != null ? { amount: num(data.limit), remaining: num(data.limit_remaining), reset: intervalOf(data.limit_reset), never: data.limit_reset === null } : null,
@@ -282,12 +282,12 @@ async function freeCounted(provider, rows, now = new Date()) {
   return { used, limit: null, per, from: from.toISOString(), to: ends.toISOString() };
 }
 
-/** Which key this account's next free request goes to on such a provider: the first, in the order they are tried, whose day is not used up. */
+/** Which key this account's next free request goes to on such a provider: the first, in the order they are tried, whose day is not used up — what open requests hold of it counted, which CoArena's "used" leaves out. */
 async function accountKeyInUse(userId, provider, live) {
   for (const { index, shared } of await getApiKeys(userId, provider, { free: true })) {
     if (shared) continue;
     const report = live.find((l) => l.index === index);
-    if (!report?.ok || !(report.usdPerDay > 0) || report.usedUsd == null || report.usedUsd < report.usdPerDay) return index;
+    if (!report?.ok || !(report.usdPerDay > 0) || report.usedUsd == null || report.usedUsd + (report.heldUsd ?? 0) < report.usdPerDay) return index;
   }
   return null;
 }
@@ -410,8 +410,8 @@ async function orcaKeyInUse(userId, live) {
 
 /**
  * What each provider reports about the deployment's own key, and any refusal of its account, for
- * the administrators' Free allowances page — never for an account, and never the key: nor its
- * label, which OpenRouter makes out of the key itself. A provider with no deployment key is left out.
+ * the administrators' Free allowances page — never for an account, and never the key, nor the label
+ * some providers make out of it, which no reader reads. A provider with no deployment key is left out.
  *
  * @returns {Promise<{ provider: string, label: string, ok: boolean, reason: string | null, figures: Record<string, any> | null, why?: string, status?: number, refusal: { why: string, at: string, until: string } | null }[]>}
  */
@@ -420,7 +420,7 @@ export async function deploymentFigures({ env = process.env, fetchImpl = fetch }
   const ids = openAiCompatibleIds().filter((id) => env[providerEntry(id).envKey] && USAGE_SOURCES[id]?.read);
   return Promise.all(
     ids.map(async (id) => {
-      const { ok, reason = null, why, status, label: _label, ...figures } = await USAGE_SOURCES[id].read(env[providerEntry(id).envKey], fetchImpl, { metrics: false });
+      const { ok, reason = null, why, status, ...figures } = await USAGE_SOURCES[id].read(env[providerEntry(id).envKey], fetchImpl, { metrics: false });
       return { provider: id, label: providerEntry(id).label, ok, reason, ...(why ? { why } : {}), ...(status ? { status } : {}), figures: ok ? figures : null, refusal: refusals.get(id) || null };
     }),
   );

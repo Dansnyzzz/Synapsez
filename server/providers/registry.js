@@ -376,11 +376,10 @@ const PLAIN_WIRE = {
 };
 
 // What a key-scoped address says about a key, read as the figures the Usage page shows
-// (usageReport.js): never the key, never a field the provider sets wrongly, and a figure it does
+// (usageReport.js): never the key nor the label it was given, never a field the provider sets wrongly, and a figure it does
 // not state is null all the way to the page, which draws nothing for it — never a zero in its name. Each reads its own
 // provider's answer, as it came live (checked 2026-11-23).
 const figure = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
-const text = (value) => (typeof value === 'string' ? value.slice(0, 80) : null);
 // A moment a provider states — epoch milliseconds, or ISO — as milliseconds; null for one nobody can
 // mean: a count of seconds, a number no date has, words. A page that draws a date it cannot is blank.
 const MOMENTS = [Date.UTC(2020, 0, 1), Date.UTC(2060, 0, 1)];
@@ -395,7 +394,6 @@ export const moment = (value) => {
 const runcrateAccount = (body) => {
   const data = body?.data || {};
   return {
-    label: text(data.label),
     used: figure(data.usage),
     limit: figure(data.limit),
     left: figure(data.limit_remaining),
@@ -438,7 +436,6 @@ const coarenaAccount = (body) => {
   const refused = today.refused || {};
   const minutes = [limits.requests_per_minute_key, limits.requests_per_minute_account, limits.requests_per_minute_model].map(figure).filter((n) => n > 0);
   return {
-    label: text(data.label),
     perMinute: minutes.length ? Math.min(...minutes) : null,
     concurrent: figure(limits.concurrency),
     usdPerDay: figure(limits.usd_per_day),
@@ -485,8 +482,8 @@ const RUNCRATE = {
   strictKeyShape: false,
   // checked 2026-11-23: `GET /v1/models` is open (a wrong key gets 401), 119 rows, in fields of
   // its own: input_modalities, output_modalities, supported_features, max_output_length,
-  // free_tier (models.js `rowFacts`). That its free models take tools in a stream is not yet
-  // confirmed: three 529s on the day.
+  // free_tier (models.js `rowFacts`). Its free models stream and call tools (checked 2026-11-24:
+  // text/event-stream, `content`, `reasoning_content` and `tool_calls` deltas, `usage.cost` last).
   models: { path: '/models', needsKey: false, details: null, freePackage: null, shape: 'features', tools: true },
   // Free is its own word, `free_tier: true`, and not paused (checked 2026-11-23): its free models
   // are listed at their paid price, so the price says nothing about them. Past the week's

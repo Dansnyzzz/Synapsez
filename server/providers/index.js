@@ -514,6 +514,8 @@ async function* streamAny(opts) {
   // When a refusal remembered from an earlier turn is asked about again (settings.js): somebody who
   // has since added the card, or linked GitHub, is told so rather than only the same words.
   let askedAgainAt = null;
+  // The model was off on a key, and another was asked: what is said when none of the rest answers.
+  let modelOff = false;
   let expiredKey = false;
   const refusalError = (why) => {
     let error;
@@ -786,6 +788,13 @@ async function* streamAny(opts) {
         if (kind === 'UNAVAILABLE') {
           // Turned off: hidden from the picker until the catalogue is next read — for this key's owner, or for everyone on the shared one.
           if (why === 'off') await (shared ? noteModelOff(provider, entry.model) : noteModelsOff(userId, provider, key, [entry.model], { add: true })).catch(() => {});
+          // Off for this key's account; another key may be another's, and have it on. A paused tier is everybody's.
+          if (why === 'off' && !emitted.text && keys.slice(position + 1).some((next) => !gaveUp.has(next.key))) {
+            gaveUp.add(key);
+            modelOff = true;
+            yield { type: 'notice', text: `${label}: this model is turned off on ${which}, trying the next one.` };
+            break;
+          }
           throw unavailableError(why);
         }
 
@@ -914,6 +923,7 @@ async function* streamAny(opts) {
   // part worth changing, so it is reported the way that lets the turn change it.
   // An own key refused for something it can be put right: what to do, in plain words.
   if (ownRefusal) throw refusalError(ownRefusal);
+  if (modelOff) throw unavailableError('off');
   if (lastUpstream) throw upstreamError(lastUpstream, lastOverloaded);
   // Every key held back by a limit that lifts on its own, and by nothing else.
   if (held && !otherRefusal) throw heldError();

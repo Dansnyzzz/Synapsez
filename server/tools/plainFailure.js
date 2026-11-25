@@ -35,8 +35,9 @@ const statusOf = (err) => Number(err?.status || err?.statusCode || err?.response
 // `resetsAt: 'week'` is a week's allowance that comes back on some other day than Monday.
 function limitOf(err) {
   const named = `${err?.code ?? ''} ${err?.error?.code ?? ''} ${err?.error?.type ?? ''}`;
-  if (err?.resetsAt === 'week') return 'weekLater';
-  if (err?.resetsAt === 'monday' || /\bfree_allowance_used\b/.test(named)) return 'week';
+  if (err?.resetsAt === 'monday') return 'week';
+  // Only the dispatcher knows a Monday when it is one; a refusal that never passed it names no day.
+  if (err?.resetsAt === 'week' || /\bfree_allowance_used\b/.test(named)) return 'weekLater';
   if (err?.resetsAt === '00:00Z') return 'day';
   if (/\boverloaded\b/.test(named)) return 'overloaded';
   return null;
@@ -102,7 +103,7 @@ export function modelFailure(err) {
   if (limit === 'week') return new Error("This model's free allowance for the week is used, and it comes back next Monday. Do not try it again before then; tell the user, or use another model.");
   // No day named: only Monday's midnight is "next Monday" (Task 2b). The instant, where the error carries one.
   if (limit === 'weekLater') {
-    const at = Date.parse(String(err?.until ?? ''));
+    const at = Date.parse(String(err?.until ?? err?.error?.free_tier?.resets_at ?? ''));
     return new Error(
       Number.isFinite(at)
         ? `This model's free allowance for the week is used, and it comes back ${new Date(at).toISOString()}. Do not try it again before then; tell the user, or use another model.`
