@@ -131,13 +131,13 @@ const TIERS = {
   // (`providerSpent`) — a mark of its own, never written over the count.
   //   - Runcrate: a weekly allowance per account, reset Mondays, its size not stated (docs,
   //     2026-11-23): a backstop of 1,000 a week (RUNCRATE_FREE_WEEKLY). Its own
-  //     free_allowance_used marks the week used up.
+  //     free_allowance_used holds the key back until it comes back.
   //   - CoArena (measured 2026-11-23 on the deployment's account): 10 requests a minute per
   //     key, per account and per model, where its docs say 30. So the minute's ceiling is what the
   //     deployment's key last said of itself, the smallest of the three less one (`live`,
   //     providerLive.js: read with the catalogue), 9 until it has said, and the owner's own figure
   //     over both (COARENA_FREE_MINUTE); 2 at once (see `takeProviderCall`). Its day is $1 of use
-  //     at list prices, not a count: its own insufficient_quota marks the day used up, and 1,000 a
+  //     at list prices, not a count: its own insufficient_quota holds the key back, and 1,000 a
   //     day (COARENA_FREE_DAILY) is only a backstop.
   runcrate: { per: 'week', limit: () => num('RUNCRATE_FREE_WEEKLY', 1_000) },
   coarena_minute: { per: 'minute', live: 'coarena', liveEnv: 'COARENA_FREE_MINUTE', limit: () => num('COARENA_FREE_MINUTE', 9) },
