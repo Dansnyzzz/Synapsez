@@ -563,6 +563,12 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     const waited = await pair([off, limited(20), { text: 'On for this one.' }]);
     check('off on key 1 and key 2 limited for 20 s: waited for, and answered', !waited.error && waited.text === 'On for this one.' && waited.waits.length === 1 && waited.waits[0] > 15_000 && waited.waits[0] <= 20_000 && waited.keys === '1,2,2', `${waited.error?.message} ${waited.waits.join()} ${waited.keys}`);
     check('  with the wait said as what it is', waited.notices.some((text) => /^CoArena: this model is turned off on one key, and your others are rate limited\. Waiting \d+s\.$/.test(text) && translateMessage(text, 'vi') !== text), waited.notices.join(' | '));
+    // Waited for, and limited again: still the limit, and not a model that is gone (round 3).
+    for (const [again, wait] of [[20, 20_000], [600, 600_000]]) {
+      const twice = await pair([off, limited(20), limited(again)]);
+      const back = Date.parse(/until (\S+Z)\.$/.exec(twice.error?.message || '')?.[1]);
+      check(`  limited again for ${again} s after the wait: until when, and nothing that moves the turn to another model`, twice.error?.code === 'rate_limited' && !twice.error.upstream && Math.abs(back - Date.now() - wait) < 5_000 && twice.keys === '1,2,2' && twice.waits.length === 1, `${twice.error?.message} ${twice.keys}`);
+    }
     const long = await pair([off, limited(600)]);
     const until = /until (\S+Z)\.$/.exec(long.error?.message || '')?.[1];
     check('  for longer than a request waits: when it lifts is what is said, not that the model is gone', long.error?.code === 'rate_limited' && new RegExp('^CoArena: this model is turned off on one key, and your others are rate limited until ').test(long.error.message) && Math.abs(Date.parse(until) - Date.now() - 600_000) < 5_000 && long.keys === '1,2', `${long.error?.message} ${long.keys}`);

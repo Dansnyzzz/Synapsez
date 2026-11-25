@@ -945,6 +945,8 @@ async function* streamAny(opts) {
   if (lastUpstream) throw upstreamError(lastUpstream, lastOverloaded);
   // Off on one key, and the others held back by what lifts on its own: that is what there is to wait for.
   if (modelOff) {
+    // Limited again after a wait: the loop ended with nobody having looked.
+    othersBack ??= keyRestingUntil(userId, provider, { free: freeModel, own: true });
     const stored = freeModel ? await keyFreeUntil(userId, provider).catch(() => null) : null;
     if (stored != null) hold(new Date(stored), providerEntry(provider)?.limits?.resetsAt ?? null);
     if (held && (othersBack == null || held.until.getTime() <= othersBack + 60_000)) throw heldError();
