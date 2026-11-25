@@ -803,7 +803,7 @@ section('Google: a limit of 0 is no limit to wait out, and a real one is waited 
       const before = Date.now();
       const run = await ask(user, gemini('gemini-3.7-flash', 'Gemini 3.7 Flash'), refusal(429, DAILY));
       const at = Date.parse((/\d{4}-\d{2}-\d{2}T[\d:.]+Z/.exec(run.error?.message || '') || [''])[0]);
-      check('a real daily limit (LIVE): Google\'s own wait and its own figure, as an instant the page shows in the person\'s time', run.requests === 1 && run.waits.length === 0 && run.error?.code === 'rate_limited' && Math.abs(at - before - 59_649_000) < 5_000 && /free requests for the day are used, 20 of them/.test(run.error.message) && plainly(run.error.message, DAILY), run.error?.message);
+      check('a real daily limit (LIVE): Google\'s own wait and its own figure, as an instant the page shows in the person\'s time', run.requests === 1 && run.waits.length === 0 && run.error?.code === 'rate_limited' && Math.abs(at - before - 59_649_000) < 5_000 && /free requests for the day are used, 20 of them/.test(run.error.message) && plainly(run.error.message, DAILY) && run.error.resetsAt === 'day', run.error?.message);
       check('  the model asked is not asked again before then', (await ask(user, gemini('gemini-3.7-flash', 'Gemini 3.7 Flash'), ok)).requests === 0);
       check('  nor the one the limit is counted on', (await ask(user, gemini('gemini-3.8-flash', 'Gemini 3.8 Flash'), ok)).requests === 0);
       check('  and every other model on the key is', (await ask(user, gemini('gemini-3.5-flash-lite', 'Lite'), ok)).text === 'Hello there.');
@@ -849,6 +849,7 @@ section('inside a tool, the model is told what it can do, and no service is name
     const sentence = modelFailure(Object.assign(new Error(`OpenRouter: ${VENDOR}`), { code, until: iso(inTwoDays) })).message;
     check(`${code}: ${sentence}`, !/OpenRouter|OrcaRouter|CoArena|Runcrate|Google/.test(sentence) && !sentence.includes(VENDOR) && translateMessage(sentence, 'vi') !== sentence && sentence !== modelFailure(new Error('x')).message);
   }
+  // Google's day, as the dispatcher throws it: hours away, and not "busy, try in a few minutes".
   const day = Object.assign(new Error('x'), { code: 'rate_limited', resetsAt: 'day' });
   check('a day\'s allowance that comes back at some other hour is spent, and no midnight is said', /allowance for today is used/.test(modelFailure(day).message) && !/00:00/.test(modelFailure(day).message) && /allowance for this period is used/.test(plainFailure(day, { what: 'read it' }).message));
 }

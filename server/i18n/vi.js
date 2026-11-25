@@ -527,7 +527,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'Unsupported provider "{0}"': 'Nhà cung cấp "{0}" không được hỗ trợ',
   'No API key for {0}. Add one in Settings → Providers.': 'Chưa có API key cho {0}. Thêm key trong Cài đặt → Nhà cung cấp.',
   '{0}: the provider dropped that reply; starting it again.': '{0}: nhà cung cấp đã bỏ dở câu trả lời; đang chạy lại.',
-  '{0}: {1} stopped mid-answer; starting that reply again.': '{0}: {1} dừng giữa chừng; đang viết lại câu trả lời.',
+  '{0}: {1} stopped before its first word; starting that reply again.': '{0}: {1} dừng trước khi viết chữ nào; đang chạy lại câu trả lời.',
   '{0}: every key was refused{1}.': '{0}: mọi key đều bị từ chối{1}.',
   /* ── nhiều key cho một dịch vụ của bản triển khai (server/keyPool.js) ── */
   '{0}: no key with room': '{0}: không còn key nào còn hạn mức',

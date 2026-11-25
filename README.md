@@ -54,7 +54,7 @@ internet ever connects inward to your machine.
 | **Diagrams** | Boxes-and-arrows diagrams (flows, architectures, pipelines) are arranged for you: the assistant gives the boxes and the lines between them and Ephapse lays them out and draws them, so each box has its own place and every line starts and ends on its box. Sequences, timelines, layouts, trees and mind maps are drawn by the assistant from tested recipes. Every hand-drawn picture is checked before you see it; if a line misses or boxes overlap, the assistant draws it once more, and if it does not, the first drawing is shown as it was. The recipes are tested in dark mode and at narrow widths. |
 | **Artifacts** | A page the assistant writes `runs` — a calculator, a chart, a mock-up — sandboxed with no network and no access to your session. Edit the code beside it and save; every artifact ever made is on one shelf in the menu bar. |
 | **Search that survives** | Exa, then DuckDuckGo, then Tavily, then Brave. The first that answers wins, the reply says which one did, and DuckDuckGo is paced so it does not get the address blocked. |
-| **Spare API keys** | Several keys per provider, tried in order — including in the middle of an answer, which is when a free-tier key usually goes. A rate limit is waited out rather than mistaken for a dead key, a key already known to be resting is skipped rather than asked again, and when every key is limited you are told the time the first one frees up. |
+| **Spare API keys** | Several keys per provider, tried in order until one answers. Once words of an answer are on the screen nothing is started over them: they stay, the answer is said to have been cut off, and Continue carries on. A rate limit is waited out rather than mistaken for a dead key, a key already known to be resting is skipped rather than asked again, and when every key is limited you are told the time the first one frees up. |
 | **A queue, not an interruption** | Type while it is working and the message waits above the composer, then goes when the turn ends — or when you press stop. Interrupting is still one press away, on the queued line. |
 | **File panel** | A document the assistant makes opens *beside* the conversation on its own — Word as pages, spreadsheets as a grid with frozen headers, decks as slides with their notes, figures and all, PDFs in the browser's own reader. Open it in Word or Excel on your machine, show it in a folder, copy it with its formatting intact, or Print → Save as PDF. Every version it ever wrote is one press away. |
 | **Housekeeping** | Expired codes, unsent uploads, finished tool jobs and stale throttle counters are swept without being asked. |
@@ -1364,11 +1364,30 @@ Only failures that are *about the key* move to the next one — unauthorised, ou
 limited. A model that does not exist, a malformed request or a provider that is down fails the same
 way on every key, and grinding through five of them turns one clear error into five slow ones.
 
-The rotation stops the instant anything has been streamed: once you have seen half a sentence,
-starting again on another key would either repeat it or silently replace it. So a failure before the
-first token is retried and a failure mid-answer is reported. The key that worked is remembered, so a
-dead first key costs one failed request rather than one per turn — and the failover is announced,
-because a fallback nobody can see is how somebody finds out their first key died from the bill.
+The rotation stops at the first word: once you have seen half a sentence, starting again on another
+key would either repeat it or silently replace it. So a failure before the first word is retried (what
+was drawn of it, reasoning included, is cleared first) and a failure after it ends the answer: the words
+stay, in the conversation too, marked as not finished; no tool call of it is run; the turn fails with one
+plain sentence, and Continue carries on from where it stopped. That holds however it failed — an error
+sent inside the stream, a stream that just ends, a connection lost, a Gemini reply that ended for a reason
+of Google's own. A message a provider declined, or a reply it filtered, says so instead, is asked of no other key or
+provider, and marks no key. The key that worked is remembered, so a dead first key costs one failed request
+rather than one per turn — and the failover is announced, because a fallback nobody can see is how somebody
+finds out their first key died from the bill.
+
+**A 402 or a 403 is read, not assumed.** On OpenRouter and OrcaRouter most of them say nothing of the key
+(`server/providers/registry.js`, each entry's `readsError`): a limit set on the key, or a budget, is spent until the reset
+the provider gave — kept beside the key, for paid models only, its free ones still answer — and where it
+gave none the key is asked again after the next 00:00 UTC; a balance that does not cover a model, a model
+not on the key's list and a permission it lacks are said as that, and the key is asked again next time. Only
+a 401 (and OrcaRouter's address list) is a refused key. Google sends no `Retry-After`: the wait, the limit and the
+model it is counted on are read from the body, only those models rest, and a limit of 0 means the model
+is not on the free tier, so it says it needs billing rather than telling you to wait.
+
+**Who answered, and what it cost.** The shield under a reply names the model that answered where a router or an
+alias was picked, says plainly when the provider answered with another model than the one picked, and
+names the host where the provider does. The line under the box says *free* where the provider stated 0 or
+the model is free, and no cost at all where nobody stated one.
 
 ### A key pasted anywhere, kept where it belongs
 

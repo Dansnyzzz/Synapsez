@@ -663,7 +663,7 @@ async function* streamAny(opts) {
             ? `${label}: today's free allowance is used. It comes back ${held.until.toISOString()}.`
             : `${label}: every key is rate limited until ${held.until.toISOString()}.`,
       ),
-      { code: 'rate_limited', until: held.until.toISOString(), ...(held.resetsAt ? { resetsAt: heldTag() } : {}) },
+      { code: 'rate_limited', until: held.until.toISOString(), ...(held.resetsAt ? { resetsAt: heldTag() } : held.day ? { resetsAt: 'day' } : {}) },
     );
 
   for (let round = 0; round < ROUNDS; round += 1) {
@@ -1028,7 +1028,7 @@ async function* streamAny(opts) {
             !keys.slice(position + 1).some((next) => !gaveUp.has(next.key))
           ) throw upstreamError(failure, lastOverloaded);
           yield { type: 'notice', text: `${label}: ${which} could not reach the model, trying the next key.` };
-          if (drawn()) yield { type: 'retry', reason: `${label}: ${which} stopped mid-answer; starting that reply again.` };
+          if (drawn()) yield { type: 'retry', reason: `${label}: ${which} stopped before its first word; starting that reply again.` };
           break;
         }
 
@@ -1061,7 +1061,7 @@ async function* streamAny(opts) {
         // indistinguishable from the first key having worked, right up until the
         // bill or the outage says otherwise.
         yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
-        if (drawn()) yield { type: 'retry', reason: `${label}: ${which} stopped mid-answer; starting that reply again.` };
+        if (drawn()) yield { type: 'retry', reason: `${label}: ${which} stopped before its first word; starting that reply again.` };
         break;
       }
     }
