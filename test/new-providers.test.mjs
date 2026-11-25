@@ -949,6 +949,14 @@ section('a model off on the deployment\'s key, and an own key that is only resti
     restore();
     const whose = fake.chats().map((one) => (one.headers.get('authorization') === `Bearer ${process.env.COARENA_API_KEY}` ? 'everyone' : 'own')).join();
     const said = run.events.filter((e) => e.type === 'notice').map((e) => e.text).join(' | ');
+    // The other way round: theirs has it off, and the deployment's is the one resting. It is not asked in its place, so it is not waited for.
+    const lone = fakeOpenAI({ base: BASE.coarena, turns: [{ refuse: { status: 400, body: { error: { code: 'model_off', message: VENDOR } } } }, { text: 'From everyone\'s key.' }] });
+    const restoreLone = serve([lone]);
+    const other = await newUser({ coarena: KEYS.coarena });
+    markKeyLimited(other, 'coarena', -1, Date.now() + 20_000, { free: true });
+    const alone = await turn({ userId: other, entry: freeEntry('coarena', 'kimi-k3') });
+    restoreLone();
+    check('theirs off and the deployment\'s only resting: said at once, with nothing waited for', alone.error?.code === 'model_off' && alone.waits.length === 0 && lone.chats().length === 1, `${alone.error?.message} ${alone.waits.join()}`);
     check('their own is waited for, and answers', run.text === 'On for this one.' && whose === 'everyone,own' && run.waits.length === 1, `${run.error?.message} ${whose}`);
     check('  and the key it is off on is not called one of theirs', /turned off on one key, and your others are rate limited/.test(said) && !/one of your keys/.test(said), said);
   } finally {
