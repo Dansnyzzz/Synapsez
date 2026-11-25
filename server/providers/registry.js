@@ -28,9 +28,9 @@ import { periodOf } from '../freeTierPeriod.js';
  *   `ok`: true the key works, false it is refused, null it could not be asked — and `why` what its
  *   provider says must be done first (`keyAnswer`).
  * @typedef {(url: string, headers: Record<string, string>) => Promise<Response>} KeyGet
- * @typedef {{ kind: 'spent' | 'busy' | 'key' | 'refused' | 'unavailable' | 'fatal', retryAfterMs?: number, resetsAt?: 'monday' | '00:00Z', until?: number, saturated?: boolean, overloaded?: boolean, length?: boolean, why?: string, expired?: boolean, code?: string, unique?: boolean }} ErrorReading
+ * @typedef {{ kind: 'spent' | 'busy' | 'key' | 'refused' | 'unavailable' | 'fatal', retryAfterMs?: number, resetsAt?: 'monday' | '00:00Z', until?: number, stated?: boolean, saturated?: boolean, overloaded?: boolean, length?: boolean, why?: string, expired?: boolean, code?: string, unique?: boolean }} ErrorReading
  *   `resetsAt`: a spent free allowance, and when it comes back (`until`, epoch ms, when the
- *   provider said). `saturated`: the provider's capacity, not this key's window. `overloaded`:
+ *   provider said; `stated`, that it is the provider's own date and not one held back here). `saturated`: the provider's capacity, not this key's window. `overloaded`:
  *   the provider says it is busy. `length`: refused for the request's length. `why`: a refusal
  *   said in plain words — of this model ('model'), of this account until it does something
  *   ('card', 'github', 'terms'), of a prompt too long for free ('too_long'); for `unavailable`,

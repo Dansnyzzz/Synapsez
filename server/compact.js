@@ -695,6 +695,7 @@ function earlierCut(live, fold, fits) {
  *   deadline?: number,
  *   clearedTo?: number | null,
  *   stored?: any[],
+ *   sizing?: { maxOutput?: number, fixed?: number },
  * }} args
  *
  * `signal` is optional and was not marked so: the agent loop passes one because
