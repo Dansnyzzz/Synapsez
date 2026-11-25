@@ -785,11 +785,14 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   };
   // Said of the conversation's own model, which is the one to change: no service behind it is named.
   const label = String(entry?.label || entry?.model || entry?.id || '').split('/').pop();
-  const refusal = (code, why, mark = null) =>
-    Object.assign(
-      new Error(`Could not shorten this conversation on ${label}: it is ${Math.round(gauge.ratio * 100)}% full, and no whole summary could be written. Pick a model with a larger window, or start a new conversation.`),
-      { code, why, mark },
-    );
+  const full = Math.round(gauge.ratio * 100);
+  const refusal = (code, why, mark = null) => {
+    // A drop, or a turn out of time, passes: a larger window is no remedy for it.
+    const error = ['dropped', 'time'].includes(why)
+      ? new Error(`Could not shorten this conversation on ${label}: it is ${full}% full, and its summary was not finished this time. It is tried again in a while; until then, carry on here or start a new conversation.`)
+      : new Error(`Could not shorten this conversation on ${label}: it is ${full}% full, and no whole summary could be written. Pick a model with a larger window, or start a new conversation.`);
+    return Object.assign(error, { code, why, mark });
+  };
   // How much of the conversation there is, by the estimate alone: the provider's figure comes and goes, and is not the same measure.
   const tokens = live.reduce((sum, m) => sum + estimateTokens(m), 0);
   /** Nothing is folded, and that is remembered: which models, how much there was, why, and until when. */
@@ -909,19 +912,19 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   /*
    * Whole, or not stored. A summary stands in for its messages for good, and its order puts what is
    * still open last — so one cut off loses exactly that (review I-8, reproduced: items 5 and 6 of six).
-   * Refused: one cut at the limit, empty (a reasoning model that spent it all thinking), blocked or
-   * failed, and one that ended with no reason given. That last may be a connection that dropped, whatever
-   * usage it carried — Gemini and others send it along the way — so it is always asked for again, and
-   * believed the second time only where the adapter says its usage closed the stream (N-5, round 3). A
-   * normal end this app has no word for is none of them. Cut or dropped gets one more try, thinking less, asked for a shorter one and for all
-   * the model has; anything its provider blocked it would block again. Then nothing is folded, and that
-   * is remembered and said.
+   * Refused: one cut at the limit, empty (a reasoning model that spent it all thinking), blocked, ended
+   * in an upstream's error, and one that ended with no reason given. That last may be a connection that
+   * dropped, whatever usage it carried — Gemini and others send it along the way — so it is always asked
+   * for again, and believed the second time only where the adapter says its usage closed the stream (N-5,
+   * round 3). A normal end this app has no word for is none of them. Cut or dropped gets one more try,
+   * thinking less, asked for a shorter one and for all the model has; anything its provider blocked it
+   * would block again. Then nothing is folded, and that is remembered and said.
    */
   const BLOCKED = ['refused', 'filtered', 'recitation'];
   const shortOf = ({ text, stop, silent, closed }, again = false) => {
-    if (stop && (BLOCKED.includes(stop.kind) || String(stop.raw).toLowerCase() === 'error')) return 'stopped';
+    if (BLOCKED.includes(stop?.kind)) return 'stopped';
     if (['truncated', 'reasoning_cut'].includes(stop?.kind)) return 'cut';
-    if (silent && !(again && closed)) return 'dropped';
+    if (String(stop?.raw).toLowerCase() === 'error' || (silent && !(again && closed))) return 'dropped';
     return text ? null : 'cut';
   };
   let said = await write(prompt, prefs?.effort === 'low' ? 'low' : 'medium', first);

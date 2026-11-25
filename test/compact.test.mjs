@@ -718,10 +718,20 @@ section('a summary cut off or empty never stands in for what it was to replace, 
   // What is refused is a length, an empty text, an error and a filter. A normal end this app has no word for is none of them (N-3).
   const eos = await fold([{ text: 'a whole one', stop: { kind: 'unknown', raw: 'eos', message: 'x', detail: null } }]);
   check('a normal end this app has no word for is not refused', eos.summary?.text === 'a whole one' && eos.asked.length === 1, `${eos.error?.message} ${eos.asked.length}`);
-  for (const [kind, raw] of [['refused', 'refusal'], ['filtered', 'content_filter'], ['recitation', 'RECITATION'], ['unknown', 'error']]) {
+  for (const [kind, raw] of [['refused', 'refusal'], ['filtered', 'content_filter'], ['recitation', 'RECITATION']]) {
     const bad = await fold([{ text: 'something', stop: { kind, raw, message: 'x', detail: null } }]);
-    check(`  ${kind} (${raw}) is, and not asked for again`, bad.summary === null && bad.stored.length === 0 && bad.error?.code === 'summary_cut' && bad.asked.length === 1, `${bad.asked.length}`);
+    check(`  ${kind} (${raw}) is, and not asked for again`, bad.summary === null && bad.stored.length === 0 && bad.error?.code === 'summary_cut' && bad.error.why === 'stopped' && bad.asked.length === 1, `${bad.asked.length}`);
   }
+  // An upstream's own error passes in minutes, and is a drop (round 3): asked for again, and then soon.
+  const ERROR = { kind: 'unknown', raw: 'error', message: 'x', detail: null };
+  const errored = await fold([{ text: 'half of a', stop: ERROR }, { text: 'a whole one', stop: WHOLE }]);
+  const erred = await fold([{ text: 'half of a', stop: ERROR }]);
+  const soon = Date.parse((await store.getChat(user.id, `c-cut-${chats}`)).fold_refused?.until) - Date.now();
+  check('  an upstream error is asked for again, and twice is refused for minutes, not hours', errored.summary?.text === 'a whole one' && errored.asked.length === 2 && erred.summary === null && erred.stored.length === 0 && erred.error?.why === 'dropped' && erred.asked.length === 2 && soon > 0 && soon < 3_600_000, JSON.stringify([errored.asked.length, erred.error?.why, erred.asked.length, soon]));
+  // What is said of it is the cause: a window that is larger would not have kept the connection.
+  const { translateMessage: inVi } = await import('../server/i18n/index.js');
+  const brokeOff = erred.error?.message || '';
+  check('  what is said of a drop is that it was not finished this time, in both languages', /^Could not shorten this conversation on y: it is \d+% full, and its summary was not finished this time\. /.test(brokeOff) && !/larger window/.test(brokeOff) && /lần này/.test(inVi(brokeOff, 'vi')) && inVi(brokeOff, 'vi') !== brokeOff, `${brokeOff} | ${inVi(brokeOff, 'vi')}`);
   check('an adapter that says nothing of how it stopped is believed', (await fold([{ text: 'fine', stop: undefined }])).asked.length === 1);
   const booked = await fold([{ text: 'half', stop: CUT }, { text: 'whole', stop: WHOLE }]);
   check('both tries are booked', (await store.usageByModel(user.id, 1)).find((row) => row.model === 'x/y')?.calls >= 2 && booked.asked.length === 2);
