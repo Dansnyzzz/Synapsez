@@ -457,6 +457,19 @@ section('a model a group kept is used by a round nobody is watching only while i
   check('  with none sent, it follows the default', same(silent, [null, null, null], null), JSON.stringify(silent));
   const silentStill = await carried({ ...onward, defaultModel: COA });
   check('    or runs there while that is the default', same(silentStill, [COA, COA, COA], COA), JSON.stringify(silentStill));
+  const movedMid = await carried({
+    ...onward,
+    defaultModel: COA,
+    plan: {
+      Writer: async ({ prompt }) => {
+        if (/What you handed on/.test(prompt)) return 'ok';
+        await setPrefs(uid, { defaultModel: RUN });
+        return '@Chief look';
+      },
+      Chief: 'fine',
+    },
+  });
+  check('    and no longer once that has moved, in the batch after', same(movedMid, [COA, null, null], COA), JSON.stringify(movedMid));
   const inWords = await carried({ text: 'continue', model: RUN });
   check('  written in words, the same', inWords.models.length >= 2 && inWords.models.every((m) => m === RUN) && inWords.kept === RUN, JSON.stringify(inWords));
   const joining = await carried({ reason: 'time', text: 'and a title', model: RUN });
