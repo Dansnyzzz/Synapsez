@@ -43,7 +43,7 @@ export const sameModel = (asked, answered) => bare(asked) !== '' && bare(asked) 
 export function answeredBy(asked, said = {}) {
   const model = plain(said.model, MAX.model);
   const host = plain(said.host, MAX.host);
-  const attempt = Number.isInteger(said.attempt) && said.attempt > 1 && said.attempt < 100 ? said.attempt : null;
+  const attempt = typeof said.attempt === 'number' && Number.isInteger(said.attempt) && said.attempt > 1 && said.attempt < 100 ? said.attempt : null;
   const how = !model || sameModel(asked, model) ? 'same' : standsFor(asked) || 'other';
   if (how === 'same' && !host && !attempt) return null;
   return { model, host, how, ...(attempt ? { attempt } : {}) };
