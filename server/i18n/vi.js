@@ -1391,6 +1391,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'That file is over 12MB, too large to look at.': 'Tệp đó lớn hơn 12MB, quá lớn để xem.',
   'Give a `file_id` (an attachment, a made file or a step screenshot) or a `url` of an image or PDF.':
     'Hãy đưa `file_id` (tệp đính kèm, tệp đã tạo hoặc ảnh chụp màn hình của một bước) hoặc `url` của ảnh hay PDF.',
+  'it declined the picture': 'model từ chối ảnh này',
   'it answered with nothing': 'model không trả lời gì',
   'took more than {0}s': 'mất hơn {0} giây',
   'The cloud computer took more than {0}s to hand over {1}, so it was not read. Try once more; if it is slow again, make a smaller copy first.':
