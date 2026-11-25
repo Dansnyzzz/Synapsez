@@ -520,9 +520,9 @@ section('deep_research is a top-level tool, never handed to a sub-agent');
   check('nor run_parallel — a sub-agent does not spawn sub-agents', !forSub.includes('run_parallel'));
 }
 
-// 1.36.0, Task 2b, review I-8: a draft or a verdict is kept whole and cannot be carried on, so it is not held
-// to a provider's usual output figure (CoArena's 8,192); a handful of search queries is.
-section('what writes the report may have a long output');
+// 1.36.0, Task 2b, the controller's ruling on review round 2: a long output is for compaction (no model writes the report),
+// so every role here is held to a provider's usual figure (CoArena's 8,192 of a day of $1). One cut off by it is not whole.
+section('the research roles ask for no more than usual, and one cut off is not passed on as whole');
 {
   const { planQuestions } = await import('../server/research/plan.js');
   const { runDebate } = await import('../server/research/debate.js');
@@ -535,10 +535,50 @@ section('what writes the report may have a long output');
     yield { type: 'done', usage: { input: 1, output: 1 } };
   };
   await runDebate({ question: 'Q', findings, ledger, userId: 'u', entry: {}, stream, budget: { spent: 0, cap: 1e9 }, rounds: 1 });
-  check('every role of the debate may', asked.length >= 3 && asked.every(([, long]) => long), JSON.stringify(asked));
+  check('no role of the debate asks for a long one', asked.length >= 3 && asked.every(([, long]) => !long), JSON.stringify(asked));
   asked.length = 0;
   await planQuestions('Q', { userId: 'u', entry: {}, stream, budget: { spent: 0, cap: 1e9 } }).catch(() => {});
-  check('  the planner asks for no more than usual', asked.length > 0 && asked.every(([, long]) => !long), JSON.stringify(asked));
+  check('  nor the planner', asked.length > 0 && asked.every(([, long]) => !long), JSON.stringify(asked));
+
+  // Each role cut in its turn: what the next reads, and what the run answers.
+  const WHOLE = { kind: 'end_turn', raw: 'stop', message: null, detail: null };
+  const CUT = { kind: 'truncated', raw: 'length', message: 'cut', detail: null };
+  const ROLES = [['propose', /Draft a direct answer/], ['critique', /You are the Critic/], ['revise', /revising your draft/], ['arbitrate', /You are the Arbiter/]];
+  const says = {
+    propose: '- The rate is 4.5% [S1].\n- It rose in March [S1].',
+    critique: '{"objections":["The month is not in the source."]}',
+    revise: '- The rate is 4.5% [S1], as revised.\n- It rose this year [S1].',
+    arbitrate: '{"claims":[{"text":"The rate is 4.5% [S1].","conflicting":false}]}',
+  };
+  const run = async (over = {}) => {
+    const read = {};
+    const out = await runDebate({ question: 'Q', findings, ledger, userId: 'u', entry: {}, budget: { spent: 0, cap: 1e9 }, rounds: 1, stream: async function* (opts) {
+      const role = ROLES.find(([, one]) => one.test(String(opts.system).replace(/\s+/g, ' ')))?.[0];
+      read[role] = opts.messages[0].text;
+      const part = over[role];
+      yield { type: 'text', delta: part ?? says[role] };
+      yield { type: 'done', stop: part == null ? WHOLE : CUT, usage: { input: 1, output: 1 } };
+    } });
+    return { ...out, read, texts: out.claims.map((c) => c.text) };
+  };
+  const NOT_WHOLE = /reached its output limit/;
+  const whole = await run();
+  check('(every role whole: settled by the arbiter, and nothing is said to be cut)', whole.cut === false && whole.texts.join() === 'The rate is 4.5% [S1].' && Object.values(whole.read).every((text) => !NOT_WHOLE.test(text)), JSON.stringify(whole.texts));
+  const cutDraft = await run({ propose: '- The rate is 4.5% [S1].\n- It rose in Mar' });
+  check('a draft cut off: said to whoever reads it next, its unfinished line left out, and the run is not complete', cutDraft.cut === true && NOT_WHOLE.test(cutDraft.read.critique) && !/rose in Mar/.test(cutDraft.read.critique) && /4\.5% \[S1\]/.test(cutDraft.read.critique), cutDraft.read.critique?.slice(-160));
+  const cutCritique = await run({ critique: '{"objections":["The month is not in the sou' });
+  check('a critique cut off: said to the one that answers it, and the run is not complete', cutCritique.cut === true && NOT_WHOLE.test(cutCritique.read.revise) && /not in the sou/.test(cutCritique.read.revise));
+  const cutRevision = await run({ revise: '- The rate is 4.5' });
+  check('a revision cut off does not stand in for a whole draft: the arbiter reads that, and what was said against it', cutRevision.cut === true && /It rose in March \[S1\]/.test(cutRevision.read.arbitrate) && /The month is not in the source/.test(cutRevision.read.arbitrate) && !/The rate is 4\.5\n|The rate is 4\.5$/.test(cutRevision.read.arbitrate), cutRevision.read.arbitrate?.slice(-260));
+  const cutVerdict = await run({ arbitrate: '{"claims":[{"text":"The rate is 4.5% [S1].","conflicting":false},{"text":"It ro' });
+  check('a verdict cut off is not the answer: the draft is, line by line, and the run is not complete', cutVerdict.cut === true && cutVerdict.texts.join('|') === 'The rate is 4.5% [S1], as revised.|It rose this year [S1].' && cutVerdict.texts.every((text) => !/claims/.test(text)), JSON.stringify(cutVerdict.texts));
+  const proseCut = await run({ arbitrate: 'The rate is 4.5% [S1]. It ro' });
+  check('  in prose too', proseCut.cut === true && proseCut.texts.length === 2 && proseCut.texts.every((text) => !/It ro$/.test(text)), JSON.stringify(proseCut.texts));
+  const empty = await run({ propose: '' });
+  check('a draft that never came leaves nothing claimed from it', empty.cut === true && empty.texts.every((text) => text), JSON.stringify(empty.texts));
+  // Each finished at a limit: the run says it stopped at one.
+  const { buildReport } = await import('../server/research/report.js');
+  check('  and the report says it stopped at a limit', /token or time limit/.test(buildReport({ question: 'Q', claims: cutVerdict.claims, ledger, status: cutVerdict.cut ? 'budget' : 'complete' })));
 }
 
 removeTemp(process.env.DATA_DIR);

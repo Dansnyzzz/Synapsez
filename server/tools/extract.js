@@ -1,4 +1,4 @@
-import { askModel, extractJson } from '../research/llm.js';
+import { askModelReply, extractJson } from '../research/llm.js';
 import { untrusted } from './untrusted.js';
 import { modelForRole } from '../roleModel.js';
 
@@ -36,7 +36,7 @@ const SYSTEM = [
 ].join('\n');
 
 /** A compact, readable rendering of whatever the model returned. */
-function present(url, what, json, raw) {
+function present(url, what, json, raw, cut) {
   const items = json?.items;
   if (Array.isArray(items)) {
     if (!items.length) {
@@ -44,6 +44,9 @@ function present(url, what, json, raw) {
     }
     return `From ${url} — ${what}:\n${JSON.stringify(items, null, 2)}`;
   }
+  // Cut off at the output limit: what there is, said to be only part of it (review round 2). Never that the page has nothing.
+  if (cut && !raw) return `Reading ${url} for "${what}" stopped at the output limit before anything was written. Ask for less of it at a time, or read the page itself.`;
+  if (cut) return `From ${url} — ${what}, cut off at the output limit: the last entry is not complete, and there may be more on the page. Ask for less of it at a time for the rest.\n${raw}`;
   // Not the shape asked for: hand back what was said rather than losing it. The
   // model can still read prose; a thrown error would lose the work entirely.
   return `From ${url} — ${what}:\n${raw}`;
@@ -100,9 +103,9 @@ export async function extractFromPage({
   // Routed to the cheap tier where the account has one — see roleModel.js.
   const reader = await modelForRole(userId, 'web_extract', entry);
 
-  const reply = await askModel({
+  const { text: reply, cut } = await askModelReply({
     userId, entry: reader, system: SYSTEM, prompt, stream, budget, signal,
-    chatId, role: 'web_extract', effort: 'low', long: true,
+    chatId, role: 'web_extract', effort: 'low',
   });
-  return present(target, wanted, extractJson(reply), reply);
+  return present(target, wanted, extractJson(reply), reply, cut);
 }

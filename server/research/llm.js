@@ -24,10 +24,16 @@ import { modelFailure } from '../tools/plainFailure.js';
  * @param effort   `high` suits the roles that reason; the ones that only
  *   reformat somebody else's JSON do not need to think about it, and paying for
  *   deep thinking on those is pure waste. Callers say which they are.
- * @param long  the reply is kept whole and cannot be carried on — a draft, a verdict, what was read off
- *   a page — so it may have the model's whole output, past a provider's usual figure (review I-8).
  */
-export async function askModel({
+export const askModel = async (call) => (await askModelReply(call)).text;
+
+/**
+ * The same, with whether it was cut off at the output limit: what is kept of a reply, or passed on, is not whole
+ * then, and has to say so.
+ *
+ * @returns {Promise<{ text: string, cut: boolean }>}
+ */
+export async function askModelReply({
   userId,
   entry,
   system,
@@ -38,11 +44,11 @@ export async function askModel({
   chatId = null,
   role = 'research',
   effort = 'high',
-  long = false,
 }) {
   const messages = [{ id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role: 'user', text: prompt }];
   let text = '';
   let spent = null;
+  let stop = null;
 
   /*
    * Bounded by the run's clock as well as by the caller's stop. The deadline
@@ -60,9 +66,10 @@ export async function askModel({
   // model reads of the failure — extract's answer, the debate's transcript — is modelFailure's (fix round 1).
   // The caller's own Stop is passed through as it came.
   try {
-    for await (const ev of stream({ userId, entry, system, messages, effort, longOutput: long, signal: bounded })) {
+    for await (const ev of stream({ userId, entry, system, messages, effort, signal: bounded })) {
       if (ev.type === 'text') text += ev.delta ?? '';
-      else if (ev.type === 'done' && ev.usage) {
+      if (ev.type === 'done') stop = ev.stop || null;
+      if (ev.type === 'done' && ev.usage) {
         spent = ev.usage;
         if (budget) {
           const inTok = ev.usage.input || 0;
@@ -98,7 +105,7 @@ export async function askModel({
     }).catch(() => {});
   }
 
-  return text.trim();
+  return { text: text.trim(), cut: ['truncated', 'reasoning_cut'].includes(stop?.kind) };
 }
 
 /**

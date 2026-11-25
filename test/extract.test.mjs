@@ -71,6 +71,30 @@ section('a reply that is not JSON is still usable, not a crash');
   check('prose comes through rather than throwing', /Acme Pro/.test(out), out.slice(0, 80));
 }
 
+// 1.36.0, Task 2b, review round 2: held to the usual figure again, and one cut off there is not passed on as whole.
+section('an answer cut off at the output limit is not passed on as whole');
+{
+  const asked = [];
+  const cutAt = (text, stop = { kind: 'truncated', raw: 'length', message: 'cut', detail: null }) =>
+    async function* (opts) {
+      asked.push(opts.longOutput === true);
+      if (text) yield { type: 'text', delta: text };
+      yield { type: 'done', stop, usage: { input: 10, output: 5 } };
+    };
+  const from = (stream) => extractFromPage({ url: 'https://example.com/pricing', what: 'the plans', userId: 'u', entry: {}, stream, fetchPage: page });
+  const half = await from(cutAt('{"items":[{"plan":"Acme Pro","price":"$49/month"},{"plan":"Acme Li'));
+  check('part of a list is given as part of one: cut off, the last incomplete, and more may be there', /Acme Pro/.test(half) && /cut off at the output limit/.test(half) && /may be more on the page/.test(half), half);
+  const prose = await from(cutAt('Acme Pro is $49 and Acme Li'));
+  check('  in prose too', /cut off at the output limit/.test(prose), prose);
+  const nothing = await from(cutAt(''));
+  check('  and with nothing written, it is not said that the page has nothing', /stopped at the output limit before anything was written/.test(nothing) && !/not on the page/.test(nothing), nothing);
+  const list = await from(cutAt('{"items":[{"plan":"Acme Pro"}]} and then some wor'));
+  check('  a list that closed is the list, whatever came after it was cut', /Acme Pro/.test(list) && !/cut off/.test(list), list);
+  const whole = await from(cutAt('{"items":[{"plan":"Acme Pro"}]}', { kind: 'end_turn', raw: 'stop', message: null, detail: null }));
+  check('  and one that ended is said as before', /Acme Pro/.test(whole) && !/cut off/.test(whole));
+  check('it asks for no more than usual', asked.length === 5 && asked.every((long) => !long), asked.join());
+}
+
 section('a page that cannot be read fails with the reason');
 {
   let message = '';

@@ -1,4 +1,4 @@
-import { askModel, extractJson } from './llm.js';
+import { askModelReply, extractJson } from './llm.js';
 import { untrusted } from '../tools/untrusted.js';
 
 /**
@@ -148,6 +148,17 @@ export function claimsFromDraft(draft) {
   return whole ? [{ text: whole, conflicting: false }] : [];
 }
 
+/** Said under a reply that was cut off, to whoever reads it next (review round 2). */
+const CUT_NOTE = '\n\n[This reached its output limit and stops here: it is not complete.]';
+
+/** A draft that was cut off, without the line it stopped in: half a claim is not one. */
+function finishedLines(text) {
+  const whole = text.slice(0, Math.max(0, text.lastIndexOf('\n'))).trim();
+  if (whole) return whole;
+  const sentences = text.match(/^[\s\S]*[.!?…。](?:\s*\[S\d+\])*(?=\s|$)/);
+  return (sentences ? sentences[0] : text).trim();
+}
+
 /** Seconds a call of each kind is expected to need, so a round is not started that cannot finish. */
 const ROUND_NEEDS_MS = 60_000;
 const ARBITER_NEEDS_MS = 15_000;
@@ -155,7 +166,8 @@ const ARBITER_NEEDS_MS = 15_000;
 /**
  * @returns { claims: [{text, conflicting}], transcript: [{role, text}], cut: boolean }
  *   `cut` is true when the clock or a failure stopped it short and the claims
- *   were read from the last draft rather than settled by the arbiter.
+ *   were read from the last draft rather than settled by the arbiter, or when a
+ *   role's reply was cut off at its output limit: what is here is not all of it.
  */
 export async function runDebate({
   question, findings, ledger, userId, entry, stream, budget, rounds = 2, signal, chatId = null,
@@ -165,13 +177,24 @@ export async function runDebate({
   const timeLeft = () => (budget?.deadline ? budget.deadline - Date.now() : Infinity);
   // Tokens or the clock, whichever runs out first — see deadline in index.js.
   const overBudget = () => !!budget && ((!!budget.cap && budget.spent >= budget.cap) || timeLeft() <= 0);
-  const ask = (system, prompt, role) =>
-    askModel({ userId, entry, system, prompt, stream, budget, signal, chatId, role, long: true });
+  let cutOff = false;
+  const ask = async (system, prompt, role) => {
+    const reply = await askModelReply({ userId, entry, system, prompt, stream, budget, signal, chatId, role });
+    cutOff ||= reply.cut;
+    return reply;
+  };
+  const asRead = ({ text, cut }) => (cut ? `${text}${CUT_NOTE}` : text);
 
   let draft = '';
+  // What the critic said of a draft whose revision was cut off: the arbiter reads both.
+  let unanswered = '';
+  // The draft as the next role reads it, marked when it is not all of one.
+  let shown = '';
   try {
-    draft = await ask(PROPOSER, evidence, 'research.propose');
-    transcript.push({ role: 'proposer', text: draft });
+    const first = await ask(PROPOSER, evidence, 'research.propose');
+    draft = first.cut ? finishedLines(first.text) : first.text;
+    shown = asRead({ text: draft, cut: first.cut });
+    transcript.push({ role: 'proposer', text: shown });
   } catch (err) {
     if (signal?.aborted) throw err;
     transcript.push({ role: 'proposer', text: `(no draft: ${String(err?.message || err).slice(0, 200)})` });
@@ -181,7 +204,7 @@ export async function runDebate({
   for (let round = 0; round < rounds && !overBudget() && timeLeft() > ROUND_NEEDS_MS; round += 1) {
     let critique;
     try {
-      critique = await ask(CRITIC, `${evidence}\n\nDraft:\n${draft}`, 'research.critique');
+      critique = asRead(await ask(CRITIC, `${evidence}\n\nDraft:\n${shown}`, 'research.critique'));
     } catch (err) {
       if (signal?.aborted) throw err;
       break;
@@ -195,8 +218,15 @@ export async function runDebate({
     if (overBudget() || timeLeft() < ARBITER_NEEDS_MS * 2) break;
 
     try {
-      draft = await ask(PROPOSER_REVISE, `${evidence}\n\nYour draft:\n${draft}\n\nCritic:\n${critique}`, 'research.revise');
-      transcript.push({ role: 'proposer', text: draft });
+      const revised = await ask(PROPOSER_REVISE, `${evidence}\n\nYour draft:\n${shown}\n\nCritic:\n${critique}`, 'research.revise');
+      transcript.push({ role: 'proposer', text: asRead(revised) });
+      // A revision cut off does not stand in for a draft that is whole: that one is kept, with what was said against it.
+      if (revised.cut) {
+        unanswered = critique;
+        break;
+      }
+      draft = revised.text;
+      shown = draft;
     } catch (err) {
       if (signal?.aborted) throw err;
       break;
@@ -212,10 +242,11 @@ export async function runDebate({
     return { claims: claimsFromDraft(draft), transcript, cut: true };
   }
   try {
-    const verdict = await ask(ARBITER, `${evidence}\n\nDraft:\n${draft}`, 'research.arbitrate');
-    transcript.push({ role: 'arbiter', text: verdict });
-    const claims = parseClaims(verdict);
-    return claims.length ? { claims, transcript, cut: false } : { claims: claimsFromDraft(draft), transcript, cut: true };
+    const verdict = await ask(ARBITER, `${evidence}\n\nDraft:\n${shown}${unanswered ? `\n\nCritic:\n${unanswered}` : ''}`, 'research.arbitrate');
+    transcript.push({ role: 'arbiter', text: asRead(verdict) });
+    // A verdict cut off is half a list, or a claim that stops in the middle: the draft is the answer then.
+    const claims = verdict.cut ? [] : parseClaims(verdict.text);
+    return claims.length ? { claims, transcript, cut: cutOff } : { claims: claimsFromDraft(draft), transcript, cut: true };
   } catch (err) {
     if (signal?.aborted) throw err;
     return { claims: claimsFromDraft(draft), transcript, cut: true };
