@@ -229,8 +229,8 @@ export async function getPauses(userId) {
  * be far worse than an error message.
  *
  * Where nothing can be chosen for the account, though it holds a key — its one
- * provider is one people pick for themselves (registry.js `mayBeChosenFor`) —
- * `pickNeeded` says so: the turn asks for a pick instead of failing on a key for
+ * provider is one people pick for themselves (registry.js `mayBeChosenFor`), or
+ * its other's list has not been read yet — `pickNeeded` says so: the turn asks for a pick instead of failing on a key for
  * the built-in default that nobody gave.
  */
 export async function getPrefs(userId) {

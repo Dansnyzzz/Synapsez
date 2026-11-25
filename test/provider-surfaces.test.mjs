@@ -971,6 +971,20 @@ section('CoArena is used only when a person picks it: one check for every choose
   const askedClaude = await asks(only, 'anthropic/claude-haiku-4-5');
   check('    and one sent with a model they chose elsewhere is that model\'s to answer or refuse', askedClaude.error?.code !== 'no_model_picked');
   check('    nobody with another key, or with none, is asked to pick', (await getPrefs(both.id)).pickNeeded === undefined && (await getPrefs((await newUser()).id)).pickNeeded === undefined && (await getPrefs((await newUser({ openrouter: KEYS.openrouter, coarena: KEYS.coarena })).id)).pickNeeded === undefined);
+  // With another provider's key too and no list of its models yet, "none … run on your keys" was untrue, and the picker may
+  // hold nothing to pick: what is said is true of both (review round 2).
+  const listShared = store.listSharedModels;
+  store.listSharedModels = async () => [];
+  try {
+    for (const other of ['runcrate', 'orcarouter']) {
+      const unread = await newUser({ coarena: KEYS.coarena, [other]: KEYS[other] });
+      const told = await asks(unread, null);
+      check(`    an empty library and a ${other} key beside it: asked to pick, with nothing said of its keys, and what to do when there is nothing to pick`, told.error?.code === 'no_model_picked' && !/on your keys/.test(told.error.message) && /^No model could be chosen for you\. Pick one yourself/.test(told.error.message) && /try again in a minute/.test(told.error.message) && told.sent.length === 0, JSON.stringify(told));
+      check('      in Vietnamese', /^Chưa chọn sẵn được model nào cho bạn\. Hãy tự chọn/.test(inVi(told.error?.message || '', 'vi')) && /thử lại sau một phút/.test(inVi(told.error?.message || '', 'vi')), inVi(told.error?.message || '', 'vi'));
+    }
+  } finally {
+    store.listSharedModels = listShared;
+  }
   const { setPrefs: choose } = await import('../server/settings.js');
   const chooser = await newUser({ coarena: KEYS.coarena });
   check('    and once one is picked, nobody is', (await choose(chooser.id, { language: 'en' })).pickNeeded === true && (await choose(chooser.id, { defaultModel: LUNA })).pickNeeded === undefined && (await getPrefs(chooser.id)).pickNeeded === undefined);
