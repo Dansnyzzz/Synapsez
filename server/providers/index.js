@@ -302,7 +302,8 @@ const TRANSIENT =
 export function classify(error, provider = null, model = null) {
   const line = Number(error?.status || error?.statusCode || error?.response?.status) || 0;
   const inBody = statusIn(error?.error) || statusIn(error);
-  // Known hosts only: what an OpenAI-compatible server of somebody's own puts inside a 200 is read by its words, as before.
+  // Known hosts only: what a server with no entry of its own puts inside a 200 is read by its words, as before — and is never its
+  // key's either (below).
   const inside = !!error?.inStream && (provider === 'google' || !!providerEntry(provider));
   const status = line || inBody;
   const message = String(error?.message || '').toLowerCase();
@@ -342,7 +343,8 @@ export function classify(error, provider = null, model = null) {
     return { kind: 'RATE_LIMITED', retryAfterMs };
   }
   if ([401, 402, 403].includes(status) || (!status && DEAD_KEY.test(message))) {
-    return { kind: 'KEY_DEAD', retryAfterMs: null };
+    // Inside a reply that had been accepted: the key was good, whoever's server says otherwise (review m9).
+    return { kind: error?.inStream ? 'UPSTREAM' : 'KEY_DEAD', retryAfterMs: null };
   }
   if (status === 408 || status >= 500 || (!status && TRANSIENT.test(message))) {
     return { kind: 'UPSTREAM', retryAfterMs };

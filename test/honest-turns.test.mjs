@@ -162,6 +162,13 @@ section('a stated cost beats "this model is free", in both directions; nothing s
   }
 }
 
+{
+  // OrcaRouter states the bill on `cost_usd`; a `cost` of 0 beside it is some upstream's, and is not "free" (review m7).
+  const both = wire.readUsage({ prompt_tokens: 10, completion_tokens: 5, cost: 0, cost_usd: 0.0042 });
+  check('a cost of 0 beside a real cost_usd is not free', both.costUsd === 0.0042, JSON.stringify(both));
+  check('  and each alone is what it says', wire.readUsage({ prompt_tokens: 1, cost: 0.003 }).costUsd === 0.003 && wire.readUsage({ prompt_tokens: 1, cost: 0.003, cost_usd: null }).costUsd === 0.003 && wire.readUsage({ prompt_tokens: 1, cost: 0, cost_usd: 0 }).costUsd === 0);
+}
+
 section('and what the turn says: free in words, "~" for arithmetic, nothing where nobody said');
 {
   const { turnCost } = await import('../public/js/format.js');
@@ -1063,6 +1070,40 @@ section('OpenRouter: a 402 or a 403 is read for what it says, and a good key sta
   {
     const r = await refused('openrouter', refusal(503, with_({ error_type: 'provider_overloaded' }, 503)), { free: true });
     check('503, provider_overloaded: busy, in words', /OpenRouter is busy right now/.test(r.sentence) && plainly(r.sentence, with_({}, 503)), r.sentence);
+  }
+}
+
+section('a key is never condemned from inside a reply that had been accepted, on whoever\'s server (review m9)');
+{
+  const { classify } = await import('../server/providers/index.js');
+  for (const provider of ['openai', 'anthropic', 'google', ...ROUTERS]) {
+    const kinds = [401, 403].map((code) => classify(Object.assign(new Error(VENDOR), { inStream: true, error: { code, message: VENDOR } }), provider).kind);
+    const worded = classify(Object.assign(new Error('Invalid API key provided'), { inStream: true }), provider).kind;
+    check(`${provider}: a 401, a 403 or the words of one inside a reply leave the key alone`, !kinds.includes('KEY_DEAD') && worded === 'UPSTREAM', JSON.stringify([kinds, worded]));
+  }
+  check('  while on the line itself they are the key\'s, as ever', classify(Object.assign(new Error(VENDOR), { status: 401 }), 'openai').kind === 'KEY_DEAD');
+  // A server of somebody's own, behind OPENAI_BASE_URL: a whole request, and the next one.
+  const own = fakeOpenAI({ base: 'https://models.example.com/v1' });
+  const sse = (events) => new Response(events.map((data) => `event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`).join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  const claude = { base: 'https://api.anthropic.com', asked: 0, async handle() { this.asked += 1; return sse([{ type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5', content: [], stop_reason: null, usage: { input_tokens: 9, output_tokens: 1 } } }, { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }]); } };
+  const restore = serve([own, claude]);
+  process.env.OPENAI_BASE_URL = 'https://models.example.com/v1';
+  try {
+    const user = await newUser({ openai: 'sk-honest-openai', anthropic: 'sk-ant-honest' });
+    own.queue({ chunks: [{ error: { code: 401, message: VENDOR } }, '[DONE]'] });
+    const first = await call({ userId: user.id, entry: paidEntry('openai', 'lab/own') });
+    own.seen.length = 0;
+    own.queue(WHOLE);
+    const next = await call({ userId: user.id, entry: paidEntry('openai', 'lab/own') });
+    check('a server of somebody\'s own: the key is asked again', !!first.error && next.text === 'Hello there.' && own.chats().length === 1, JSON.stringify([first.error?.message, next.error?.message]));
+    const model = { id: 'anthropic/claude-opus-5', provider: 'anthropic', model: 'claude-opus-5', label: 'Claude', context: 200_000, maxOutput: 8_000, effort: false, thinking: false, price: { in: 5, out: 25 } };
+    await call({ userId: user.id, entry: model });
+    claude.asked = 0;
+    await call({ userId: user.id, entry: model });
+    check('Claude: an error event in the stream, and the key is asked again', claude.asked > 0, String(claude.asked));
+  } finally {
+    delete process.env.OPENAI_BASE_URL;
+    restore();
   }
 }
 

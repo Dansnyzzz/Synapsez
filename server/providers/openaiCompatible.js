@@ -53,7 +53,8 @@ function statedCost(raw) {
     const n = typeof value === 'string' && value.trim() ? Number(value) : value;
     return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null;
   };
-  const cost = number(raw.cost) ?? number(raw.cost_usd);
+  // `cost_usd` is what its sender bills; where there are both, `cost` may be an upstream's own (review m7).
+  const cost = number(raw.cost_usd) ?? number(raw.cost);
   // On a key of the person's own at the host (OpenRouter's BYOK), `cost` is the router's share alone and the host
   // bills the rest: the two together, or, where the rest is not stated, nothing is.
   if (raw.is_byok !== true || cost == null) return cost;

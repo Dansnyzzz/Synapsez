@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { normaliseStop, refusalDetail, callsMayRun } from './stop.js';
+import { normaliseStop, refusalDetail, callsMayRun, brokenStream } from './stop.js';
 import { answeredBy } from './answered.js';
 import { EFFORTS } from './openaiCompatible.js';
 
@@ -221,7 +221,7 @@ export async function* streamAnthropic({
       break;
     } catch (err) {
       const aboutEffort = Number(err?.status) === 400 && /effort|thinking|output_config/i.test(String(err?.message || ''));
-      if (spoke || attempt >= 3 || !aboutEffort || !params.output_config?.effort) throw signal?.aborted ? err : withStated(err, stream.currentMessage);
+      if (spoke || attempt >= 3 || !aboutEffort || !params.output_config?.effort) throw signal?.aborted ? err : broken(err, stream.currentMessage, spoke);
       const next = lower[params.output_config.effort];
       if (next) params.output_config = { ...params.output_config, effort: next };
       else delete params.output_config;
@@ -231,7 +231,7 @@ export async function* streamAnthropic({
 
   // The same failure, where the reader was behind when it came: the SDK's iterator just ends, and this is where it is thrown.
   const final = await stream.finalMessage().catch((err) => {
-    throw signal?.aborted ? err : withStated(err, stream.currentMessage);
+    throw signal?.aborted ? err : broken(err, stream.currentMessage, spoke);
   });
   yield* finish(final, model);
 }
@@ -265,6 +265,12 @@ async function* relay(stream, onFirst) {
       }
     }
   }
+}
+
+// What failed inside a reply: after its first event, or as one, which carries a body and no status (the SDK, 0.123).
+function broken(err, message, spoke) {
+  const inside = spoke || (err?.status == null && !!err?.error);
+  return inside ? brokenStream(withStated(err, message)) : err;
 }
 
 // What a reply that broke off had said it cost (Task 2c, review I-5): its first event states what it was sent, and the one that
