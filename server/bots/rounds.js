@@ -401,7 +401,6 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
     // Its provider broke off partway (Task 2c): what everybody watched arrive stays in the group, and is said not to be finished.
     // Nobody is called by half an answer, and no hand-off counts it as one.
     if (answer && reply.cutOff && failed) {
-      if (item.seenTo != null) await store.markGroupSeen(userId, groupId, self.id, item.seenTo);
       await post({ role: 'assistant', text: answer, bot: self.id, ...(item.by ? { by: item.by } : {}) });
       await notice('cutOff', `${self.name} broke off before finishing that answer.`, { bot: self.id });
       return { message: null, outcome: 'failed' };
