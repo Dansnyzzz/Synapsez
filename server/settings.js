@@ -561,12 +561,14 @@ function isResting(userId, provider, index, { free = false } = {}) {
  * Dead keys are deliberately not counted: they have no reset, and reporting
  * `Infinity` as "try again at" would be a lie with a timestamp on it.
  */
-export function keyRestingUntil(userId, provider, { free = false } = {}) {
+export function keyRestingUntil(userId, provider, { free = false, own = false } = {}) {
   const prefix = `${userId}:${provider}:`;
   const now = Date.now();
   let soonest = null;
   for (const [slot, until] of resting) {
     if (!slot.startsWith(prefix) || until === Infinity || until <= now) continue;
+    // `own`: the account's own keys only; the deployment's is the slot before the first.
+    if (own && slot.startsWith(`${prefix}-1`)) continue;
     if (!free && slot.endsWith(FREE_SLOT)) continue;
     if (soonest == null || until < soonest) soonest = until;
   }

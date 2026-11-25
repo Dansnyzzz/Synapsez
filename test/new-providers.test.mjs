@@ -543,6 +543,43 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     delete process.env.COARENA_API_KEY;
   }
 
+  // The model off on one key and the next only held back: the limit is what is waited for, or said. It was "not
+  // available on CoArena", and nothing waited (review round 2).
+  {
+    const { addApiKey, markKeyLimited, setKeyMeta } = await import('../server/settings.js');
+    const second = `coa_${'Sd5fG6hJ7k'.repeat(3)}Sd`;
+    const off = refusal(400, { error: { code: 'model_off', message: VENDOR } });
+    const limited = (seconds) => refusal(429, { error: { message: `${VENDOR}: 30 requests per minute` } }, { 'retry-after': String(seconds) });
+    const pair = async (turns, prepare = async () => {}) => {
+      const fake = fakeOpenAI({ base: BASE.coarena, turns });
+      const restore = serve([fake]);
+      const uid = await newUser({ coarena: KEYS.coarena });
+      await addApiKey(uid, 'coarena', second);
+      await prepare(uid);
+      const run = await turn({ userId: uid, entry: freeEntry('coarena', 'kimi-k3') });
+      restore();
+      return { ...run, asked: fake.chats().length, keys: fake.chats().map((one) => (one.headers.get('authorization') === `Bearer ${second}` ? 2 : 1)).join(), uid, notices: run.events.filter((e) => e.type === 'notice').map((e) => e.text) };
+    };
+    const waited = await pair([off, limited(20), { text: 'On for this one.' }]);
+    check('off on key 1 and key 2 limited for 20 s: waited for, and answered', !waited.error && waited.text === 'On for this one.' && waited.waits.length === 1 && waited.waits[0] > 15_000 && waited.waits[0] <= 20_000 && waited.keys === '1,2,2', `${waited.error?.message} ${waited.waits.join()} ${waited.keys}`);
+    check('  with the wait said as what it is', waited.notices.some((text) => /^CoArena: this model is turned off on one of your keys, and the others are rate limited\. Waiting \d+s\.$/.test(text) && translateMessage(text, 'vi') !== text), waited.notices.join(' | '));
+    const long = await pair([off, limited(600)]);
+    const until = /until (\S+Z)\.$/.exec(long.error?.message || '')?.[1];
+    check('  for longer than a request waits: when it lifts is what is said, not that the model is gone', long.error?.code === 'rate_limited' && new RegExp('^CoArena: this model is turned off on one of your keys, and the others are rate limited until ').test(long.error.message) && Math.abs(Date.parse(until) - Date.now() - 600_000) < 5_000 && long.keys === '1,2', `${long.error?.message} ${long.keys}`);
+    check('    in Vietnamese', /^CoArena: model này đang tắt trên một khoá của bạn, các khoá còn lại đang bị giới hạn cho tới \S+Z\.$/.test(translateMessage(long.error?.message || '', 'vi')), translateMessage(long.error?.message || '', 'vi'));
+    check('    and inside a tool without its name', !/CoArena|key/i.test(modelFailure(long.error).message), modelFailure(long.error).message);
+    const rested = await pair([off, { text: 'On for this one.' }], async (uid) => markKeyLimited(uid, 'coarena', 1, Date.now() + 20_000, { free: true }));
+    check('  and so when it was resting already', !rested.error && rested.text === 'On for this one.' && rested.waits.length === 1 && rested.keys === '1,2', `${rested.error?.message} ${rested.keys}`);
+    const spentDay = await pair([off, refusal(429, { error: { code: 'insufficient_quota', type: 'rate_limit_error', message: VENDOR } }, { 'retry-after': '3600', 'x-should-retry': 'false' })]);
+    check('off on key 1 and key 2\'s day spent: the day is what is said', /^CoArena: today's free allowance is used\./.test(spentDay.error?.message || '') && spentDay.error.code === 'rate_limited', spentDay.error?.message);
+    const keptDay = await pair([off], async (uid) => setKeyMeta(uid, 'coarena', second, { freeUntil: new Date(Date.now() + 3_600_000).toISOString() }));
+    check('  and so when it was kept as spent by an earlier turn', /^CoArena: today's free allowance is used\./.test(keptDay.error?.message || '') && keptDay.asked === 1, `${keptDay.error?.message} ${keptDay.asked}`);
+    const dead = await pair([off, refusal(401, { error: { code: 'invalid_api_key', message: VENDOR } })]);
+    check('off on key 1 and key 2 refused for good: the model is what is said', dead.error?.code === 'model_off' && dead.error.upstream === true && dead.waits.length === 0, dead.error?.message);
+    const stumbled = await pair([off, refusal(502, { error: { message: VENDOR } })]);
+    check('  and key 2 that could not reach it: that, which another try may mend', stumbled.error?.upstream === true && stumbled.error.code !== 'model_off', `${stumbled.error?.code} ${stumbled.error?.message}`);
+  }
+
   // CoArena's expired key: said as expired.
   {
     const fake = fakeOpenAI({ base: BASE.coarena, turns: [refusal(401, { error: { code: 'api_key_expired', message: VENDOR } })] });

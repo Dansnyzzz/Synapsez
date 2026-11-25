@@ -514,8 +514,10 @@ async function* streamAny(opts) {
   // When a refusal remembered from an earlier turn is asked about again (settings.js): somebody who
   // has since added the card, or linked GitHub, is told so rather than only the same words.
   let askedAgainAt = null;
-  // The model was off on a key, and another was asked: what is said when none of the rest answers.
+  // The model was off on a key: what is said when nothing else is the cause. And when the soonest of the
+  // person's other keys that only a limit holds back comes back, when that was too far off to wait for.
   let modelOff = false;
+  let othersBack = null;
   let expiredKey = false;
   const refusalError = (why) => {
     let error;
@@ -581,6 +583,20 @@ async function* streamAny(opts) {
 
   for (let round = 0; round < ROUNDS; round += 1) {
     const keys = await getApiKeys(userId, provider, { free: freeModel });
+
+    // Off on every key asked, and the rest of the person's own only resting: one of them may have it on.
+    if (modelOff && !keys.some((one) => !one.shared && !gaveUp.has(one.key))) {
+      const until = keyRestingUntil(userId, provider, { free: freeModel, own: true });
+      const left = until == null ? Infinity : until - Date.now();
+      if (left > MAX_WAIT_MS || round >= ROUNDS - 1 || deadline - Date.now() - left < MIN_ATTEMPT_MS) {
+        othersBack = until;
+        break;
+      }
+      yield { type: 'notice', text: `${label}: this model is turned off on one of your keys, and the others are rate limited. Waiting ${Math.ceil(left / 1000)}s.` };
+      await wait(Math.max(0, left), signal);
+      liftKeyRest(userId, provider, until);
+      continue;
+    }
 
     if (!keys.length) {
       // Nothing usable. Whether that is a missing key or a resting one changes
@@ -788,15 +804,15 @@ async function* streamAny(opts) {
         if (kind === 'UNAVAILABLE') {
           // Turned off: hidden from the picker until the catalogue is next read — for this key's owner, or for everyone on the shared one.
           if (why === 'off') await (shared ? noteModelOff(provider, entry.model) : noteModelsOff(userId, provider, key, [entry.model], { add: true })).catch(() => {});
+          if (why !== 'off' || emitted.text) throw unavailableError(why);
           // Off for this key's account; another of the person's own may be another account's, and have it on. The
           // deployment's is not asked in its place: it is everyone's day (review N-7). A paused tier is everybody's.
-          if (why === 'off' && !emitted.text && keys.slice(position + 1).some((next) => !next.shared && !gaveUp.has(next.key))) {
-            gaveUp.add(key);
-            modelOff = true;
+          gaveUp.add(key);
+          modelOff = true;
+          if (keys.slice(position + 1).some((next) => !next.shared && !gaveUp.has(next.key))) {
             yield { type: 'notice', text: `${label}: this model is turned off on ${which}, trying the next one.` };
-            break;
           }
-          throw unavailableError(why);
+          break;
         }
 
         // Refused for something other than the key (classify's REFUSED): no rest and no dead key —
@@ -924,8 +940,15 @@ async function* streamAny(opts) {
   // part worth changing, so it is reported the way that lets the turn change it.
   // An own key refused for something it can be put right: what to do, in plain words.
   if (ownRefusal) throw refusalError(ownRefusal);
-  if (modelOff) throw unavailableError('off');
   if (lastUpstream) throw upstreamError(lastUpstream, lastOverloaded);
+  // Off on one key, and the others held back by what lifts on its own: that is what there is to wait for.
+  if (modelOff) {
+    const stored = freeModel ? await keyFreeUntil(userId, provider).catch(() => null) : null;
+    if (stored != null) hold(new Date(stored), providerEntry(provider)?.limits?.resetsAt ?? null);
+    if (held && (othersBack == null || held.until.getTime() <= othersBack + 60_000)) throw heldError();
+    if (othersBack != null) throw Object.assign(new Error(`${label}: this model is turned off on one of your keys, and the others are rate limited until ${new Date(othersBack).toISOString()}.`), { code: 'rate_limited' });
+    throw unavailableError('off');
+  }
   // Every key held back by a limit that lifts on its own, and by nothing else.
   if (held && !otherRefusal) throw heldError();
   if (expiredKey && !otherRefusal) throw expiredError();
