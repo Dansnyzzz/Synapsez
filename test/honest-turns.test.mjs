@@ -585,7 +585,7 @@ section('no path from a provider\'s error to a person carries the provider\'s ow
     const lines = [];
     const warn = console.warn;
     console.warn = (...args) => lines.push(args.map(String).join(' '));
-    servers.openrouter.queue({ refuse: { status: 400, body: { error: { code: 400, message: `${VENDOR} ${'.'.repeat(261)} key sk-or-v1-${'a1B2'.repeat(16)}` } } } });
+    servers.openrouter.queue({ refuse: { status: 400, body: { error: { code: 400, message: `${VENDOR} ${'.'.repeat(257)} key sk-or-v1-${'a1B2'.repeat(16)}` } } } });
     await call({ userId: mover.id, entry: freeEntry('openrouter') });
     console.warn = warn;
     check('  the log has what it said, short, with no key in it', lines.some((line) => line.includes('a provider did not answer') && line.includes(VENDOR) && !line.includes('a1B2a1B2')), lines.find((line) => line.includes(VENDOR)) || '');
