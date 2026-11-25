@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { normaliseStop, refusalDetail } from './stop.js';
+import { normaliseStop, refusalDetail, callsMayRun } from './stop.js';
 import { answeredBy } from './answered.js';
 import { EFFORTS } from './openaiCompatible.js';
 
@@ -81,6 +81,20 @@ function withCachePoint(out) {
   return copy;
 }
 
+// Claude's own record of a turn as it may be sent back, or null for one that has to be built from its words. Every `tool_use`
+// needs its result, and only the calls the turn kept have one: a reply that ended early keeps none of its calls (stop.js), and
+// a record that still held one is refused with a 400 on every turn after it (1.36.0, Task 2c, review I-1). So it is put right
+// on the way out, for the conversations already stored that way. A turn may not end in thinking.
+function replayable(m) {
+  const blocks = m.raw?.anthropic;
+  if (!Array.isArray(blocks) || !blocks.length) return null;
+  const kept = new Set((m.toolCalls || []).map((call) => call.id));
+  const sent = blocks.filter((block) => block?.type !== 'tool_use' || kept.has(block.id));
+  if (sent.length === blocks.length) return blocks;
+  while (sent.length && /^(?:redacted_)?thinking$/.test(sent[sent.length - 1]?.type)) sent.pop();
+  return sent.length ? sent : null;
+}
+
 function toMessages(messages) {
   const out = [];
   for (const m of messages) {
@@ -90,8 +104,9 @@ function toMessages(messages) {
       const content = [...attachmentBlocks(m.parts || []), { type: 'text', text: m.text || '' }];
       out.push({ role: 'user', content: content.filter((b) => b.type !== 'text' || b.text) });
     } else if (m.role === 'assistant') {
-      if (m.raw?.anthropic?.length) {
-        out.push({ role: 'assistant', content: m.raw.anthropic });
+      const record = replayable(m);
+      if (record) {
+        out.push({ role: 'assistant', content: record });
       } else {
         const content = [];
         if (m.text) content.push({ type: 'text', text: m.text });
@@ -251,9 +266,10 @@ async function* relay(stream, onFirst) {
 
 /** The closing half: the finished message as a `done` event. */
 async function* finish(final, model) {
-  const toolCalls = final.content
-    .filter((b) => b.type === 'tool_use')
-    .map((b) => ({ id: b.id, name: b.name, input: b.input ?? {} }));
+  const stop = normaliseStop(final.stop_reason, refusalDetail(final.stop_details));
+  const whole = callsMayRun(stop.kind);
+  const called = final.content.filter((b) => b.type === 'tool_use');
+  const toolCalls = whole ? called.map((b) => ({ id: b.id, name: b.name, input: b.input ?? {} })) : [];
 
   const answered = answeredBy(model, { model: final.model });
   yield {
@@ -268,10 +284,11 @@ async function* finish(final, model) {
      * content at all, which is precisely why it has to be said out loud: the
      * turn otherwise "succeeds" and leaves an empty message on screen.
      */
-    stop: normaliseStop(final.stop_reason, refusalDetail(final.stop_details)),
+    stop,
     ...(answered ? { answeredBy: answered } : {}),
     toolCalls,
-    raw: { anthropic: final.content },
+    // Its record goes with its calls: one that holds a call nothing will answer cannot be sent back.
+    ...(whole || !called.length ? { raw: { anthropic: final.content } } : {}),
     /**
      * `input` stays the **whole** prompt, cached parts included, because that is
      * what the context gauge and the compaction trigger read: how much of the

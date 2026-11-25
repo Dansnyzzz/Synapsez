@@ -692,7 +692,7 @@ export async function* streamOpenAICompatible({
     // Stored with the assistant turn and replayed on the next step — see
     // `replayReasoning`. Only where it can be replayed, and only when there is any.
     // Kept under `openrouter`: the key stored turns already carry, and `toMessages` reads.
-    ...(replays && details.length ? { raw: { openrouter: { reasoningDetails: details } } } : {}),
+    ...(replays && details.length && (whole || !toolCalls.length) ? { raw: { openrouter: { reasoningDetails: details } } } : {}),
   };
 }
 

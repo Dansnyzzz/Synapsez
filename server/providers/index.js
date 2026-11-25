@@ -1139,8 +1139,13 @@ export async function* streamCompletion(opts) {
 const toldBefore = (failure) => ({ ...(failure.usage ? { usage: failure.usage } : {}), ...(failure.answeredBy ? { answeredBy: failure.answeredBy } : {}) });
 
 // A reply its provider ended for a reason of its own may hold calls that did not arrive whole: none of them is run, by the turn or
-// by anything else that reads one (Task 2c). Here, so no caller has to know.
-const withRunnableCalls = (done) => (done.toolCalls?.length && done.stop && !callsMayRun(done.stop.kind) ? { ...done, toolCalls: [] } : done);
+// by anything else that reads one (Task 2c). Here, so no caller has to know. The provider's own record of the reply goes with
+// them: it holds the calls too, and sent back with nothing to answer them it is refused for ever (review I-1).
+function withRunnableCalls(done) {
+  if (!done.toolCalls?.length || !done.stop || callsMayRun(done.stop.kind)) return done;
+  const { raw: _raw, ...rest } = done;
+  return { ...rest, toolCalls: [] };
+}
 
 /**
  * One attempt's events with the shield's placeholders given back (PRV-003): the

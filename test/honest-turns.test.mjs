@@ -439,6 +439,93 @@ section('the providers with an adapter of their own: the same rule');
   }
 }
 
+section('the request that follows a reply whose calls were dropped (review I-1)');
+{
+  const sseOf = (events) => new Response(events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  // Claude: some words, a call, and the reply declined ("stop_reason": "refusal") — its own record still holds the call.
+  const claudeReply = (blocks, stop_reason) => [
+    ['message_start', { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 9, output_tokens: 1 } } }],
+    ...blocks.flatMap((block, index) => [
+      ['content_block_start', { type: 'content_block_start', index, content_block: block.type === 'text' ? { type: 'text', text: '' } : block.type === 'thinking' ? { type: 'thinking', thinking: '', signature: '' } : { ...block, input: {} } }],
+      ['content_block_delta', { type: 'content_block_delta', index, delta: block.type === 'text' ? { type: 'text_delta', text: block.text } : block.type === 'thinking' ? { type: 'thinking_delta', thinking: block.thinking } : { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } }],
+      ...(block.type === 'thinking' ? [['content_block_delta', { type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: 'sig' } }]] : []),
+      ['content_block_stop', { type: 'content_block_stop', index }],
+    ]),
+    ['message_delta', { type: 'message_delta', delta: { stop_reason, stop_sequence: null }, usage: { output_tokens: 7 } }],
+    ['message_stop', { type: 'message_stop' }],
+  ];
+  const use = { type: 'tool_use', id: 'toolu_1', name: 'web_search', input: { query: 'x' } };
+  const words = { type: 'text', text: 'Let me look.' };
+  const thought = { type: 'thinking', thinking: 'Hm.' };
+  const anthropic = { base: 'https://api.anthropic.com', script: [], sent: [], async handle(url, init) { this.sent.push(JSON.parse(String(init.body))); return sseOf(this.script.length > 1 ? this.script.shift() : this.script[0]); } };
+  const openai = fakeOpenAI({ base: 'https://api.openai.com/v1' });
+  const router = fakeOpenAI({ base: BASE.openrouter });
+  const google = fakeGoogle({});
+  const restore = serve([anthropic, openai, router, google]);
+  // A request no provider refuses: every call in it has its result, and every result its call.
+  const unanswered = (sent) => {
+    const calls = [];
+    const results = [];
+    const walk = (node) => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node || typeof node !== 'object') return;
+      if (node.type === 'tool_use') calls.push(node.id);
+      if (node.tool_use_id) results.push(node.tool_use_id);
+      if (Array.isArray(node.tool_calls)) calls.push(...node.tool_calls.map((c) => c.id));
+      if (node.tool_call_id) results.push(node.tool_call_id);
+      if (node.functionCall) calls.push(node.functionCall.name);
+      if (node.functionResponse) results.push(node.functionResponse.name);
+      Object.values(node).forEach(walk);
+    };
+    walk({ messages: sent?.messages, contents: sent?.contents });
+    return calls.filter((id) => !results.includes(id));
+  };
+  try {
+    const user = await newUser({ anthropic: 'sk-ant-honest', openai: 'sk-honest-openai', openrouter: KEYS.openrouter, google: KEYS.google });
+    await listed('openrouter/lab/declining');
+    const call_ = [chunk({ role: 'assistant', content: 'Let me look.', reasoning_details: [{ type: 'reasoning.text', text: 'Hm.', index: 0 }] }), chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'web_search', arguments: '{"query":"x"}' } }] }), chunk({}, 'content_filter'), '[DONE]'];
+    const fnCall = { candidates: [{ content: { role: 'model', parts: [{ text: 'Let me look.' }, { functionCall: { name: 'web_search', args: { query: 'x' } }, thoughtSignature: 'sig' }] }, finishReason: 'SAFETY' }], usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 3 } };
+    const plain = { candidates: [{ content: { role: 'model', parts: [{ text: 'Hello.' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 3 } };
+    const adapters = {
+      anthropic: { model: 'anthropic/claude-opus-5', first: () => (anthropic.script = [claudeReply([thought, words, use], 'refusal'), claudeReply([{ type: 'text', text: 'Hello.' }], 'end_turn')]), sent: () => anthropic.sent.at(-1) },
+      openai: { model: 'openai/gpt-5-mini', first: () => openai.queue({ chunks: call_ }, WHOLE), sent: () => openai.chats().at(-1)?.body },
+      openrouter: { model: 'openrouter/lab/declining', first: () => router.queue({ chunks: call_ }, WHOLE), sent: () => router.chats().at(-1)?.body },
+      google: { model: 'google/gemini-flash-latest', first: () => google.queue({ chunks: [fnCall] }, { chunks: [plain] }), sent: () => google.chats().at(-1)?.body },
+    };
+    for (const [id, adapter] of Object.entries(adapters)) {
+      adapter.first();
+      const run = await turn({ user, model: adapter.model });
+      const kept = run.stored.at(-1);
+      check(`${id}: a reply declined with a call in it keeps the words, no call, and no record of one`, run.stored.length === 1 && kept?.text === 'Let me look.' && kept.toolCalls.length === 0 && !JSON.stringify(kept.raw ?? null).includes('tool_use') && kept.raw?.openrouter === undefined, JSON.stringify([run.error?.message, kept?.toolCalls, kept?.raw]));
+      await store.appendMessage(user.id, run.chatId, { id: `m-honest-follow-${id}`, role: 'user', text: 'And then?' });
+      await runAgent({ userId: user.id, user, chatId: run.chatId, modelId: adapter.model, emit: () => true });
+      const sent = adapter.sent();
+      check(`${id}:   and the next request has no call without its result`, JSON.stringify(sent ?? '').includes('And then?') && JSON.stringify(sent).includes('Let me look.') && unanswered(sent).length === 0, JSON.stringify(unanswered(sent)));
+    }
+
+    // A conversation already stored that way: the call goes, on the way out, and the rest of the turn is sent.
+    const broken = async (raw, toolCalls = []) => {
+      chats += 1;
+      const chat = await store.createChat(user.id, { id: `c-honest-${chats}`, title: 'Stuck' });
+      await store.appendMessage(user.id, chat.id, { id: `s-${chats}-u`, role: 'user', text: 'Look it up.' });
+      await store.appendMessage(user.id, chat.id, { id: `s-${chats}-a`, role: 'assistant', text: 'Let me look.', toolCalls, raw: { anthropic: raw } });
+      if (toolCalls.length) await store.appendMessage(user.id, chat.id, { id: `s-${chats}-t`, role: 'tool', results: toolCalls.map((c) => ({ toolCallId: c.id, name: c.name, content: 'Found.' })) });
+      await store.appendMessage(user.id, chat.id, { id: `s-${chats}-u2`, role: 'user', text: 'And then?' });
+      anthropic.script = [claudeReply([{ type: 'text', text: 'Hello.' }], 'end_turn')];
+      await runAgent({ userId: user.id, user, chatId: chat.id, modelId: 'anthropic/claude-opus-5', emit: () => true });
+      return anthropic.sent.at(-1)?.messages.find((m) => m.role === 'assistant') ?? null;
+    };
+    const types = (message) => (message?.content || []).map((b) => b.type).join();
+    const signed = { ...thought, signature: 'sig' };
+    check('a conversation stored with the call is sent without it', types(await broken([words, use])) === 'text' && unanswered(anthropic.sent.at(-1)).length === 0, types(await broken([words, use])));
+    check('  nor may thinking be what it then ends on', types(await broken([signed, words, signed, use])) === 'thinking,text' && types(await broken([signed, use])) === 'text', types(await broken([signed, words, signed, use])));
+    check('  a call it kept, and answered, goes with it; only the other is left out', types(await broken([signed, words, use, { ...use, id: 'toolu_2' }], [{ id: 'toolu_2', name: 'web_search', input: {} }])) === 'thinking,text,tool_use' && unanswered(anthropic.sent.at(-1)).length === 0);
+    check('  and a whole one is sent as it was', types(await broken([signed, words, use], [{ id: 'toolu_1', name: 'web_search', input: {} }])) === 'thinking,text,tool_use');
+  } finally {
+    restore();
+  }
+}
+
 section('a message declined, inside a reply or before one: its own sentence, no other key, no other provider, no mark on the key');
 {
   const fake = fakeOpenAI({ base: BASE.openrouter });
