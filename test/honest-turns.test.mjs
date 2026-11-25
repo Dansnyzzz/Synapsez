@@ -728,7 +728,6 @@ const HOUR = 3_600_000;
 const iso = (ms) => new Date(ms).toISOString();
 const inTwoDays = Math.ceil((Date.now() + 48 * HOUR) / HOUR) * HOUR;
 const midnightUtc = (Math.floor(Date.now() / (24 * HOUR)) + 1) * 24 * HOUR;
-const nextFirst = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1);
 const refusal = (status, body, headers) => ({ refuse: { status, body, ...(headers ? { headers } : {}) } });
 
 /**
@@ -816,8 +815,8 @@ section('OpenRouter: a 402 or a 403 is read for what it says, and a good key sta
   {
     const body = with_({ limit_source: 'openrouter_key_limit', remedy_hint: VENDOR });
     const r = await refused('openrouter', refusal(402, body));
-    check('402, the key\'s own cap, no date: held until the next 00:00 UTC, and no date is put in OpenRouter\'s mouth', r.code === 'capped' && r.run.error.until === iso(midnightUtc) && /no date was given/.test(r.sentence) && /Ephapse asks again after/.test(r.sentence) && !/resets/.test(r.sentence) && plainly(r.sentence, body), r.sentence);
-    check('  its paid models are not asked again before then, here or on another instance', !r.here.paid.asked && !r.elsewhere.paid.asked && r.elsewhere.paid.code === 'capped' && plainly(r.elsewhere.paid.sentence), r.elsewhere.paid.sentence);
+    check('402, the key\'s own cap, no date: said as that, with no date put in OpenRouter\'s mouth', r.code === 'capped' && !r.run.error.until && /no date was given/.test(r.sentence) && /Ephapse asks again within an hour/.test(r.sentence) && !/resets/.test(r.sentence) && plainly(r.sentence, body), r.sentence);
+    check('  its paid models are not asked again within the hour, here or on another instance', !r.here.paid.asked && !r.elsewhere.paid.asked && r.elsewhere.paid.code === 'capped' && plainly(r.elsewhere.paid.sentence), r.elsewhere.paid.sentence);
     check('  and its free models still are', r.here.free.asked && r.elsewhere.free.asked);
     check('  a second key is asked', (await refused('openrouter', refusal(402, body), { second: true })).run.text === 'Hello there.');
   }
@@ -831,16 +830,16 @@ section('OpenRouter: a 402 or a 403 is read for what it says, and a good key sta
   for (const [source, scope, why] of [['openrouter_guardrail_budget', 'member', 'budget'], ['openrouter_workspace_budget', 'workspace', 'budget'], ['openrouter_key_limit', 'key_limit', 'own spending limit']]) {
     const at = (resets_at) => ({ error: { ...BUDGET.error, metadata: { ...BUDGET.error.metadata, limit_source: source, scope, resets_at } } });
     const dated = await refused('openrouter', refusal(403, at(iso(inTwoDays))));
-    check(`403, ${source} (DOCS): spent until resets_at, and said so`, dated.requests === 1 && dated.code === 'capped' && dated.run.error.until === iso(inTwoDays) && dated.sentence.includes(`resets ${iso(inTwoDays)}`) && dated.sentence.includes(why) && plainly(dated.sentence, BUDGET), dated.sentence);
-    check('  not asked before then, here or elsewhere, and the key is not refused: its free models answer', !dated.here.paid.asked && !dated.elsewhere.paid.asked && dated.here.free.asked && dated.elsewhere.free.asked, JSON.stringify(dated.elsewhere));
+    check(`403, ${source} (DOCS): its reset is said, and that a raise is asked about within the hour`, dated.requests === 1 && dated.code === 'capped' && dated.run.error.until === iso(inTwoDays) && dated.sentence.includes(`resets ${iso(inTwoDays)}; if it is raised sooner, Ephapse asks again within an hour.`) && dated.sentence.includes(why) && plainly(dated.sentence, BUDGET), dated.sentence);
+    check('  not asked within the hour, here or elsewhere, and the key is not refused: its free models answer', !dated.here.paid.asked && !dated.elsewhere.paid.asked && dated.here.free.asked && dated.elsewhere.free.asked, JSON.stringify(dated.elsewhere));
     const never = await refused('openrouter', refusal(403, at(null)));
-    check('  a lifetime one (null) gives no date: held until the next 00:00 UTC, and none is made up', never.run.error?.until === iso(midnightUtc) && /no date was given/.test(never.sentence) && plainly(never.sentence, BUDGET), never.sentence);
+    check('  a lifetime one (null) gives no date, and none is made up', never.code === 'capped' && !never.run.error?.until && /no date was given/.test(never.sentence) && plainly(never.sentence, BUDGET), never.sentence);
   }
   {
     const past = await refused('openrouter', refusal(403, BUDGET));
-    check('  and the page\'s own date, which has passed, is none', past.run.error?.until === iso(midnightUtc) && /no date was given/.test(past.sentence), past.sentence);
+    check('  and the page\'s own date, which has passed, is none', !past.run.error?.until && /no date was given/.test(past.sentence), past.sentence);
     const far = await refused('openrouter', refusal(403, { error: { ...BUDGET.error, metadata: { ...BUDGET.error.metadata, resets_at: '2059-01-01T00:00:00.000Z' } } }));
-    check('  nor does one years away hold a key for years', Date.parse(far.run.error?.until) - Date.now() <= 33 * 24 * HOUR && /no date was given/.test(far.sentence), far.run.error?.until);
+    check('  nor one years away', far.code === 'capped' && !far.run.error?.until && /no date was given/.test(far.sentence), far.run.error?.until);
   }
   for (const [label, body, words] of [
     ['error_type content_policy_violation', with_({ error_type: 'content_policy_violation' }, 403), /a content filter flagged it/],
@@ -946,16 +945,16 @@ section('OrcaRouter: "Which 403 is it?"');
     check('402, free_quota_exhausted: not dead, and the turn may try another free model', r.run.error?.upstream === true && r.here.free.asked && r.here.paid.asked, r.sentence);
   }
   for (const [form, text] of [['as the page writes it', `token cycle spend limit reached, resets at ${iso(inTwoDays)}`], ['with a space and UTC', `token cycle spend limit reached, resets at ${iso(inTwoDays).slice(0, 19).replace('T', ' ')} UTC`], ['in another language, with the instant', `令牌周期消费额度已用尽，将于 ${iso(inTwoDays)} 重置`]]) {
-    const r = await row(`the key's recurring limit, ${form}: spent until that instant`, 403, orca('access_denied', text), {}, (one) => one.code === 'capped' && one.run.error.until === iso(inTwoDays) && one.sentence.includes(iso(inTwoDays)));
-    check('  not asked before then, here or elsewhere; its free models are', !r.here.paid.asked && !r.elsewhere.paid.asked && r.here.free.asked, JSON.stringify(r.elsewhere.paid));
+    const r = await row(`the key's recurring limit, ${form}: that instant is said`, 403, orca('access_denied', text), {}, (one) => one.code === 'capped' && one.run.error.until === iso(inTwoDays) && one.sentence.includes(`resets ${iso(inTwoDays)}; if it is raised sooner`));
+    check('  not asked within the hour, here or elsewhere; its free models are', !r.here.paid.asked && !r.elsewhere.paid.asked && r.here.free.asked, JSON.stringify(r.elsewhere.paid));
   }
-  await row('the same with no instant in it: held until the next 00:00 UTC, and no date said', 403, orca('access_denied', 'token cycle spend limit reached'), {}, (r) => r.run.error?.until === iso(midnightUtc) && /no date was given/.test(r.sentence));
+  await row('the same with no instant in it: no date said', 403, orca('access_denied', 'token cycle spend limit reached'), {}, (r) => r.code === 'capped' && !r.run.error?.until && /no date was given/.test(r.sentence));
   for (const scope of ['member', 'agent']) {
-    const r = await row(`budget_exceeded (${scope}): a month's, so until the 1st, UTC, which it did not say itself`, 403, orca('budget_exceeded', `monthly budget reached for this ${scope}`, { scope }), {}, (one) => one.code === 'capped' && one.run.error.until === iso(nextFirst) && /no date was given/.test(one.sentence) && /Ephapse asks again after/.test(one.sentence));
-    check('  not asked before then, and the key is good', !r.here.paid.asked && r.here.free.asked);
+    const r = await row(`budget_exceeded (${scope}): it gave no date, and the 1st is not said for it`, 403, orca('budget_exceeded', `monthly budget reached for this ${scope}`, { scope }), {}, (one) => one.code === 'capped' && !one.run.error.until && /no date was given/.test(one.sentence) && /Ephapse asks again within an hour/.test(one.sentence));
+    check('  not asked within the hour, and the key is good', !r.here.paid.asked && r.here.free.asked);
   }
   {
-    const r = await row('pre_consume_token_quota_failed: the key\'s own quota, a paid stop', 403, orca('pre_consume_token_quota_failed', 'token quota is not enough'), {}, (one) => one.code === 'capped' && one.run.error.until === iso(midnightUtc) && /own spending limit/.test(one.sentence));
+    const r = await row('pre_consume_token_quota_failed: the key\'s own quota, a paid stop', 403, orca('pre_consume_token_quota_failed', 'token quota is not enough'), {}, (one) => one.code === 'capped' && !one.run.error.until && /own spending limit/.test(one.sentence));
     check('  its paid models are not asked, its free ones are', !r.here.paid.asked && r.here.free.asked);
   }
   {
@@ -1019,6 +1018,103 @@ section('OrcaRouter: "Which 403 is it?"');
     const bare = await once({ refuse: { status: 429, body: undefined, headers: { 'Retry-After': '9' } } }, WHOLE);
     check('429 with no body at all: the status and Retry-After are enough', bare.run.text === 'Hello there.' && bare.run.waits.some((ms) => ms > 8_000 && ms <= 9_000), `${bare.run.waits} ${bare.run.error?.message}`);
   } finally {
+    restore();
+  }
+}
+
+section('a spent budget or limit is asked about again within the hour, and lifted as soon as there is room (review I-2)');
+{
+  const realNow = Date.now;
+  const later = (ms) => (Date.now = () => realNow() + ms);
+  const fake = fakeOpenAI({ base: BASE.openrouter });
+  const restore = serve([fake]);
+  const body = (metadata) => ({ error: { code: 403, message: VENDOR, metadata } });
+  const spent = refusal(403, body({ limit_source: 'openrouter_workspace_budget', limit_usd: 50, spend_usd: 52, resets_at: iso(inTwoDays) }));
+  const ask = async (user) => {
+    fake.seen.length = 0;
+    const run = await call({ userId: user.id, entry: paidEntry('openrouter') });
+    return { ...run, requests: fake.chats().length };
+  };
+  try {
+    const user = await newUser({ openrouter: KEYS.openrouter });
+    fake.queue(spent);
+    check('refused once, and said with its date and the hour', (await ask(user)).error?.code === 'capped');
+    const same_ = await ask(user);
+    clearKeyRest(user.id, 'openrouter');
+    const elsewhere = await ask(user);
+    check('  not asked again by the next turn, nor by another instance', same_.requests === 0 && elsewhere.requests === 0 && same_.error?.message === elsewhere.error?.message && same_.error.message.includes(iso(inTwoDays)), `${same_.requests} ${elsewhere.requests} ${elsewhere.error?.message}`);
+    later(59 * 60_000);
+    check('  nor fifty-nine minutes on', (await ask(user)).requests === 0);
+    later(61 * 60_000);
+    const hourly = await ask(user);
+    clearKeyRest(user.id, 'openrouter');
+    const after = [await ask(user), await ask(user)];
+    check('  an hour on it is asked, once: refused again, it is held for another', hourly.requests === 1 && hourly.error?.code === 'capped' && after.every((one) => one.requests === 0 && one.error?.code === 'capped'), `${hourly.requests} ${after.map((one) => one.requests)}`);
+    later(122 * 60_000);
+    fake.queue(WHOLE);
+    const raised = await ask(user);
+    check('  raised at the provider, and it answers within the hour: nothing to remove or add again', raised.text === 'Hello there.' && raised.requests === 1 && (await ask(user)).text === 'Hello there.', raised.error?.message);
+    Date.now = realNow;
+
+    // A reset sooner than the hour is when it is asked.
+    const soon = await newUser({ openrouter: KEYS.openrouter });
+    fake.queue(refusal(403, body({ limit_source: 'openrouter_guardrail_budget', resets_at: iso(realNow() + 10 * 60_000) })));
+    await ask(soon);
+    later(11 * 60_000);
+    check('a reset sooner than that is when it is asked', (await ask(soon)).requests === 1);
+    Date.now = realNow;
+
+    // A reading the app already makes: the live answer about the key, which the warning over the composer and Usage ask for.
+    const { usageReport } = await import('../server/usageReport.js');
+    const LIVE_KEY = { label: 'x', limit: 20, limit_remaining: 0, limit_reset: null, usage: 20, usage_daily: 1, usage_weekly: 1, usage_monthly: 20, is_free_tier: false, effective_budget: { scope: 'workspace', limit_usd: 50, spend_usd: 50, remaining_usd: 0, reset_interval: 'monthly', resets_at: iso(inTwoDays) } };
+    const report = (user_, data) => usageReport({ id: user_.id }, { part: 'limits', fetchImpl: async (url) => (String(url).endsWith('/key') ? new Response(JSON.stringify({ data: { ...LIVE_KEY, ...data } }), { status: 200, headers: { 'content-type': 'application/json' } }) : new Response('{}', { status: 404 })) });
+    const held = async (source) => {
+      const owner = await newUser({ openrouter: KEYS.openrouter });
+      fake.queue(refusal(403, body({ limit_source: source, resets_at: null })));
+      await ask(owner);
+      fake.queue(WHOLE);
+      return owner;
+    };
+    for (const [source, none, room] of [['openrouter_key_limit', { limit_remaining: 0, effective_budget: { ...LIVE_KEY.effective_budget, remaining_usd: 30 } }, { limit: 100, limit_remaining: 80 }], ['openrouter_workspace_budget', { limit: null, limit_remaining: null }, { effective_budget: { ...LIVE_KEY.effective_budget, limit_usd: 90, remaining_usd: 40 } }], ['openrouter_workspace_budget', { limit_remaining: 5 }, { effective_budget: null }], ['openrouter_key_limit', { limit_remaining: null }, { limit: null, limit_remaining: null }]]) {
+      const owner = await held(source);
+      later(20_000);
+      await report(owner, none);
+      const still = await ask(owner);
+      await report(owner, room);
+      const lifted = await ask(owner);
+      Date.now = realNow;
+      check(`${source}: the key's live answer with no room (${JSON.stringify(none).slice(0, 40)}…) leaves it held; with room (${JSON.stringify(room).slice(0, 40)}…) it is asked at once`, still.requests === 0 && lifted.text === 'Hello there.', `${still.requests} ${lifted.error?.message}`);
+    }
+    const early = await held('openrouter_key_limit');
+    await report(early, { limit: 100, limit_remaining: 80 });
+    check('  an answer that may be from before the refusal (it is kept some seconds) lifts nothing', (await ask(early)).requests === 0);
+    // Another key's room is not this one's.
+    const two = await newUser({ openrouter: KEYS.openrouter });
+    fake.queue(spent);
+    await ask(two);
+    await settings.noteRoom?.(two.id, 'openrouter', 'sk-or-v1-some-other', { key: true, budget: true });
+    check('  nor another key\'s', (await ask(two)).requests === 0);
+
+    // The deployment's key: one ask an hour for everybody, and not this account's business.
+    process.env.OPENROUTER_API_KEY = 'sk-or-v1-the-deployments-own';
+    process.env.FREE_TIER_ONLY = 'false';
+    try {
+      const people = [await newUser({}), await newUser({}), await newUser({})];
+      fake.queue(spent);
+      const said = [];
+      for (const person of people) said.push(await ask(person));
+      check('on the deployment\'s key it is asked once an hour for everyone', said.map((one) => one.requests).join() === '1,0,0', said.map((one) => one.requests).join());
+      check('  and nobody is told of its budget, nor to wait for it: a key of their own, or another model', said.every((one) => /^The shared key for OpenRouter cannot answer this\. Add your own key in Settings → Providers, or pick another model\.$/.test(one.error?.message || '') && plainly(one.error.message)), said.map((one) => one.error?.message).join(' | '));
+      later(61 * 60_000);
+      fake.queue(WHOLE);
+      check('  and answers everyone again within the hour of its being raised', (await ask(people[1])).text === 'Hello there.');
+    } finally {
+      Date.now = realNow;
+      delete process.env.OPENROUTER_API_KEY;
+      delete process.env.FREE_TIER_ONLY;
+    }
+  } finally {
+    Date.now = realNow;
     restore();
   }
 }

@@ -1376,9 +1376,10 @@ rather than one per turn — and the failover is announced, because a fallback n
 finds out their first key died from the bill.
 
 **A 402 or a 403 is read, not assumed.** On OpenRouter and OrcaRouter most of them say nothing of the key
-(`server/providers/registry.js`, each entry's `readsError`): a limit set on the key, or a budget, is spent until the reset
-the provider gave — kept beside the key, for paid models only, its free ones still answer — and where it
-gave none the key is asked again after the next 00:00 UTC; a balance that does not cover a model, a model
+(`server/providers/registry.js`, each entry's `readsError`): a limit set on the key, or a budget, is
+said with the reset the provider gave, if it gave one, and asked about again within the hour whatever that date is — one ask an
+hour, kept beside the key, for paid models only (its free ones still answer), and at once when the key's own live answer
+shows room; a balance that does not cover a model, a model
 not on the key's list and a permission it lacks are said as that, and the key is asked again next time. Only
 a 401 (and OrcaRouter's address list) is a refused key. Google sends no `Retry-After`: the wait, the limit and the
 model it is counted on are read from the body, only those models rest, and a limit of 0 means the model

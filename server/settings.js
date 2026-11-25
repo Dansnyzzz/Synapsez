@@ -702,8 +702,13 @@ const keyMeta = (meta = {}) => ({
   ...(typeof meta.freeUntil === 'string' && Number.isFinite(Date.parse(meta.freeUntil)) ? { freeUntil: meta.freeUntil } : {}),
   ...(Array.isArray(meta.modelsOff) && Number.isFinite(Date.parse(meta.modelsOffAt)) ? { modelsOff: meta.modelsOff.map((id) => String(id).slice(0, 120)).slice(0, 100), modelsOffAt: String(meta.modelsOffAt) } : {}),
   ...(meta.refused && ['card', 'github', 'terms'].includes(meta.refused.why) && Number.isFinite(Date.parse(meta.refused.until)) ? { refused: { why: meta.refused.why, until: String(meta.refused.until) } } : {}),
-  ...(meta.cap && ['key', 'budget'].includes(meta.cap.why) && Number.isFinite(Date.parse(meta.cap.until)) ? { cap: { why: meta.cap.why, until: String(meta.cap.until), stated: meta.cap.stated === true, free: meta.cap.free === true } } : {}),
+  ...(meta.cap === null ? { cap: null } : {}),
+  ...(meta.cap && CAPS.includes(meta.cap.why) && Number.isFinite(Date.parse(meta.cap.askAt)) && Number.isFinite(Date.parse(meta.cap.at))
+    ? { cap: { why: meta.cap.why, free: meta.cap.free === true, at: String(meta.cap.at), askAt: String(meta.cap.askAt), until: Number.isFinite(Date.parse(meta.cap.until)) ? String(meta.cap.until) : null } }
+    : {}),
 });
+// What holds a key back that is good: its own limit, or a budget it spends from.
+const CAPS = ['key', 'budget'];
 
 // A key whose provider refused its account until the account does something (a card, GitHub, the
 // API terms; providers/index.js), remembered for a day so each turn does not spend a failed
@@ -720,15 +725,26 @@ const refusedFor = (entry, { free }, now = Date.now()) => {
 // answers a key refused more than 20 times a minute with a wait of 300 s or more).
 const freeSpent = (entry, now = Date.now()) => typeof entry?.freeUntil === 'string' && Date.parse(entry.freeUntil) > now;
 
-// A key whose own spending limit, or a budget set for it, is spent (Task 2c): until the moment its provider gave, or the one this
-// app asks again at where it gave none (`stated`). Kept beside the key like the free allowance above, for the kind of model it was
-// said of: a limit on spending stops the paid ones.
-const capOn = (entry, { free }, now = Date.now()) => (entry?.cap && entry.cap.free === free && Date.parse(entry.cap.until) > now ? { why: entry.cap.why, until: Date.parse(entry.cap.until), stated: entry.cap.stated === true } : null);
+// A key whose own spending limit, or a budget set for it, is spent (Task 2c): not asked again before `askAt`, which is an hour on
+// at most whatever date its provider gave (review I-2). Such a refusal is made before any model runs and costs nothing, and a
+// limit raised at the provider has no other way to be noticed: a date, `until`, is only what is said. Kept beside the key like the
+// free allowance above, so it is one ask an hour whichever instance a turn lands on; for the kind of model it was said of, since
+// a limit on spending stops the paid ones.
+export const CAP_ASK_MS = 3_600_000;
+const capOn = (entry, { free }, now = Date.now()) => (entry?.cap && entry.cap.free === free && Date.parse(entry.cap.askAt) > now ? { why: entry.cap.why, askAt: Date.parse(entry.cap.askAt), until: entry.cap.until ? Date.parse(entry.cap.until) : null } : null);
 
-/** The first of this account's own caps to come back, for a free model or a paid one, or null. */
+/** The first of this account's own caps to be asked about again, for a free model or a paid one, or null. */
 export async function keyCap(userId, provider, { free = false } = {}) {
   const caps = keyList(await storedKeys(userId), provider).map((entry) => capOn(entry, { free })).filter((cap) => cap !== null);
-  return caps.length ? caps.reduce((a, b) => (b.until < a.until ? b : a)) : null;
+  return caps.length ? caps.reduce((a, b) => (b.askAt < a.askAt ? b : a)) : null;
+}
+
+// Room on a key that was held back, as its provider's own live answer about it shows (usageReport.js, which asks for it anyway):
+// the mark goes, and it is asked at once. Not by an answer from before the refusal: those are kept for some seconds.
+const ROOM_AFTER_MS = 15_000;
+export async function noteRoom(userId, provider, key, room) {
+  const cap = keyList(await storedKeys(userId), provider).find((held) => decryptSecret(held.cipher, providerKeyContext(userId, provider)) === key)?.cap;
+  if (cap && room[cap.why] && Date.now() - Date.parse(cap.at) >= ROOM_AFTER_MS) await setKeyMeta(userId, provider, key, { cap: null });
 }
 
 /** When the first of this account's own keys whose free allowance is spent comes back, or null. */

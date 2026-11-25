@@ -556,6 +556,30 @@ export async function clearSpent(provider) {
   return true;
 }
 
+// The deployment key out of its own spending limit, or of a budget (Task 2c): when it is next asked, for free models and paid ones
+// apart. Against a hash of the key, in the database, so it is one ask an hour and not one for every account and instance.
+const CAPPED_SETTING = 'deployment_key_capped';
+
+export async function markKeyCapped(provider, key, { free, askAt }) {
+  try {
+    const store = getStore();
+    const held = (await store.getSetting(CAPPED_SETTING)) || {};
+    const mark = held?.[provider]?.hash === keyHash(key) ? held[provider] : { hash: keyHash(key) };
+    await store.setSetting(CAPPED_SETTING, { ...held, [provider]: { ...mark, [free ? 'free' : 'paid']: new Date(askAt).toISOString() } });
+  } catch (err) {
+    if (!noDatabase(err)) log.warn('free tier: a capped deployment key was not noted', { provider, error: String(err?.message || err).slice(0, 160) });
+  }
+}
+
+export async function keyCapped(provider, key, { free }) {
+  try {
+    const mark = (await getStore().getSetting(CAPPED_SETTING))?.[provider];
+    return mark?.hash === keyHash(key) && Date.parse(String(mark[free ? 'free' : 'paid'] ?? '')) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
 // Whether the mark now holds the key back for everyone.
 export async function providerSpent(provider, { key, until, stated = false }) {
   if (!PROVIDER_TIERS[provider] || !key) return false;

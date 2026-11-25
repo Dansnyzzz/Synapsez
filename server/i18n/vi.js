@@ -1026,6 +1026,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     'Model từ chối yêu cầu này. Đừng gửi lại y nguyên: hãy diễn đạt khác đi, hoặc dùng model khác.',
   "This request may cost more than the credit on the user's key covers. Make it smaller, or tell the user to add credit.":
     'Yêu cầu này có thể tốn hơn số credit trên key của người dùng. Hãy làm nhỏ lại, hoặc nói người dùng nạp credit.',
+  'This model cannot be answered with the shared key. Use another model, or tell the user to add their own key in Settings → Providers.':
+    'Key dùng chung không trả lời được bằng model này. Hãy dùng model khác, hoặc nói người dùng thêm key riêng trong Cài đặt → Nhà cung cấp.',
   "The spending limit on the user's key is reached. Use another model, or tell the user to check the key's limit on its provider's site.":
     'Key của người dùng đã chạm giới hạn chi tiêu. Hãy dùng model khác, hoặc nói người dùng kiểm tra giới hạn của key trên trang của nhà cung cấp.',
   "The user's key has no credit for this model. Use a free model, or tell the user it needs credit.":
@@ -1052,14 +1054,16 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     'Model từ chối trả lời yêu cầu này qua {0}. Hãy diễn đạt khác đi, hoặc chọn model khác.',
   '{0} declined this message: a content filter flagged it. Change what it says, or pick another model.':
     '{0} từ chối tin nhắn này: bộ lọc nội dung đã gắn cờ. Hãy đổi nội dung, hoặc chọn model khác.',
-  '{0}: this key has reached its own spending limit, which resets {1}. Raised before then, the key is asked again once it is removed and added again in Settings → Providers.':
-    '{0}: key này đã chạm giới hạn chi tiêu riêng của nó, giới hạn được đặt lại lúc {1}. Nếu bạn nâng giới hạn trước lúc đó, hãy xoá key rồi thêm lại trong Cài đặt → Nhà cung cấp để dùng ngay.',
-  '{0}: this key has reached its own spending limit, and no date was given for it. Raise it on {1}. Ephapse asks again after {2}, or as soon as this key is removed and added again in Settings → Providers.':
-    '{0}: key này đã chạm giới hạn chi tiêu riêng của nó, và không có ngày đặt lại. Hãy nâng giới hạn trên {1}. Ephapse sẽ hỏi lại sau {2}, hoặc ngay khi bạn xoá key này rồi thêm lại trong Cài đặt → Nhà cung cấp.',
-  '{0}: the budget this key spends from is used up. It resets {1}, unless whoever set it raises it.':
-    '{0}: ngân sách mà key này dùng đã hết. Ngân sách được đặt lại lúc {1}, trừ khi người đặt nâng lên.',
-  '{0}: the budget this key spends from is used up, and no date was given for it. Whoever set it can raise it. Ephapse asks again after {1}.':
-    '{0}: ngân sách mà key này dùng đã hết, và không có ngày đặt lại. Người đặt ngân sách có thể nâng lên. Ephapse sẽ hỏi lại sau {1}.',
+  '{0}: this key has reached its own spending limit. It resets {1}; if it is raised sooner, Ephapse asks again within an hour.':
+    '{0}: key này đã chạm giới hạn chi tiêu riêng của nó. Giới hạn được đặt lại lúc {1}; nếu được nâng sớm hơn, Ephapse sẽ hỏi lại trong vòng một giờ.',
+  '{0}: this key has reached its own spending limit, and no date was given for it. Raise it on {1}: Ephapse asks again within an hour.':
+    '{0}: key này đã chạm giới hạn chi tiêu riêng của nó, và không có ngày đặt lại. Hãy nâng giới hạn trên {1}: Ephapse sẽ hỏi lại trong vòng một giờ.',
+  '{0}: the budget this key spends from is used up. It resets {1}; if it is raised sooner, Ephapse asks again within an hour.':
+    '{0}: ngân sách mà key này dùng đã hết. Ngân sách được đặt lại lúc {1}; nếu được nâng sớm hơn, Ephapse sẽ hỏi lại trong vòng một giờ.',
+  '{0}: the budget this key spends from is used up, and no date was given for it. Whoever set it can raise it: Ephapse asks again within an hour.':
+    '{0}: ngân sách mà key này dùng đã hết, và không có ngày đặt lại. Người đặt ngân sách có thể nâng lên: Ephapse sẽ hỏi lại trong vòng một giờ.',
+  'The shared key for {0} cannot answer this. Add your own key in Settings → Providers, or pick another model.':
+    'Key dùng chung cho {0} không trả lời được yêu cầu này. Hãy thêm key của bạn trong Cài đặt → Nhà cung cấp, hoặc chọn model khác.',
   '{0}: the balance on this account is below zero, which stops its free models too. Add credit there.':
     '{0}: số dư của tài khoản này đang âm nên cả model miễn phí cũng bị dừng. Hãy nạp credit ở đó.',
   'The credit on {0} does not cover this model. Add credit there, or pick a free model.':

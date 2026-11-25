@@ -125,6 +125,7 @@ export function modelFailure(err) {
   // Its code goes with it: a loop that would try the next one stops on it.
   if (err?.code === 'declined') return Object.assign(new Error('The model declined this request. Do not send it again as it is: say it another way, or use another model.'), { code: 'declined' });
   if (err?.code === 'too_costly') return new Error("This request may cost more than the credit on the user's key covers. Make it smaller, or tell the user to add credit.");
+  if (err?.code === 'shared_key') return new Error('This model cannot be answered with the shared key. Use another model, or tell the user to add their own key in Settings → Providers.');
   if (err?.code === 'capped') return new Error("The spending limit on the user's key is reached. Use another model, or tell the user to check the key's limit on its provider's site.");
   if (err?.code === 'model_not_yet') return new Error('This model is not available right now. Use another model.');
   if (err?.code === 'refused_credits' || err?.code === 'refused_payment') return new Error("The user's key has no credit for this model. Use a free model, or tell the user it needs credit.");

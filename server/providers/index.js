@@ -16,12 +16,13 @@ import {
   noteModelsOff,
   keyFreeUntil,
   keyCap,
+  CAP_ASK_MS,
 } from '../settings.js';
 import { resolveModel, PROVIDERS, isFreeEntry } from './catalog.js';
 import { providerEntry, readRefusal, resetMoment, statedWait, statusIn } from './registry.js';
 import { readGoogleError } from './googleErrors.js';
 import { normaliseStop, callsMayRun } from './stop.js';
-import { freeTierOnly, takeProviderCall, providerSpent, markKeyRefused, REFUSAL_HOLD_MS } from '../freeTier.js';
+import { freeTierOnly, takeProviderCall, providerSpent, markKeyRefused, REFUSAL_HOLD_MS, markKeyCapped, keyCapped } from '../freeTier.js';
 import { noteModelOff } from '../providerLive.js';
 import { log } from '../util/trace.js';
 import { startChatSpan } from '../util/genaiSpan.js';
@@ -287,7 +288,8 @@ const TRANSIENT =
  *                    tier paused ('paused'): said at once, and the turn may move model.
  * - `DECLINED`     — this message, by a filter, the model or a rule of the account's, or this one
  *                    request for its cost. The same by any key or provider: never asked again.
- * - `CAPPED`       — a limit set on the key, or a budget, is spent `until`. The key is good.
+ * - `CAPPED`       — a limit set on the key, or a budget, is spent: `until`, where its provider gave a date,
+ *                    is what is said; the key is good, and asked again within the hour (settings.js).
  * - `UNPAID`       — a 402 that names no cause: this key's paid models are done, not its free ones.
  *
  * What failed inside a reply (`inStream`, stop.js `brokenStream`) is read by what is in its body
@@ -307,9 +309,8 @@ export function classify(error, provider = null, model = null) {
   const reading = provider === 'google' ? readGoogleError(error, model) : readRefusal(provider, inside ? 0 : status, refusalBody(error), { get: (name) => headerOf(error, name) });
   if (reading?.kind === 'declined') return { kind: 'DECLINED', retryAfterMs: null, why: reading.why, ...(reading.code ? { code: reading.code } : {}) };
   if (reading?.kind === 'capped') {
-    // The moment it gave, else the boundary its entry names, where it is asked again.
-    const until = reading.until ?? resetMoment(providerEntry(provider)?.limits?.resetsAt ?? '00:00Z').getTime();
-    return { kind: 'CAPPED', retryAfterMs: Math.max(1, until - Date.now()), why: reading.why, until, stated: !!reading.stated, ...(reading.code ? { code: reading.code } : {}) };
+    const askIn = Math.max(1, Math.min(CAP_ASK_MS, (reading.until ?? Infinity) - Date.now()));
+    return { kind: 'CAPPED', retryAfterMs: askIn, why: reading.why, ...(reading.stated ? { until: reading.until, stated: true } : {}), ...(reading.code ? { code: reading.code } : {}) };
   }
   if (reading?.kind === 'unpaid') return { kind: 'UNPAID', retryAfterMs: null };
   if (reading?.kind === 'refused' && reading.why) return { kind: 'REFUSED', retryAfterMs: null, why: reading.why, ...(reading.code ? { code: reading.code } : {}), ...(reading.freeToo ? { freeToo: true } : {}) };
@@ -565,19 +566,30 @@ async function* streamAny(opts) {
   let modelOff = false;
   let othersBack = null;
   let expiredKey = false;
-  // A limit set on an own key, or a budget, that is spent: what is said when no other key of theirs answered.
+  // A limit set on an own key, or a budget, that is spent: what is said when no other key of theirs answered. The date is the
+  // provider's, where it gave one; the hour is when it is asked again, whatever date that is.
   let capped = null;
-  const cap = (until, why, stated) => {
-    if (!capped || until < capped.until) capped = { until, why, stated };
+  const cap = (found) => {
+    if (!capped || found.askAt < capped.askAt) capped = found;
   };
   const capError = () => {
-    const at = new Date(capped.until).toISOString();
+    const at = capped.until ? new Date(capped.until).toISOString() : null;
     let error;
-    if (capped.why === 'key' && capped.stated) error = new Error(`${label}: this key has reached its own spending limit, which resets ${at}. Raised before then, the key is asked again once it is removed and added again in Settings → Providers.`);
-    else if (capped.why === 'key') error = new Error(`${label}: this key has reached its own spending limit, and no date was given for it. Raise it on ${label}. Ephapse asks again after ${at}, or as soon as this key is removed and added again in Settings → Providers.`);
-    else if (capped.stated) error = new Error(`${label}: the budget this key spends from is used up. It resets ${at}, unless whoever set it raises it.`);
-    else error = new Error(`${label}: the budget this key spends from is used up, and no date was given for it. Whoever set it can raise it. Ephapse asks again after ${at}.`);
-    return Object.assign(error, { code: 'capped', until: at });
+    if (capped.why === 'key' && at) error = new Error(`${label}: this key has reached its own spending limit. It resets ${at}; if it is raised sooner, Ephapse asks again within an hour.`);
+    else if (capped.why === 'key') error = new Error(`${label}: this key has reached its own spending limit, and no date was given for it. Raise it on ${label}: Ephapse asks again within an hour.`);
+    else if (at) error = new Error(`${label}: the budget this key spends from is used up. It resets ${at}; if it is raised sooner, Ephapse asks again within an hour.`);
+    else error = new Error(`${label}: the budget this key spends from is used up, and no date was given for it. Whoever set it can raise it: Ephapse asks again within an hour.`);
+    return Object.assign(error, { code: 'capped', ...(at ? { until: at } : {}) });
+  };
+  // What was said of the deployment's key is not this account's business: only that it cannot answer, and what they can do.
+  const sharedError = () => Object.assign(new Error(`The shared key for ${label} cannot answer this. Add your own key in Settings → Providers, or pick another model.`), { code: 'shared_key' });
+  // A key out of a limit of its own, or a budget: kept, so nobody asks before the hour is up — beside an own key, or for everyone on the deployment's.
+  const keepCap = async (key, shared, verdict) => {
+    const askAt = Date.now() + verdict.retryAfterMs;
+    if (shared) return markKeyCapped(provider, key, { free: freeModel, askAt });
+    const found = { why: verdict.why, until: verdict.until ?? null, askAt };
+    cap(found);
+    return setKeyMeta(userId, provider, key, { cap: { why: found.why, free: freeModel, at: new Date().toISOString(), askAt: new Date(askAt).toISOString(), until: found.until ? new Date(found.until).toISOString() : null } }).catch(() => {});
   };
   // The deployment key's own refusals that another key would not meet: said as what the person can do.
   let sharedRefusal = null;
@@ -693,8 +705,8 @@ async function* streamAny(opts) {
       const until = keyRestingUntil(userId, provider, { free: freeModel, model: entry.model });
       // A limit set on a key of theirs, or a budget, kept beside it as spent (Task 2c): said as that, unless another comes back sooner.
       const stopped = await keyCap(userId, provider, { free: freeModel }).catch(() => null);
-      if (stopped && (until == null || stopped.until <= until + 60_000)) cap(stopped.until, stopped.why, stopped.stated);
-      if (capped && (until == null || capped.until <= until + 60_000)) throw capError();
+      if (stopped) cap(stopped);
+      if (capped && (until == null || capped.askAt <= until + 60_000)) throw capError();
       // A free allowance kept beside a key as spent (another instance was told so): said as that,
       // and not asked again before it comes back.
       const stored = freeModel ? await keyFreeUntil(userId, provider).catch(() => null) : null;
@@ -759,6 +771,12 @@ async function* streamAny(opts) {
         gaveUp.add(key);
         otherRefusal = true;
         refused = 'the deployment key serves free models only — add your own key in Settings → Providers for this one';
+        continue;
+      }
+      // Out of a limit of its own when it was last asked, within the hour (freeTier.js).
+      if (shared && (await keyCapped(provider, key, { free: freeModel }))) {
+        gaveUp.add(key);
+        sharedRefusal = 'capped';
         continue;
       }
       // From here the deployment pays, and the turn's own limits for that apply (agent.js).
@@ -903,7 +921,8 @@ async function* streamAny(opts) {
          */
         if (emitted.words || failure.ended) {
           log.warn('an answer was cut off', { provider, kind, ended: failure.ended || null, status: Number(failure.status) || null });
-          if ((kind === 'RATE_LIMITED' || kind === 'CAPPED') && retryAfterMs != null) markKeyLimited(userId, provider, index, Date.now() + retryAfterMs, kind === 'CAPPED' ? { free: freeModel, paid: !freeModel } : only);
+          if (kind === 'RATE_LIMITED' && retryAfterMs != null) markKeyLimited(userId, provider, index, Date.now() + retryAfterMs, only);
+          if (kind === 'CAPPED') await keepCap(key, shared, verdict);
           throw cutOffError(failure, verdict);
         }
 
@@ -957,20 +976,13 @@ async function* streamAny(opts) {
         }
 
         /*
-         * A limit somebody set on this key, or a budget, is spent: the key is good, and is not asked again before the moment its
-         * provider gave (or the one this app picked, where it gave none). For the kind of model it was said of: a limit on
-         * spending stops the paid ones. Kept beside an own key, so no other instance asks either.
+         * A limit somebody set on this key, or a budget, is spent: the key is good, and is asked again within the hour. For the kind
+         * of model it was said of: a limit on spending stops the paid ones.
          */
         if (kind === 'CAPPED') {
           gaveUp.add(key);
-          markKeyLimited(userId, provider, index, comesBack, { free: freeModel, paid: !freeModel });
-          if (shared) {
-            otherRefusal = true;
-            refused = `${which} was refused`;
-          } else {
-            cap(comesBack, why, !!stated);
-            await setKeyMeta(userId, provider, key, { cap: { why, until: new Date(comesBack).toISOString(), stated: !!stated, free: freeModel } }).catch(() => {});
-          }
+          if (shared) sharedRefusal = 'capped';
+          await keepCap(key, shared, verdict);
           yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
           break;
         }
@@ -1087,9 +1099,9 @@ async function* streamAny(opts) {
   // A limit set on their own key is what there is to raise or wait for, whatever else a key said: one met on this request, or on an
   // earlier one, which left that key out of those asked.
   const stopped = capped ? null : await keyCap(userId, provider, { free: freeModel }).catch(() => null);
-  if (stopped) cap(stopped.until, stopped.why, stopped.stated);
+  if (stopped) cap(stopped);
   if (capped) throw capError();
-  if (sharedRefusal) throw refusalError(sharedRefusal, true);
+  if (sharedRefusal) throw sharedRefusal === 'billing' ? refusalError(sharedRefusal, true) : sharedError();
   // Off on one key, and the others held back by what lifts on its own: that is what there is to wait for.
   if (modelOff) {
     // Limited again after a wait: the loop ended with nobody having looked.

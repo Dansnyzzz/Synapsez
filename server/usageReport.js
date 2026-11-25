@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
-import { getApiKeys, providerStatus, keyEntries, setKeyMeta, noteModelsOff } from './settings.js';
+import { getApiKeys, providerStatus, keyEntries, setKeyMeta, noteModelsOff, noteRoom } from './settings.js';
 import { limitFor } from './usage.js';
 import { withMarkup } from './pricing.js';
 import { usageShare } from './billing/meter.js';
@@ -84,6 +84,7 @@ export function readOpenRouterKey(data) {
     spend: { today: num(data?.usage_daily), week: num(data?.usage_weekly), month: num(data?.usage_monthly), total: num(data?.usage) },
     limit: num(data?.limit) != null ? { amount: num(data.limit), remaining: num(data.limit_remaining), reset: intervalOf(data.limit_reset), never: data.limit_reset === null } : null,
     noLimit: data?.limit === null,
+    noBudget: data?.effective_budget === null,
     budget:
       budget && num(budget.limit_usd) != null
         ? {
@@ -453,6 +454,8 @@ export async function usageReport(user, { fetchImpl = fetch, part = 'all' } = {}
         const rows = await Promise.all(keys.map(async (k) => ({ index: k.index, ...(await source.read(k.key, fetchImpl, { metrics: part !== 'limits' })) })));
         // The models its key says are off are hidden from this account's picker (models.js `browse`).
         await Promise.all(rows.map((row, i) => (row.ok && Array.isArray(row.modelsOff) ? noteModelsOff(user.id, id, keys[i].key, row.modelsOff).catch(() => {}) : null)));
+        // A key held back by its own limit or a budget, that it shows room in again, is asked at once (settings.js `noteRoom`).
+        await Promise.all(rows.map((row, i) => (row.ok ? noteRoom(user.id, id, keys[i].key, { key: row.noLimit === true || row.limit?.remaining > 0, budget: row.noBudget === true || row.budget?.remaining > 0 }).catch(() => {}) : null)));
         return [id, rows];
       }),
     ),
