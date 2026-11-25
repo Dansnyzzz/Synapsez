@@ -529,6 +529,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   '{0}: the provider dropped that reply; starting it again.': '{0}: nhà cung cấp đã bỏ dở câu trả lời; đang chạy lại.',
   '{0}: {1} stopped before its first word; starting that reply again.': '{0}: {1} dừng trước khi viết chữ nào; đang chạy lại câu trả lời.',
   '{0}: every key was refused{1}.': '{0}: mọi key đều bị từ chối{1}.',
+  '{0}: every key was refused{1}. Check your keys in Settings → Providers.': '{0}: mọi key đều bị từ chối{1}. Hãy kiểm tra key của bạn trong Cài đặt → Nhà cung cấp.',
   /* ── nhiều key cho một dịch vụ của bản triển khai (server/keyPool.js) ── */
   '{0}: no key with room': '{0}: không còn key nào còn hạn mức',
   'That key is already in this service.': 'Key đó đã có trong dịch vụ này.',

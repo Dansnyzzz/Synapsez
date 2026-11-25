@@ -558,7 +558,10 @@ section('no path from a provider\'s error to a person carries the provider\'s ow
     await addApiKey(user.id, 'openrouter', 'sk-or-v1-honest-two');
     servers.openrouter.queue({ refuse: { status: 401, body: bodyOf('openrouter', 401) } });
     const both = await call({ userId: user.id, entry: freeEntry('openrouter') });
-    check('every key refused: which, and none of what was said of them', /^OpenRouter: every key was refused \(key 2 was refused\)\.$/.test(both.error?.message || '') && plainly(both.error.message), both.error?.message);
+    check('every key refused: which, what to do, and none of what was said of them', /^OpenRouter: every key was refused \(key 2 was refused\)\. Check your keys in Settings → Providers\.$/.test(both.error?.message || '') && plainly(both.error.message), both.error?.message);
+    servers.openrouter.seen.length = 0;
+    const next = await call({ userId: user.id, entry: freeEntry('openrouter') });
+    check('  and the next turn, which asks neither, says what to do too', servers.openrouter.chats().length === 0 && /^OpenRouter: every key was refused\. Check your keys in Settings → Providers\.$/.test(next.error?.message || '') && plainly(next.error.message), next.error?.message);
 
     // What depends on those words still does: a model withdrawn moves the account to Auto, and is said as withdrawn.
     await listed('openrouter/lab/withdrawn');
@@ -1452,7 +1455,7 @@ section('what was said of the deployment\'s key is not this account\'s business 
     const dead = await newUser({ openrouter: KEYS.openrouter });
     router.queue(refusal(401, of({ error_type: 'authentication' }, 401)), refusal(402, of({ limit_source: 'openrouter_credits' })));
     const gone = await call({ userId: dead.id, entry: paidEntry('openrouter') });
-    check('  and where it was itself refused, that', /^OpenRouter: every key was refused \(key 1 was refused\)\.$/.test(gone.error?.message || '') && plainly(gone.error.message), gone.error?.message);
+    check('  and where it was itself refused, that, and what to do', /^OpenRouter: every key was refused \(key 1 was refused\)\. Check your keys in Settings → Providers\.$/.test(gone.error?.message || '') && plainly(gone.error.message), gone.error?.message);
     another();
     const resting = await newUser({ openrouter: KEYS.openrouter });
     router.queue({ refuse: { status: 429, body: { error: { code: 429, message: VENDOR } }, headers: { 'Retry-After': '900' } } }, refusal(402, of({ limit_source: 'openrouter_credits' })));

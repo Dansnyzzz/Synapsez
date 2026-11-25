@@ -660,6 +660,8 @@ async function* streamAny(opts) {
       waited += left;
     }
   }
+  // A key of the account's own that its provider will not take: which, and what to do about it (fix round 2). No word of the provider's.
+  const deadError = (which) => new Error(`${label}: every key was refused${which}. Check your keys in Settings → Providers.`);
   const expiredError = () => new Error(`${label}: your key has expired. Make a new one on ${label}, and add it in Settings → Providers.`);
   // The model turned off or not live yet, or the free tier paused: every key would say the same, so said at once.
   const unavailableError = (why, alternative = null) => {
@@ -762,14 +764,11 @@ async function* streamAny(opts) {
       // The moment as an ISO instant, not the server's clock face: Vercel's is
       // UTC, so "12:00:00 AM" sat beside "resets at 7:00" for the same moment.
       // The browser shows any such instant in the person's own time (UX-023).
-      throw Object.assign(
-        new Error(
-          until
-            ? `${label}: every key is rate limited until ${new Date(until).toISOString()}.`
-            : `${label}: every key was refused${refused ? ` (${refused})` : ''}.`,
-        ),
-        until ? { code: 'rate_limited' } : {},
-      );
+      if (until) throw Object.assign(new Error(`${label}: every key is rate limited until ${new Date(until).toISOString()}.`), { code: 'rate_limited' });
+      // Not resting and not refused for an account step: a key of their own its provider will not take, now or found so before.
+      if (ownDead) throw deadError(ownDead);
+      if (!refused && !otherRefusal && all.some((one) => !one.shared)) throw deadError('');
+      throw new Error(`${label}: every key was refused${refused ? ` (${refused})` : ''}.`);
     }
 
     for (let position = 0; position < keys.length; position += 1) {
@@ -1144,7 +1143,7 @@ async function* streamAny(opts) {
     if (held && back != null) throw heldError();
     if (back != null) throw Object.assign(new Error(`${label}: every key is rate limited until ${new Date(back).toISOString()}.`), { code: 'rate_limited' });
     if (expiredKey) throw expiredError();
-    if (ownDead) throw new Error(`${label}: every key was refused${ownDead}.`);
+    if (ownDead) throw deadError(ownDead);
     if (sharedRefusal === 'billing' || sharedRefusal === 'too_long') throw refusalError(sharedRefusal, true);
     throw Object.assign(sharedError(), sharedRefusal === 'free' ? { upstream: true } : {});
   }
@@ -1161,6 +1160,7 @@ async function* streamAny(opts) {
   // Every key held back by a limit that lifts on its own, and by nothing else.
   if (held && !otherRefusal) throw heldError();
   if (expiredKey && !otherRefusal) throw expiredError();
+  if (ownDead) throw deadError(ownDead);
   throw new Error(`${label}: every key was refused${refused ? ` (${refused})` : ''}.`);
 }
 
