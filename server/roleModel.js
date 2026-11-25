@@ -3,6 +3,7 @@ import { resolveForUser } from './autoPick.js';
 import { getStore } from './store/index.js';
 import { log } from './util/trace.js';
 import { mayReceiveGoogleData, googleDataInScope } from './googleData.js';
+import { keptPick } from './providers/registry.js';
 
 /**
  * Not every model call in a turn deserves the turn's model.
@@ -97,7 +98,8 @@ export async function modelForRole(userId, role, entry, prefs = null, options = 
   try {
     const settings = prefs || (await getStore().getUserSetting(userId, 'prefs')) || {};
 
-    if (settings.cheapModel) {
+    // Kept from an earlier choice, for work nobody watches: one people pick for themselves holds while it is the default.
+    if (keptPick(settings.cheapModel, settings.defaultModel)) {
       const chosen = await resolveForUser(userId, settings.cheapModel);
       if (chosen && (!googleData || mayReceiveGoogleData(chosen.provider))) return note(role, entry, chosen, 'set in preferences');
     }

@@ -5,6 +5,7 @@ import { redactSecrets } from '../redact.js';
 import { mentionedBots } from '../../public/js/bot-mentions.js';
 import { HANDOFF_CEILING, adminOf } from './team.js';
 import { getPrefs } from '../settings.js';
+import { keptPick } from '../providers/registry.js';
 import { translateMessage } from '../i18n/index.js';
 
 /**
@@ -195,7 +196,16 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
     if (!model && group.model) model = group.model;
     state = { messageId: null, queue: [], handoffs: 0, segments: 0, model: model || null, reason: 'running', owed: {}, working: [], called: [], lastSeq: -1 };
   }
+  // Who this round is for: the person, who wrote in it or pressed Continue, or nobody watching — a schedule, Chief, a
+  // segment carried on. A round from before this was kept is told by who called its members.
+  if (state.person === undefined) state.person = !resume || (state.queue || []).some((q) => ['named', 'admin', 'answer'].includes(q.person));
+  if (said || fresh || (resume && model)) state.person = true;
   let lastSeq = Number.isFinite(Number(state.lastSeq)) ? Number(state.lastSeq) : -1;
+  /**
+   * The model for a round nobody is watching: what the group kept, unless it is one people pick for themselves that is
+   * no longer their default (registry.js `keptPick`) — then null, and the account's default is followed (review N-1).
+   */
+  const unwatchedModel = async (kept) => keptPick(kept, (await getPrefs(userId).catch(() => /** @type {any} */ ({}))).defaultModel);
 
   const save = async (patch = {}) => {
     Object.assign(state, patch, { lastSeq, at: new Date().toISOString() });
@@ -419,6 +429,8 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
     for (const line of await store.messagesSince(userId, log.id, lastSeq)) {
       lastSeq = Math.max(lastSeq, Number(line.seq));
       if (line.role !== 'user' || line.notice || line.id === ownLine || !String(line.text || '').trim()) continue;
+      // Written by the person into a round nobody was watching: from here on they are in it, and its model is their chip's.
+      if (!line.origin || line.origin === 'person') state.person = true;
       const named = mentionedBots(line.text, members);
       const targets = named.length ? named.map((b) => b.id) : adminOf(group) ? [adminOf(group)] : [];
       for (const botId of targets) {
@@ -442,7 +454,8 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
       return { stopReason, turns, handoffs: state.handoffs, pending: true };
     }
     // The chip's model now: a change while the group works is the next batch's model.
-    if (group.model) state.model = group.model;
+    const chip = group.model || state.model;
+    state.model = state.person ? chip : await unwatchedModel(chip);
 
     // Hand-offs past the ceiling wait for Continue; the person's own calls never do.
     const batch = [];
@@ -573,7 +586,8 @@ export async function startPendingRound({ userId, groupId, text, reason, by = nu
     queue,
     handoffs: 0,
     segments: 0,
-    model: group.model || null,
+    model: keptPick(group.model, (await getPrefs(userId).catch(() => /** @type {any} */ ({}))).defaultModel),
+    person: false,
     reason,
     owed: {},
     working: [],

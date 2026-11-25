@@ -355,6 +355,97 @@ section('the model the chip has now, every batch');
   check('  a change while it works is the model of the next batch', agent.calls[1].modelId === 'openai/newer', agent.calls.map((c) => c.modelId).join());
 }
 
+/*
+ * 1.36.0, Task 2b, review N-1. The picker's note says a CoArena model is used "while it is your default model". A group
+ * keeps the chip's model, and a round nobody is watching — its schedule, Chief's, a segment the heartbeat carries on —
+ * ran on it after the person had moved their default elsewhere. The owner, 2026-11-25: "Everything, with a notice".
+ */
+section('a model a group kept is used by a round nobody is watching only while it is still the default');
+{
+  const { setPrefs } = await import('../server/settings.js');
+  const { startPendingRound } = await import('../server/bots/rounds.js');
+  const COA = 'coarena/gpt-6-luna';
+  const RUN = 'runcrate/DeepSeek-V4.1-Flash';
+  const { continueGroup: carryOn } = await import('../server/bots/continue.js');
+  // A round of its own: a schedule's line, or Chief's, with a hand-off in it.
+  const unwatched = async ({ reason = 'task', groupModel = COA, defaultModel = RUN, plan = null, before = null } = {}) => {
+    await cleanRoom();
+    await setPrefs(uid, { defaultModel });
+    await store.setGroupModel(uid, room.id, groupModel);
+    const started = await startPendingRound({ userId: uid, groupId: room.id, text: 'Review the week', reason, by: reason === 'chief' ? chief.id : null });
+    const agent = fakeAgent(plan || { Chief: ({ prompt }) => (/What you handed on/.test(prompt) ? 'ok' : '@Writer go'), Writer: 'done' });
+    if (before) await before(agent);
+    await carryOn({ userId: uid, groupId: room.id, runAgent: agent.run, chain: () => {} });
+    return { started, calls: agent.calls, models: agent.calls.map((c) => c.modelId ?? null) };
+  };
+  for (const reason of ['task', 'chief']) {
+    const moved = await unwatched({ reason });
+    check(`${reason}: a group that kept CoArena, after the default has moved: every batch follows the default`, moved.started.started && moved.models.length >= 2 && moved.models.every((m) => m === null), JSON.stringify(moved.models));
+    const still = await unwatched({ reason, defaultModel: COA });
+    check(`${reason}:   while it is still the default, it runs there`, still.models.length >= 2 && still.models.every((m) => m === COA), JSON.stringify(still.models));
+    const other = await unwatched({ reason, groupModel: 'openai/newer' });
+    check(`${reason}:   and one anybody may be given is used as it was kept`, other.models.every((m) => m === 'openai/newer'), JSON.stringify(other.models));
+  }
+  // A segment a killed invocation left, carried on by the heartbeat: the model is in the pending round too.
+  const heartbeat = async (defaultModel, person) => {
+    await cleanRoom();
+    await setPrefs(uid, { defaultModel });
+    await store.setGroupModel(uid, room.id, COA);
+    const log = await store.botChat(uid, { groupId: room.id, title: room.name });
+    const line = await store.appendMessage(uid, log.id, { id: id(), role: 'user', text: 'go on' });
+    await store.setGroupPending(uid, room.id, { queue: [{ botId: writer.id, by: null, report: null, person }], handoffs: 0, segments: 1, model: COA, reason: 'time', owed: {}, working: [], lastSeq: Number(line.seq), at: new Date().toISOString() });
+    const agent = fakeAgent({ Writer: 'done' });
+    await carryOn({ userId: uid, groupId: room.id, runAgent: agent.run, chain: () => {} });
+    return agent.calls.map((c) => c.modelId ?? null);
+  };
+  check('a segment the heartbeat carries on of a scheduled round follows the default too', JSON.stringify(await heartbeat(RUN, 'task')) === '[null]', JSON.stringify(await heartbeat(RUN, 'task')));
+  check('  one of a round the person started by writing runs on the chip it was started with, as today', (await heartbeat(RUN, 'named'))[0] === COA && (await heartbeat(RUN, 'admin'))[0] === COA);
+  check('  nothing kept in the group, and the pending round kept CoArena: the default', JSON.stringify(await (async () => {
+    await cleanRoom();
+    await setPrefs(uid, { defaultModel: RUN });
+    const log = await store.botChat(uid, { groupId: room.id, title: room.name });
+    const line = await store.appendMessage(uid, log.id, { id: id(), role: 'user', text: 'go on' });
+    await store.setGroupPending(uid, room.id, { queue: [{ botId: writer.id, by: null, report: null, person: 'task' }], handoffs: 0, segments: 1, model: COA, reason: 'time', owed: {}, working: [], lastSeq: Number(line.seq), at: new Date().toISOString() });
+    const agent = fakeAgent({ Writer: 'done' });
+    await carryOn({ userId: uid, groupId: room.id, runAgent: agent.run, chain: () => {} });
+    return agent.calls.map((c) => c.modelId ?? null);
+  })()) === '[null]');
+
+  // Written by the person: on the chip it was sent with, every batch, whatever the default is.
+  await cleanRoom();
+  await setPrefs(uid, { defaultModel: RUN });
+  const mine = fakeAgent({ Chief: ({ prompt }) => (/What you handed on/.test(prompt) ? 'ok' : '@Writer go'), Writer: 'done' });
+  await roundOf({ text: 'go', runAgent: mine.run, model: COA });
+  check('a round the person writes, with the chip on CoArena: every batch there, as today', mine.calls.length >= 2 && mine.calls.every((c) => c.modelId === COA), mine.calls.map((c) => c.modelId).join());
+  check('  and the next scheduled one, with the default elsewhere, is not', (await unwatched()).models.every((m) => m === null));
+  // Their line joining a scheduled round: from then on they are in it.
+  const joined = await unwatched({
+    plan: {
+      Chief: async ({ prompt }) => {
+        if (/What you handed on|also/.test(prompt)) return 'ok';
+        const log = await store.botChat(uid, { groupId: room.id, title: room.name });
+        await store.appendMessage(uid, log.id, { id: id(), role: 'user', text: '@Writer also add a title' });
+        await store.setGroupModel(uid, room.id, COA);
+        return 'Working on it.';
+      },
+      Writer: 'Title.',
+    },
+  });
+  check('a line the person writes into a scheduled round makes it theirs: the batch after it is on the chip', joined.models[0] === null && joined.models.at(-1) === COA, JSON.stringify(joined.models));
+  // Continue is the person's press.
+  await cleanRoom();
+  await setPrefs(uid, { defaultModel: RUN });
+  await store.setGroupModel(uid, room.id, COA);
+  const log = await store.botChat(uid, { groupId: room.id, title: room.name });
+  const line = await store.appendMessage(uid, log.id, { id: id(), role: 'user', text: 'Review the week', origin: 'task' });
+  await store.setGroupPending(uid, room.id, { queue: [{ botId: writer.id, by: null, report: null, person: 'task' }], handoffs: 0, segments: 1, model: COA, reason: 'time', owed: {}, working: [], lastSeq: Number(line.seq), at: new Date().toISOString() });
+  const pressed = fakeAgent({ Writer: 'done' });
+  await carryOn({ userId: uid, groupId: room.id, runAgent: pressed.run, chain: () => {}, fresh: true });
+  check('  nor is Continue, when the person presses it', pressed.calls[0].modelId === COA, String(pressed.calls[0]?.modelId));
+  await setPrefs(uid, { defaultModel: RUN });
+  await cleanRoom();
+}
+
 section('what a bot makes in a group is in the group');
 {
   await cleanRoom();

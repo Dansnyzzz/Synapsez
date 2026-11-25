@@ -965,6 +965,39 @@ section('CoArena is used only when a person picks it: one check for every choose
   const { resolveForUser: resolveTask } = await import('../server/autoPick.js');
   check('  a schedule or an automation starts on it too', (await resolveTask(only.id, (await prefsOf(only.id)).defaultModel)).provider === 'coarena' && (await resolveTask(both.id, (await prefsOf(both.id)).defaultModel)).provider === 'runcrate' && /model: prefs\.defaultModel/.test(read('server/scheduler.js')) && /model: prefs\.defaultModel/.test(read('server/workflows.js')));
 
+  // N-1's class: every other place a model is kept and a run may come later with nobody watching. None is read, so a
+  // kept CoArena changes nothing after the default moves; where one is read (the cheap model a person set), the note's
+  // rule holds: while it is the default.
+  const { resolveForUser: kept } = await import('../server/autoPick.js');
+  await setPrefs(both.id, { defaultModel: FLASH });
+  const keptEntry = await modelOf(FLASH);
+  const roleOf = async (defaultModel, cheapModel) => (await modelForRole(both.id, 'compaction', { ...keptEntry, provider: defaultModel.split('/')[0] }, { cheapModel, defaultModel }))?.provider;
+  check('a cheap model set to CoArena is followed only while it is the default', (await roleOf(FLASH, LUNA)) === 'runcrate' && (await roleOf(LUNA, LUNA)) === 'coarena' && (await roleOf(FLASH, 'anthropic/claude-haiku-4-5')) === 'anthropic', JSON.stringify([await roleOf(FLASH, LUNA), await roleOf(LUNA, LUNA)]));
+  const { setPrefs: rolled } = await import('../server/settings.js');
+  // A chat that began on CoArena, resumed (no model given) after the default moved.
+  const resumedChat = await store.createChat(both.id, { id: 'c-kept', title: 'Kept', model: LUNA });
+  await store.appendMessage(both.id, resumedChat.id, { id: 'm-kept', role: 'user', text: 'Go on.' });
+  const ran = [];
+  await runOn({ userId: both.id, user: both, chatId: resumedChat.id, modelId: null, emit: () => {}, stream: async function* (opts) {
+    ran.push(opts.entry.provider);
+    yield { type: 'text', delta: 'Hi.' };
+    yield { type: 'done', stopReason: 'stop', stop: { kind: 'end_turn', raw: 'stop', message: null, detail: null }, toolCalls: [], usage: { input: 1, output: 1 } };
+  } });
+  check('a conversation that began on a CoArena model and is resumed runs on the default', same(ran, ['runcrate']), ran.join());
+  void rolled;
+  void kept;
+  // Schedules, workflows, telegram, webhooks and turns carried on pass no model of their own: each caller of the agent loop.
+  const callers = {
+    'server/scheduler.js': 'modelId: null', 'server/resume.js': 'modelId: null', 'server/turnContinue.js': 'modelId: null',
+    'server/telegramInbound.js': 'modelId: undefined', 'server/workflows.js': 'const modelId = null;',
+  };
+  const callsLoop = fs.readdirSync(new URL('../server/', import.meta.url)).filter((file) => file.endsWith('.js') && file !== 'agent.js' && /\b(?:agentLoop|run|loop)\(\{/.test(read(`server/${file}`)) && /chatId/.test(read(`server/${file}`)));
+  check('every caller of the agent loop in server/ passes no model a run kept', callsLoop.filter((file) => file !== 'app.js').every((file) => `server/${file}` in callers), callsLoop.join());
+  for (const [file, wants] of Object.entries(callers)) check(`${file}: the model a run was made with is not used: ${wants}`, read(file).includes(wants));
+  // A bot's own model, a schedule's and a workflow's are columns from before: written, and read by nothing that runs.
+  const readsColumn = ['server/agent.js', 'server/scheduler.js', 'server/workflows.js', 'server/bots/rounds.js', 'server/bots/prompt.js', 'server/resume.js', 'server/turnContinue.js', 'server/telegramInbound.js'].filter((file) => /(?:task|bot|self|workflow|wf|step|chat)\??\.model\b/.test(read(file).replace(/^\s*(?:\/\/|\*).*$/gm, '')));
+  check('no run reads a task\'s, a bot\'s, a workflow\'s or a chat\'s kept model', readsColumn.length === 0, readsColumn.join());
+
   // A model that is gone: what replaces it is nobody's pick, so it is never CoArena's.
   const { settleAccountModel } = await import('../server/modelRetirement.js');
   for (const [gone, person] of [['coarena/withdrawn', withRouter], ['runcrate/withdrawn', withRouter], ['openrouter/lab/withdrawn:free', withRouter], ['runcrate/withdrawn', both], ['coarena/withdrawn', only]]) {

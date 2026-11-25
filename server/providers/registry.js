@@ -686,6 +686,11 @@ async function checkedAs(provider, res) {
   return said.reason === 'rejected' ? { ok: /** @type {false} */ (false) } : { ok: null, ...(said.why ? { why: said.why } : {}) };
 }
 
+// A model kept from an earlier pick, for work that runs with nobody watching: a group's scheduled round, a cheap
+// model once set. One people pick for themselves is used while it is still their default, and not after — which is
+// what the picker said before the press (the owner, 2026-11-25). Null follows the default.
+export const keptPick = (kept, current) => (kept && (mayBeChosenFor(kept) || kept === current) ? kept : null);
+
 // What a provider's refusal says, as its entry reads it: the one reader of these words. A
 // provider with an adapter of its own (Anthropic, OpenAI, Google) is read by none of them:
 // `rate_limit_exceeded` and `insufficient_quota` are OpenAI's words too, and mean other things
