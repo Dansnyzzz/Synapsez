@@ -555,7 +555,8 @@ async function* streamAny(opts) {
     else if (verdict.overloaded) error = new Error(`${label} is busy, and broke off before this answer was finished.`);
     else if (verdict.kind === 'RATE_LIMITED' || verdict.kind === 'CAPPED') error = new Error(`${label} reached a limit, and broke off before this answer was finished.`);
     else error = new Error(`${label} broke off before this answer was finished.`);
-    return Object.assign(error, { code: 'cut_off', ...toldBefore(failure) });
+    // `ended`: its provider ended it itself, which a dropped connection is not (agent.js).
+    return Object.assign(error, { code: 'cut_off', ...(failure.ended ? { ended: failure.ended } : {}), ...toldBefore(failure) });
   };
   // This message, whoever it is sent by, or this one request for its cost: said at once, and asked of nobody else.
   const declinedError = (why, shared = false) => {

@@ -2109,6 +2109,20 @@ section('a turn nobody is there to continue is carried on once from where it bro
     check('  and a filter is not carried on', reasoned.asked === 1, String(reasoned.asked));
     const late = await go([broke(), rest('found nothing new.')], { more: { deadlineAt: Date.now() + 20_000 } });
     check('with too little of the turn left it fails plainly', late.error?.code === 'cut_off' && late.asked === 1 && late.stored[0]?.cutOff === true, JSON.stringify([late.error?.message, late.asked]));
+    // A provider's own end that is not a normal one is not a dropped connection: no second request (decision 4).
+    const google = fakeGoogle({});
+    const both = serve([google, fake]);
+    try {
+      for (const reason of ['OTHER', 'MALFORMED_FUNCTION_CALL']) {
+        const owner = await newUser({ google: KEYS.google });
+        google.seen.length = 0;
+        google.queue({ chunks: [{ candidates: [{ content: { role: 'model', parts: [{ text: FIRST }] }, finishReason: reason, index: 0 }] }] }, { chunks: [{ candidates: [{ content: { role: 'model', parts: [{ text: 'found nothing new.' }] }, finishReason: 'STOP', index: 0 }] }] });
+        const ended = await turn({ user: owner, model: 'google/gemini-flash-latest', run: alone });
+        check(`Gemini's ${reason} after words, with nobody reading: not carried on, kept as it is`, ended.error?.code === 'cut_off' && google.chats().length === 1 && ended.stored[0]?.text === FIRST && ended.stored[0].cutOff === true, JSON.stringify([ended.error?.message, google.chats().length, ended.stored.map((m) => m.text)]));
+      }
+    } finally {
+      both();
+    }
     const page = await go([broke(), rest('found nothing new.')], { run: runAgent });
     check('a turn somebody reads: as before', page.error?.code === 'cut_off' && page.asked === 1 && page.stored[0]?.cutOff === true, JSON.stringify([page.error?.message, page.asked]));
     const group = await go([broke(), rest('found nothing new.')], { run: (opts) => runAgent({ ...opts, unattended: true }) });

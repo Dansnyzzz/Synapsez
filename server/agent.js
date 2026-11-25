@@ -2820,13 +2820,14 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       /*
        * One dropped connection is not the end of work nobody is watching (Task 2c, review I-4): with nobody there to press Continue,
        * a schedule failed on it, and a workflow's later steps did not run. Carried on once in a turn, from the half and not over it;
-       * a second drop fails as it does in a turn somebody reads.
+       * a second drop fails as it does in a turn somebody reads. Only a drop: an end its provider stated (`ended`, Gemini's OTHER or a
+       * broken call) is not asked for again here (decision 4).
        */
       const readThrough = async (...request) => {
         try {
           await readPart(...request);
         } catch (err) {
-          if (!unread || carriedOn || err?.code !== 'cut_off' || signal?.aborted || !assistant.text.trim()) throw err;
+          if (!unread || carriedOn || err?.code !== 'cut_off' || err?.ended || signal?.aborted || !assistant.text.trim()) throw err;
           const spent = statedBy(err.usage ? err : { ...err, usage: partCost() });
           const tokens = spent.reduce((total, usage) => total + (Number(usage.input) || 0) + (Number(usage.output) || 0), 0);
           if (turnLimit && spentThisTurn() + tokens >= turnLimit) throw err;
