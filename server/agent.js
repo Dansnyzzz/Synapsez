@@ -2978,7 +2978,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
        */
       if (continuedReply && String(assistant.text || '').trim()) {
         log.warn('a reply could not be carried on', { model: entry?.id, error: String(err?.message || err).slice(0, 160) });
-        done = { type: 'done', stopReason: 'length', stop: normaliseStop('length'), toolCalls: [] };
+        // Declined, it is not the output limit again: a Continue would be declined too (Task 2c).
+        const why = err?.code === 'declined' ? 'content_filter' : 'length';
+        done = { type: 'done', stopReason: why, stop: normaliseStop(why), toolCalls: [] };
       } else {
         throw err;
       }

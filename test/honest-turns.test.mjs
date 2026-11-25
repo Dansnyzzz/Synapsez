@@ -385,6 +385,11 @@ section('a whole turn: the words stay, on the page and after a reload; the turn 
     const long = await turn({ user, model: 'openrouter/lab/cutting', ask: 'Write it long.' });
     check('a part being carried on that breaks off keeps every part', long.error?.code === 'cut_off' && long.stored.length === 1 && long.stored[0].text === 'The first part of a long answer. And the second par' && long.stored[0].cutOff === true, JSON.stringify([long.error?.message, long.stored.map((m) => m.text)]));
 
+    // And one declined is not offered a Continue that would be declined again.
+    fake.queue({ chunks: [chunk({ role: 'assistant', content: 'The first part of a long answer. ' }), chunk({}, 'length'), '[DONE]'] }, { refuse: { status: 403, body: { error: { code: 403, message: VENDOR, metadata: { error_type: 'content_policy_violation' } } } } }, WHOLE);
+    const stopped = await turn({ user, model: 'openrouter/lab/cutting', ask: 'Write it long.' });
+    check('a part being carried on that is declined ends the reply as filtered, with what there was', !stopped.error && stopped.stored.length === 1 && stopped.stored[0].text === 'The first part of a long answer. ' && stopped.last('done')?.stop?.kind === 'filtered' && !stopped.last('done').stop.resumable, JSON.stringify([stopped.error?.message, stopped.last('done')?.stop]));
+
     // In a group: the words everybody watched arrive stay, a notice says they are not finished, and no hand-off starts from them.
     const { runGroupRound } = await import('../server/bots/rounds.js');
     const planner = await store.createBot(user.id, { id: 'bot-honest-planner', name: 'Planner', role: 'Plans', avatar: 'cosmic-whale', isMain: true });
@@ -753,6 +758,19 @@ section('OpenRouter: a 402 or a 403 is read for what it says, and a good key sta
       clearKeyRest(user.id, 'openrouter');
       const elsewhere = await left();
       check('a key whose spending limit is reached still runs Auto, here and on another instance', same(here, ['openrouter', 1, 1, 0]) && same(elsewhere, ['openrouter', 1, 1, 0]), JSON.stringify([here, elsewhere]));
+      // The deployment's key beside it: what there is to raise is their own key's limit, said on this turn and the next.
+      process.env.OPENROUTER_API_KEY = 'sk-or-v1-the-deployments-own';
+      try {
+        const own = await newUser({ openrouter: KEYS.openrouter });
+        fake.queue(refusal(402, with_({ limit_source: 'openrouter_key_limit' })));
+        const now = await call({ userId: own.id, entry: paidEntry('openrouter') });
+        const later = await call({ userId: own.id, entry: paidEntry('openrouter') });
+        clearKeyRest(own.id, 'openrouter');
+        const other = await call({ userId: own.id, entry: paidEntry('openrouter') });
+        check('  with the deployment\'s key beside it, their own limit is what is said, then and after', [now, later, other].every((one) => one.error?.code === 'capped' && plainly(one.error.message)), JSON.stringify([now, later, other].map((one) => one.error?.message)));
+      } finally {
+        delete process.env.OPENROUTER_API_KEY;
+      }
       const broke = await newUser({ openrouter: KEYS.openrouter });
       fake.queue(refusal(402, with_(undefined)));
       await call({ userId: broke.id, entry: paidEntry('openrouter') });

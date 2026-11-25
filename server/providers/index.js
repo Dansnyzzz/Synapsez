@@ -1084,7 +1084,10 @@ async function* streamAny(opts) {
   // An own key refused for something it can be put right: what to do, in plain words.
   if (ownRefusal) throw refusalError(ownRefusal);
   if (lastUpstream) throw upstreamError(lastUpstream, lastOverloaded);
-  // A limit set on their own key is what there is to raise or wait for, whatever else a key said.
+  // A limit set on their own key is what there is to raise or wait for, whatever else a key said: one met on this request, or on an
+  // earlier one, which left that key out of those asked.
+  const stopped = capped ? null : await keyCap(userId, provider, { free: freeModel }).catch(() => null);
+  if (stopped) cap(stopped.until, stopped.why, stopped.stated);
   if (capped) throw capError();
   if (sharedRefusal) throw refusalError(sharedRefusal, true);
   // Off on one key, and the others held back by what lifts on its own: that is what there is to wait for.
