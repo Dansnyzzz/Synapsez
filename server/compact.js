@@ -834,12 +834,13 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   let reportedAt = Date.now();
   let reported = 0;
   onProgress?.({ folding: folded.length, written: 0, expected });
-  // One try at it: what it wrote, how it stopped, and whether its usage came (the last thing a stream sends).
+  // One try at it: what it wrote, how it stopped, and whether its usage closed the stream.
   const write = async (messages, effort, maxTokens) => {
     let text = '';
     let spent = null;
     let stop = null;
     let ended = false;
+    let closed = false;
     for await (const ev of stream({
       userId,
       entry: writer,
@@ -870,6 +871,7 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
         }
       } else if (ev.type === 'done') {
         ended = true;
+        closed = ev.usageCloses === true;
         stop = ev.stop || null;
         if (ev.usage) spent = ev.usage;
       }
@@ -890,26 +892,27 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
         role: 'compaction',
       }).catch(() => {});
     }
-    // A stream that dropped ends with no reason, and the adapter says zero of both figures for it (or never ends at all).
-    const dropped = !ended || (!!stop && stop.raw == null && !(Number(spent?.input) > 0 || Number(spent?.output) > 0));
-    return { text: text.trim(), stop, dropped };
+    // Ended with no reason given, or never said to end: a connection that dropped does, and so does a provider that gives none.
+    const silent = !ended || (!!stop && stop.raw == null);
+    return { text: text.trim(), stop, silent, closed };
   };
 
   /*
    * Whole, or not stored. A summary stands in for its messages for good, and its order puts what is
    * still open last — so one cut off loses exactly that (review I-8, reproduced: items 5 and 6 of six).
    * Refused: one cut at the limit, empty (a reasoning model that spent it all thinking), blocked or
-   * failed, and one that ended with no reason and no usage — a connection that dropped, which a provider
-   * that gives no reason is not, its usage having come (N-5). A normal end this app has no word for is
-   * none of them. Cut or dropped gets one more try, thinking less, asked for a shorter one and for all
+   * failed, and one that ended with no reason given. That last may be a connection that dropped, whatever
+   * usage it carried — Gemini and others send it along the way — so it is always asked for again, and
+   * believed the second time only where the adapter says its usage closed the stream (N-5, round 3). A
+   * normal end this app has no word for is none of them. Cut or dropped gets one more try, thinking less, asked for a shorter one and for all
    * the model has; anything its provider blocked it would block again. Then nothing is folded, and that
    * is remembered and said.
    */
   const BLOCKED = ['refused', 'filtered', 'recitation'];
-  const shortOf = ({ text, stop, dropped }) => {
+  const shortOf = ({ text, stop, silent, closed }, again = false) => {
     if (stop && (BLOCKED.includes(stop.kind) || String(stop.raw).toLowerCase() === 'error')) return 'stopped';
     if (['truncated', 'reasoning_cut'].includes(stop?.kind)) return 'cut';
-    if (dropped) return 'dropped';
+    if (silent && !(again && closed)) return 'dropped';
     return text ? null : 'cut';
   };
   let said = await write(prompt, prefs?.effort === 'low' ? 'low' : 'medium', first);
@@ -921,7 +924,7 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
     if (timeLeft <= SECOND_TRY_MS) throw await refuse('time', said.stop);
     // One message, not two of the person's in a row: what to do is at the end of the transcript it is about.
     said = await write([{ id: 'compact', role: 'user', text: `${transcript}\n\n${SHORTER_NOTE}` }], 'low', all);
-    short = shortOf(said);
+    short = shortOf(said, true);
   }
   if (short) throw await refuse(short, said.stop);
   if (chat?.fold_refused) await store.setFoldRefused(userId, chatId, null).catch(() => {});

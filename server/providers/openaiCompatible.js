@@ -516,6 +516,10 @@ export async function* streamOpenAICompatible({
   /** index -> { id, name, args } — tool call arguments arrive as JSON fragments. */
   const pending = new Map();
   let usage = null;
+  // Whether usage closed the stream: it came once, and nothing of the reply after it. An upstream that sends it along the
+  // way has it whether or not it finished, so there it says nothing (compact.js asks, of a reply given no reason).
+  let usageCloses = false;
+  let running = false;
   let stopReason = null;
   // Only when tools were offered: without them, markup in a reply is content.
   const filter = tools?.length ? textCallFilter() : null;
@@ -526,12 +530,19 @@ export async function* streamOpenAICompatible({
 
   for await (const chunk of stream) {
     if (!served && typeof chunk.model === 'string' && chunk.model) served = chunk.model.slice(0, 160);
-    if (chunk.usage) usage = readUsage(chunk.usage);
+    if (chunk.usage) {
+      usage = readUsage(chunk.usage);
+      usageCloses = !running;
+    }
     const choice = chunk.choices?.[0];
     if (!choice) continue;
     if (choice.finish_reason) stopReason = choice.finish_reason;
 
     const delta = /** @type {any} */ (choice.delta || {});
+    if (usage && (delta.content || delta.reasoning || delta.reasoning_content || delta.reasoning_details?.length || delta.tool_calls?.length)) {
+      running = true;
+      usageCloses = false;
+    }
     if (delta.content) {
       const text = filter ? filter.push(delta.content) : delta.content;
       if (text) yield { type: 'text', delta: text };
@@ -627,6 +638,7 @@ export async function* streamOpenAICompatible({
     stop: normaliseStop(stopReason),
     toolCalls,
     usage: usage || { input: 0, output: 0 },
+    ...(usageCloses ? { usageCloses: true } : {}),
     // Which model a router chose (owner, 2026-11-12: "show which model Auto answered with").
     // Only when it is not the one asked for, which is every case but a router's.
     ...(served && served !== model ? { servedModel: served } : {}),

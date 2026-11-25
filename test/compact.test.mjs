@@ -634,7 +634,7 @@ section('a summary cut off or empty never stands in for what it was to replace, 
       asked.push(opts);
       const part = parts[Math.min(asked.length, parts.length) - 1];
       if (part.text) yield { type: 'text', delta: part.text };
-      yield { type: 'done', stop: part.stop, stopReason: part.stop?.raw, usage: 'usage' in part ? part.usage : { input: 100, output: 40 } };
+      yield { type: 'done', stop: part.stop, stopReason: part.stop?.raw, usage: 'usage' in part ? part.usage : { input: 100, output: 40 }, ...(part.closes ? { usageCloses: true } : {}) };
     };
     let error = null;
     const summary = await compact({ userId: user.id, chatId, entry, prefs: {}, messages: build(), stream }).catch((err) => {
@@ -660,20 +660,61 @@ section('a summary cut off or empty never stands in for what it was to replace, 
   check('an empty summary, twice, is refused and said to be', empty.summary === null && empty.stored.length === 0 && empty.error?.code === 'summary_cut' && empty.asked.length === 2, empty.error?.message);
   const filtered = await fold([{ text: '1. The goal', stop: { kind: 'filtered', raw: 'content_filter', message: 'x', detail: null } }]);
   check('one its provider would not finish is refused, and not asked for again: it would say the same', filtered.summary === null && filtered.stored.length === 0 && filtered.error?.code === 'summary_cut' && filtered.asked.length === 1, `${filtered.asked.length}`);
-  // A stream that ended with no reason given may be a connection that dropped. Its usage is what tells it from a provider
-  // that never gives one: it comes last, and the adapter says zero of both when it never came (review N-5).
+  // A stream that ended with no reason given may be a connection that dropped: asked for once more whatever usage it carried,
+  // since some send it along the way. The second is believed only where its usage closed the stream (review N-5 and round 3).
   const DROPPED = { kind: 'end_turn', raw: null, message: null, detail: null };
   const NONE = { input: 0, output: 0 };
-  const dropped = await fold([{ text: 'half of a', stop: DROPPED, usage: NONE }, { text: 'a whole one', stop: WHOLE }]);
-  check('one that ended with no reason and no usage is asked for once more', dropped.summary?.text === 'a whole one' && dropped.asked.length === 2, JSON.stringify([dropped.summary?.text, dropped.asked.length]));
+  const dropped = await fold([{ text: 'half of a', stop: DROPPED }, { text: 'a whole one', stop: WHOLE }]);
+  const silent = await fold([{ text: 'a whole one', stop: DROPPED, closes: true }, { text: 'a whole one again', stop: DROPPED, closes: true }]);
+  check('one that ended with no reason given is asked for once more', dropped.summary?.text === 'a whole one' && dropped.asked.length === 2 && silent.summary?.text === 'a whole one again' && silent.asked.length === 2, JSON.stringify([dropped.summary?.text, dropped.asked.length, silent.summary?.text, silent.asked.length]));
   const twice = await fold([{ text: '1. Goal. 2. D', stop: DROPPED, usage: NONE }, { text: '1. Goal. 2. D', stop: DROPPED, usage: NONE }]);
   check('  and twice is refused: a cut-off summary is never stored', twice.summary === null && twice.stored.length === 0 && twice.error?.code === 'summary_cut', JSON.stringify([twice.summary?.text, twice.error?.code]));
   const nothing = await fold([{ text: '1. Goal. 2. D', stop: DROPPED, usage: undefined }, { text: '1. Goal. 2. D', stop: DROPPED, usage: null }]);
   check('  nor with no usage at all', nothing.summary === null && nothing.stored.length === 0);
-  const told = await fold([{ text: '1. Goal. 2. D', stop: DROPPED, usage: NONE }, { text: 'a whole one again', stop: DROPPED, usage: { input: 90, output: 12 } }]);
-  check('  while the second is believed when its usage came', told.summary?.text === 'a whole one again' && told.asked.length === 2);
-  const steady = await fold([{ text: 'a whole one', stop: DROPPED, usage: { input: 90, output: 12 } }]);
-  check('  and a provider that never gives a reason is believed the first time its usage comes', steady.summary?.text === 'a whole one' && steady.asked.length === 1, String(steady.asked.length));
+  const along = await fold([{ text: '1. Goal. 2. D', stop: DROPPED }, { text: '1. Goal. 2. De', stop: DROPPED }]);
+  check('  nor with usage that came along the way, on both', along.summary === null && along.stored.length === 0 && along.error?.why === 'dropped' && along.asked.length === 2, JSON.stringify([along.summary?.text, along.asked.length]));
+  const told = await fold([{ text: '1. Goal. 2. D', stop: DROPPED, usage: NONE }, { text: 'a whole one again', stop: DROPPED, usage: { input: 90, output: 12 }, closes: true }]);
+  check('  while the second is believed when its usage closed the stream', told.summary?.text === 'a whole one again' && told.asked.length === 2);
+
+  // Through the real adapters: what each says of where its usage came.
+  const { streamGoogle } = await import('../server/providers/google.js');
+  const { streamOpenAICompatible } = await import('../server/providers/openaiCompatible.js');
+  const sse = (rows, end = '') => new Response(rows.map((row) => `data: ${JSON.stringify(row)}\n\n`).join('') + end, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  const through = async (adapter, model, bodies) => {
+    chats += 1;
+    const chatId = `c-cut-${chats}`;
+    await store.createChat(user.id, { id: chatId, title: 'Cut', model: 'm' });
+    const real = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async () => bodies[Math.min((calls += 1), bodies.length) - 1]();
+    let error = null;
+    const summary = await compact({ userId: user.id, chatId, entry: { id: 'x/y', provider: 'google', model: 'y', context: 100_000, maxOutput: 4_000, effort: false }, prefs: {}, messages: build(), stream: (opts) => adapter({ ...opts, apiKey: 'test-key', baseURL: 'https://compatible.test/v1', model }) }).catch((err) => ((error = err), null));
+    globalThis.fetch = real;
+    return { summary, error, calls, stored: (await store.listMessages(user.id, chatId)).filter((m) => m.role === 'summary') };
+  };
+  // Gemini sends its usage on every chunk.
+  const gemini = (texts, finishReason = null) => () => sse(texts.map((text, i) => ({ candidates: [{ content: { role: 'model', parts: [{ text }] }, ...(finishReason && i === texts.length - 1 ? { finishReason } : {}) }], usageMetadata: { promptTokenCount: 90, candidatesTokenCount: 10 + i, totalTokenCount: 100 + i } })));
+  const gDrop = gemini(['1. Goal. ', '2. Decisions: we chose the sec']);
+  const gOnce = await through(streamGoogle, 'gemini-flash-latest', [gDrop, gemini(['All six ', 'parts, whole.'], 'STOP')]);
+  check('Google: one stream that closed early is asked for again, and the whole one stored', gOnce.summary?.text === 'All six parts, whole.' && gOnce.calls === 2 && gOnce.stored.length === 1, JSON.stringify([gOnce.summary?.text, gOnce.calls, gOnce.error?.message]));
+  const gTwice = await through(streamGoogle, 'gemini-flash-latest', [gDrop, gDrop]);
+  check('  and two store nothing: it gives a reason when it finishes', gTwice.summary === null && gTwice.stored.length === 0 && gTwice.error?.why === 'dropped' && gTwice.calls === 2, JSON.stringify([gTwice.summary?.text, gTwice.calls]));
+  const gWhole = await through(streamGoogle, 'gemini-flash-latest', [gemini(['All six parts, whole.'], 'STOP')]);
+  check('  one that finished is asked once', gWhole.summary?.text === 'All six parts, whole.' && gWhole.calls === 1, JSON.stringify([gWhole.summary?.text, gWhole.calls, gWhole.error?.message]));
+  // A compatible upstream: usage on every chunk, or once at the end.
+  const piece = (content, extra = {}) => ({ id: 'x', object: 'chat.completion.chunk', model: 'm', choices: content === null ? [] : [{ index: 0, delta: { content }, finish_reason: null }], ...extra });
+  const usage = (n) => ({ usage: { prompt_tokens: 90, completion_tokens: n, total_tokens: 90 + n } });
+  const running = () => sse([piece('1. Goal. ', usage(3)), piece('2. Decisions: we chose the sec', usage(9))]);
+  const cRunning = await through(streamOpenAICompatible, 'm', [running, running]);
+  check('a compatible upstream with running usage: dropped twice stores nothing', cRunning.summary === null && cRunning.stored.length === 0 && cRunning.error?.why === 'dropped' && cRunning.calls === 2, JSON.stringify([cRunning.summary?.text, cRunning.calls]));
+  // Running usage in chunks of its own: the last of them closes nothing.
+  const between = () => sse([piece('1. Goal. '), piece(null, usage(3)), piece('2. Decisions: we chose the sec'), piece(null, usage(9))]);
+  const cBetween = await through(streamOpenAICompatible, 'm', [between, between]);
+  check('  nor when it comes in chunks between', cBetween.summary === null && cBetween.stored.length === 0 && cBetween.calls === 2, JSON.stringify([cBetween.summary?.text, cBetween.calls]));
+  // One that gives no reason, and its usage once, last: the way one that gives none ends.
+  const closing = (text) => () => sse([piece(text), piece(null, usage(9))], 'data: [DONE]\n\n');
+  const cClosing = await through(streamOpenAICompatible, 'm', [closing('All six parts.'), closing('All six parts, whole.')]);
+  check('  and one that gives no reason is believed the second time, where its usage closed the stream', cClosing.summary?.text === 'All six parts, whole.' && cClosing.calls === 2, JSON.stringify([cClosing.summary?.text, cClosing.calls, cClosing.error?.message]));
   // What is refused is a length, an empty text, an error and a filter. A normal end this app has no word for is none of them (N-3).
   const eos = await fold([{ text: 'a whole one', stop: { kind: 'unknown', raw: 'eos', message: 'x', detail: null } }]);
   check('a normal end this app has no word for is not refused', eos.summary?.text === 'a whole one' && eos.asked.length === 1, `${eos.error?.message} ${eos.asked.length}`);

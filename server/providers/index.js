@@ -429,7 +429,7 @@ const ROUNDS = 3;
  * Yields: {type:'text'|'thinking', delta} · {type:'tool_call_start', id, name}
  *       · {type:'tool_call_progress', id, name, chars}
  *       · {type:'notice', text} · {type:'retry', reason}
- *       · {type:'done', stopReason, toolCalls, usage, raw?}
+ *       · {type:'done', stopReason, toolCalls, usage, usageCloses?, raw?}
  */
 async function* streamAny(opts) {
   const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, ...rest } = opts;
