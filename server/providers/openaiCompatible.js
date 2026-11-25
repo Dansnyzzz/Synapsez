@@ -465,7 +465,7 @@ export const DATA_POLICY_REFUSED = /matching your data policy|no endpoints? (?:f
 // The chunks of one reply, with a failure inside it thrown as one (Task 2c). The SDK (7.9.0) throws a chunk that carries
 // `error` itself, with no status, since the line had already said 200. What it lets through as any other chunk is an error
 // on the choice, and `finish_reason: "error"` with nothing beside it (OpenRouter's errors page, read 2026-11-24).
-async function* chunksOf(stream) {
+async function* chunksOf(stream, who) {
   try {
     for await (const chunk of stream) {
       const choice = chunk.choices?.[0];
@@ -478,7 +478,7 @@ async function* chunksOf(stream) {
       yield chunk;
     }
   } catch (err) {
-    throw brokenStream(err);
+    throw brokenStream(err, { answeredBy: who() });
   }
 }
 
@@ -564,8 +564,10 @@ export async function* streamOpenAICompatible({
   const details = [];
   /** The model that actually answered, as the stream names it, with the host and the routing where it says those (answered.js). */
   const said = { model: null, provider: null, metadata: null };
+  const wire = providerEntry(router);
+  const who = () => answeredBy(model, wire?.answered ? wire.answered(said, (name) => answerHeaders?.get(name) ?? null) : { model: said.model });
 
-  for await (const chunk of chunksOf(stream)) {
+  for await (const chunk of chunksOf(stream, who)) {
     if (!said.model && typeof chunk.model === 'string' && chunk.model) said.model = chunk.model;
     said.provider ??= /** @type {any} */ (chunk).provider ?? null;
     said.metadata ??= /** @type {any} */ (chunk).openrouter_metadata ?? null;
@@ -629,7 +631,7 @@ export async function* streamOpenAICompatible({
 
   // Every provider in the table says why a reply ended, and closes it with its usage. One that did neither stopped in the
   // middle: the connection closed cleanly, which nothing above reads as a failure, and half a reply was stored as a whole one.
-  if (router && stopReason == null && !usageCloses) throw brokenStream(null, { usage });
+  if (router && stopReason == null && !usageCloses) throw brokenStream(null, { usage, answeredBy: who() });
   // Filtered, refused: a call in such a reply may not have arrived whole, so none is read out of it.
   const whole = callsMayRun(normaliseStop(stopReason).kind);
 
@@ -675,8 +677,7 @@ export async function* streamOpenAICompatible({
     }
   }
 
-  const wire = providerEntry(router);
-  const answered = answeredBy(model, wire?.answered ? wire.answered(said, (name) => answerHeaders?.get(name) ?? null) : { model: said.model });
+  const answered = who();
   yield {
     type: 'done',
     stopReason,

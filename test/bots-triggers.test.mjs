@@ -361,6 +361,19 @@ section('Telegram to Chief: turned on, linked, gated, answered once');
   check('  👀 while it works, ✅ at the end', reactions.join() === '👀,✅', reactions.join());
   await tg.runTelegramTurn(job);
   check('run again (a retry), the reply is not sent twice', live.calls.filter((c) => c.method === 'sendMessage' && c.body.text === 'Here is your day: write, then walk.').length === 1);
+  // Broken off partway by its provider (1.36.0, Task 2c): sent as far as it got, and said not to be finished, in the person's language.
+  const { setPrefs } = await import('../server/settings.js');
+  for (const [language, words] of [['en', '(I could not finish this answer: OpenRouter broke off before this answer was finished.)'], ['vi', '(Tôi chưa trả lời xong được: OpenRouter bị ngắt giữa chừng khi câu trả lời này chưa xong.)']]) {
+    await setPrefs(uid, { language });
+    const broken = async ({ chatId, emit }) => {
+      await store.appendMessage(uid, chatId, { id: id(), role: 'assistant', text: 'Here is the first half', stopped: true, cutOff: true });
+      emit('error', { message: 'OpenRouter broke off before this answer was finished.' });
+    };
+    await tg.runTelegramTurn({ ...job, key: `${job.key}-cut-${language}`, runAgent: broken });
+    const sent = live.calls.filter((c) => c.method === 'sendMessage').at(-1)?.body.text || '';
+    check(`an answer broken off is sent with what it lacks said (${language}), and marked as failed`, sent.startsWith('Here is the first half') && sent.endsWith(words) && reactions.at(-1) === '❌', sent);
+  }
+  await setPrefs(uid, { language: null });
   check('only api.telegram.org was asked', [...fake.calls, ...live.calls].every((c) => c.url.startsWith('https://api.telegram.org/')));
 
   // Stop by text: what Chief is doing on this instance ends.

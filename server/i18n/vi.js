@@ -1034,6 +1034,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   // An answer its provider broke off, and what it says of a message or of a key that is good (providers/index.js, Task 2c).
   'The reply stopped before it was finished.': 'Câu trả lời dừng lại khi chưa xong.',
   'The reply ended in an error.': 'Câu trả lời kết thúc bằng một lỗi.',
+  'I could not finish this answer: {0}': 'Tôi chưa trả lời xong được: {0}',
   '{0} broke off before it answered. Try again, or pick another model.': '{0} bị ngắt trước khi trả lời. Hãy thử lại, hoặc chọn model khác.',
   '{0} broke off before this answer was finished.': '{0} bị ngắt giữa chừng khi câu trả lời này chưa xong.',
   '{0} is busy, and broke off before this answer was finished.': '{0} đang bận và bị ngắt giữa chừng khi câu trả lời này chưa xong.',

@@ -2869,6 +2869,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         // Only this request's: earlier parts of a long reply were booked when they ended.
         const unbooked = { text: assistant.text.slice(writtenBefore.length), thinking: assistant.thinking.slice(thoughtBefore.length), drafted };
         const usage = err?.usage || stoppedUsage(unbooked, Math.min(stepInput, entry.context || Infinity), lastCall?.model === entry.id ? lastCall.usage : null);
+        if (err?.answeredBy && assistant.route) {
+          assistant.route = { ...assistant.route, answeredBy: err.answeredBy };
+          emit('data_route', assistant.route);
+        }
         assistant.model = entry.id;
         assistant.toolCalls = [];
         assistant.stopped = true;
@@ -3061,6 +3065,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       }
     }
     if (revised) emit('answer_revised', { text: assistant.text });
+    // Declined partway: its figures never came, and the words that did were written. An estimate, as for a reply stopped (Task 2c).
+    if (done && !done.usage && !continuedReply && ['filtered', 'refused'].includes(done.stop?.kind) && assistant.text.trim()) {
+      done.usage = stoppedUsage({ text: assistant.text, thinking: assistant.thinking, drafted }, Math.min(stepInput, entry.context || Infinity), lastCall?.model === entry.id ? lastCall.usage : null);
+    }
     if (done?.usage) {
       assistant.usage = done.usage;
       lastCall = { model: entry.id, usage: done.usage };

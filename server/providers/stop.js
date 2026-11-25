@@ -88,10 +88,11 @@ export const callsMayRun = (kind) => !ENDED_EARLY.has(kind);
 
 // Thrown by an adapter for a reply that failed after it was accepted: the line said 200, and what went wrong is inside the
 // stream, or is that it stopped. It is never a word about the key (providers/index.js `classify`). `ended`: how, where the
-// provider said so itself and asking again at once would only spend another request. `usage`: what it had stated by then.
-export function brokenStream(cause, { ended = null, usage = null } = {}) {
+// provider said so itself and asking again at once would only spend another request. `usage`: what it had stated by then;
+// `answeredBy`: who was answering (answered.js).
+export function brokenStream(cause, { ended = null, usage = null, answeredBy = null } = {}) {
   const error = cause instanceof Error ? cause : new Error('The reply stopped before it was finished.');
-  return Object.assign(error, { inStream: true, ...(ended ? { ended } : {}), ...(usage ? { usage } : {}) });
+  return Object.assign(error, { inStream: true, ...(ended ? { ended } : {}), ...(usage ? { usage } : {}), ...(answeredBy ? { answeredBy } : {}) });
 }
 
 /** Whether a turn that stopped this way can simply be told to carry on. */

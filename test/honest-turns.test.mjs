@@ -44,7 +44,9 @@ globalThis.localStorage ??= /** @type {any} */ ({ getItem: () => null, setItem()
 
 const { initStore } = await import('../server/store/index.js');
 const store = await initStore();
-const { setApiKey, addApiKey, clearKeyRest } = await import('../server/settings.js');
+const settings = await import('../server/settings.js');
+const { setApiKey, addApiKey, clearKeyRest, getApiKeys } = settings;
+const { readableFailure } = await import('../server/app.js');
 const { streamCompletion } = await import('../server/providers/index.js');
 const catalog = await import('../server/providers/catalog.js');
 const { runAgent } = await import('../server/agent.js');
@@ -53,6 +55,7 @@ const { en } = await import('../public/js/locales/en.js');
 const { vi } = await import('../public/js/locales/vi.js');
 const { __testing: wire } = await import('../server/providers/openaiCompatible.js');
 
+const { providerEntry: registryEntry } = await import('../server/providers/registry.js');
 const BASE = { openrouter: 'https://openrouter.ai/api/v1', orcarouter: 'https://api.orcarouter.ai/v1', runcrate: 'https://api.runcrate.ai/v1', coarena: 'https://coarena.ai/api/v1' };
 const ROUTERS = Object.keys(BASE);
 const KEYS = { openrouter: 'sk-or-v1-honest-one', orcarouter: 'sk-orca-honest-one', runcrate: `rc_live_${'Ab3dE6gH9k'.repeat(6)}Ab3d`, coarena: `coa_${'Pq7rS2tU5v'.repeat(3)}Pq`, google: 'AIza-honest-one' };
@@ -368,6 +371,15 @@ section('a whole turn: the words stay, on the page and after a reload; the turn 
     const page = (await import('node:fs')).readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
     check('  drawn under the newest reply, only where nothing has been said since', /if \(m\.cutOff && !live && m === messages\.at\(-1\)\) into\.append\(stopNote\('cut_off', t\('stop\.cut_off'\), continueHere\)\)/.test(page));
 
+    // Who was answering when it broke off is known by then, and said of it too.
+    fake.queue({ chunks: [chunk({ role: 'assistant', content: 'Half of an answer' }, null, { provider: 'Recursive' }, 'recursive/flint-v1.0:free'), '[DONE]'] });
+    const served = await turn({ user, model: 'openrouter/lab/cutting' });
+    check('who was answering when it broke off is kept with it', served.error?.code === 'cut_off' && served.stored[0]?.route?.answeredBy?.model === 'recursive/flint-v1.0:free' && served.stored[0].route.answeredBy.host === 'Recursive' && served.last('data_route')?.answeredBy?.host === 'Recursive', JSON.stringify(served.stored[0]?.route));
+    // Declined partway, its figures never come either: the words that did are booked as an estimate.
+    fake.queue({ chunks: [chunk({ role: 'assistant', content: 'Half of an answer' }, null, { provider: 'Recursive' }, 'recursive/flint-v1.0:free'), { ...OPENROUTER_MIDSTREAM, error: { code: 403, message: VENDOR, metadata: { error_type: 'content_policy_violation' } } }, '[DONE]'] });
+    const half = await turn({ user, model: 'openrouter/lab/cutting' });
+    check('a reply declined partway is kept as filtered, with who answered, and what came is booked', !half.error && half.last('done')?.stop?.kind === 'filtered' && half.stored[0]?.text === 'Half of an answer' && !half.stored[0].cutOff && half.stored[0].route?.answeredBy?.host === 'Recursive' && half.stored[0].usage?.output > 0, JSON.stringify([half.error?.message, half.last('done')?.stop?.kind, half.stored[0]?.usage]));
+
     // A part of a reply being carried on that breaks off is cut off too, and nothing of it is written twice.
     fake.queue({ chunks: [chunk({ role: 'assistant', content: 'The first part of a long answer. ' }), chunk({}, 'length'), '[DONE]'] }, { chunks: [chunk({ content: 'And the second par' }), OPENROUTER_MIDSTREAM, '[DONE]'] }, WHOLE);
     const long = await turn({ user, model: 'openrouter/lab/cutting', ask: 'Write it long.' });
@@ -385,6 +397,38 @@ section('a whole turn: the words stay, on the page and after a reload; the turn 
     const posts = told.filter((e) => e.event === 'post').map((e) => e.data.message).filter((m) => m.role === 'assistant');
     check('in a group, what everybody watched arrive stays, and a notice says it is not finished', posts.length === 2 && posts[0].text === 'I have the first half. @Writer please' && posts[0].bot === planner.id && posts[1].notice === 'cutOff' && !!en['bots.notice.cutOff'] && !!vi['bots.notice.cutOff'], JSON.stringify(posts.map((m) => [m.notice || '', m.text])));
     check('  and nobody is called by half an answer', fake.chats().length === 1, String(fake.chats().length));
+  } finally {
+    restore();
+  }
+}
+
+section('the providers with an adapter of their own: the same rule');
+{
+  const sseOf = (events) => new Response(events.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  const start = ['message_start', { type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-opus-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 9, output_tokens: 1 } } }];
+  const open = ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }];
+  const words = ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Half of an answer' } }];
+  let script = [];
+  let asked = 0;
+  const anthropic = { base: 'https://api.anthropic.com', async handle() { asked += 1; return sseOf(script.length > 1 ? script.shift() : script[0]); } };
+  const openai = fakeOpenAI({ base: 'https://api.openai.com/v1' });
+  const restore = serve([anthropic, openai]);
+  try {
+    const user = await newUser({ anthropic: 'sk-ant-honest', openai: 'sk-honest-openai' });
+    const claude = { id: 'anthropic/claude-opus-5', provider: 'anthropic', model: 'claude-opus-5', label: 'Claude', context: 200_000, maxOutput: 8_000, effort: false, thinking: false, price: { in: 5, out: 25 } };
+    for (const [name, after] of [['an error event (its docs: overloaded_error)', [['error', { type: 'error', error: { type: 'overloaded_error', message: VENDOR } }]]], ['a stream that just ends', []]]) {
+      asked = 0;
+      script = [[start, open, words, ...after]];
+      const run = await call({ userId: user.id, entry: claude });
+      check(`Anthropic, ${name}: the words stay, and nothing is started over`, run.error?.code === 'cut_off' && run.text === 'Half of an answer' && asked === 1 && !run.done && !run.error.message.includes(VENDOR), run.error?.message || JSON.stringify(run.done?.stop));
+    }
+    const gpt = { id: 'openai/gpt-5-mini', provider: 'openai', model: 'gpt-5-mini', label: 'GPT', context: 128_000, maxOutput: 8_000, price: { in: 1, out: 5 } };
+    for (const name of ['OrcaRouter\'s error chunk (DOCS)', 'finish_reason "error" and nothing beside it', 'a connection lost']) {
+      openai.seen.length = 0;
+      openai.queue(cutBy(name), WHOLE);
+      const run = await call({ userId: user.id, entry: gpt });
+      check(`OpenAI, ${name.replace('OrcaRouter\'s ', '').replace(' (DOCS)', '')}: the same`, run.error?.code === 'cut_off' && run.text === 'Half of an answer' && openai.chats().length === 1 && !run.error.message.includes(VENDOR), run.error?.message || JSON.stringify(run.done?.stop));
+    }
   } finally {
     restore();
   }
@@ -476,6 +520,22 @@ section('Gemini: why a reply ended, whatever it said');
     };
     const blocked = await fold({ chunks: [{ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } }] }, whole);
     check('a fold whose prompt is blocked is refused as blocked, once, and not called a drop', blocked.summary === null && blocked.calls === 1 && blocked.mark?.why === 'stopped', JSON.stringify([blocked.calls, blocked.mark?.why, blocked.error?.message]));
+    // Declined by a content filter on another provider: the same.
+    {
+      const router = fakeOpenAI({ base: BASE.openrouter, turns: [{ refuse: { status: 403, body: { error: { code: 403, message: VENDOR, metadata: { error_type: 'content_policy_violation' } } } } }] });
+      const back = serve([router]);
+      try {
+        const owner = await newUser({ openrouter: KEYS.openrouter });
+        const chatId = 'c-honest-fold-declined';
+        await store.createChat(owner.id, { id: chatId, title: 'Fold' });
+        const messages = Array.from({ length: 40 }, (_, i) => ({ id: `${chatId}-${i}`, role: i % 2 ? 'assistant' : 'user', text: `turn ${i} ${'word '.repeat(400)}`, seq: i }));
+        const error = await compact({ userId: owner.id, chatId, entry: { ...freeEntry('openrouter'), context: 60_000, maxOutput: 4_000 }, prefs: {}, messages, stream: (opts) => streamCompletion({ ...opts, privacy: 'standard', maskPersonal: false, sleep: async () => {} }) }).then(() => null, (err) => err);
+        const mark = (await store.getChat(owner.id, chatId))?.fold_refused;
+        check('  and so is one its provider declined: asked once, held, and said as a fold that could not be made', error?.code === 'summary_cut' && mark?.why === 'stopped' && router.chats().length === 1 && !String(error?.message).includes(VENDOR), JSON.stringify([error?.message, mark?.why, router.chats().length]));
+      } finally {
+        back();
+      }
+    }
     const dropped = await fold({ chunks: [text('1. The goal. 2. Dec', null)] }, whole);
     check('  a fold cut off partway is a drop: asked for once more, and the whole one stored', dropped.summary?.text === 'A whole answer.' && dropped.calls === 2, JSON.stringify([dropped.calls, dropped.error?.message]));
     const twice = await fold({ chunks: [text('1. The goal. 2. Dec', null)] });
@@ -529,10 +589,13 @@ async function refused(id, answer, { free = false, second = false } = {}) {
     const requests = fake.chats().length;
     const bearers = fake.chats().map((c) => c.headers.get('authorization'));
     const asked = async (entry) => {
+      // Whether the key is still one to be asked; and, with no other to answer first, that it is.
+      const offered = (await getApiKeys(user.id, id, { free: entry.tags.includes('free'), model: entry.model })).some((one) => one.key === KEYS[id]);
+      if (second) return { asked: offered, sentence: null, code: null };
       fake.seen.length = 0;
       fake.queue(WHOLE);
       const next = await call({ userId: user.id, entry });
-      return { asked: fake.chats().length > 0 && fake.chats()[0].headers.get('authorization') === `Bearer ${KEYS[id]}`, sentence: next.error?.message || null, code: next.error?.code || null };
+      return { asked: offered && fake.chats()[0]?.headers.get('authorization') === `Bearer ${KEYS[id]}`, sentence: next.error?.message || null, code: next.error?.code || null };
     };
     const here = { free: await asked(freeEntry(id)), paid: await asked(paidEntry(id)) };
     clearKeyRest(user.id, id);
@@ -542,11 +605,12 @@ async function refused(id, answer, { free = false, second = false } = {}) {
     restore();
   }
 }
-// Said in both languages, with the provider's own words in neither.
+// Said in both languages, with the provider's own words in neither, and read as it was written: not as a model that has gone
+// (modelRetirement.js), nor as a data policy.
 const plainly = (sentence, body) => {
   const theirs = String(body?.error?.message || '');
   const inVietnamese = translateMessage(sentence, 'vi');
-  return !!sentence && inVietnamese !== sentence && (!theirs || (!sentence.includes(theirs) && !inVietnamese.includes(theirs))) && !sentence.includes(VENDOR) && !/\bexperiencing\b/.test(sentence);
+  return !!sentence && inVietnamese !== sentence && readableFailure(new Error(sentence)) === sentence && (!theirs || (!sentence.includes(theirs) && !inVietnamese.includes(theirs))) && !sentence.includes(VENDOR) && !/\bexperiencing\b/.test(sentence);
 };
 
 section('OpenRouter: a 402 or a 403 is read for what it says, and a good key stays good');
@@ -668,6 +732,36 @@ section('OpenRouter: a 402 or a 403 is read for what it says, and a good key sta
     }
   }
   {
+    // Inside a reply the key is not what failed: the line had said 200 (the SDK throws the chunk with no status).
+    const { classify } = await import('../server/providers/index.js');
+    const inside = (code, metadata) => Object.assign(new Error(VENDOR), { inStream: true, error: { code, message: VENDOR, ...(metadata ? { metadata } : {}) }, code });
+    check('a 401 or a 403 inside a reply is never the key\'s', classify(inside(401, { error_type: 'authentication' }), 'openrouter').kind === 'UPSTREAM' && classify(inside(401), 'orcarouter').kind === 'UPSTREAM' && classify(inside(403), 'runcrate').kind === 'UPSTREAM' && registryEntry('openrouter').readsError(0, { error: { code: 401, metadata: { error_type: 'authentication' } } }) === null, JSON.stringify(classify(inside(401), 'openrouter')));
+    check('  and a 400 inside one is still a request made wrong', classify(inside(400), 'openrouter').kind === 'FATAL');
+    check('a status or a sentence names no provider: with none named, nothing of OrcaRouter\'s is read off either', [[425, { message: 'x' }], [403, { message: 'This token has no access to model a/b' }], [403, { message: 'token cycle spend limit reached' }]].every(([status, error]) => !['UNAVAILABLE', 'REFUSED', 'CAPPED'].includes(classify(Object.assign(new Error('x'), { status, error })).kind)));
+  }
+  {
+    // A spending limit stops the paid models: Auto, eyes and the rest go on with the key's free ones.
+    const fake = fakeOpenAI({ base: BASE.openrouter });
+    const restore = serve([fake]);
+    try {
+      const { pickAutoModel } = await import('../server/autoPick.js');
+      const user = await newUser({ openrouter: KEYS.openrouter });
+      fake.queue(refusal(402, with_({ limit_source: 'openrouter_key_limit' })));
+      await call({ userId: user.id, entry: paidEntry('openrouter') });
+      const left = async () => [(await pickAutoModel(user.id))?.provider, (await getApiKeys(user.id, 'openrouter')).length, (await getApiKeys(user.id, 'openrouter', { free: true })).length, (await getApiKeys(user.id, 'openrouter', { free: false })).length];
+      const here = await left();
+      clearKeyRest(user.id, 'openrouter');
+      const elsewhere = await left();
+      check('a key whose spending limit is reached still runs Auto, here and on another instance', same(here, ['openrouter', 1, 1, 0]) && same(elsewhere, ['openrouter', 1, 1, 0]), JSON.stringify([here, elsewhere]));
+      const broke = await newUser({ openrouter: KEYS.openrouter });
+      fake.queue(refusal(402, with_(undefined)));
+      await call({ userId: broke.id, entry: paidEntry('openrouter') });
+      check('  and so does one a 402 with no cause was said to', (await pickAutoModel(broke.id))?.provider === 'openrouter');
+    } finally {
+      restore();
+    }
+  }
+  {
     const r = await refused('openrouter', refusal(503, with_({ error_type: 'provider_overloaded' }, 503)), { free: true });
     check('503, provider_overloaded: busy, in words', /OpenRouter is busy right now/.test(r.sentence) && plainly(r.sentence, with_({}, 503)), r.sentence);
   }
@@ -722,6 +816,19 @@ section('OrcaRouter: "Which 403 is it?"');
   for (const [code, words] of [['prompt_blocked', /content filter flagged it/], ['sensitive_words_detected', /content filter flagged it/], ['violation_fee.grok.csam', /content filter flagged it/], ['guardrail_blocked', /A rule set on the OrcaRouter account/], ['firewall_blocked', /A rule set on the OrcaRouter account/]]) {
     const r = await row(`${code}: this message, on no other key`, 400, orca(code, VENDOR), { second: true }, (one) => one.code === 'declined' && one.requests === 1 && words.test(one.sentence));
     check('  and it marks no key', r.here.free.asked && r.here.paid.asked);
+  }
+  {
+    // The same words inside a reply, before any of its own: read by the code, with no status to go by.
+    const fake = fakeOpenAI({ base: BASE.orcarouter });
+    const restore = serve([fake]);
+    try {
+      const user = await newUser({ orcarouter: KEYS.orcarouter });
+      fake.queue({ chunks: [{ error: { message: VENDOR, type: 'orcarouter_api_error', code: 'insufficient_user_quota' } }, '[DONE]'] }, WHOLE);
+      const run = await call({ userId: user.id, entry: paidEntry('orcarouter') });
+      check('out of credit, said inside the reply: the same sentence, and no retry', run.error?.code === 'refused_credits' && fake.chats().length === 1 && plainly(run.error.message), run.error?.message);
+    } finally {
+      restore();
+    }
   }
   // DOCS, orca_routing_free-models.md ("Handling rejections"): the body; LIVE: the figure, 31290 s.
   const free = (status, reason, extra = {}) => refusal(status, { error: { message: 'Free model capacity is limited right now. Retry shortly, or add credits for higher, more stable limits: https://...', type: 'rate_limit_error', code: 'free_rate_limited', metadata: { reason, buy_credits_url: 'https://...', ...extra } } });
@@ -807,6 +914,12 @@ section('Google: a limit of 0 is no limit to wait out, and a real one is waited 
       check('  the model asked is not asked again before then', (await ask(user, gemini('gemini-3.7-flash', 'Gemini 3.7 Flash'), ok)).requests === 0);
       check('  nor the one the limit is counted on', (await ask(user, gemini('gemini-3.8-flash', 'Gemini 3.8 Flash'), ok)).requests === 0);
       check('  and every other model on the key is', (await ask(user, gemini('gemini-3.5-flash-lite', 'Lite'), ok)).text === 'Hello there.');
+      const { markKeyLimited, keyRestingUntil } = settings;
+      const rested = await newUser({ google: KEYS.google });
+      const at_ = Date.now() + 30_000;
+      markKeyLimited(rested.id, 'google', 0, at_, { models: ['gemini-3.7-flash', 'gemini-3.8-flash'] });
+      const offered = async (model) => (await getApiKeys(rested.id, 'google', { free: false, model })).length;
+      check('a rest by model is those models\' alone: the key, its soonest reset and its neighbours', keyRestingUntil(rested.id, 'google', { free: false, model: 'gemini-3.8-flash' }) === at_ && keyRestingUntil(rested.id, 'google', { free: false, model: 'gemini-3.5-flash-lite' }) === null && keyRestingUntil(rested.id, 'google') === null && same([await offered('gemini-3.7-flash'), await offered('gemini-3.8-flash'), await offered('gemini-3.8-flash-lite')], [0, 0, 1]));
       check('the day\'s figure is read off it for the Usage page', same(readGeminiQuota(Object.assign(new Error(JSON.stringify(DAILY)), { status: 429 })), { perDay: 20, freeTier: true }));
     }
     {
@@ -875,6 +988,8 @@ section('the same model, however it is spelled');
     ['DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash', true],
     ['deepseek/deepseek-v4.1-flash:nitro', 'deepseek/deepseek-v4.1-flash', true],
     ['z-ai/glm-5.3-flash-free', 'z-ai/glm-5.3-flash', true],
+    ['lab/flint-v1.0', 'lab/flint-v1.0-20261021-free', true],
+    ['lab/flint-v1.0', 'lab/flint-v1.0-free-20261021', true],
     ['gpt-6-luna', 'gpt-6-luna-lite', false],
     ['openai/gpt-4o', 'gpt-4o-mini-2024-07-18', false],
     ['openai/gpt-4o-mini', 'gpt-4o', false],

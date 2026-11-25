@@ -4,6 +4,7 @@ import { getStore, isServerless } from './store/index.js';
 import { getPrefs } from './settings.js';
 import { log } from './util/trace.js';
 import { abortHere, holdRun } from './liveRuns.js';
+import { translateMessage } from './i18n/index.js';
 import { telegramCall, sendTelegramNow } from './outbox.js';
 import { ensureChief } from './bots/team.js';
 
@@ -196,6 +197,7 @@ export async function runTelegramTurn({ userId, message, text, key, botUsername 
   const letGo = holdRun(userId, chat.id, controller);
   let failed = '';
   let said = '';
+  let cutOff = false;
   try {
     const words = botUsername ? text.replace(new RegExp(`@${botUsername.replace(/[^\w]/g, '')}\\b`, 'ig'), '').trim() : text;
     const asked = await store.appendMessage(userId, chat.id, { id: crypto.randomUUID(), role: 'user', text: words.slice(0, 8000), origin: 'webhook', via: 'telegram' });
@@ -218,7 +220,9 @@ export async function runTelegramTurn({ userId, message, text, key, botUsername 
       },
     });
     const after = await store.messagesSince(userId, chat.id, Number(asked.seq));
-    said = [...after].reverse().find((m) => m.role === 'assistant' && String(m.text || '').trim())?.text || '';
+    const last = [...after].reverse().find((m) => m.role === 'assistant' && String(m.text || '').trim());
+    said = last?.text || '';
+    cutOff = !!last?.cutOff;
   } catch (err) {
     failed = String(err?.message || err);
   } finally {
@@ -226,7 +230,9 @@ export async function runTelegramTurn({ userId, message, text, key, botUsername 
     await store.releaseChatRun(userId, chat.id, runId, seq).catch(() => {});
   }
   const stopped = controller.signal.aborted;
-  const reply = said.trim() || (stopped ? 'Stopped.' : failed ? `I could not answer: ${failed.slice(0, 300)}` : 'I have nothing to say to that.');
+  // An answer its provider broke off is sent as far as it got, and said not to be finished (Task 2c).
+  const unfinished = said.trim() && cutOff && failed ? `\n\n(${translateMessage(`I could not finish this answer: ${failed.slice(0, 300)}`, /** @type {any} */ (prefs)?.language === 'vi' ? 'vi' : 'en')})` : '';
+  const reply = said.trim() + unfinished || (stopped ? 'Stopped.' : failed ? `I could not answer: ${failed.slice(0, 300)}` : 'I have nothing to say to that.');
   const sent = await sendTelegramNow({ userId, chatId: message.chat.id, text: reply, key: `reply:${key}`, replyTo: message.message_id, fetchImpl }).catch((err) => ({ sent: false, dropped: String(err?.message || err), later: false }));
   await react(userId, message, said.trim() && !failed ? '✅' : '❌', fetchImpl);
   await store.setHookReceipt(key, { status: said.trim() && !failed ? 'ran' : stopped ? 'stopped' : 'failed', reason: failed ? failed.slice(0, 200) : sent.dropped || null });

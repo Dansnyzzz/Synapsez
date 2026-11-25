@@ -417,6 +417,7 @@ const ORCAROUTER = {
       const wait = waitIn(headers);
       return { kind: 'busy', saturated: true, code: 'free_quota_exhausted', unique: true, ...(wait != null ? { retryAfterMs: wait } : {}) };
     }
+    // A reading by its sentence or its status alone is never `unique`: those name nobody.
     const code = textOf(error?.code);
     const message = textOf(error?.message);
     // Out of credit: its paid models stop, and its free ones never draw on the wallet.
@@ -424,14 +425,17 @@ const ORCAROUTER = {
     // "Which 403 is it?" (its errors page, read 2026-11-24): topping up fixes some and does nothing for others, and none but the
     // key's own address list is the key's. Messages may be localised: a code, a stable prefix, or the instant in it, is read.
     const cycle = /^token cycle spend limit reached\b/i.test(message);
-    if (cycle || (code === 'access_denied' && instantIn(message) != null)) return { kind: 'capped', why: 'key', ...capUntil(instantIn(message)), code: 'token_cycle_spend_limit', ...(cycle ? { unique: true } : {}) };
+    if (cycle || (code === 'access_denied' && instantIn(message) != null)) return { kind: 'capped', why: 'key', ...capUntil(instantIn(message)), code: 'token_cycle_spend_limit' };
     if (code === 'pre_consume_token_quota_failed') return { kind: 'capped', why: 'key', code, unique: true };
     // A member's or an agent's monthly budget. It names no date: months here start on the 1st, UTC (its key-limits page).
     if (code === 'budget_exceeded') return { kind: 'capped', why: 'budget', until: firstOfNextMonth(), code };
-    if (code === 'model_not_yet_available' || status === 425) return { kind: 'unavailable', why: 'not_yet', ...(modelIdIn(metadataOf(error).closest_live_alternative) ? { alternative: metadataOf(error).closest_live_alternative } : {}), code: 'model_not_yet_available', unique: true };
+    if (code === 'model_not_yet_available' || status === 425) {
+      const alternative = modelIdIn(metadataOf(error).closest_live_alternative);
+      return { kind: 'unavailable', why: 'not_yet', ...(alternative ? { alternative } : {}), code: 'model_not_yet_available', ...(code ? { unique: true } : {}) };
+    }
     if (/^(?:prompt_blocked|sensitive_words_detected|violation_fee\b)/.test(code)) return { kind: 'declined', why: 'content', code };
     if (/^(?:guardrail_blocked|firewall_blocked|firewall_approval_pending)$/.test(code)) return { kind: 'declined', why: 'guardrail', code };
-    if (/^This token has no access to model\b/i.test(message)) return { kind: 'refused', why: 'not_allowed', code: 'model_not_on_key', unique: true };
+    if (/^This token has no access to model\b/i.test(message)) return { kind: 'refused', why: 'not_allowed', code: 'model_not_on_key' };
     if (status === 403) return code === 'access_denied' ? { kind: 'key', code } : { kind: 'refused', why: 'permission', ...(code ? { code } : {}) };
     if (status === 402) return { kind: 'refused', why: 'credits', ...(code ? { code } : {}) };
     return byStatus(status);

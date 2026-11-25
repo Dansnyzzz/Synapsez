@@ -214,8 +214,9 @@ export async function* streamGoogle({
   let signature = null;
   /** The model behind the name asked for: "-latest" is whichever it is today (answered.js). */
   let version = null;
+  const who = () => answeredBy(model, { model: version });
 
-  for await (const chunk of chunksOf(stream)) {
+  for await (const chunk of chunksOf(stream, who)) {
     version ??= chunk.modelVersion ?? null;
     const candidate = chunk.candidates?.[0];
     if (candidate?.finishReason) stopReason = candidate.finishReason;
@@ -266,13 +267,13 @@ export async function* streamGoogle({
   if (signal?.aborted && stopReason == null) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
   // "If empty, the model has not stopped generating the tokens" (its SDK's types). So without a reason the stream was lost —
   // or failed inside: the SDK (2.20.0) drops an `error` sent as one of the stream's own events, and says nothing.
-  if (stopReason == null) throw brokenStream(null, { usage });
+  if (stopReason == null) throw brokenStream(null, { usage, answeredBy: who() });
   const stop = normaliseStop(stopReason);
   // Broken off by Google itself, or a call the model got wrong. Not asked for again here: on the free tier each request is
   // one of twenty a day, and Continue is one press.
-  if (stop.kind === 'cut_off' || stop.kind === 'tool_broken') throw brokenStream(null, { ended: stop.kind, usage });
+  if (stop.kind === 'cut_off' || stop.kind === 'tool_broken') throw brokenStream(null, { ended: stop.kind, usage, answeredBy: who() });
 
-  const answered = answeredBy(model, { model: version });
+  const answered = who();
   yield {
     type: 'done',
     stopReason,
@@ -286,11 +287,11 @@ export async function* streamGoogle({
 }
 
 // The reply's chunks, with a failure after it was accepted marked as one (Task 2c): the SDK throws what it can see of it.
-async function* chunksOf(stream) {
+async function* chunksOf(stream, who) {
   try {
     yield* stream;
   } catch (err) {
-    throw brokenStream(err);
+    throw brokenStream(err, { answeredBy: who() });
   }
 }
 

@@ -534,7 +534,7 @@ async function* streamAny(opts) {
     else if (verdict.overloaded) error = new Error(`${label} is busy, and broke off before this answer was finished.`);
     else if (verdict.kind === 'RATE_LIMITED' || verdict.kind === 'CAPPED') error = new Error(`${label} reached a limit, and broke off before this answer was finished.`);
     else error = new Error(`${label} broke off before this answer was finished.`);
-    return Object.assign(error, { code: 'cut_off', ...(failure.usage ? { usage: failure.usage } : {}) });
+    return Object.assign(error, { code: 'cut_off', ...toldBefore(failure) });
   };
   // This message, whoever it is sent by, or this one request for its cost: said at once, and asked of nobody else.
   const declinedError = (why) => {
@@ -890,7 +890,7 @@ async function* streamAny(opts) {
           // Words of it were shown: they stay, and the reply ends as one its provider filtered (stop.js), not as one that failed.
           if (emitted.words && why !== 'too_costly') {
             const stopReason = why === 'refusal' ? 'refusal' : 'content_filter';
-            yield { type: 'done', stopReason, stop: normaliseStop(stopReason), toolCalls: [], ...(failure.usage ? { usage: failure.usage } : {}) };
+            yield { type: 'done', stopReason, stop: normaliseStop(stopReason), toolCalls: [], ...toldBefore(failure) };
             return;
           }
           throw declinedError(why);
@@ -1131,6 +1131,9 @@ export async function* streamCompletion(opts) {
     );
   }
 }
+
+// What a reply had said of itself before it failed: what it cost so far, and who was answering.
+const toldBefore = (failure) => ({ ...(failure.usage ? { usage: failure.usage } : {}), ...(failure.answeredBy ? { answeredBy: failure.answeredBy } : {}) });
 
 // A reply its provider ended for a reason of its own may hold calls that did not arrive whole: none of them is run, by the turn or
 // by anything else that reads one (Task 2c). Here, so no caller has to know.
