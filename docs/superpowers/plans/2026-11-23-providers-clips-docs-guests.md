@@ -485,7 +485,7 @@ export function findFfmpeg() // Playwright's ffmpeg, or FFMPEG
 
   Also extend `docs/r2.md`'s style for the provider keys: where the owner adds the three deployment keys.
 - [ ] **Step 1: Pins first:**
-  - the privacy page names Runcrate and CoArena, guests and 7 days, and Cloudflare Turnstile with what it receives, in both languages;
+  - the privacy page names Runcrate and CoArena (for CoArena: what it keeps, and that a pick covers background work that follows the default model), guests and 7 days, and Cloudflare Turnstile with what it receives, in both languages;
   - the terms cover guests;
   - the notice is newer than `privacy-2026-11-22`;
   - 1.36.0 comes first in both changelogs, with vi and en of the same length;

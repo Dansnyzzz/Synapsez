@@ -31,6 +31,7 @@
 | Every surface, every provider (added 2026-11-23) | The owner: "đảm bảo các mục như usage, choose models,.. khác nữa đảm bảo không bỏ ots các providers mới này nhé cho đồng bộ full providers A-Z 100% perfect, accuracy, minh bạch, chính xác, thực tế, real-time". Every place that lists providers carries Runcrate and CoArena like the others: Usage, choosing a model, admin suggestions, pictures, the boot warning, log redaction and the rest. These places are built from the table. Each shows the provider's own live figures where the provider reports them, and each figure says whose it is. See *Design, part 1b*. |
 | Read the providers' docs in full (added 2026-11-23) | The owner: "bạn đảm bảo đọc các docs của các providers này để đảm bảo tận dụng full 100% A-Z", then "thêm cả 3 providers cũ luôn nhé". All five providers' docs were read and checked live; the findings are kept in the plan's workspace (`provider-docs-2026-11-23.md`). |
 | Who goes to CoArena (added 2026-11-23) | **Only someone who picks a CoArena model themselves**, with their own key or the shared one. CoArena's terms say it stores every prompt and reply, may include them in datasets it licenses, and that nothing sent can be withdrawn. So the model picker carries a one-line note saying what CoArena keeps. **Auto, guests and fallbacks never route anyone to CoArena.** |
+| How far a CoArena pick reaches (added 2026-11-25) | **"Everything, with a notice".** A pick covers everything that follows the account's default model, background jobs included: schedules, automations, bots, summaries, research and sub-agents. The note says so plainly before the person chooses, in vi and en. Nothing that was not picked lands there. |
 | The three existing providers (added 2026-11-23) | **The small, high-value improvements go in 1.36.0** (Task 2c), each checked live first. **The bigger ones go in 1.37.0**, listed under *Later*. |
 
 ## The providers, as their public docs state them (read 2026-11-23)
@@ -114,7 +115,7 @@ Adding OrcaRouter touched about 12 server modules (`catalog.js`, `index.js`, `op
   - Every provider's models are listed. Free models are marked as the provider itself marks them.
   - Models a provider has turned off are hidden.
   - Context, prices, tools, pictures and effort levels are read from the provider's rows.
-- **Admin suggestions and Auto** consider every provider's free models, within the admin's rules. CoArena is the exception: Auto, guests and fallbacks never use it. Only a person's own pick sends anything there, and the picker says what CoArena keeps.
+- **Admin suggestions and Auto** consider every provider's free models, within the admin's rules. CoArena is the exception: Auto, guests and fallbacks never use it. Only a person's own pick sends anything there. The picker says, before the press, what CoArena keeps and that the pick also covers what follows the default model: schedules, automations, bots, summaries and research (owner, 2026-11-25).
 
 ## Design, part 1c: the three existing providers, to their docs (added 2026-11-23)
 
