@@ -783,6 +783,36 @@ section('a late fold is made at an earlier cut, so a whole summary has its room'
     const [a, b] = again.asked.map((one) => one.maxTokens);
     check(`${Math.round(fill * 100)}% full: the second try asks for more than the first, up to the model's cap`, b > a && b === 16_000, JSON.stringify([a, b]));
   }
+  // Wherever the room runs out, the cut is legal: never at a tool result, and never where a line typed while a tool ran was
+  // stored between the call and its result, which `covers` would lose. Swept, so it runs out at each kind of place.
+  let sweptTo = 0;
+  const broken = [];
+  for (let tokens = 2_000; tokens <= 4_000; tokens += 125) {
+    chats += 1;
+    seq = 0;
+    await store.createChat(user.id, { id: `c-late-${chats}`, title: 'Late', model: 'm' });
+    const rows = [];
+    while (rows.reduce((n, m) => n + (m.text || '').length / 4, 0) < budget * 1.1) {
+      rows.push(say('user', tokens));
+      const call = { ...say('assistant', tokens), toolCalls: [{ id: `s-${seq}`, name: 'web_fetch', input: {} }] };
+      // Typed while it ran: stored before the result, and pulled after it.
+      const typed = say('user', tokens);
+      const result = { id: `r-${seq}`, seq: seq++, role: 'tool', results: [{ toolCallId: call.toolCalls[0].id, name: 'web_fetch', content: 'x'.repeat(1_900) }] };
+      rows.push(call, result, typed, say('assistant', tokens));
+    }
+    rows.push(say('user', 400));
+    const swept = await step(rows, `c-late-${chats}`);
+    if (!swept.summary) {
+      broken.push(`${tokens}: ${swept.error?.why}`);
+      continue;
+    }
+    sweptTo += 1;
+    const kept = activeTranscript([...rows, swept.summary]).slice(1);
+    const whole = rows.slice(swept.summary.replaced);
+    if (kept.map((m) => m.id).join() !== whole.map((m) => m.id).join()) broken.push(`${tokens}: ${whole.length - kept.length} kept messages lost`);
+    else if (!['user', 'assistant'].includes(kept[0].role)) broken.push(`${tokens}: starts at a ${kept[0].role}`);
+  }
+  check(`${sweptTo} sizes swept: no cut loses a kept message, or starts at a tool result`, sweptTo === 17 && broken.length === 0, broken.join(' | '));
   // Nothing earlier leaves the room: not asked for at all, and said to be.
   chats += 1;
   seq = 0;
