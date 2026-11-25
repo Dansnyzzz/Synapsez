@@ -215,6 +215,7 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
   for (const live of openrouter ? report.live?.openrouter || [] : []) {
     if (!live.ok) continue;
     const freeUsed = live.freeToday ? usedOf(live.freeToday.used, live.freeToday.limit, live.freeToday.remaining) : null;
+    // The next midnight UTC — when OpenRouter counts free requests from zero again (its docs). It gives no date with the figure.
     if (live.freeToday?.limit > 0 && freeUsed != null) {
       out.push({ id: `free:${live.index}`, kind: 'free', provider: 'openrouter', index: live.index, used: freeUsed, limit: live.freeToday.limit, unit: 'requests', ours: true, ...periodOf('daily', now) });
     }

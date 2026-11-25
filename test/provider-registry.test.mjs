@@ -101,6 +101,9 @@ section('OpenRouter, as the code had it');
     const { en } = await import('../public/js/locales/en.js');
     const usage = read('../public/js/usage-math.js');
     check('  which is what the app already says (the guide, usage-math.js)', /20 requests a minute/.test(en['onb.3.limits']) && /\b20\b/.test(vi['onb.3.limits']) && /next midnight UTC — when OpenRouter counts free requests from zero again/.test(usage));
+    const { knownLimits } = await import('../public/js/usage-math.js');
+    const [row] = knownLimits({ live: { openrouter: [{ index: 0, ok: true, freeToday: { used: 1, limit: 50 } }] } }, 'openrouter', new Date(Date.UTC(2026, 9, 31, 16, 0)));
+    check('    and what it draws: midnight UTC, marked as a date of its own', row?.to?.toISOString() === '2026-11-01T00:00:00.000Z' && row.ours === true, JSON.stringify(row));
   }
   check('its guide: the recorded clip, the keys page and five steps (onboarding-keys.js)', same(e.guide, { clip: 'keys/openrouter', page: 'openrouter.ai/settings/keys', steps: ['open', 'signin', 'create', 'copy', 'paste'] }), JSON.stringify(e.guide));
   check('its policy row (dataRoute.js)', e.policy?.tier === 'by_endpoint' && e.policy?.source === 'https://openrouter.ai/docs/guides/features/zdr');
