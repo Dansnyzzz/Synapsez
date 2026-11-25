@@ -62,6 +62,8 @@ export function providerOf(model) {
 }
 
 const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+/** A moment as it was stated, when it is one (registry.js `moment`): OpenRouter's is an ISO string, and stays one. */
+const statedAt = (value) => (moment(value) === null ? null : typeof value === 'string' ? value : new Date(value).toISOString());
 /** How often a limit resets, in a word the page has; any other is not said. */
 const intervalOf = (value) => (['daily', 'weekly', 'monthly'].includes(value) ? value : null);
 
@@ -90,7 +92,7 @@ export function readOpenRouterKey(data) {
             remaining: num(budget.remaining_usd),
             interval: intervalOf(budget.reset_interval),
             never: budget.reset_interval === null && budget.resets_at == null,
-            resetsAt: moment(budget.resets_at),
+            resetsAt: statedAt(budget.resets_at),
           }
         : null,
     // Whether its account has ever paid for credit — the line between 50 and

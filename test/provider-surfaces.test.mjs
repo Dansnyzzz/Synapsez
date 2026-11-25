@@ -605,7 +605,7 @@ section('a date that is no date costs nothing but itself');
   }
   check(`a moment out of any sane range, in seconds, or in words is no moment (${rubbish.length} of them, each provider's)`, kept.length === 0, kept.slice(0, 6).join(' | '));
   const sane = await read(with_(COA, (data) => Object.assign(data, { expires_at: '2027-02-20T08:00:00Z', usage_today: { ...data.usage_today, resets_at: tomorrow.getTime() } })));
-  check('  epoch milliseconds are one, and ISO is one', sane.coarena[0].resetsAt === tomorrow.getTime() && sane.coarena[0].expiresAt === Date.UTC(2027, 1, 20, 8) && (await read(budget(tomorrow.toISOString()))).openrouter[0].budget.resetsAt === tomorrow.getTime());
+  check('  epoch milliseconds are one, and ISO is one', sane.coarena[0].resetsAt === tomorrow.getTime() && sane.coarena[0].expiresAt === Date.UTC(2027, 1, 20, 8) && (await read(budget(tomorrow.toISOString()))).openrouter[0].budget.resetsAt === tomorrow.toISOString() && (await read(budget(tomorrow.getTime()))).openrouter[0].budget.resetsAt === tomorrow.toISOString() && math.knownLimits(await usage.usageReport(user, { fetchImpl: answering(budget(tomorrow.toISOString())) }), 'openrouter').find((limit) => limit.kind === 'cap').to.getTime() === tomorrow.getTime());
   const oddInterval = (await read(with_(OPR, (data) => Object.assign(data, { limit_reset: 'fortnightly' })))).openrouter[0];
   check('  and a reset this page has no words for is not one', oddInterval.limit.reset === null && !/usage\.interval/.test(await drawPage(await usage.usageReport(user, { fetchImpl: answering(with_(OPR, (data) => Object.assign(data, { limit_reset: 'fortnightly' }))) }), 'openrouter', { status })));
 
