@@ -72,7 +72,7 @@ const newUser = async (keys = {}) => {
 // In the shapes measured live on 2026-11-23; none of them is a key.
 const KEYS = { runcrate: `rc_live_${'Ab3dE6gH9k'.repeat(6)}Ab3d`, coarena: `coa_${'Pq7rS2tU5v'.repeat(3)}Pq`, openrouter: `sk-or-v1-${'a1'.repeat(32)}`, orcarouter: `sk-orca-${'Ab3dE6gH9k'.repeat(4)}Ab3` };
 
-// ── what each provider answers about a key, as it answered live on 2026-11-23, with other values ──
+// ── what each provider answers about a key, as it answered live on 2026-11-23 and 24, with other values ──
 const DAY = 86_400_000;
 const tomorrow = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1));
 const LIVE = {
@@ -80,7 +80,9 @@ const LIVE = {
   'https://api.orcarouter.ai/v1/dashboard/billing/subscription': { hard_limit_usd: 6 },
   'https://api.orcarouter.ai/v1/tools/balance': { data: { wallet_usd: 20, spendable_usd: 5.83 } },
   'https://api.orcarouter.ai/v1/dashboard/billing/usage': { total_usage: 16.9 },
-  'https://api.runcrate.ai/v1/auth/key': { data: { label: 'ephapse', usage: 0.42, limit: 5, limit_remaining: 4.58, is_provisioning_key: false, is_free_tier: false, rate_limit: { requests: 20, interval: '1m' } }, credits: { balance: 3.25, currency: 'USD' } },
+  'https://api.orcarouter.ai/metrics/workspace': 'orca_workspace_requests_total_window{workspace="w"} 390\norca_workspace_error_rate{workspace="w"} 0.0026\norca_workspace_model_requests{model="deepseek/x"} 390\norca_workspace_model_tokens{model="deepseek/x"} 16100000\norca_workspace_model_spend_quota{model="deepseek/x"} 85000\n',
+  // As its key address answered on 2026-11-24, nulls and all.
+  'https://api.runcrate.ai/v1/auth/key': { data: { label: 'ephapse', usage: 0, limit: null, limit_remaining: null, is_provisioning_key: false, is_free_tier: false, rate_limit: { requests: null, interval: '1m' } }, credits: { balance: 0, currency: 'USD' } },
   'https://www.runcrate.ai/api/v1/billing/balance': { data: { creditsBalance: 3.25, activeUsageCost: 0, floating_balance_usd: 3.25, burn_usd_per_hour: 0, runway_hours: null } },
   'https://www.runcrate.ai/api/v1/billing/usage': { data: { total_requests: 41, total_prompt_tokens: 90_000, total_completion_tokens: 12_000, total_tokens: 102_000, total_cost: 0.42 } },
   'https://coarena.ai/api/v1/key': {
@@ -96,15 +98,47 @@ const LIVE = {
     },
   },
 };
+// The same address for a key that has a limit of its own and has spent: the figures the pages are read by.
+const NUMBERS = {
+  'https://api.runcrate.ai/v1/auth/key': { data: { label: 'ephapse', usage: 0.42, limit: 5, limit_remaining: 4.58, is_provisioning_key: false, is_free_tier: false, rate_limit: { requests: 20, interval: '1m' } }, credits: { balance: 3.25, currency: 'USD' } },
+};
 const asked = [];
 // A provider's answers; `over` replaces some (a status, or a body), and anything else is refused.
-const answering = (over = {}) => async (url, init = {}) => {
+const answering = (over = {}) => measured({ ...NUMBERS, ...over });
+// The same, with nothing but what was measured.
+const measured = (over = {}) => async (url, init = {}) => {
   const at = String(url);
   asked.push({ url: at, auth: new Headers(init.headers).get('authorization') });
   const body = Object.hasOwn(over, at) ? over[at] : LIVE[at];
   if (typeof body === 'number') return new Response('{"error":{"code":"refused"}}', { status: body, headers: { 'content-type': 'application/json' } });
   if (body === undefined) return new Response('', { status: 404 });
+  if (typeof body === 'string') return new Response(body, { status: 200, headers: { 'content-type': 'text/plain' } });
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+};
+
+// The Usage page, and the administrators' rows, drawn as the browser draws them.
+const speak = async (language) => {
+  const { setLanguage } = await import('../public/js/i18n.js');
+  globalThis.document = /** @type {any} */ ({ addEventListener() {}, visibilityState: 'visible', documentElement: { lang: 'en', setAttribute() {} }, querySelectorAll: () => [], activeElement: null });
+  try {
+    setLanguage(language);
+  } catch { /* the page's own lang attribute is not here */ }
+};
+const hush = async () => {
+  await speak('en');
+  delete globalThis.document;
+};
+const drawPage = async (report, scope = 'all', { language = 'en', status = {} } = {}) => {
+  await speak(language);
+  const handlers = {};
+  const host = /** @type {any} */ ({ innerHTML: '', offsetParent: {}, addEventListener: (type, fn) => (handlers[type] ||= []).push(fn), querySelector: () => null, querySelectorAll: () => [] });
+  const real = globalThis.setInterval;
+  globalThis.setInterval = /** @type {any} */ (() => 0);
+  const page = panel.createUsagePanel(host, { load: async () => report, sessions: async () => ({ sessions: [] }), signOut: async () => {}, providers: () => status, meta: () => Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, { label: fact.label }])), user: () => ({}) });
+  globalThis.setInterval = real;
+  await page.load();
+  if (scope !== 'all') for (const fn of handlers.click) await fn({ target: { closest: () => ({ dataset: { scope }, hasAttribute: () => false }) } });
+  return host.innerHTML;
 };
 
 section('the suite itself: a sample key for every provider, and an answer of each that reports');
@@ -310,6 +344,81 @@ section('the administrators\' view: each deployment key\'s live figures and refu
   check('  with no deployment key, nothing is drawn', (free.providersHtml?.([], true) ?? 'missing') === '');
   check('  and no key is on the page', Object.values(DEPLOY).every((key) => !owner.includes(key.slice(-10)) && !inVi.includes(key.slice(-10))));
   delete globalThis.document;
+}
+
+section('a figure nobody stated is never drawn as a zero, for any provider');
+{
+  // Every figure each address answers, taken away on its own — absent, then null, then something that
+  // is no figure — and the pages drawn. Nothing that was not a zero becomes one, and nothing is claimed of what is not there.
+  const user = await newUser(KEYS);
+  const status = await providerStatus(user.id);
+  const free = await import('../public/js/free-allowances.js');
+  const DEPLOY = Object.fromEntries(TABLE.map((id) => [ENTRY(id).envKey, KEYS[id]]));
+  const leaves = (value, at = []) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value).flatMap(([key, inner]) => [...leaves(inner, [...at, key]), ...(inner && typeof inner === 'object' && !Array.isArray(inner) ? [[...at, key]] : [])]) : [at]);
+  const without = (body, at, put) => {
+    const copy = structuredClone(body);
+    const last = at.at(-1);
+    const holder = at.slice(0, -1).reduce((one, key) => one?.[key], copy);
+    if (!holder || typeof holder !== 'object') return copy;
+    if (put === undefined) delete holder[last];
+    else holder[last] = put;
+    return copy;
+  };
+  const zeros = (html) => (html.match(/\$0(?:\.00)?(?![.\d])|<strong>0<|<dd>0<|\b0 of |aria-valuenow="0"|>0(?:\.0)?%</g) || []).length;
+  const pages = async (over) => {
+    const fetchImpl = answering(over);
+    const report = await usage.usageReport(user, { fetchImpl });
+    const figures = await usage.deploymentFigures({ env: DEPLOY, fetchImpl });
+    const html = [];
+    for (const scope of ['all', ...TABLE]) html.push(await drawPage(report, scope, { status }));
+    await speak('en');
+    html.push(free.providersHtml(figures, true));
+    return html.join('\n');
+  };
+  const whole = await pages({});
+  const base = zeros(whole);
+  const CLAIMS = [[/CoArena has no model turned off/, 'models_off'], [/Nothing was refused today/, 'refused'], [/Does not reset/, 'limit_reset'], [/This key has run out/, 'expires_at'], [/no spending limit of its own/, 'limit', true]];
+  const addresses = Object.keys(LIVE).filter((url) => typeof LIVE[url] === 'object');
+  let tried = 0;
+  const made = [];
+  for (const url of addresses) {
+    const body = NUMBERS[url] || LIVE[url];
+    for (const at of leaves(body)) {
+      for (const put of [undefined, null, 'x', {}]) {
+        tried += 1;
+        let html = '';
+        try {
+          html = await pages({ [url]: without(body, at, put) });
+        } catch (err) {
+          made.push(`${new URL(url).pathname} ${at.join('.')}=${String(put)}: threw ${err.message}`);
+          continue;
+        }
+        if (zeros(html) > base) made.push(`${new URL(url).host}${new URL(url).pathname} ${at.join('.')}=${String(put)}: a zero`);
+        // A provider's own null may mean none (OpenRouter's limit, and its reset): that much it does say.
+        for (const [claim, field, nullSaysIt] of CLAIMS) if (claim.test(html) && !claim.test(whole) && !(put === null && (nullSaysIt || field === 'limit_reset'))) made.push(`${at.join('.')}=${String(put)}: "${claim.source}" (${field})`);
+      }
+    }
+  }
+  check(`every figure missing on its own (${tried} cases over ${addresses.length} addresses): no zero, and no claim, in a provider's name`, tried > 120 && made.length === 0, made.slice(0, 8).join(' | '));
+  // The metrics document, line by line: a series that is not there is not a zero either.
+  const lines = LIVE['https://api.orcarouter.ai/metrics/workspace'].trim().split('\n');
+  const gone = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const html = await pages({ 'https://api.orcarouter.ai/metrics/workspace': lines.filter((_, at) => at !== i).join('\n') });
+    if (zeros(html) > base) gone.push(lines[i].split('{')[0]);
+  }
+  check('  nor a series left out of OrcaRouter\'s metrics', lines.length === 5 && gone.length === 0, gone.join());
+  // Measured: Runcrate's key with no limit of its own, and nulls.
+  const nulls = await usage.usageReport(user, { fetchImpl: measured() });
+  const page = await drawPage(nulls, 'runcrate', { status });
+  check('Runcrate\'s key as it answered on 2026-11-24: what it states is drawn, and its nulls are not', nulls.live.runcrate[0].ok && nulls.live.runcrate[0].limit === null && /This key has spent<\/span><strong>\$0\.00</.test(page) && !/This key can still spend/.test(page) && !/Requests a minute/.test(page) && math.knownLimits(nulls, 'runcrate').length === 0, JSON.stringify(nulls.live.runcrate[0]));
+  const missing = await usage.usageReport(user, { fetchImpl: answering({ 'https://coarena.ai/api/v1/key': { data: { limits: LIVE['https://coarena.ai/api/v1/key'].data.limits } } }) });
+  const bare = await drawPage(missing, 'coarena', { status });
+  check('CoArena answering its limits and nothing of today: no spend, no refusal and no model is spoken of', !/\$0\.00 of \$1\.00/.test(bare) && !/no model turned off/.test(bare) && !/Nothing was refused/.test(bare) && missing.live.coarena[0].modelsOff === null && missing.live.coarena[0].usedUsd === null, JSON.stringify(missing.live.coarena[0]));
+  await speak('en');
+  const lined = (await import('../public/js/provider-figures.js')).figureLines({ usdPerDay: 1, usedUsd: null, freeToday: { limit: 50, used: null } }, { count: String, money: (n) => `$${n}`, when: String });
+  check('  and the administrators\' lines say a figure is not reported rather than nothing used', lined.every(([, value]) => !/\$0|^0 /.test(value)) && lined.some(([, value]) => /not reported/.test(value)), JSON.stringify(lined));
+  await hush();
 }
 
 section('the model browser: a tab and a name for every provider');

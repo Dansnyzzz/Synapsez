@@ -376,7 +376,8 @@ const PLAIN_WIRE = {
 };
 
 // What a key-scoped address says about a key, read as the figures the Usage page shows
-// (usageReport.js): never the key, and never a field the provider sets wrongly. Each reads its own
+// (usageReport.js): never the key, never a field the provider sets wrongly, and a figure it does
+// not state is null all the way to the page, which draws nothing for it — never a zero in its name. Each reads its own
 // provider's answer, as it came live (checked 2026-11-23).
 const figure = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const text = (value) => (typeof value === 'string' ? value.slice(0, 80) : null);
@@ -441,7 +442,8 @@ const coarenaAccount = (body) => {
     resetsAt: figure(today.resets_at),
     refused: { rate: figure(refused.rate), concurrency: figure(refused.concurrency), quota: figure(refused.quota), shared: figure(refused.shared) },
     expiresAt: figure(data.expires_at),
-    modelsOff: Array.isArray(data.switches?.models_off) ? data.switches.models_off.map(String).slice(0, 100) : [],
+    // Null when it does not say: no list is not an empty one.
+    modelsOff: Array.isArray(data.switches?.models_off) ? data.switches.models_off.map(String).slice(0, 100) : null,
   };
 };
 

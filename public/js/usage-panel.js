@@ -429,6 +429,7 @@ export function createUsagePanel(host, deps) {
   function credits(scope) {
     const parts = [];
     const lives = (view.report.live?.openrouter || []).filter((live) => live.ok);
+    // Only what was said: the keys that state a figure, added up, and "—" when none does.
     const sum = (read) => {
       const known = lives.map(read).filter((n) => n != null);
       return known.length ? known.reduce((a, b) => a + b, 0) : null;
@@ -436,6 +437,8 @@ export function createUsagePanel(host, deps) {
     // The Overview adds a provider's keys up; each one by itself is on the provider's page.
     if (scope === 'all' && lives.length) {
       const capped = lives.filter((live) => live.limit);
+      // What is left of them all is a claim about each: said only when every one says its own.
+      const told = capped.length > 0 && capped.every((live) => live.limit.remaining != null);
       parts.push(`<div class="usage__credit">
           <p class="usage__strong">OpenRouter</p>
           <div class="usage__spend">
@@ -443,7 +446,7 @@ export function createUsagePanel(host, deps) {
             <div><span class="usage__muted">${escapeHtml(t('usage.spentWeek'))}</span><strong>${money(sum((live) => live.spend?.week))}</strong></div>
             <div><span class="usage__muted">${escapeHtml(t('usage.spentMonth'))}</span><strong>${money(sum((live) => live.spend?.month))}</strong></div>
           </div>
-          ${capped.length ? `<p>${escapeHtml(t('usage.keysLimitLine', { left: money(capped.reduce((n, live) => n + (live.limit.remaining ?? live.limit.amount), 0)), limit: money(capped.reduce((n, live) => n + live.limit.amount, 0)) }))}</p>` : ''}
+          ${told ? `<p>${escapeHtml(t('usage.keysLimitLine', { left: money(capped.reduce((n, live) => n + live.limit.remaining, 0)), limit: money(capped.reduce((n, live) => n + live.limit.amount, 0)) }))}</p>` : ''}
         </div>`);
     }
     if (scope === 'openrouter') {
@@ -455,7 +458,7 @@ export function createUsagePanel(host, deps) {
             <div><span class="usage__muted">${escapeHtml(t('usage.spentWeek'))}</span><strong>${money(live.spend.week)}</strong></div>
             <div><span class="usage__muted">${escapeHtml(t('usage.spentMonth'))}</span><strong>${money(live.spend.month)}</strong></div>
           </div>
-          ${live.limit ? `<p>${escapeHtml(t('usage.keyLimitLine', { left: money(live.limit.remaining), limit: money(live.limit.amount) }))}</p>` : `<p class="usage__muted">${escapeHtml(t('usage.noKeyLimit'))}</p>`}
+          ${live.limit ? `<p>${escapeHtml(live.limit.remaining == null ? t('usage.keyLimitUnsaid', { limit: money(live.limit.amount) }) : t('usage.keyLimitLine', { left: money(live.limit.remaining), limit: money(live.limit.amount) }))}</p>` : live.noLimit ? `<p class="usage__muted">${escapeHtml(t('usage.noKeyLimit'))}</p>` : ''}
           ${live.neverPaid === true ? `<p class="usage__muted">${escapeHtml(t('usage.neverPaid'))}</p>` : ''}
         </div>`);
       }
@@ -484,7 +487,7 @@ export function createUsagePanel(host, deps) {
         const balance = live.workspace?.balance ?? live.balance;
         return [
           ...(balance != null ? [t('usage.balanceReported', { provider: routerName(provider), amount: money(balance) })] : []),
-          ...(live.usdPerDay > 0 ? [t('usage.dayReported', { provider: routerName(provider), used: money(live.usedUsd || 0), limit: money(live.usdPerDay) })] : []),
+          ...(live.usdPerDay > 0 && live.usedUsd != null ? [t('usage.dayReported', { provider: routerName(provider), used: money(live.usedUsd), limit: money(live.usdPerDay) })] : []),
         ];
       });
       // Keys of one workspace all answer with its one balance, so it is said once.

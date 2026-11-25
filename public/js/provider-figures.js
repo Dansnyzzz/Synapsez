@@ -19,13 +19,14 @@ export function figureLines(figures, h) {
   const add = (key, value) => {
     if (stated(value)) out.push([t(`freetier.fig.${key}`), value]);
   };
-  const of = (used, limit) => t('freetier.fig.ofLimit', { used, limit });
+  // Of a limit that is stated, how much — or that how much is not reported.
+  const of = (used, limit) => (used == null ? t('freetier.fig.ofUnsaid', { limit }) : t('freetier.fig.ofLimit', { used, limit }));
   const money = (n) => (stated(n) ? h.money(n) : null);
   const count = (n) => (stated(n) ? h.count(n) : null);
 
   // A free allowance: requests out of a day's, or a day's dollars.
-  if (figures.freeToday?.limit > 0) add('freeToday', of(h.count(figures.freeToday.used || 0), h.count(figures.freeToday.limit)));
-  if (figures.usdPerDay > 0) add('day', of(h.money(figures.usedUsd || 0), h.money(figures.usdPerDay)));
+  if (figures.freeToday?.limit > 0) add('freeToday', of(count(figures.freeToday.used), h.count(figures.freeToday.limit)));
+  if (figures.usdPerDay > 0) add('day', of(money(figures.usedUsd), h.money(figures.usdPerDay)));
   if (figures.heldUsd > 0) add('held', h.money(figures.heldUsd));
   add('requestsToday', count(figures.requestsToday));
   add('perMinute', count(figures.perMinute));
@@ -38,8 +39,8 @@ export function figureLines(figures, h) {
   add('spentWeek', money(figures.spend?.week));
   add('spentMonth', money(figures.spend?.month));
   add('spent', money(figures.used ?? figures.spent));
-  if (figures.limit && typeof figures.limit === 'object') add('keyLeft', of(h.money(figures.limit.remaining ?? figures.limit.amount), h.money(figures.limit.amount)));
-  else if (figures.limit > 0) add('keyLeft', of(h.money(figures.left ?? figures.limit), h.money(figures.limit)));
+  if (figures.limit && typeof figures.limit === 'object') add('keyLeft', of(money(figures.limit.remaining), h.money(figures.limit.amount)));
+  else if (figures.limit > 0) add('keyLeft', of(money(figures.left), h.money(figures.limit)));
   add('spendable', money(figures.spendable));
   add('balance', money(figures.workspace?.balance ?? figures.balance));
   add('workspaceSpent', money(figures.workspace?.spent));

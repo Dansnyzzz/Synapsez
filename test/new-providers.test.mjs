@@ -612,7 +612,9 @@ section('keys: each shape recognised, a key pasted in the wrong box moved to its
     return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   };
   // What each key-scoped address answered on 2026-11-23, cut down.
-  const RUNCRATE_KEY = [200, { data: { label: 'ephapse', usage: 0.01, limit: null, limit_remaining: null, is_provisioning_key: false, is_free_tier: false, rate_limit: { requests: 20, interval: '1m' } }, credits: { balance: 0, currency: 'USD' } }];
+  // Runcrate's as it answered on 2026-11-24, nulls and all; and one with a limit of its own.
+  const RUNCRATE_KEY = [200, { data: { label: 'ephapse', usage: 0, limit: null, limit_remaining: null, is_provisioning_key: false, is_free_tier: false, rate_limit: { requests: null, interval: '1m' } }, credits: { balance: 0, currency: 'USD' } }];
+  const RUNCRATE_LIMITED = { data: { label: 'ephapse', usage: 0.01, limit: 5, limit_remaining: 4.99, is_provisioning_key: false, is_free_tier: false, rate_limit: { requests: 20, interval: '1m' } }, credits: { balance: 2, currency: 'USD' } };
   const COARENA_KEY = [200, { data: { label: 'ephapse', is_free_tier: true, credits: null, limits: { requests_per_minute_key: 10, requests_per_minute_account: 10, requests_per_minute_model: 10, usd_per_day: 1, requests_per_day: null, concurrency: 2 }, usage_today: { requests: 6, cost_usd: 0.000085, used_usd: 0.000085, held_usd: 0, resets_at: 1764028800000, refused: { rate: 0, concurrency: 0, quota: 0, shared: 0 } }, switches: { api: 'on', models_off: ['glm-5-3-flash'] } } }];
   const REFUSED = [401, { error: { code: 'invalid_api_key', type: 'authentication_error', message: 'Invalid or revoked API key' } }];
   const uid = await newUser();
@@ -631,7 +633,9 @@ section('keys: each shape recognised, a key pasted in the wrong box moved to its
   // What the key-scoped addresses say, read for the Usage page to come (Task 2b).
   const runcrateFigures = entry('runcrate')?.account?.read?.(RUNCRATE_KEY[1]);
   const coarenaFigures = entry('coarena')?.account?.read?.(COARENA_KEY[1]);
-  check('Runcrate\'s /auth/key read as figures: its minute\'s limit and its balance, and never its free-tier flag', runcrateFigures?.perMinute === 20 && runcrateFigures?.balance === 0 && !('freeTier' in (runcrateFigures || {})), JSON.stringify(runcrateFigures));
+  check('Runcrate\'s /auth/key read as figures: what it states, its nulls as nulls, and never its free-tier flag', runcrateFigures?.perMinute === null && runcrateFigures?.limit === null && runcrateFigures?.used === 0 && runcrateFigures?.balance === 0 && !('freeTier' in (runcrateFigures || {})), JSON.stringify(runcrateFigures));
+  const limited = entry('runcrate')?.account?.read?.(RUNCRATE_LIMITED);
+  check('  and with a limit of its own, its numbers', limited?.perMinute === 20 && limited?.limit === 5 && limited?.left === 4.99 && limited?.balance === 2, JSON.stringify(limited));
   check('CoArena\'s /key read as figures: 10 a minute, 2 at once, $1 a day, what today used and when it resets, the models it has off', coarenaFigures?.perMinute === 10 && coarenaFigures?.concurrent === 2 && coarenaFigures?.usdPerDay === 1 && coarenaFigures?.usedUsd === 0.000085 && coarenaFigures?.resetsAt === 1764028800000 && same(coarenaFigures?.modelsOff, ['glm-5-3-flash']), JSON.stringify(coarenaFigures));
   const held = await providerStatus(uid);
   check('Settings sees the keys it kept, by provider', held.runcrate?.own && held.openrouter?.own);

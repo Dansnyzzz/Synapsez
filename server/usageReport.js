@@ -65,7 +65,9 @@ const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? va
 
 /**
  * OpenRouter's answer about one key, reduced to what the page shows. Anything
- * missing stays null — shown as "not reported", never as zero.
+ * missing stays null — shown as "not reported", never as zero. What it says is none —
+ * no limit, one that never resets — is said in a field of its own (`noLimit`, `never`),
+ * so silence is never read as that either.
  *
  * @param {any} data  the `data` object of `GET /api/v1/key`
  */
@@ -74,9 +76,10 @@ export function readOpenRouterKey(data) {
   const budget = data?.effective_budget;
   return {
     label: typeof data?.label === 'string' ? data.label.slice(0, 80) : null,
-    freeToday: free && num(free.limit) != null ? { used: num(free.used) ?? 0, limit: num(free.limit), remaining: num(free.remaining) } : null,
+    freeToday: free && num(free.limit) != null ? { used: num(free.used), limit: num(free.limit), remaining: num(free.remaining) } : null,
     spend: { today: num(data?.usage_daily), week: num(data?.usage_weekly), month: num(data?.usage_monthly), total: num(data?.usage) },
-    limit: num(data?.limit) != null ? { amount: num(data.limit), remaining: num(data.limit_remaining), reset: typeof data.limit_reset === 'string' ? data.limit_reset : null } : null,
+    limit: num(data?.limit) != null ? { amount: num(data.limit), remaining: num(data.limit_remaining), reset: typeof data.limit_reset === 'string' ? data.limit_reset : null, never: data.limit_reset === null } : null,
+    noLimit: data?.limit === null,
     budget:
       budget && num(budget.limit_usd) != null
         ? {
@@ -84,6 +87,7 @@ export function readOpenRouterKey(data) {
             spent: num(budget.spend_usd),
             remaining: num(budget.remaining_usd),
             interval: typeof budget.reset_interval === 'string' ? budget.reset_interval : null,
+            never: budget.reset_interval === null && budget.resets_at == null,
             resetsAt: typeof budget.resets_at === 'string' ? budget.resets_at : null,
           }
         : null,
@@ -161,7 +165,8 @@ export function readOrcaMetrics(text) {
   }
   if (!models.size && whole.requests === undefined) return null;
   const rows = [...models.values()].sort((a, b) => (b.requests || 0) - (a.requests || 0));
-  const sum = (name) => rows.reduce((n, row) => n + (row[name] || 0), 0);
+  // Null when no row states it: a series that is not there is not a zero.
+  const sum = (name) => rows.reduce((n, row) => (row[name] === undefined ? n : (n ?? 0) + row[name]), /** @type {number | null} */ (null));
   return { ...whole, tokens: sum('tokens'), spend: sum('spend'), models: rows };
 }
 
@@ -279,7 +284,7 @@ async function accountKeyInUse(userId, provider, live) {
   for (const { index, shared } of await getApiKeys(userId, provider, { free: true })) {
     if (shared) continue;
     const report = live.find((l) => l.index === index);
-    if (!report?.ok || !(report.usdPerDay > 0) || (report.usedUsd ?? 0) < report.usdPerDay) return index;
+    if (!report?.ok || !(report.usdPerDay > 0) || report.usedUsd == null || report.usedUsd < report.usdPerDay) return index;
   }
   return null;
 }

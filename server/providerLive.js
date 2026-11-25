@@ -55,7 +55,7 @@ export async function keepProviderLive(read, env = process.env) {
     if (!key) continue;
     const hash = keyHash(key);
     const figures = read[id];
-    if (figures) next[id] = { hash, at: now, perMinute: figures.perMinute ?? null, modelsOff: figures.modelsOff || [], refusedOff: [] };
+    if (figures) next[id] = { hash, at: now, perMinute: figures.perMinute ?? null, modelsOff: figures.modelsOff ?? null, refusedOff: [] };
     // Not answered: the figures last read stand. A refusal does not outlive a refresh either way.
     else if (before[id]?.hash === hash) next[id] = { ...before[id], refusedOff: [] };
   }

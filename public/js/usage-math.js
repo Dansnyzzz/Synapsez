@@ -184,6 +184,10 @@ export function periodOf(interval, now) {
   return null;
 }
 
+// How much of a limit is used: as stated, or what is left says. Null when neither was — and then there is no bar: a
+// figure nobody stated is not a zero.
+const usedOf = (used, limit, left) => used ?? (left == null || limit == null ? null : Math.max(0, limit - left));
+
 /**
  * Every limit the report knows for a scope (a provider, or 'all'), as plain
  * figures: what it is, how much of it is used, and the period it counts —
@@ -213,12 +217,14 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
   const openrouter = scope === 'all' || scope === 'openrouter';
   for (const live of openrouter ? report.live?.openrouter || [] : []) {
     if (!live.ok) continue;
-    if (live.freeToday?.limit > 0) {
-      out.push({ id: `free:${live.index}`, kind: 'free', provider: 'openrouter', index: live.index, used: live.freeToday.used || 0, limit: live.freeToday.limit, unit: 'requests', ...periodOf('daily', now) });
+    const freeUsed = live.freeToday ? usedOf(live.freeToday.used, live.freeToday.limit, live.freeToday.remaining) : null;
+    if (live.freeToday?.limit > 0 && freeUsed != null) {
+      out.push({ id: `free:${live.index}`, kind: 'free', provider: 'openrouter', index: live.index, used: freeUsed, limit: live.freeToday.limit, unit: 'requests', ...periodOf('daily', now) });
     }
     const budget = live.budget?.limit > 0 ? live.budget : null;
     const amount = live.limit?.amount > 0 ? live.limit : null;
-    if (budget || amount) {
+    const capUsed = budget ? usedOf(budget.spent, budget.limit, budget.remaining) : amount ? usedOf(null, amount.amount, amount.remaining) : null;
+    if ((budget || amount) && capUsed != null) {
       const interval = budget ? budget.interval : amount.reset;
       const period = periodOf(interval, now);
       out.push({
@@ -226,7 +232,7 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
         kind: 'cap',
         provider: 'openrouter',
         index: live.index,
-        used: budget ? budget.spent ?? 0 : amount.amount - (amount.remaining ?? amount.amount),
+        used: capUsed,
         limit: budget ? budget.limit : amount.amount,
         unit: 'usd',
         interval: interval || null,
@@ -256,12 +262,13 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
     if (provider === 'openrouter' || provider === 'orcarouter' || (scope !== 'all' && scope !== provider)) continue;
     for (const live of rows || []) {
       if (!live.ok) continue;
-      if (live.usdPerDay > 0) {
+      if (live.usdPerDay > 0 && live.usedUsd != null) {
         const to = live.resetsAt ? new Date(live.resetsAt) : nextUtcMidnight(now);
-        out.push({ id: `day:${provider}:${live.index}`, kind: 'day', provider, index: live.index, used: live.usedUsd || 0, limit: live.usdPerDay, unit: 'usd', from: new Date(to.getTime() - DAY), to });
+        out.push({ id: `day:${provider}:${live.index}`, kind: 'day', provider, index: live.index, used: live.usedUsd, limit: live.usdPerDay, unit: 'usd', from: new Date(to.getTime() - DAY), to });
       }
-      if (live.limit > 0) {
-        out.push({ id: `cap:${provider}:${live.index}`, kind: 'cap', provider, index: live.index, used: live.left != null ? Math.max(0, live.limit - live.left) : live.used || 0, limit: live.limit, unit: 'usd', interval: null, unsaid: true, from: null, to: null });
+      const keyUsed = usedOf(live.left != null ? Math.max(0, live.limit - live.left) : live.used, live.limit, live.left);
+      if (live.limit > 0 && keyUsed != null) {
+        out.push({ id: `cap:${provider}:${live.index}`, kind: 'cap', provider, index: live.index, used: keyUsed, limit: live.limit, unit: 'usd', interval: null, unsaid: true, from: null, to: null });
       }
     }
   }
@@ -270,9 +277,9 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
     if (scope !== 'all' && scope !== provider) continue;
     for (const row of rows || []) {
       // A minute's count is the provider's page's to show: by the Overview's next look it is another minute.
-      if (!(row.limit > 0) || (scope === 'all' && row.per === 'minute')) continue;
+      if (!(row.limit > 0) || row.used == null || (scope === 'all' && row.per === 'minute')) continue;
       const to = new Date(row.resets);
-      out.push({ id: `deploy:${row.service}`, kind: 'deploy', provider, per: row.per, counted: true, quiet: true, used: row.used || 0, limit: row.limit, unit: 'requests', from: LENGTH[row.per] ? new Date(to.getTime() - LENGTH[row.per]) : null, to });
+      out.push({ id: `deploy:${row.service}`, kind: 'deploy', provider, per: row.per, counted: true, quiet: true, used: row.used, limit: row.limit, unit: 'requests', from: LENGTH[row.per] ? new Date(to.getTime() - LENGTH[row.per]) : null, to });
     }
   }
   const shared = report.sharedKey || {};
