@@ -98,6 +98,13 @@ function drawn(provider, draw) {
   }
 }
 
+/** Why a key's figures are not here: refused, waiting on its account, or not read. Only a key its provider refused is said to be. */
+export function whyUnread(row, said) {
+  if (row.reason === 'rejected') return t('usage.keyRejected', said);
+  if (row.reason === 'refused' && row.why) return t(`usage.keyCause.${row.why}`, said);
+  return row.status ? t('usage.keyUnread', { ...said, status: String(row.status) }) : t('usage.keyQuiet', said);
+}
+
 /** The bar the page draws for any limit: a label and its sub-line, the fill, the share used. */
 function bar({ label, sub = '', used, limit, note = '' }) {
   const share = limit > 0 ? used / limit : 0;
@@ -190,7 +197,7 @@ export function createUsagePanel(host, deps) {
     } else if (view.report.live?.[scope]) {
       for (const live of quiet(scope)) {
         const key = keyLabel(live.index, deps.providers(), { provider: scope });
-        out.push(`<p class="usage__note">${escapeHtml(t(live.reason === 'rejected' ? 'usage.keyRejected' : 'usage.keyQuiet', { key, provider: routerName(scope) }))}</p>`);
+        out.push(`<p class="usage__note">${escapeHtml(whyUnread(live, { key, provider: routerName(scope) }))}</p>`);
       }
     }
     // Google says what its ceiling is only when it refuses for it, so until then there is a count and no bar.

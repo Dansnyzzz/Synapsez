@@ -2922,7 +2922,7 @@ export function createApp() {
       const checked = await inspectKey(provider, key);
       const cleared = await clearKeyRefused(provider);
       await audit(req, req.user.id, 'provider_key_checked', { provider });
-      res.json({ cleared, ok: checked.ok });
+      res.json({ cleared, ok: checked.ok, ...(checked.why ? { why: checked.why } : {}) });
     }),
   );
 

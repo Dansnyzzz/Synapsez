@@ -110,6 +110,7 @@ const measured = (over = {}) => async (url, init = {}) => {
   const at = String(url);
   asked.push({ url: at, auth: new Headers(init.headers).get('authorization') });
   const body = Object.hasOwn(over, at) ? over[at] : LIVE[at];
+  if (typeof body === 'function') return body();
   if (typeof body === 'number') return new Response('{"error":{"code":"refused"}}', { status: body, headers: { 'content-type': 'application/json' } });
   if (body === undefined) return new Response('', { status: 404 });
   if (typeof body === 'string') return new Response(body, { status: 200, headers: { 'content-type': 'text/plain' } });
@@ -468,7 +469,8 @@ section('the Overview, drawn: no provider is named for another\'s figure');
   // The new providers' notes and money are on the Overview too.
   const quiet = await report(KEYS, { 'https://api.runcrate.ai/v1/auth/key': 503, 'https://coarena.ai/api/v1/key': 401 });
   const notes = await drawPage(quiet.report, 'all', { status: quiet.status });
-  check('a key of either that does not answer is noted on the Overview, by provider', /1 Runcrate keys have not answered/.test(notes) && /1 CoArena keys have not answered/.test(notes) && !/OpenRouter keys have not answered/.test(notes), (notes.match(/[^>]*keys have not answered[^<]*/g) || []).join(' | '));
+  const unread = (notes.match(/The figures of [^<]*/g) || []).join(' | ');
+  check('a key of either whose figures could not be read is noted on the Overview, by provider', /of 1 Runcrate keys could not be read/.test(unread) && /of 1 CoArena keys could not be read/.test(unread) && !/OpenRouter|OrcaRouter/.test(unread), unread);
   check('  Runcrate\'s free allowance, which it reports nowhere, is noted there with its console', /Runcrate reports no figure for its free allowance/.test(html) && html.includes(`href="${FACT('runcrate').console}"`));
   check('  and what each holds or has spent, in its own name', /Balance Runcrate reports: \$3\.25/.test(html) && /Spent today, as CoArena reports it: \$0\.25 of \$1\.00/.test(html) && html.includes(`href="${FACT('coarena').console}"`));
   // The names: no helper has a provider to fall back on.
@@ -477,6 +479,48 @@ section('the Overview, drawn: no provider is named for another\'s figure');
   const spentAll = { ...all.report, live: { ...all.report.live, openrouter: [{ ...all.report.live.openrouter[0], limit: { amount: 10, remaining: 0, reset: 'monthly', never: false } }], orcarouter: [], runcrate: [{ ...all.report.live.runcrate[0], left: 0 }], coarena: [] } };
   const out = await drawPage(spentAll, 'all', { status: all.status });
   check('  and a total that is used up offers each of its providers, by name', /Get more usage on OpenRouter/.test(out) && /Get more usage on Runcrate/.test(out) && out.includes(`href="${panel.CONSOLE.runcrate}"`), (out.match(/Get more usage[^<]*/g) || []).join(' | '));
+  await hush();
+}
+
+section('a key address that refuses: 401 is the key, and a 403 is whatever its provider says it is');
+{
+  const free = await import('../public/js/free-allowances.js');
+  const { intakeKey } = await import('../server/keyIntake.js');
+  const ADDRESS = { openrouter: 'https://openrouter.ai/api/v1/key', orcarouter: 'https://api.orcarouter.ai/v1/dashboard/billing/subscription', runcrate: 'https://api.runcrate.ai/v1/auth/key', coarena: 'https://coarena.ai/api/v1/key' };
+  const refusing = (url, status, error) => ({ [url]: () => new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json' } }), ...(url === ADDRESS.orcarouter ? { 'https://api.orcarouter.ai/v1/tools/balance': status } : {}) });
+  const CALLED_REFUSED = /refused Key|refuses this key|check it in Settings/;
+  const seen = async (id, status, error) => {
+    const user = await newUser({ [id]: KEYS[id] });
+    const fetchImpl = answering(refusing(ADDRESS[id], status, error));
+    const report = await usage.usageReport(user, { fetchImpl });
+    const html = await drawPage(report, id, { status: await providerStatus(user.id) });
+    const rows = await usage.deploymentFigures({ env: { [ENTRY(id).envKey]: KEYS[id] }, fetchImpl });
+    await speak('en');
+    const admin = free.providersHtml(rows, true);
+    return { live: report.live[id][0], row: rows[0], html, admin };
+  };
+  for (const id of TABLE) {
+    const wrong = await seen(id, 401, { code: 'invalid_api_key', message: 'no' });
+    check(`${id}: a 401 is the key refused, on the page and for the administrators`, wrong.live.reason === 'rejected' && wrong.row.reason === 'rejected' && /check it in Settings/.test(wrong.html) && /refuses this key/.test(wrong.admin), JSON.stringify([wrong.live, wrong.row?.reason]));
+    const limited = await seen(id, 403, { code: 403, message: 'Key limit exceeded (total limit)' });
+    check(`${id}: a 403 that names no cause is figures that could not be read, with its status — never a refused key`, limited.live.reason === 'unavailable' && limited.live.status === 403 && limited.row.reason === 'unavailable' && /could not be read \(HTTP 403\)/.test(limited.html) && /could not be read \(HTTP 403\)/.test(limited.admin) && !CALLED_REFUSED.test(limited.html) && !CALLED_REFUSED.test(limited.admin), JSON.stringify([limited.live, limited.row]));
+    const uid = (await newUser()).id;
+    process.env.KEY_CHECKS = 'on';
+    const kept = await intakeKey(uid, id, KEYS[id], { fetchImpl: answering(refusing(ADDRESS[id], 403, { code: 403, message: 'Key limit exceeded' })) }).then((out) => out.id, (err) => err.message);
+    const thrown = await intakeKey((await newUser()).id, id, KEYS[id], { fetchImpl: answering(refusing(ADDRESS[id], 401, { code: 'invalid_api_key' })) }).then((out) => out.id, (err) => err.message);
+    process.env.KEY_CHECKS = 'off';
+    check(`${id}:   and adding such a key keeps it, where a 401 does not`, kept === id && /refused that key/.test(thrown), `${kept} | ${thrown}`);
+  }
+  const CAUSES = [['model_api_terms_required', 'terms', /accepts the API terms/], ['account_blocked', 'blocked', /is blocked/], ['billing_suspended', 'suspended', /billing is suspended/], ['insufficient_scope', 'scope', /has no permission to read this/]];
+  for (const [code, why, words] of CAUSES) {
+    const said = await seen('coarena', 403, { code, message: 'x' });
+    check(`CoArena's ${code}: the cause is said, on the page and for the administrators`, said.live.reason === 'refused' && said.live.why === why && said.row.reason === 'refused' && said.row.why === why && words.test(said.html) && words.test(said.admin) && !CALLED_REFUSED.test(said.html) && !CALLED_REFUSED.test(said.admin), JSON.stringify([said.live, said.row]));
+  }
+  const runcrate = await seen('runcrate', 403, { code: 'free_tier_card_required', message: 'x' });
+  check('Runcrate\'s own words are read the same way', runcrate.live.reason === 'refused' && runcrate.live.why === 'card', JSON.stringify(runcrate.live));
+  for (const why of ['terms', 'card', 'github', 'scope', 'blocked', 'suspended']) check(`  (${why}) has its words in both languages`, !!en[`usage.keyCause.${why}`] && !!vi[`usage.keyCause.${why}`]);
+  const gone = await seen('coarena', 503, { code: 'server_busy' });
+  check('a provider that is down is only unread, with its status', gone.live.reason === 'unavailable' && gone.live.status === 503 && /could not be read \(HTTP 503\)/.test(gone.html), JSON.stringify(gone.live));
   await hush();
 }
 

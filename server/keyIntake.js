@@ -60,7 +60,7 @@ const checksOn = () => !/^(0|false|no|off)$/i.test(String(process.env.KEY_CHECKS
  * outage). `paid` is true when the account has paid for credit, false when it
  * never has, null when the provider does not say.
  *
- * @returns {Promise<{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string, modelsOff?: string[] }>}
+ * @returns {Promise<{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string, why?: string, modelsOff?: string[] }>}
  */
 export async function inspectKey(provider, key, { fetchImpl = fetch } = {}) {
   if (!checksOn()) return { ok: null };

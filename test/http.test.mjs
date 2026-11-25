@@ -757,6 +757,7 @@ section('the deployment\'s provider keys: their figures and refusals, and asking
   let keyStatus = 200;
   globalThis.fetch = async (url, init) => {
     const at = String(url);
+    if (at === 'https://coarena.ai/api/v1/key') return new Response(JSON.stringify({ error: { code: 'model_api_terms_required', message: 'x' } }), { status: 403 });
     if (at === 'https://api.runcrate.ai/v1/auth/key') return new Response(JSON.stringify(keyStatus === 200 ? { data: { label: DEPLOY.slice(0, 14), usage: 0.12, limit: null, limit_remaining: null, rate_limit: { requests: 20, interval: '1m' } }, credits: { balance: 0, currency: 'USD' } } : { error: { code: 'invalid_api_key' } }), { status: keyStatus });
     if (at.startsWith('https://www.runcrate.ai/api/v1/billing/')) return new Response(JSON.stringify({ data: at.endsWith('usage') ? { total_requests: 9, total_tokens: 1200, total_cost: 0.12 } : { creditsBalance: 0 } }), { status: 200 });
     // Every other provider's own host; the test's calls to this server pass through.
@@ -779,9 +780,16 @@ section('the deployment\'s provider keys: their figures and refusals, and asking
     keyStatus = 401;
     const bad = await alice.call('POST', '/api/admin/provider-keys/runcrate/check');
     check('  a key the provider refuses outright is said to be, and nothing was there to clear', bad.status === 200 && bad.json?.cleared === false && bad.json?.ok === false, JSON.stringify(bad.json));
+    // The case the button is for: CoArena's account has not accepted its terms, so its key address answers 403.
+    process.env.COARENA_API_KEY = `coa_${'Hp4tS8wV2y'.repeat(3)}Hp`;
+    await markKeyRefused('coarena', process.env.COARENA_API_KEY, 'model_api_terms_required');
+    const termed = await alice.call('POST', '/api/admin/provider-keys/coarena/check');
+    const termedRow = (await alice.call('GET', '/api/admin/free-tier')).json?.providers?.find((one) => one.provider === 'coarena');
+    delete process.env.COARENA_API_KEY;
+    check('  a key address that answers 403 is not a refused key: the cause is said instead', termed.status === 200 && termed.json?.cleared === true && termed.json?.ok === null && termed.json?.why === 'terms' && termedRow?.reason === 'refused' && termedRow?.why === 'terms', JSON.stringify([termed.json, termedRow]));
     check('  a provider with no deployment key, or none at all, is a 404', (await alice.call('POST', '/api/admin/provider-keys/coarena/check')).status === 404 && (await alice.call('POST', '/api/admin/provider-keys/nobody/check')).status === 404);
     const events = ((await alice.call('GET', '/api/admin/activity')).json?.events || []).filter((one) => one.kind === 'provider_key_checked');
-    check('  and it is in the record, by provider and no key', events.length === 2 && events.every((one) => one.detail?.provider === 'runcrate') && !JSON.stringify(events).includes(DEPLOY.slice(0, 14)), JSON.stringify(events[0]));
+    check('  and it is in the record, by provider and no key', events.length === 3 && events.every((one) => ['runcrate', 'coarena'].includes(one.detail?.provider)) && !JSON.stringify(events).includes(DEPLOY.slice(0, 14)), JSON.stringify(events[0]));
   } finally {
     globalThis.fetch = realFetch;
     if (held === undefined) delete process.env.RUNCRATE_API_KEY;

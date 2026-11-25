@@ -24,7 +24,9 @@ import { periodOf } from '../freeTierPeriod.js';
 // scripts/providers-check.mjs, whose output says, fact by fact, what to change here.
 
 /**
- * @typedef {{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string, modelsOff?: string[] }} KeyCheck
+ * @typedef {{ ok: boolean | null, account?: string | null, paid?: boolean | null, freeTier?: 'high' | null, reason?: string, why?: string, modelsOff?: string[] }} KeyCheck
+ *   `ok`: true the key works, false it is refused, null it could not be asked — and `why` what its
+ *   provider says must be done first (`keyAnswer`).
  * @typedef {(url: string, headers: Record<string, string>) => Promise<Response>} KeyGet
  * @typedef {{ kind: 'spent' | 'busy' | 'key' | 'refused' | 'unavailable' | 'fatal', retryAfterMs?: number, resetsAt?: 'monday' | '00:00Z', until?: number, saturated?: boolean, overloaded?: boolean, length?: boolean, why?: string, expired?: boolean, code?: string, unique?: boolean }} ErrorReading
  *   `resetsAt`: a spent free allowance, and when it comes back (`until`, epoch ms, when the
@@ -275,8 +277,7 @@ const OPENROUTER = {
   // `/key` names the account a key belongs to, and whether it ever bought credit.
   async checkKey(key, get) {
     const res = await get(`${OPENROUTER_BASE}/key`, { Authorization: `Bearer ${key}` });
-    if (res.status === 401 || res.status === 403) return { ok: false };
-    if (!res.ok) return { ok: null };
+    if (!res.ok) return checkedAs('openrouter', res);
     const data = (await res.json())?.data || {};
     // An organisation's keys share its credit and its limits; a person's, theirs.
     const owner = data.organization_id || data.creator_user_id || null;
@@ -349,8 +350,7 @@ const ORCAROUTER = {
       if (held !== null) return { ok: true, ...orcaStanding(held) };
     }
     const res = await get(`${ORCAROUTER_BASE}/dashboard/billing/subscription`, { Authorization: `Bearer ${key}` });
-    if (res.status === 401 || res.status === 403) return { ok: false };
-    if (!res.ok) return { ok: null };
+    if (!res.ok) return checkedAs('orcarouter', res);
     return { ok: true, ...orcaStanding(orcaBalance(await res.json())) };
   },
 };
@@ -454,14 +454,13 @@ const coarenaAccount = (body) => {
   };
 };
 
-// A key checked at its provider's key-scoped address: a refusal is a refusal, an answer proves
-// the key works, and anything else is "could not ask". A credit balance above nothing is the one
-// thing taken to mean the account has paid.
-const accountCheck = (base, account, headers) =>
+// A key checked at its provider's key-scoped address: a 401 is a refusal, an answer proves the key
+// works, and anything else is "could not ask" (`checkedAs`). A credit balance above nothing is the
+// one thing taken to mean the account has paid.
+const accountCheck = (id, base, account, headers) =>
   async function checkKey(key, get) {
     const res = await get(`${base}${account.path}`, { ...headers(), Authorization: `Bearer ${key}` });
-    if (res.status === 401 || res.status === 403) return { ok: false };
-    if (!res.ok) return { ok: null };
+    if (!res.ok) return checkedAs(id, res);
     const figures = account.read(await res.json().catch(() => null));
     return { ok: true, paid: figures.balance > 0 ? true : null, ...(Array.isArray(figures.modelsOff) ? { modelsOff: figures.modelsOff } : {}) };
   };
@@ -547,7 +546,7 @@ const RUNCRATE = {
   // providers handle them under their own terms. With X-Runcrate-Log: off nothing is kept.
   policy: { tier: 'by_endpoint', source: 'https://www.runcrate.ai/privacy', quote: 'We never use saved prompts or answers to train models.', checked: '2026-11-23' },
   account: RUNCRATE_ACCOUNT,
-  checkKey: accountCheck(RUNCRATE_BASE, RUNCRATE_ACCOUNT, runcrateHeaders),
+  checkKey: accountCheck('runcrate', RUNCRATE_BASE, RUNCRATE_ACCOUNT, runcrateHeaders),
 };
 
 // CoArena's free models, as its list spells them (checked 2026-11-23: all three listed, and all
@@ -609,10 +608,14 @@ const COARENA = {
         return { kind: 'refused', why: 'terms', code, unique: true };
       case 'invalid_api_key':
       case 'api_key_revoked':
-      case 'insufficient_scope':
-      case 'account_blocked':
-      case 'billing_suspended':
         return { kind: 'key', code };
+      // The key is done for a turn, and why is said where a key is asked about (`keyAnswer`).
+      case 'insufficient_scope':
+        return { kind: 'key', why: 'scope', code };
+      case 'account_blocked':
+        return { kind: 'key', why: 'blocked', code };
+      case 'billing_suspended':
+        return { kind: 'key', why: 'suspended', code };
       case 'api_key_expired':
         return { kind: 'key', expired: true, code, unique: true };
       case 'model_off':
@@ -636,7 +639,7 @@ const COARENA = {
   // receive through the Model API … may use them, including in datasets it licenses to others."
   policy: { tier: 'may_train', source: 'https://coarena.ai/terms', quote: 'stores every prompt you send and every reply you receive through the Model API', checked: '2026-11-23' },
   account: COARENA_ACCOUNT,
-  checkKey: accountCheck(COARENA_BASE, COARENA_ACCOUNT, () => ({})),
+  checkKey: accountCheck('coarena', COARENA_BASE, COARENA_ACCOUNT, () => ({})),
 };
 
 // Frozen through, so nothing a request does can change what the next one reads.
@@ -665,6 +668,24 @@ export const offeredKeyProviders = () => ['google', ...openAiCompatibleIds().fil
 // Whether a model may be chosen for somebody who did not pick it themselves. Every chooser asks this:
 // recommend.js, settings.js (the default), vision.js, modelNews.js — and Auto is OpenRouter's router.
 export const mayBeChosenFor = (id) => providerEntry(String(id || '').split('/')[0])?.onlyWhenPicked !== true;
+
+// What an address asked about a key said when it did not answer (Task 2b, review I-7). A 401 is the
+// key refused, and nothing else is: a 403 is read through its provider's own words — an account that
+// must accept its terms, a key without the scope — and one that names no cause says only that nothing
+// could be read, with its status. OpenRouter and OrcaRouter answer 403 to a key that is merely out of
+// its limit, and a key called refused for that is thrown away.
+const CAUSES = new Set(['card', 'github', 'terms', 'scope', 'blocked', 'suspended']);
+export function keyAnswer(provider, status, body, headers) {
+  if (status === 401) return { reason: 'rejected' };
+  const why = status === 403 ? readRefusal(provider, status, body, headers)?.why : null;
+  return CAUSES.has(why) ? { reason: 'refused', why, status } : { reason: 'unavailable', status };
+}
+
+// The same, as a key check says it (`checkKey`): only a refused key is one.
+async function checkedAs(provider, res) {
+  const said = keyAnswer(provider, res.status, await res.json().catch(() => null), res.headers);
+  return said.reason === 'rejected' ? { ok: /** @type {false} */ (false) } : { ok: null, ...(said.why ? { why: said.why } : {}) };
+}
 
 // What a provider's refusal says, as its entry reads it: the one reader of these words. A
 // provider with an adapter of its own (Anthropic, OpenAI, Google) is read by none of them:

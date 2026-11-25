@@ -272,7 +272,10 @@ section('what each module reads from the table is what it said before');
   asked.length = 0;
   const ceiling = await intake.inspectKey('orcarouter', 'sk-orca-k', { fetchImpl: answer({ 'https://api.orcarouter.ai/v1/dashboard/billing/subscription': [200, { hard_limit_usd: 6 }] }) });
   check('  with no wallet, the billing summary', asked[1] === 'https://api.orcarouter.ai/v1/dashboard/billing/subscription Bearer sk-orca-k' && ceiling.ok === true && ceiling.paid === true && ceiling.freeTier === null, `${asked.join(' | ')} ${JSON.stringify(ceiling)}`);
-  check('  and a refused one is refused', (await intake.inspectKey('orcarouter', 'k', { fetchImpl: answer({ 'https://api.orcarouter.ai/v1/dashboard/billing/subscription': [403, {}] }) })).ok === false);
+  const orcaAt = (status) => intake.inspectKey('orcarouter', 'k', { fetchImpl: answer({ 'https://api.orcarouter.ai/v1/dashboard/billing/subscription': [status, {}] }) });
+  check('  and a refused one is refused', (await orcaAt(401)).ok === false);
+  // Task 2b, review I-7: its cycle limit is a 403 too, on a key that is good.
+  check('  while a 403 says nothing of the key', (await orcaAt(403)).ok === null);
   check('the OrcaRouter readings kept their names', typeof registry.orcaBalance === 'function' && registry.orcaBalance({ hard_limit_usd: 6 }) === 6 && same(registry.orcaWallet?.({ data: { wallet_usd: 20, spendable_usd: 5.83 } }), { wallet: 20, spendable: 5.83 }) && same(registry.orcaStanding?.(25), { paid: true, freeTier: 'high' }));
 
   const wire = await import('../server/providers/openaiCompatible.js');

@@ -85,6 +85,21 @@ const usd = (n) => new Intl.NumberFormat(locale(), { style: 'currency', currency
 const moment = (iso, options) => new Intl.DateTimeFormat(locale(), options).format(new Date(iso));
 const REFUSALS = new Set(['card', 'github', 'terms']);
 
+// Why the deployment's key has no figures here. Only a key its provider refused is said to be: one its
+// account must act for says what, and one merely not read says with what status.
+function whyNot(row) {
+  if (row.reason === 'rejected') return t('freetier.provider.rejected', { provider: row.label });
+  if (row.reason === 'refused' && row.why) return t(`usage.keyCause.${row.why}`, { provider: row.label, key: t('freetier.provider.thisKey') });
+  return row.status ? t('freetier.provider.unread', { provider: row.label, status: String(row.status) }) : t('freetier.provider.quiet', { provider: row.label });
+}
+
+/** What asking again said: the mark is cleared either way, and then what its provider says of the key now. */
+export function checkedAgain(out, provider) {
+  if (out.ok === false) return { text: t('freetier.provider.keyRefused', { provider }), kind: 'error' };
+  if (out.ok === true) return { text: t('freetier.provider.cleared', { provider }), kind: 'ok' };
+  return { text: out.why ? `${t('freetier.provider.clearedStill', { provider })} ${t(`usage.keyCause.${out.why}`, { provider, key: t('freetier.provider.thisKey') })}` : t('freetier.provider.clearedUnread', { provider }), kind: 'ok' };
+}
+
 /**
  * The deployment's own provider keys: each provider's figures in its own name, what it refuses the
  * key for, and — for the owner — asking again at once. Never the key, which is not in the report.
@@ -107,14 +122,14 @@ export function providersHtml(rows, owner) {
     const name = escapeHtml(row.label);
     const lines = row.ok ? figureLines(row.figures, helpers) : [];
     const figures = !row.ok
-      ? `<p class="hint">${escapeHtml(t(row.reason === 'rejected' ? 'freetier.provider.rejected' : 'freetier.provider.quiet', { provider: row.label }))}</p>`
+      ? `<p class="hint">${escapeHtml(whyNot(row))}</p>`
       : lines.length
         ? `<p class="crow__desc">${escapeHtml(t('freetier.src.provider', { service: row.label }))}</p><dl class="freepool__figures">${lines.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`
         : `<p class="hint">${escapeHtml(t('freetier.provider.silent', { provider: row.label }))}</p>`;
     const why = row.refusal && (REFUSALS.has(row.refusal.why) ? row.refusal.why : 'other');
     const refusal = why
       ? `<p class="freepool__error">${escapeHtml(t(`freetier.refused.${why}`, { provider: row.label, when: moment(row.refusal.at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), until: moment(row.refusal.until, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }))}</p>${
-        owner ? `<span class="freepool__acts"><button type="button" class="btn btn--ghost btn--small" data-provider-check="${escapeHtml(row.provider)}">${escapeHtml(t('freetier.provider.again'))}</button></span>` : ''
+        owner ? `<span class="freepool__acts"><button type="button" class="btn btn--ghost btn--small" data-provider-check="${escapeHtml(row.provider)}" data-provider-name="${name}">${escapeHtml(t('freetier.provider.again'))}</button></span>` : ''
       }`
       : '';
     return `<li class="freepool__provider" data-provider="${escapeHtml(row.provider)}"><strong>${name}</strong>${figures}${refusal}</li>`;
@@ -392,7 +407,10 @@ export function createFreeAllowances(host, deps) {
     const again = /** @type {HTMLButtonElement | null} */ (target.closest('[data-provider-check]'));
     if (again) {
       const out = await act(() => api.checkProviderKey(/** @type {string} */ (again.dataset.providerCheck)), again);
-      if (out) toast(t(out.ok === false ? 'freetier.provider.keyRefused' : 'freetier.provider.cleared'), out.ok === false ? 'error' : 'ok');
+      if (out) {
+        const said = checkedAgain(out, again.dataset.providerName || '');
+        toast(said.text, said.kind);
+      }
       return;
     }
     if (!group) return;

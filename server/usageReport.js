@@ -5,7 +5,7 @@ import { limitFor } from './usage.js';
 import { withMarkup } from './pricing.js';
 import { usageShare } from './billing/meter.js';
 import { storageOf } from './storageQuota.js';
-import { openAiCompatibleIds, orcaBalance, orcaStanding, orcaWallet, providerEntry, moment } from './providers/registry.js';
+import { openAiCompatibleIds, orcaBalance, orcaStanding, orcaWallet, providerEntry, moment, keyAnswer } from './providers/registry.js';
 import { PROVIDER_TIERS, providerCounts, deploymentRefusals } from './freeTier.js';
 import { periodOf } from './freeTierPeriod.js';
 import { ORCA_FREE_SETTING } from './models.js';
@@ -109,6 +109,9 @@ export function readOpenRouterKey(data) {
 const LIVE_FRESH_MS = 15_000;
 const liveCache = new Map();
 
+/** What an address that did not answer about a key said (registry.js `keyAnswer`), as a row of the report. */
+const unanswered = async (provider, res) => ({ ok: false, ...keyAnswer(provider, res.status, await res.json().catch(() => null), res.headers) });
+
 /** Ask OpenRouter about one key. Never throws: a key it cannot read says why. */
 function askOpenRouter(key, fetchImpl) {
   const id = crypto.createHash('sha256').update(key).digest('base64url');
@@ -128,8 +131,7 @@ async function askOpenRouterNow(key, fetchImpl) {
       headers: { Authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(LIVE_TIMEOUT_MS),
     });
-    if (res.status === 401 || res.status === 403) return { ok: false, reason: 'rejected' };
-    if (!res.ok) return { ok: false, reason: 'unavailable' };
+    if (!res.ok) return await unanswered('openrouter', res);
     const body = await res.json();
     return { ok: true, ...readOpenRouterKey(body?.data) };
   } catch {
@@ -192,8 +194,7 @@ function askOrcaRouter(key, fetchImpl, { metrics = false } = {}) {
         read('/v1/dashboard/billing/usage').catch(() => null),
         metrics ? read('/metrics/workspace').catch(() => null) : null,
       ]);
-      if (summary.status === 401 || summary.status === 403) return { ok: false, reason: 'rejected' };
-      if (!summary.ok) return { ok: false, reason: 'unavailable' };
+      if (!summary.ok) return await unanswered('orcarouter', summary);
       const ceiling = orcaBalance(await summary.json().catch(() => null));
       const held = orcaWallet(await json(wallet));
       const used = await json(spent);
@@ -218,7 +219,8 @@ function askOrcaRouter(key, fetchImpl, { metrics = false } = {}) {
 
 /**
  * Ask a provider of the table about one key, at its entry's `account` address. Never throws;
- * shared for a few seconds, as above. A wrong key is 'rejected', anything else unread 'unavailable'.
+ * shared for a few seconds, as above. A key it refuses is 'rejected', one its account must act for
+ * 'refused' with why, and anything else unread 'unavailable' with its status (registry.js `keyAnswer`).
  */
 function askAccount(provider, key, fetchImpl) {
   const entry = providerEntry(provider);
@@ -234,8 +236,7 @@ function askAccount(provider, key, fetchImpl) {
         get(url).then((res) => (res.ok ? res.json() : null)).catch(() => null).then((body) => [name, body]),
       );
       const res = await get(`${entry.baseURL}${account.path}`);
-      if (res.status === 401 || res.status === 403) return { ok: false, reason: 'rejected' };
-      if (!res.ok) return { ok: false, reason: 'unavailable' };
+      if (!res.ok) return await unanswered(provider, res);
       const figures = account.read(await res.json());
       return { ok: true, ...figures, ...(account.readMore ? account.readMore(Object.fromEntries(await Promise.all(beside))) : {}) };
     } catch {
@@ -412,15 +413,15 @@ async function orcaKeyInUse(userId, live) {
  * the administrators' Free allowances page — never for an account, and never the key: nor its
  * label, which OpenRouter makes out of the key itself. A provider with no deployment key is left out.
  *
- * @returns {Promise<{ provider: string, label: string, ok: boolean, reason: string | null, figures: Record<string, any> | null, refusal: { why: string, at: string, until: string } | null }[]>}
+ * @returns {Promise<{ provider: string, label: string, ok: boolean, reason: string | null, figures: Record<string, any> | null, why?: string, status?: number, refusal: { why: string, at: string, until: string } | null }[]>}
  */
 export async function deploymentFigures({ env = process.env, fetchImpl = fetch } = {}) {
   const refusals = new Map((await deploymentRefusals(env)).map(({ provider, why, at, until }) => [provider, { why, at, until }]));
   const ids = openAiCompatibleIds().filter((id) => env[providerEntry(id).envKey] && USAGE_SOURCES[id]?.read);
   return Promise.all(
     ids.map(async (id) => {
-      const { ok, reason = null, label: _label, ...figures } = await USAGE_SOURCES[id].read(env[providerEntry(id).envKey], fetchImpl, { metrics: false });
-      return { provider: id, label: providerEntry(id).label, ok, reason, figures: ok ? figures : null, refusal: refusals.get(id) || null };
+      const { ok, reason = null, why, status, label: _label, ...figures } = await USAGE_SOURCES[id].read(env[providerEntry(id).envKey], fetchImpl, { metrics: false });
+      return { provider: id, label: providerEntry(id).label, ok, reason, ...(why ? { why } : {}), ...(status ? { status } : {}), figures: ok ? figures : null, refusal: refusals.get(id) || null };
     }),
   );
 }
