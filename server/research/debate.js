@@ -148,10 +148,10 @@ export function claimsFromDraft(draft) {
   return whole ? [{ text: whole, conflicting: false }] : [];
 }
 
-/** Said under a reply that was cut off, to whoever reads it next (review round 2). */
+// Said under a reply that was cut off, to whoever reads it next (review round 2).
 const CUT_NOTE = '\n\n[This reached its output limit and stops here: it is not complete.]';
 
-/** A draft that was cut off, without the line it stopped in: half a claim is not one. */
+// A draft that was cut off, without the line it stopped in: half a claim is not one.
 function finishedLines(text) {
   const whole = text.slice(0, Math.max(0, text.lastIndexOf('\n'))).trim();
   if (whole) return whole;

@@ -1751,8 +1751,8 @@ CREATE TRIGGER project_files_thumb_trash AFTER DELETE OR UPDATE OF thumb_key ON 
 -- (CoArena's `pricing.overrides`; 1.36.0, Task 2b): a JSON list of { from, in, out } — the prompt
 -- tokens it starts at, USD per million — shortest first. NULL when the price is one at any length.
 ALTER TABLE shared_models ADD COLUMN IF NOT EXISTS price_over TEXT;
--- A fold of this conversation that could not finish (compact.js): which model, how full it was, why, and until when it is
--- not asked again. NULL once one has been made, and before any was refused.
+-- A fold of this conversation that could not finish (compact.js): which models, how many tokens there were by the estimate,
+-- why, until when it is not asked again, and whether that was said. NULL once one has been made, and before any was refused.
 ALTER TABLE chats ADD COLUMN IF NOT EXISTS fold_refused JSONB;
 
 -- ── Schema 49 ────────────────────────────────────────────────────────────────

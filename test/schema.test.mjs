@@ -273,7 +273,7 @@ section('schema.sql and SCHEMA_VERSION move together');
   // .words_etag, a kept-back document's words stored once.
   // 55: shared_models.price_over — what a long prompt costs, where a provider's list says so (1.36.0, Task 2b). Restamped
   // without a bump before 55 left its branch (2026-11-25, Task 2b review N-3): chats.fold_refused.
-  const STAMPED = { version: 55, fingerprint: '08908f95d2d149a9' };
+  const STAMPED = { version: 55, fingerprint: 'f2935dc2ac3dffc3' };
 
   check(
     'the recorded version matches the code',

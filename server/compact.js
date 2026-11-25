@@ -648,7 +648,7 @@ export const FOLD_AGAIN_MS = 60_000;
  */
 const FOLD_HOLD_MS = { cut: 24 * 3_600_000, room: 24 * 3_600_000, stopped: 6 * 3_600_000, dropped: 30 * 60_000, time: 30 * 60_000 };
 const FOLD_CHANGED = 0.25;
-/** Whether that mark still holds: the same models, not yet `until`, and about as much of the conversation as then. */
+// Whether that mark still holds: the same models, not yet `until`, and about as much of the conversation as then.
 export function foldHeld(mark, { model, writer, tokens, now = Date.now() }) {
   if (!mark || mark.model !== model || mark.writer !== writer || !(Date.parse(mark.until) > now)) return false;
   const then = Number(mark.tokens) || 0;
@@ -666,12 +666,10 @@ const SHORTER_NOTE =
   '[System note: your last attempt ran out of output length before the summary was finished, so none of it was kept. ' +
   'Write it again, whole and much shorter: all six parts, the last two above all, each in as few words as keep its facts.]';
 
-/**
- * The largest legal cut before `fold.start` that `fits`, or null. The same rules a fold has everywhere: a person's or the
- * assistant's message, where the stored orders agree (`boundaries`), so a tool result is never left without its call and
- * `covers` never passes a kept message; enough folded to be worth a request; a fold inside a turn stays after its
- * question, which is kept whole and pointed at.
- */
+// The largest legal cut before `fold.start` that `fits`, or null. The same rules a fold has everywhere: a person's or the
+// assistant's message, where the stored orders agree (`boundaries`), so a tool result is never left without its call and
+// `covers` never passes a kept message; enough folded to be worth a request; a fold inside a turn stays after its
+// question, which is kept whole and pointed at.
 function earlierCut(live, fold, fits) {
   const clean = boundaries(live);
   const q = fold.question ? live.findIndex((m) => m.id === fold.question.id) : -1;
@@ -795,7 +793,7 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   };
   // How much of the conversation there is, by the estimate alone: the provider's figure comes and goes, and is not the same measure.
   const tokens = live.reduce((sum, m) => sum + estimateTokens(m), 0);
-  /** Nothing is folded, and that is remembered: which models, how much there was, why, and until when. */
+  // Nothing is folded, and that is remembered: which models, how much there was, why, and until when.
   const refuse = async (why, stop = null) => {
     log.warn('a summary was not finished, and nothing was folded', { model: writer.id, why, stop: stop?.kind || null });
     const now = Date.now();

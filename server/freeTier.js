@@ -534,7 +534,6 @@ const SPENT_SETTING = 'deployment_key_spent';
 
 const saidSpent = (mark) => ({ spentUntil: mark ? mark.until.toISOString() : null, spentStated: !!mark?.stated });
 
-/** @returns {Promise<{ until: Date, stated: boolean } | null>} */
 export async function spentMark(provider, key) {
   // With the ceilings off the key may be one that pays, and a spent free allowance stops nothing.
   if (!key || !freeTierOnly()) return null;
@@ -547,7 +546,7 @@ export async function spentMark(provider, key) {
   }
 }
 
-/** Forget that a provider's deployment key is spent: the next free turn asks it. @returns {Promise<boolean>} whether there was one */
+// Forget that a provider's deployment key is spent: the next free turn asks it. Whether there was one.
 export async function clearSpent(provider) {
   const store = getStore();
   const held = (await store.getSetting(SPENT_SETTING)) || {};
@@ -557,7 +556,7 @@ export async function clearSpent(provider) {
   return true;
 }
 
-/** @returns {Promise<boolean>} whether the mark now holds the key back for everyone */
+// Whether the mark now holds the key back for everyone.
 export async function providerSpent(provider, { key, until, stated = false }) {
   if (!PROVIDER_TIERS[provider] || !key) return false;
   const store = getStore();

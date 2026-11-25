@@ -1058,12 +1058,10 @@ section('CoArena is used only when a person picks it: one check for every choose
   // N-1's class: every other place a model is kept and a run may come later with nobody watching. None is read, so a
   // kept CoArena changes nothing after the default moves; where one is read (the cheap model a person set), the note's
   // rule holds: while it is the default.
-  const { resolveForUser: kept } = await import('../server/autoPick.js');
   await setPrefs(both.id, { defaultModel: FLASH });
   const keptEntry = await modelOf(FLASH);
   const roleOf = async (defaultModel, cheapModel) => (await modelForRole(both.id, 'compaction', { ...keptEntry, provider: defaultModel.split('/')[0] }, { cheapModel, defaultModel }))?.provider;
   check('a cheap model set to CoArena is followed only while it is the default', (await roleOf(FLASH, LUNA)) === 'runcrate' && (await roleOf(LUNA, LUNA)) === 'coarena' && (await roleOf(FLASH, 'anthropic/claude-haiku-4-5')) === 'anthropic', JSON.stringify([await roleOf(FLASH, LUNA), await roleOf(LUNA, LUNA)]));
-  const { setPrefs: rolled } = await import('../server/settings.js');
   // A chat that began on CoArena, resumed (no model given) after the default moved.
   const resumedChat = await store.createChat(both.id, { id: 'c-kept', title: 'Kept', model: LUNA });
   await store.appendMessage(both.id, resumedChat.id, { id: 'm-kept', role: 'user', text: 'Go on.' });
@@ -1074,8 +1072,6 @@ section('CoArena is used only when a person picks it: one check for every choose
     yield { type: 'done', stopReason: 'stop', stop: { kind: 'end_turn', raw: 'stop', message: null, detail: null }, toolCalls: [], usage: { input: 1, output: 1 } };
   } });
   check('a conversation that began on a CoArena model and is resumed runs on the default', same(ran, ['runcrate']), ran.join());
-  void rolled;
-  void kept;
   // Schedules, workflows, telegram, webhooks and turns carried on pass no model of their own: each caller of the agent loop.
   const callers = {
     'server/scheduler.js': 'modelId: null', 'server/resume.js': 'modelId: null', 'server/turnContinue.js': 'modelId: null',

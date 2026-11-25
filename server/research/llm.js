@@ -25,14 +25,6 @@ import { modelFailure } from '../tools/plainFailure.js';
  *   reformat somebody else's JSON do not need to think about it, and paying for
  *   deep thinking on those is pure waste. Callers say which they are.
  */
-export const askModel = async (call) => (await askModelReply(call)).text;
-
-/**
- * The same, with whether it was cut off at the output limit: what is kept of a reply, or passed on, is not whole
- * then, and has to say so.
- *
- * @returns {Promise<{ text: string, cut: boolean }>}
- */
 export async function askModelReply({
   userId,
   entry,
@@ -107,6 +99,10 @@ export async function askModelReply({
 
   return { text: text.trim(), cut: ['truncated', 'reasoning_cut'].includes(stop?.kind) };
 }
+
+// Only what it said, for a caller with nothing to say of a reply cut off at the output limit (`cut`): one that keeps it, or
+// passes it on, asks for both.
+export const askModel = async (call) => (await askModelReply(call)).text;
 
 /**
  * Pull the first JSON object out of a model reply, however it wrapped it.
