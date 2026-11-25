@@ -141,7 +141,7 @@ async function runOne({ userId, user, chatId = null, entry, prefs, tools, task, 
    * direction: on OpenRouter the real figure was there and was replaced by an
    * estimate, or by nothing at all for a model with no price on file.
    */
-  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 };
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, unstated: false };
 
   for (let step = 0; step < MAX_STEPS; step += 1) {
     if (signal?.aborted) break;
@@ -197,6 +197,7 @@ async function runOne({ userId, user, chatId = null, entry, prefs, tools, task, 
       usage.cacheRead += done.usage.cacheRead || 0;
       usage.cacheWrite += done.usage.cacheWrite || 0;
       usage.costUsd += done.usage.costUsd || 0;
+      if (typeof done.usage.costUsd !== 'number') usage.unstated = true;
     }
     answer = assistant.text.trim() || answer;
     messages.push(assistant);
@@ -375,19 +376,20 @@ export async function runParallel({
       cacheRead: total.cacheRead + (r.usage.cacheRead || 0),
       cacheWrite: total.cacheWrite + (r.usage.cacheWrite || 0),
       costUsd: total.costUsd + (r.usage.costUsd || 0),
+      unstated: total.unstated || !!r.usage.unstated,
     }),
-    { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0 },
+    { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, unstated: false },
   );
   /**
-   * A zero here means "no provider told us", not "this was free".
-   *
    * `priceTurn` reads any finite `costUsd` as the provider's own invoice and
    * stops estimating — correct when a provider really did bill zero, and badly
    * wrong as a default, which would make every fan-out on a provider that
-   * reports no cost show up as costing nothing at all. So the field is dropped
-   * unless something actually stated it.
+   * reports no cost show up as costing nothing at all. So the field is kept
+   * only where every call stated one, a 0 among them (Task 2c).
    */
-  if (!usage.costUsd) delete usage.costUsd;
+  const said = usage.costUsd;
+  if (usage.unstated) delete usage.costUsd;
+  delete usage.unstated;
 
   if (usage.input || usage.output) {
     // Six sub-agents on a flagship model is real money. Booking it at zero made
@@ -396,7 +398,8 @@ export async function runParallel({
       chatId,
       model: entry.id,
       usage,
-      costUsd: priceTurn(entry, usage)?.usd || 0,
+      // Nothing to work the rest out from: what was stated of it, rather than nothing.
+      costUsd: priceTurn(entry, usage)?.usd ?? said,
       role: 'subagent',
     });
   }

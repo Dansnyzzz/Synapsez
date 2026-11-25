@@ -9,20 +9,33 @@
 //   runcrate.queue({ text: 'Hello' }, { tool: { name: 'get_time', arguments: { zone: 'UTC' } } });
 //   const restore = serve([runcrate]);  …  restore();
 
+import { ReadableStream } from 'node:stream/web';
+
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
-const sse = (chunks) =>
-  new Response(chunks.map((chunk) => `data: ${typeof chunk === 'string' ? chunk : JSON.stringify(chunk)}\n\n`).join(''), {
-    status: 200,
-    headers: { 'content-type': 'text/event-stream' },
-  });
+const frame = (chunk) => `data: ${typeof chunk === 'string' ? chunk : JSON.stringify(chunk)}\n\n`;
+// A stream as it comes; `dropped`, the connection lost after the last of it.
+const sse = (chunks, { headers = {}, dropped = false } = {}) => {
+  const bytes = chunks.map((chunk) => new TextEncoder().encode(frame(chunk)));
+  const body = dropped
+    ? new ReadableStream({
+        pull(controller) {
+          if (bytes.length) controller.enqueue(bytes.shift());
+          else controller.error(new TypeError('terminated'));
+        },
+      })
+    : chunks.map(frame).join('');
+  return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream', ...headers } });
+};
 
-const chunk = (delta, finish = null, extra = {}, model = 'fake') => ({ id: 'fake-1', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta, finish_reason: finish }], ...extra });
+export const chunk = (delta, finish = null, extra = {}, model = 'fake') => ({ id: 'fake-1', object: 'chat.completion.chunk', created: 1, model, choices: [{ index: 0, delta, finish_reason: finish }], ...extra });
 
 /**
  * One turn of the conversation, as the stand-in answers it.
- * @typedef {{ text?: string, model?: string, tool?: { name: string, arguments: object }, refuse?: { status: number, body: any, headers?: Record<string, string> } }} Turn
+ * @typedef {{ text?: string, model?: string, tool?: { name: string, arguments: object }, refuse?: { status: number, body: any, headers?: Record<string, string> }, chunks?: any[], dropped?: boolean, headers?: Record<string, string>, body?: any }} Turn
  *   `model`: the model that says it answered, as a provider that may substitute one names it.
+ *   `chunks`: a stream's frames, whole, as a provider's docs show them (`dropped`: then the connection is lost);
+ *   `headers`: what came with them; `body`: a 200 that is no stream.
  */
 
 // A reply streamed in pieces, the way a provider sends one: a few words a chunk.
@@ -88,11 +101,36 @@ export function fakeOpenAI({ base, models = [], needsKey = false, turns = [{ tex
         if (!bearer) return json(401, { error: { message: 'No key.' } });
         const turn = script.length > 1 ? script.shift() : script[0];
         if (turn?.refuse) return json(turn.refuse.status, turn.refuse.body, turn.refuse.headers || {});
+        if (turn?.chunks) return sse(turn.chunks, turn);
+        if (turn?.body) return json(200, turn.body, turn.headers || {});
         if (turn?.tool) return streamTool(turn.tool);
         return streamText(turn?.text ?? 'Hello.', turn?.model);
       }
       if (Object.hasOwn(routes, path)) return typeof routes[path] === 'number' ? json(routes[path], { error: { code: 'refused' } }) : json(200, routes[path]);
       return json(404, { error: { message: `Nothing at ${path}.` } });
+    },
+  };
+}
+
+// Google's own address, in its own shape (`alt=sse`), for the adapter that does not speak OpenAI's.
+/** @param {{ turns?: { chunks?: any[], dropped?: boolean, refuse?: { status: number, body: any } }[] }} options */
+export function fakeGoogle({ turns = [] }) {
+  const base = 'https://generativelanguage.googleapis.com/v1beta';
+  const script = [...turns];
+  /** @type {{ url: string, model: string, body: any }[]} */
+  const seen = [];
+  return {
+    base,
+    seen,
+    queue(...next) {
+      script.splice(0, script.length, ...next);
+    },
+    chats: () => seen,
+    async handle(url, init = {}) {
+      seen.push({ url, model: decodeURIComponent((/\/models\/([^:]+):/.exec(url) || [])[1] || ''), body: init.body ? JSON.parse(String(init.body)) : null });
+      const turn = script.length > 1 ? script.shift() : script[0];
+      if (turn?.refuse) return json(turn.refuse.status, turn.refuse.body);
+      return sse(turn?.chunks || [], turn || {});
     },
   };
 }
@@ -118,7 +156,7 @@ function failTheRunOnStrays() {
  * guard of its own, that is the network (Task 2b) — and kept in `stray`, which fails the run at
  * exit. A suite that makes one on purpose empties `restore.stray` after looking at it.
  *
- * @param {ReturnType<typeof fakeOpenAI>[]} fakes
+ * @param {{ base: string, handle: (url: string, init?: any) => Promise<Response> }[]} fakes
  */
 export function serve(fakes) {
   const real = globalThis.fetch;

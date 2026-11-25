@@ -552,6 +552,7 @@ export const en = {
   'status.folded': 'Folded {n} earlier messages into a summary to free up room.',
   'usage.tokens': '{n} tokens',
   'usage.thisTurn': 'this turn',
+  'usage.turnFree': 'free',
   'usage.cached': '{n}% cached',
   /* ── the mode chip, beside Send ──────────────────────────────────
    *
@@ -2474,7 +2475,7 @@ export const en = {
   'usage.share.dryBilled': 'The free keys have no room left — your next searches are charged to your balance.',
   'usage.share.searchesPlan': 'Searches this month (the free share included): {used} / {of}',
   'usage.share.machinePlan': 'Cloud computer this month (the free share included): {used} / {of}',
-  'usage.estimateHint': 'An estimate: a free model\'s turn counts as nothing, any other at what its provider said it cost or at its published price, plus this app\'s share — your provider\'s own bill shows what it charged.',
+  'usage.estimateHint': 'An estimate: a free model\'s turn counts as nothing, any other at what its provider said it cost or at its published price, plus this app\'s share; a request nobody priced is not in it — your provider\'s own bill shows what it charged.',
   'usage.retry': 'Try again',
   'usage.failed': 'Usage could not be loaded.',
   'usage.standing.unknown': 'No provider reports a limit for your keys — what follows is what Ephapse counted.',

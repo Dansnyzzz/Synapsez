@@ -146,11 +146,16 @@ section('the OpenAI-shaped usage reader keeps cached and cost apart');
   check('cache writes are separate — they cost more, not less', u.cacheWrite === 50);
   check('reasoning tokens are noted', u.reasoning === 120);
   check('the provider’s billed cost is carried', u.costUsd === 0.0031);
-  // A free model reports cost:0 → treated as "not stated" so it does not read
-  // as a definitive zero bill on a priced model. priceTurn handles a genuine
-  // provider zero from usage.costUsd; the adapter only forwards a positive one.
+  // A stated 0 is the provider saying the call was free, and is carried as that (1.36.0, Task 2c):
+  // dropped, a free call on a model listed at a price was shown as costing that price.
   const free = openai.readUsage({ prompt_tokens: 10, completion_tokens: 2, cost: 0 });
-  check('a zero cost is not forwarded as a bill', !('costUsd' in free));
+  check('a stated cost of 0 is carried: the call was free', free.costUsd === 0);
+  check('  and so is OrcaRouter\'s field', openai.readUsage({ prompt_tokens: 10, cost_usd: 0 }).costUsd === 0);
+  const silent = [{}, { cost: null }, { cost_usd: null }, { cost: '' }, { cost: -1 }, { cost: 'free' }, { cost: NaN }, { cost: undefined, cost_usd: undefined }];
+  check('  while a cost nobody stated is none: absent, null, empty, below nothing, or words', silent.every((raw) => !('costUsd' in openai.readUsage({ prompt_tokens: 10, ...raw }))), JSON.stringify(silent.map((raw) => openai.readUsage({ prompt_tokens: 10, ...raw }).costUsd)));
+  // On a key of the person's own at the host, `cost` is the router's share: the host bills the rest, so 0 is not free.
+  check('  on the person\'s own key at the host, it is the router\'s share and the host\'s together', openai.readUsage({ prompt_tokens: 10, is_byok: true, cost: 0.001, cost_details: { upstream_inference_cost: 0.02 } }).costUsd === 0.021);
+  check('    and no claim of free where the host\'s is not stated', !('costUsd' in openai.readUsage({ prompt_tokens: 10, is_byok: true, cost: 0 })) && !('costUsd' in openai.readUsage({ prompt_tokens: 10, is_byok: true, cost: 0, cost_details: { upstream_inference_cost: null } })));
   check('a usage block with no details does not throw', openai.readUsage({ prompt_tokens: 5, completion_tokens: 1 }).cacheRead === 0);
   check('a null usage block is null', openai.readUsage(null) === null);
 }

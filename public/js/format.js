@@ -33,6 +33,15 @@ export const localTimes = (text) =>
     return Number.isNaN(at.getTime()) ? iso : localMoment(at);
   });
 
+// What a turn cost, in words (1.36.0, Task 2c): free where every call of it was stated or priced at nothing, "~" for this
+// app's own arithmetic, "≥" where nobody priced part of it, and nothing at all where nobody said.
+export function turnCost({ cost = 0, priced = false, estimated = false, free = false, atLeast = false }) {
+  if (free) return t('usage.turnFree');
+  if (!priced) return '';
+  const figure = cost > 0 && cost < 0.00005 ? '<$0.0001' : `$${cost.toFixed(4)}`;
+  return `${atLeast ? '≥ ' : estimated ? '~' : ''}${figure}`;
+}
+
 /**
  * Bytes as something a person reads.
  *

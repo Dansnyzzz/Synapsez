@@ -36,7 +36,7 @@ import { t, applyI18n, adoptLanguage, setLanguage, currentLanguage, LANGUAGES, l
 import { createOnboarding } from './onboarding.js';
 import { hintText } from './key-hint.js';
 import { uncheckedNote } from './key-saved.js';
-import { humanSize, localMoment, localTimes } from './format.js';
+import { humanSize, localMoment, localTimes, turnCost } from './format.js';
 import { normalisePlan, planItemHtml } from './plan.js';
 import { planWindow, samePlan } from './plan-window.js';
 import { createUploadsView } from './uploads-view.js';
@@ -5157,7 +5157,7 @@ function setStatus(text, run = null, options = undefined) {
   if (text) host.append(statusLine(text, options));
 }
 
-function renderUsage({ input, output, cost, priced, estimated, cacheRead }) {
+function renderUsage({ input, output, cacheRead, ...spent }) {
   // Nothing to report rather than "0 tokens this turn", which reads as a turn
   // that happened and cost nothing.
   if (!input && !output) {
@@ -5167,10 +5167,9 @@ function renderUsage({ input, output, cost, priced, estimated, cacheRead }) {
   const tokens = t('usage.tokens').replace('{n}', (input + output).toLocaleString(localeTag()));
   // "~$" only when the figure is our own arithmetic. When the provider invoiced
   // the turn — OpenRouter and OrcaRouter both do — the number is exact and the
-  // tilde would be understating what we actually know.
-  const money = priced
-    ? ` · ${estimated ? '~' : ''}$${cost.toFixed(4)} ${t('usage.thisTurn')}`
-    : ` ${t('usage.thisTurn')}`;
+  // tilde would be understating what we actually know. Free is said in words.
+  const said = turnCost(spent);
+  const money = said ? ` · ${said} ${t('usage.thisTurn')}` : ` ${t('usage.thisTurn')}`;
   // A cache hit is the single biggest lever on an agentic conversation's cost,
   // and it was invisible. Shown only when it was substantial enough to matter.
   const cached =

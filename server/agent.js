@@ -22,7 +22,7 @@ import { workerStatus } from './localTools.js';
 import { skillMenu, skillNotes } from './skills.js';
 import { connectorSummary } from './connectors.js';
 import { mcpTools } from './mcp/registry.js';
-import { priceTurn, isFreeEntry } from './providers/catalog.js';
+import { priceTurn, isFreeEntry, addCost, costSaid } from './providers/catalog.js';
 import { loadForTranscript, pdfTextsOf, toParts } from './attachments.js';
 import { projectPrompt } from './projects.js';
 import { freeFallbackFor } from './recommend.js';
@@ -2197,9 +2197,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
    * `priced` says whether the running cost is worth showing at all, and
    * `estimated` whether it is our arithmetic or the provider's own invoice.
    * Both travel to the browser so the usage line can say which it is rather
-   * than presenting a guess with the confidence of a receipt.
+   * than presenting a guess with the confidence of a receipt. `free` is said in
+   * words, and a cost nobody stated is not shown at all (catalog.js `costSaid`).
    */
-  const totals = { input: 0, output: 0, cost: 0, cacheRead: 0, estimated: false };
+  const totals = { input: 0, output: 0, cost: 0, cacheRead: 0, estimated: false, known: false, unknown: false };
   /** About what the request being made was sent, for a reply stopped before its figures came. */
   let stepInput = 0;
   /** The provider's last figures for this conversation, for how much of a stopped request was cached. */
@@ -2780,11 +2781,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           totals.input += done.usage.input || 0;
           totals.output += done.usage.output || 0;
           totals.cacheRead += done.usage.cacheRead || 0;
-          const priced = priceTurn(entry, done.usage);
-          if (priced) {
-            totals.cost += priced.usd;
-            if (priced.source === 'estimate') totals.estimated = true;
-          }
+          const priced = addCost(totals, entry, done.usage);
           turnTokens += tokens;
           await recordUsage(userId, { chatId, model: entry.id, usage: done.usage, costUsd: priced?.usd || 0, role: 'turn', origin: turnOrigin }).catch((err) =>
             log.error('usage not recorded', err, { role: 'turn', model: entry.id }),
@@ -3048,11 +3045,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       totals.cacheRead += done.usage.cacheRead || 0;
       // The provider's own figure where it gave one — OpenRouter and OrcaRouter
       // both do — and our price table where it did not. See `priceTurn`.
-      const priced = priceTurn(entry, done.usage);
-      if (priced) {
-        totals.cost += priced.usd;
-        if (priced.source === 'estimate') totals.estimated = true;
-      }
+      const priced = addCost(totals, entry, done.usage);
       /**
        * Booked *after* the reply is safely stored — see the append below.
        *
@@ -3096,7 +3089,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     // whose price was never verified.
     // The cost as charged: the provider's figure plus this service's share
     // (pricing.js). `totals.cost` itself stays the provider's, as recorded.
-    emit('usage', { ...totals, cost: withMarkup(totals.cost), priced: entry.price != null || totals.cost > 0 });
+    emit('usage', { input: totals.input, output: totals.output, cacheRead: totals.cacheRead, estimated: totals.estimated, cost: withMarkup(totals.cost), ...costSaid(totals) });
 
     if (!assistant.toolCalls.length) {
       /**

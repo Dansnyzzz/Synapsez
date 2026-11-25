@@ -32,7 +32,7 @@ import { providerEntry } from './registry.js';
 function readUsage(raw) {
   if (!raw) return null;
   const promptDetails = raw.prompt_tokens_details || {};
-  const cost = Number(raw.cost ?? raw.cost_usd);
+  const cost = statedCost(raw);
   return {
     input: raw.prompt_tokens || 0,
     output: raw.completion_tokens || 0,
@@ -41,10 +41,23 @@ function readUsage(raw) {
     // Reasoning tokens are already inside `completion_tokens`; kept only so the
     // interface can say how much of an answer was thinking rather than prose.
     reasoning: Number(raw.completion_tokens_details?.reasoning_tokens) || 0,
-    // Only when the provider actually stated one. A zero here would be read as
-    // "this turn was free", which is a different claim from "nobody told us".
-    ...(Number.isFinite(cost) && cost > 0 ? { costUsd: cost } : {}),
+    // Only when the provider stated one. A stated 0 is "this turn was free"; none is "nobody told us" (catalog.js `priceTurn`).
+    ...(cost != null ? { costUsd: cost } : {}),
   };
+}
+
+// The cost a provider states, in dollars, or null when it states none: a number of nothing or more. A null is not a 0.
+function statedCost(raw) {
+  const number = (value) => {
+    const n = typeof value === 'string' && value.trim() ? Number(value) : value;
+    return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const cost = number(raw.cost) ?? number(raw.cost_usd);
+  // On a key of the person's own at the host (OpenRouter's BYOK), `cost` is the router's share alone and the host
+  // bills the rest: the two together, or, where the rest is not stated, nothing is.
+  if (raw.is_byok !== true || cost == null) return cost;
+  const upstream = number(raw.cost_details?.upstream_inference_cost);
+  return upstream == null ? null : cost + upstream;
 }
 
 /**

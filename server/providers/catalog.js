@@ -492,11 +492,30 @@ export function estimateCost(entry, usage) {
  *   null only when neither the provider said and nor we can work it out.
  */
 export function priceTurn(entry, usage) {
-  const stated = Number(usage?.costUsd);
-  if (Number.isFinite(stated) && stated >= 0) return { usd: stated, source: 'provider' };
+  // A number, and not a null read as one: 0 is the provider saying the call was free (1.36.0, Task 2c).
+  const stated = usage?.costUsd;
+  if (typeof stated === 'number' && Number.isFinite(stated) && stated >= 0) return { usd: stated, source: 'provider' };
 
   if (usage && isFreeEntry(entry)) return { usd: 0, source: 'estimate' };
 
   const worked = estimateCost(entry, usage);
   return worked == null ? null : { usd: worked, source: 'estimate' };
 }
+
+// A turn's cost as it is said (1.36.0, Task 2c): every call of it added to `totals` as it ends, and what came of it. Nothing
+// stated and no price to work from is not known, and is never said as 0; free is said only when every call of it was.
+export function addCost(totals, entry, usage) {
+  const priced = priceTurn(entry, usage);
+  if (priced) {
+    totals.cost += priced.usd;
+    totals.known = true;
+    if (priced.source === 'estimate') totals.estimated = true;
+  } else totals.unknown = true;
+  return priced;
+}
+export const costSaid = (totals) => ({
+  priced: !!totals.known && (!totals.unknown || totals.cost > 0),
+  free: !!totals.known && !totals.unknown && totals.cost === 0,
+  // Part of it nobody priced: what is known is the least it was.
+  atLeast: !!totals.unknown && totals.cost > 0,
+});

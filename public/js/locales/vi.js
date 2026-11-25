@@ -1019,6 +1019,7 @@ export const vi = {
   'status.folded': 'Đã gộp {n} tin nhắn cũ thành một bản tóm tắt để lấy thêm chỗ.',
   'usage.tokens': '{n} token',
   'usage.thisTurn': 'lượt này',
+  'usage.turnFree': 'miễn phí',
   'usage.cached': '{n}% từ cache',
   /* ── chip chế độ, ngay cạnh nút Gửi ──────────────────────────────
    *
@@ -2457,7 +2458,7 @@ export const vi = {
   'usage.share.dryBilled': 'Các khoá miễn phí đã hết chỗ — lượt tìm tiếp theo được tính vào số dư của bạn.',
   'usage.share.searchesPlan': 'Lượt tìm kiếm trong tháng (gồm phần miễn phí): {used} / {of}',
   'usage.share.machinePlan': 'Máy tính đám mây trong tháng (gồm phần miễn phí): {used} / {of}',
-  'usage.estimateHint': 'Đây là ước tính: lượt của model miễn phí tính là không mất gì, các lượt khác theo số nhà cung cấp báo hoặc giá họ công bố, cộng phần của ứng dụng này — hoá đơn của chính nhà cung cấp cho biết họ đã tính bao nhiêu.',
+  'usage.estimateHint': 'Đây là ước tính: lượt của model miễn phí tính là không mất gì, các lượt khác theo số nhà cung cấp báo hoặc giá họ công bố, cộng phần của ứng dụng này; yêu cầu không ai báo giá thì không tính vào — hoá đơn của chính nhà cung cấp cho biết họ đã tính bao nhiêu.',
   'usage.retry': 'Thử lại',
   'usage.failed': 'Không tải được mức sử dụng.',
   'usage.standing.unknown': 'Không nhà cung cấp nào báo hạn mức cho khoá của bạn — bên dưới là số liệu Ephapse tự đếm.',
