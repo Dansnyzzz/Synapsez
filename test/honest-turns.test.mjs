@@ -517,6 +517,14 @@ section('no path from a provider\'s error to a person carries the provider\'s ow
     servers.openrouter.queue({ refuse: { status: 400, body: { error: { code: 400, message: `${VENDOR} context_length_exceeded` } } } });
     const long = await call({ userId: mover.id, entry: freeEntry('openrouter') });
     check('  a conversation too long for a model is said as that', /longer than this model takes on OpenRouter/.test(long.error?.message || '') && plainly(long.error.message), long.error?.message);
+    // The server's log has them, as it did: an operator has to be able to see why.
+    const lines = [];
+    const warn = console.warn;
+    console.warn = (...args) => lines.push(args.map(String).join(' '));
+    servers.openrouter.queue({ refuse: { status: 400, body: { error: { code: 400, message: `${VENDOR} key sk-or-v1-${'a1B2'.repeat(16)}` } } } });
+    await call({ userId: mover.id, entry: freeEntry('openrouter') });
+    console.warn = warn;
+    check('  the log has what it said, short, with no key in it', lines.some((line) => line.includes('a provider did not answer') && line.includes(VENDOR) && !line.includes('a1B2a1B2')), lines.find((line) => line.includes(VENDOR)) || '');
     check('  what the provider said is kept on the error for what reads it, and is in no JSON of it', long.error.cause?.message.includes(VENDOR) && !JSON.stringify(long.error).includes(VENDOR) && !Object.keys(long.error).includes('cause'));
 
   } finally {
@@ -785,9 +793,9 @@ section('a call that does not stream: 200 is a line answered, not an answer');
   const { auditCatalog } = await import('../server/models.js');
   // DOCS, OpenRouter: the errors page, "Non-streaming requests": "a 200 OK whose JSON body holds only an error object and no choices".
   const bodyOf = { error: { code: 502, message: 'Provider disconnected mid-stream', metadata: { error_type: 'provider_unavailable' } } };
-  const audit = async (body) => {
+  const audit = async (body, refuse) => {
     const user = await newUser({ openai: 'sk-honest-openai' });
-    const restore = serve([fakeOpenAI({ base: 'https://api.openai.com/v1', turns: [{ body }] })]);
+    const restore = serve([fakeOpenAI({ base: 'https://api.openai.com/v1', turns: [refuse ? { refuse } : { body }] })]);
     try {
       return (await auditCatalog(user.id)).find((row) => row.provider === 'openai');
     } finally {
@@ -796,6 +804,8 @@ section('a call that does not stream: 200 is a line answered, not an answer');
   };
   check('a body with an error and no reply is not "ok"', (await audit(bodyOf))?.state === 'refused', JSON.stringify(await audit(bodyOf)));
   check('  nor an error on the choice', (await audit({ choices: [{ message: { role: 'assistant', content: 'partial output...' }, finish_reason: 'error', error: bodyOf.error }] }))?.state === 'refused');
+  const told = [await audit({ error: { code: 502, message: VENDOR } }), await audit(null, { status: 401, body: { error: { message: VENDOR } } }), await audit(null, { status: 403, body: { error: { message: `${VENDOR} no longer available` } } })];
+  check('  what it is told is the state and the status, and no word of the provider\'s', told.map((row) => row?.state).join() === 'refused,refused,gone' && !JSON.stringify(told).includes(VENDOR) && told[1].reason === 'HTTP 401', JSON.stringify(told.map((row) => [row?.state, row?.reason])));
   check('  while a reply is', (await audit({ choices: [{ message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }] }))?.state === 'ok');
 }
 

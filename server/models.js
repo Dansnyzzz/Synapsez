@@ -808,15 +808,14 @@ const PROBES = {
   },
 };
 
-/** The provider's own reason, rather than a status code nobody can act on. */
-async function reasonFrom(res) {
+// What a probe was answered, read for what it means and shown to nobody (Task 2c, review I-6): an error's own words, or ''.
+async function wordsOf(res) {
   try {
-    const body = await res.text();
-    const json = JSON.parse(body);
-    const message = json?.error?.message || json?.error?.detail || json?.message || '';
-    return String(message).split('\n')[0].slice(0, 200) || `HTTP ${res.status}`;
+    const json = JSON.parse(await res.text());
+    const error = json?.error ?? json?.choices?.[0]?.error;
+    return { failed: !res.ok || !!error, words: String(error?.message || error?.detail || json?.message || '') };
   } catch {
-    return `HTTP ${res.status}`;
+    return { failed: !res.ok, words: '' };
   }
 }
 
@@ -854,21 +853,15 @@ export async function auditCatalog(userId, { timeoutMs = 20_000 } = {}) {
           const res = await PROBES[provider](key.key, entry.model, controller.signal);
           // An answered line is not an answer: OpenRouter's says 200 as soon as a request is accepted, and a failure after that
           // is a body with an error in it and no reply (its errors page, read 2026-11-24).
-          const said = res.ok ? await res.clone().json().catch(() => null) : null;
-          if (res.ok && !said?.error && !said?.choices?.[0]?.error) return { ...summarise(entry), state: 'ok', reason: '' };
-
-          const reason = res.ok ? String((said.error || said.choices[0].error).message || 'The reply ended in an error.').split('\n')[0].slice(0, 200) : await reasonFrom(res);
+          const { failed, words } = await wordsOf(res);
+          if (!failed) return { ...summarise(entry), state: 'ok', reason: '' };
           // 404 and "no longer available" are the model being gone; 401/402/429
           // are the key, and saying which is the difference between changing a
           // model and topping up an account.
-          const gone = res.status === 404 || /not found|no longer available|does not exist|deprecat/i.test(reason);
-          return { ...summarise(entry), state: gone ? 'gone' : 'refused', reason };
+          const gone = res.status === 404 || /not found|no longer available|does not exist|deprecat/i.test(words);
+          return { ...summarise(entry), state: gone ? 'gone' : 'refused', reason: `HTTP ${res.status}` };
         } catch (err) {
-          return {
-            ...summarise(entry),
-            state: 'unreachable',
-            reason: err.name === 'AbortError' ? 'Timed out.' : err.message,
-          };
+          return { ...summarise(entry), state: 'unreachable', reason: err.name === 'AbortError' ? 'Timed out.' : 'It could not be reached.' };
         } finally {
           clearTimeout(timer);
         }

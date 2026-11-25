@@ -25,6 +25,7 @@ import { normaliseStop, callsMayRun } from './stop.js';
 import { freeTierOnly, takeProviderCall, providerSpent, markKeyRefused, REFUSAL_HOLD_MS, markKeyCapped, keyCapped } from '../freeTier.js';
 import { noteModelOff } from '../providerLive.js';
 import { log } from '../util/trace.js';
+import { redactSecrets } from '../redact.js';
 import { startChatSpan } from '../util/genaiSpan.js';
 import crypto from 'node:crypto';
 import { createShield } from '../deidentify.js';
@@ -1161,8 +1162,10 @@ const fromProvider = (failure) => !!(failure?.status || failure?.inStream || fai
 const TOO_LONG = /context[ _-]length|maximum context|context window|prompt is too long|too many (?:input )?tokens|string[ _]too[ _]long/i;
 
 // Said in this app's words, with the provider's own kept on it for what reads them — whether the model is gone (modelRetirement.js),
-// the data policy — and for nobody to be shown: `cause` is in no message, no JSON and no log line.
+// the data policy — and for nobody to be shown: `cause` is in no message and no JSON. They go to the server's log and nowhere else,
+// short and with nothing like a secret in them, as a tool's failure does (plainFailure.js).
 const because = (error, failure, more = {}) => {
+  log.warn('a provider did not answer', { status: Number(failure?.status) || null, error: redactSecrets(String(failure?.message ?? failure)).text.slice(0, 300) });
   Object.defineProperty(error, 'cause', { value: failure, enumerable: false, configurable: true });
   return Object.assign(error, more);
 };
