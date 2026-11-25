@@ -465,6 +465,13 @@ section('the Overview, drawn: no provider is named for another\'s figure');
   const all = await report(KEYS);
   const html = await drawPage(all.report, 'all', { status: all.status });
   check('with a key of each, the spending limit names every provider in it, and no other', bar(html, 'Spending limit') !== null && ['OpenRouter', 'OrcaRouter', 'Runcrate'].every((name) => bar(html, 'Spending limit').includes(name)) && !/CoArena/.test(bar(html, 'Spending limit')), bar(html, 'Spending limit'));
+  // N-2: OpenRouter's part resets on the 1st, and the other two gave no date at all. Nothing is said of the total in their names.
+  check('  and says no reset, which only OpenRouter gave: each is said to report the figure, not a date', bar(html, 'Spending limit') === 'as OpenRouter, OrcaRouter, and Runcrate report it', bar(html, 'Spending limit'));
+  const inVi = await drawPage(all.report, 'all', { status: all.status, language: 'vi' });
+  check('  and so in Vietnamese', subs(inVi).some(([, sub]) => sub === 'theo OpenRouter, OrcaRouter và Runcrate báo'), JSON.stringify(subs(inVi).slice(0, 4)));
+  await speak('en');
+  const openrouterOnly = await report({ openrouter: KEYS.openrouter });
+  check('  while OpenRouter\'s alone says its own, and "reports"', /^Resets .+ · as OpenRouter reports it$/.test(bar(await drawPage(openrouterOnly.report, 'all', { status: openrouterOnly.status }), 'Spending limit') || ''), bar(await drawPage(openrouterOnly.report, 'all', { status: openrouterOnly.status }), 'Spending limit'));
   check('  a total of one provider\'s free requests says whose', /OpenRouter/.test(bar(html, 'Free model requests today') || ''), bar(html, 'Free model requests today'));
   // "Does not reset": only where every one of them said so.
   const key = 'https://openrouter.ai/api/v1/key';

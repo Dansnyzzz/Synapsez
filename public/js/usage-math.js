@@ -302,8 +302,9 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
  * key has its own on its own page.
  *
  * Each total keeps the providers it is made of (`providers`) and which of them were counted here
- * rather than reported (`countedOf`), so the page names them; "does not reset" (`never`) is the
- * total's only when every one of them said so.
+ * rather than reported (`countedOf`), so the page names them. A reset is the total's only when
+ * every one of them has the same one, and so is "does not reset" (`never`): the page says it in
+ * all their names (review N-2).
  *
  * What a key has used past its limit is not counted: 51 of 50 on one key and 2 of
  * 50 on the next is 52 of 100, because what is left of the total is 48. A free id on
@@ -331,9 +332,8 @@ export function overviewLimits(report, now = new Date()) {
     total.never = total.never && !!limit.never;
     total.used += used;
     total.limit += limit.limit;
-    // Soonest first, and "does not reset" only if none of them does.
-    if (limit.to && (!total.to || limit.to < total.to)) total.to = limit.to;
-    if (limit.from && (!total.from || limit.from > total.from)) total.from = limit.from;
+    if (total.to?.getTime() !== limit.to?.getTime()) total.to = null;
+    if (!total.to || total.from?.getTime() !== limit.from?.getTime()) total.from = null;
     if (total.interval !== limit.interval) total.interval = null;
   }
   return [...groups.values()];

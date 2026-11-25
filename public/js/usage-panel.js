@@ -178,7 +178,7 @@ export function createUsagePanel(host, deps) {
     const said = l.kind === 'deploy'
       ? [t('usage.countedShared'), l.spentUntil ? t('usage.spentUntil', { provider: whose, when: resetAt(new Date(l.spentUntil)) }) : '']
       : l.providers
-        ? [reported.length ? t('usage.reportedBy', { provider: named(reported) }) : '', counted.length ? t('usage.countedOf', { provider: named(counted) }) : '']
+        ? [reported.length ? t(reported.length > 1 ? 'usage.reportedByAll' : 'usage.reportedBy', { provider: named(reported) }) : '', counted.length ? t('usage.countedOf', { provider: named(counted) }) : '']
         : [l.counted ? t('usage.countedHere') : reported.length && (l.kind === 'day' || !resets) ? t('usage.reportedBy', { provider: whose }) : ''];
     const sub = [resets, ...said].filter(Boolean).join(' · ');
     return bar({ label, sub, used: l.used, limit: l.limit, note: t('usage.ofLimit', { used: limitAmount(l, l.used), limit: limitAmount(l, l.limit) }) });

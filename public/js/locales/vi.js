@@ -2267,6 +2267,7 @@ export const vi = {
   'usage.orcaNote': 'OrcaRouter không báo số lượt còn lại, nên số lượt là Ephapse tự đếm và không gồm lượt dùng ở nơi khác. Hạn mức tính theo workspace, mọi key cùng workspace dùng chung, và đặt lại lúc 00:00 UTC.',
   'usage.buyCreditsOrca': 'Nạp credit trên OrcaRouter',
   'usage.reportedBy': 'theo {provider} báo',
+  'usage.reportedByAll': 'theo {provider} báo',
   'usage.countedOf': '{provider}: Ephapse tự đếm',
   'usage.getMoreOn': 'Thêm hạn mức trên {provider}',
   'usage.countedShared': 'Ephapse tự đếm, gộp của mọi người ở đây',

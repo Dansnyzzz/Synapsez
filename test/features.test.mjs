@@ -1896,7 +1896,15 @@ section('Settings → Usage: the week, the busiest hour and the pace, in the rea
   const caps = { live: { openrouter: [{ index: 0, ok: true, limit: { amount: 100, remaining: 99.5 } }], orcarouter: [{ index: 0, ok: true, balance: 20, spendable: 5.83, spent: 0.17 }] }, free: {} };
   const spending = m.overviewLimits(caps, utc).find((l) => l.kind === 'cap');
   check('every spending limit is one line too', spending?.id === 'total:cap' && spending.used === 0.67 && spending.limit === 106, JSON.stringify(spending));
-  check('  one with no reset in it does not hide one with', m.overviewLimits(caps, utc).length === 1);
+  // N-2: a total says a reset only when every one of them states the same one.
+  const capped = (...resets) => m.overviewLimits({ live: { openrouter: resets.map((reset, index) => ({ index, ok: true, limit: { amount: 10, remaining: 9, reset } })) }, free: {} }, utc)[0];
+  check('  one with no reset takes it off the total, whichever comes first', [capped('monthly', null), capped(null, 'monthly'), capped('monthly', null, 'monthly')].every((l) => l.to === null && l.from === null), JSON.stringify([capped('monthly', null), capped(null, 'monthly')]));
+  check('  so does one that resets at another time', [capped('monthly', 'weekly', 'monthly'), capped('weekly', 'daily', 'weekly')].every((l) => l.to === null && l.from === null && l.interval === null));
+  // The last day of the month: a day and the month end together, and are not one period.
+  check('  two that end together and began apart say when, and go by no pace', capped('monthly', 'daily').to?.toISOString() === '2026-11-01T00:00:00.000Z' && capped('monthly', 'daily').from === null && m.project(capped('monthly', 'daily'), utc) === null);
+  check('  and two that reset together keep it, with the period it counts', capped('weekly', 'weekly').to.toISOString() === '2026-11-02T00:00:00.000Z' && capped('weekly', 'weekly').from.toISOString() === '2026-10-26T00:00:00.000Z' && capped('weekly', 'weekly').interval === 'weekly');
+  const mixedFree = m.overviewLimits({ live: { openrouter: [{ index: 0, ok: true, freeToday: { used: 5, limit: 50 } }] }, free: { google: { used: 12, limit: 250, from: '2026-10-31T07:00:00.000Z', to: '2026-11-01T07:00:00.000Z' } } }, utc)[0];
+  check('  free requests that come back at two times say neither', mixedFree.providers.join() === 'openrouter,google' && mixedFree.to === null, JSON.stringify(mixedFree));
   const google = { live: {}, free: { google: { used: 12, limit: 250, from: '2026-10-31T07:00:00.000Z', to: '2026-11-01T07:00:00.000Z' } } };
   check('Gemini joins once its ceiling is known, resetting at midnight Pacific', m.knownLimits(google, 'google', utc)[0]?.to.toISOString() === '2026-11-01T07:00:00.000Z' && m.overviewLimits(google, utc)[0]?.limit === 250);
   check('  and until then there is no bar', m.knownLimits({ free: { google: { used: 12, limit: null, from: '2026-10-31T07:00:00.000Z', to: '2026-11-01T07:00:00.000Z' } } }, 'google', utc).length === 0);

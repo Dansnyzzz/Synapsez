@@ -2282,6 +2282,8 @@ export const en = {
   'usage.orcaNote': 'OrcaRouter does not report how many requests are left, so this count is Ephapse’s own and leaves out anything sent from elsewhere. The limit is per workspace, shared by all its keys, and resets at 00:00 UTC.',
   'usage.buyCreditsOrca': 'Add credit on OrcaRouter',
   'usage.reportedBy': 'as {provider} reports it',
+  // Several at once: {provider} is the list of their names.
+  'usage.reportedByAll': 'as {provider} report it',
   'usage.countedOf': '{provider}: counted by Ephapse',
   'usage.getMoreOn': 'Get more usage on {provider}',
   'usage.countedShared': 'counted by Ephapse, everyone here together',
