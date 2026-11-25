@@ -207,9 +207,9 @@ const usedOf = (used, limit, left) => used ?? (left == null || limit == null ? n
  *     together, against the ceiling kept here (`counted`). `quiet`: drawn, and never warned about,
  *     because it is not this account's to have used.
  *
- * `unsaid`: the provider does not say when it resets, or whether it does.
+ * `unsaid`: the provider does not say when it resets, or whether it does. `never`: it says it does not.
  *
- * @returns {{ id: string, kind: 'free' | 'cap' | 'day' | 'shared' | 'deploy', provider?: string, index?: number, bucket?: string, per?: string, counted?: boolean, quiet?: boolean, unsaid?: boolean, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
+ * @returns {{ id: string, kind: 'free' | 'cap' | 'day' | 'shared' | 'deploy', provider?: string, index?: number, bucket?: string, per?: string, counted?: boolean, quiet?: boolean, unsaid?: boolean, never?: boolean, spentUntil?: string | null, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
  */
 export function knownLimits(report, scope = 'all', now = new Date()) {
   const out = [];
@@ -236,6 +236,7 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
         limit: budget ? budget.limit : amount.amount,
         unit: 'usd',
         interval: interval || null,
+        never: !!(budget ? budget.never : amount.never),
         from: period?.from || null,
         to: budget?.resetsAt ? new Date(budget.resetsAt) : period?.to || null,
       });
@@ -250,7 +251,7 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
   }
   for (const live of scope === 'all' || scope === 'orcarouter' ? report.live?.orcarouter || [] : []) {
     if (!live.ok || live.spent == null || live.spendable == null || !(live.spent + live.spendable > 0)) continue;
-    out.push({ id: `cap:orcarouter:${live.index}`, kind: 'cap', provider: 'orcarouter', index: live.index, used: live.spent, limit: live.spent + live.spendable, unit: 'usd', interval: null, from: null, to: null });
+    out.push({ id: `cap:orcarouter:${live.index}`, kind: 'cap', provider: 'orcarouter', index: live.index, used: live.spent, limit: live.spent + live.spendable, unit: 'usd', interval: null, unsaid: true, from: null, to: null });
   }
   const geminiFree = scope === 'all' || scope === 'google' ? report.free?.google : null;
   if (geminiFree?.limit > 0) {
@@ -282,6 +283,10 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
       out.push({ id: `deploy:${row.service}`, kind: 'deploy', provider, per: row.per, counted: true, quiet: true, used: row.used, limit: row.limit, unit: 'requests', from: LENGTH[row.per] ? new Date(to.getTime() - LENGTH[row.per]) : null, to });
     }
   }
+  // A date that is none is no reset anybody stated: the bar is drawn without one.
+  for (const limit of out) {
+    if (limit.to && !Number.isFinite(limit.to.getTime())) Object.assign(limit, { from: null, to: null, unsaid: true });
+  }
   const shared = report.sharedKey || {};
   const onShared = scope === 'all' ? Object.values(shared).some(Boolean) : !!shared[scope];
   if (onShared && report.sharedLimit > 0) {
@@ -295,6 +300,10 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
  * The Overview's limits: all the free requests as one, all the spending limits as
  * one, whichever provider and key each is on (owner, 2026-11-06). Each provider and
  * key has its own on its own page.
+ *
+ * Each total keeps the providers it is made of (`providers`) and which of them were counted here
+ * rather than reported (`countedOf`), so the page names them; "does not reset" (`never`) is the
+ * total's only when every one of them said so.
  *
  * What a key has used past its limit is not counted: 51 of 50 on one key and 2 of
  * 50 on the next is 52 of 100, because what is left of the total is 48. A free id on
@@ -313,11 +322,13 @@ export function overviewLimits(report, now = new Date()) {
     const used = Math.min(limit.used, limit.limit);
     const total = groups.get(id);
     if (!total) {
-      const { index: _index, provider, ...rest } = limit;
-      groups.set(id, { ...rest, id, used, providers: [provider] });
+      const { index: _index, provider, counted, ...rest } = limit;
+      groups.set(id, { ...rest, id, used, never: !!limit.never, providers: [provider], countedOf: counted ? [provider] : [] });
       continue;
     }
     if (!total.providers.includes(limit.provider)) total.providers.push(limit.provider);
+    if (limit.counted && !total.countedOf.includes(limit.provider)) total.countedOf.push(limit.provider);
+    total.never = total.never && !!limit.never;
     total.used += used;
     total.limit += limit.limit;
     // Soonest first, and "does not reset" only if none of them does.

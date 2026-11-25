@@ -5,7 +5,7 @@ import { limitFor } from './usage.js';
 import { withMarkup } from './pricing.js';
 import { usageShare } from './billing/meter.js';
 import { storageOf } from './storageQuota.js';
-import { openAiCompatibleIds, orcaBalance, orcaStanding, orcaWallet, providerEntry } from './providers/registry.js';
+import { openAiCompatibleIds, orcaBalance, orcaStanding, orcaWallet, providerEntry, moment } from './providers/registry.js';
 import { PROVIDER_TIERS, providerCounts, deploymentRefusals } from './freeTier.js';
 import { periodOf } from './freeTierPeriod.js';
 import { ORCA_FREE_SETTING } from './models.js';
@@ -62,6 +62,8 @@ export function providerOf(model) {
 }
 
 const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+/** How often a limit resets, in a word the page has; any other is not said. */
+const intervalOf = (value) => (['daily', 'weekly', 'monthly'].includes(value) ? value : null);
 
 /**
  * OpenRouter's answer about one key, reduced to what the page shows. Anything
@@ -78,7 +80,7 @@ export function readOpenRouterKey(data) {
     label: typeof data?.label === 'string' ? data.label.slice(0, 80) : null,
     freeToday: free && num(free.limit) != null ? { used: num(free.used), limit: num(free.limit), remaining: num(free.remaining) } : null,
     spend: { today: num(data?.usage_daily), week: num(data?.usage_weekly), month: num(data?.usage_monthly), total: num(data?.usage) },
-    limit: num(data?.limit) != null ? { amount: num(data.limit), remaining: num(data.limit_remaining), reset: typeof data.limit_reset === 'string' ? data.limit_reset : null, never: data.limit_reset === null } : null,
+    limit: num(data?.limit) != null ? { amount: num(data.limit), remaining: num(data.limit_remaining), reset: intervalOf(data.limit_reset), never: data.limit_reset === null } : null,
     noLimit: data?.limit === null,
     budget:
       budget && num(budget.limit_usd) != null
@@ -86,9 +88,9 @@ export function readOpenRouterKey(data) {
             limit: num(budget.limit_usd),
             spent: num(budget.spend_usd),
             remaining: num(budget.remaining_usd),
-            interval: typeof budget.reset_interval === 'string' ? budget.reset_interval : null,
+            interval: intervalOf(budget.reset_interval),
             never: budget.reset_interval === null && budget.resets_at == null,
-            resetsAt: typeof budget.resets_at === 'string' ? budget.resets_at : null,
+            resetsAt: moment(budget.resets_at),
           }
         : null,
     // Whether its account has ever paid for credit — the line between 50 and

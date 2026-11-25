@@ -83,16 +83,16 @@ export function createUsageAlert(host, deps) {
     }
     shown = id;
     const { limit, share, level } = alert;
-    const name = limitName(limit, deps.providers(), (report.live?.[limit.provider || 'openrouter'] || []).length);
+    const name = limitName(limit, deps.providers(), (report.live?.[limit.provider] || []).length);
     // Floored, so 99.6% is not called 100% while there is still some left.
     const said = level === 'out' ? t('usage.alert.out', { limit: name }) : t('usage.alert.close', { pct: `${Math.floor(share * 100)}%`, limit: name });
     const resets = limit.to ? t('usage.alert.resets', { when: localMoment(limit.to) }) : '';
     const more =
       limit.kind === 'shared'
         ? `<button type="button" class="usage-alert__link" data-alert-keys>${escapeHtml(t('usage.addOwnKey'))}</button>`
-        : `<a class="usage-alert__link" href="${moreLink(limit)}" target="_blank" rel="noopener">${escapeHtml(t('usage.getMore'))}</a>`;
+        : moreLink(limit) ? `<a class="usage-alert__link" href="${moreLink(limit)}" target="_blank" rel="noopener">${escapeHtml(t('usage.getMore'))}</a>` : '';
     host.className = `usage-alert${level === 'out' ? ' is-out' : ''}`;
-    host.innerHTML = `<p class="usage-alert__text">${escapeHtml(said)}${resets ? ` · ${escapeHtml(resets)}` : ''} · ${more} · <button type="button" class="usage-alert__link" data-alert-usage>${escapeHtml(t('usage.alert.view'))}</button></p>
+    host.innerHTML = `<p class="usage-alert__text">${escapeHtml(said)}${resets ? ` · ${escapeHtml(resets)}` : ''}${more ? ` · ${more}` : ''} · <button type="button" class="usage-alert__link" data-alert-usage>${escapeHtml(t('usage.alert.view'))}</button></p>
       <button type="button" class="usage-alert__close" data-alert-close aria-label="${escapeHtml(t('action.close'))}" title="${escapeHtml(t('action.close'))}">✕</button>`;
     host.hidden = false;
   }

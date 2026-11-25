@@ -383,7 +383,11 @@ section('Usage: one line for all of it');
   const limits = await page.evaluate(() => [...document.querySelectorAll('#usage-panel .usage__limits .usage__limit')].map((row) => row.textContent.replace(/\s+/g, ' ').trim()));
   check('all the free requests are one line', limits.filter((line) => /free model requests/i.test(line)).length === 1 && limits.some((line) => /17 of 900/.test(line)), JSON.stringify(limits));
   check('and all the spending limits another', limits.filter((line) => /spending limit/i.test(line)).length === 1 && limits.some((line) => /\$0\.17 of \$106/.test(line)), JSON.stringify(limits));
-  check('no provider or key is named on either', !limits.some((line) => /OpenRouter|OrcaRouter|Key 1/.test(line)), JSON.stringify(limits));
+  // One line for all of it (owner, 2026-11-06), and under it the providers it is made of (1.36.0): a total that
+  // named none once said a Runcrate key's limit was OpenRouter's.
+  const labels = await page.evaluate(() => [...document.querySelectorAll('#usage-panel .usage__limits .usage__limit-label')].map((n) => n.textContent));
+  check('no provider or key is named in either line', !labels.some((line) => /OpenRouter|OrcaRouter|Key 1/.test(line)), JSON.stringify(labels));
+  check('  and under each, the providers it is made of', limits.some((line) => /free model requests/i.test(line) && /OpenRouter/.test(line) && /OrcaRouter: counted by Ephapse/.test(line)) && limits.some((line) => /spending limit/i.test(line) && /OpenRouter/.test(line) && /OrcaRouter/.test(line)), JSON.stringify(limits));
   check('what could not be added in says so', await page.evaluate(() => /Gemini: 2 requests today/.test(document.querySelector('#usage-panel .usage__limits').textContent)));
   await shot('usage-overview');
 

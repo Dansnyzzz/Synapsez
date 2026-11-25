@@ -38,7 +38,8 @@ export const DETAILS = { google: geminiDetail, orcarouter: orcaDetail, runcrate:
 const LIMITS_DOC = 'https://openrouter.ai/docs/api-reference/limits';
 
 const locale = () => (currentLanguage() === 'vi' ? 'vi-VN' : 'en-US');
-const firstOf = (limit) => limit.provider || limit.providers?.[0];
+/** The providers a limit is made of: its own, a total's several, and none for the deployment's shared allowance. */
+const providersOf = (limit) => limit.providers || (limit.provider ? [limit.provider] : []);
 const firstDay = () => (currentLanguage() === 'vi' ? 1 : 0);
 const pct = (n) => `${Math.round(Math.max(0, Math.min(1, n)) * 100)}%`;
 const money = (n) => (n == null ? '—' : new Intl.NumberFormat(locale(), { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: n < 1 && n > 0 ? 4 : 2 }).format(n));
@@ -48,7 +49,9 @@ const resetAt = (date) => when(date, { weekday: 'short', day: 'numeric', month: 
 const timeOf = (date) => when(date, new Date(date).toDateString() === new Date().toDateString() ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 /** Where more of a limit can be had: on OpenRouter, credit raises the free requests to 1,000 a day and a key's own cap is set on its page; elsewhere, its console. */
 const MORE = { openrouter: { free: CONSOLE.openrouter, cap: 'https://openrouter.ai/settings/keys' } };
-export const moreLink = (limit) => MORE[firstOf(limit) || 'openrouter']?.[limit.kind] || CONSOLE[firstOf(limit)] || CONSOLE.openrouter;
+const moreAt = (provider, kind) => MORE[provider]?.[kind] || CONSOLE[provider] || null;
+/** Of one provider's limit; null for a total of several, which has no one place. */
+export const moreLink = (limit) => (providersOf(limit).length === 1 ? moreAt(providersOf(limit)[0], limit.kind) : null);
 
 /** The routers by name, for the sentences that say whose limit it is. */
 const ROUTER_NAMES = { ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label])), google: 'Google Gemini' };
@@ -57,7 +60,7 @@ const ROUTER_NAMES = { ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.
  * An own key by its place and the last characters of it: "Key 1
  * (…7a41)" — or "Key 1, …7a41" inside a sentence that is already in brackets.
  */
-export function keyLabel(index, providers, { inline = false, provider = 'openrouter' } = {}) {
+export function keyLabel(index, providers, { inline = false, provider = '' } = {}) {
   const raw = providers?.[provider]?.keys?.[index]?.hint || '';
   // The hint already reads "…7a41".
   const hint = raw ? (raw.startsWith('…') ? raw : `…${raw}`) : '';
@@ -75,7 +78,7 @@ export function keyLabel(index, providers, { inline = false, provider = 'openrou
 export function limitName(limit, providers, keys) {
   // Every provider's together: it has no one name to give.
   if (limit.providers) return t(limit.kind === 'free' ? 'usage.name.freeAll' : 'usage.name.capAll');
-  const provider = limit.provider || 'openrouter';
+  const provider = limit.provider || '';
   const key = keys > 1 && limit.index != null ? ` (${keyLabel(limit.index, providers, { inline: true, provider })})` : '';
   return t(`usage.name.${limit.kind}`, { key, provider: ROUTER_NAMES[provider] || provider });
 }
@@ -83,6 +86,16 @@ export function limitName(limit, providers, keys) {
 /** How much of a limit, in its own unit: requests, dollars or tokens. */
 export function limitAmount(limit, value) {
   return limit.unit === 'usd' ? money(value) : count(value);
+}
+
+// One provider's part of the page, drawn on its own: a figure that cannot be drawn costs that part
+// and no other, and the page says which. A bad date once blanked all of it.
+function drawn(provider, draw) {
+  try {
+    return draw();
+  } catch {
+    return `<p class="usage__note">${escapeHtml(t('usage.notShown', { provider }))}</p>`;
+  }
 }
 
 /** The bar the page draws for any limit: a label and its sub-line, the fill, the share used. */
@@ -120,10 +133,9 @@ export function createUsagePanel(host, deps) {
     return [['all', t('usage.overview')], ...list.map((p) => [p, meta[p]?.label || p])];
   }
 
-  const keyName = (index) => keyLabel(index, deps.providers());
-
-  const ownKeys = (provider = 'openrouter') => (view.report?.live?.[provider] || []).length;
+  const ownKeys = (provider) => (view.report?.live?.[provider] || []).length;
   const routerName = (provider) => ROUTER_NAMES[provider] || provider;
+  const named = (providers) => new Intl.ListFormat(locale(), { type: 'conjunction' }).format(providers.map(routerName));
   /** A free id's name for a person: the part after the provider and the maker. */
   const modelName = (id) => String(id).split('/').pop();
 
@@ -131,9 +143,11 @@ export function createUsagePanel(host, deps) {
    * The bar for one limit: its name, when it resets, how much is used — amber from
    * 80%, red at the limit. One with no key is a provider's total, or OrcaRouter's
    * workspace; a figure Ephapse counted says so, because it is not the provider's.
+   * A total of several names every one it is made of, and which of them were counted
+   * here; nothing is ever said in the name of a provider that is not in it.
    */
   function limitBar(l) {
-    const provider = l.provider || 'openrouter';
+    const provider = l.provider || '';
     const whose = routerName(provider);
     const label =
       l.kind === 'shared'
@@ -149,9 +163,17 @@ export function createUsagePanel(host, deps) {
             : l.index == null
               ? t(l.kind === 'free' ? 'usage.freeTotal' : 'usage.capTotal', { provider: whose })
               : t(l.kind === 'free' ? 'usage.freeToday' : 'usage.keyLimit', { key: keyLabel(l.index, deps.providers(), { provider }) });
-    const resets = l.to ? t('usage.resets', { when: resetAt(l.to) }) : l.unsaid ? t('usage.reportedBy', { provider: whose }) : l.interval ? t(`usage.interval.${l.interval}`) : t('usage.noReset');
-    // A day's dollars are the provider's own word, and say so beside the counts that are this app's.
-    const sub = l.kind === 'deploy' ? `${resets} · ${t('usage.countedShared')}` : l.counted ? `${resets} · ${t('usage.countedHere')}` : l.kind === 'day' ? `${resets} · ${t('usage.reportedBy', { provider: whose })}` : resets;
+    const resets = l.to ? t('usage.resets', { when: resetAt(l.to) }) : l.interval ? t(`usage.interval.${l.interval}`) : l.never ? t('usage.noReset') : '';
+    // Whose figure it is: each provider a total is made of, a day's dollars and a limit whose reset nobody
+    // stated in their provider's name, and what was counted here as that.
+    const counted = l.countedOf || (l.counted ? [l.provider] : []);
+    const reported = providersOf(l).filter((one) => !counted.includes(one));
+    const said = l.kind === 'deploy'
+      ? [t('usage.countedShared')]
+      : l.providers
+        ? [reported.length ? t('usage.reportedBy', { provider: named(reported) }) : '', counted.length ? t('usage.countedOf', { provider: named(counted) }) : '']
+        : [l.counted ? t('usage.countedHere') : reported.length && (l.kind === 'day' || !resets) ? t('usage.reportedBy', { provider: whose }) : ''];
+    const sub = [resets, ...said].filter(Boolean).join(' · ');
     return bar({ label, sub, used: l.used, limit: l.limit, note: t('usage.ofLimit', { used: limitAmount(l, l.used), limit: limitAmount(l, l.limit) }) });
   }
 
@@ -253,7 +275,10 @@ export function createUsagePanel(host, deps) {
   function moreOf(limit) {
     if (!limit) return '';
     if (limit.kind === 'shared') return deps.openKeys ? `<div class="usage__actions"><button type="button" class="btn btn--small" data-open-keys>${escapeHtml(t('usage.addOwnKey'))}</button></div>` : '';
-    return `<div class="usage__actions"><a class="btn btn--small" href="${moreLink(limit)}" target="_blank" rel="noopener">${escapeHtml(t('usage.getMore'))} ↗</a></div>`;
+    const places = providersOf(limit).map((provider) => [provider, moreAt(provider, limit.kind)]).filter(([, href]) => href);
+    if (!places.length) return '';
+    // One place to each provider a total is made of, by name.
+    return `<div class="usage__actions">${places.map(([provider, href]) => `<a class="btn btn--small" href="${href}" target="_blank" rel="noopener">${escapeHtml(places.length > 1 ? t('usage.getMoreOn', { provider: routerName(provider) }) : t('usage.getMore'))} ↗</a>`).join('')}</div>`;
   }
 
   /** The resets the page knows of, soonest first, each once. */
@@ -276,7 +301,7 @@ export function createUsagePanel(host, deps) {
                 ? t('usage.resetFree', { provider: routerName(l.provider) })
                 : l.index == null
                   ? t('usage.resetBudgetTotal', { provider: routerName(l.provider) })
-                  : t('usage.resetBudget', { key: keyLabel(l.index, deps.providers(), { provider: l.provider || 'openrouter' }) }),
+                  : t('usage.resetBudget', { key: keyLabel(l.index, deps.providers(), { provider: l.provider }) }),
       }))
       .filter((r) => !seen.has(r.what) && seen.add(r.what))
       .sort((a, b) => a.at - b.at);
@@ -452,7 +477,7 @@ export function createUsagePanel(host, deps) {
     if (scope === 'openrouter') {
       for (const live of lives) {
         parts.push(`<div class="usage__credit">
-          <p class="usage__strong">${escapeHtml(keyName(live.index))}</p>
+          <p class="usage__strong">${escapeHtml(keyLabel(live.index, deps.providers(), { provider: 'openrouter' }))}</p>
           <div class="usage__spend">
             <div><span class="usage__muted">${escapeHtml(t('usage.spentToday'))}</span><strong>${money(live.spend.today)}</strong></div>
             <div><span class="usage__muted">${escapeHtml(t('usage.spentWeek'))}</span><strong>${money(live.spend.week)}</strong></div>
@@ -483,16 +508,7 @@ export function createUsagePanel(host, deps) {
     // Every other provider that says what it holds or has spent: its own figure, in its own name.
     for (const [provider, rows] of Object.entries(view.report.live || {})) {
       if (provider === 'openrouter' || provider === 'orcarouter' || (scope !== 'all' && scope !== provider)) continue;
-      const lines = (rows || []).filter((live) => live.ok).flatMap((live) => {
-        const balance = live.workspace?.balance ?? live.balance;
-        return [
-          ...(balance != null ? [t('usage.balanceReported', { provider: routerName(provider), amount: money(balance) })] : []),
-          ...(live.usdPerDay > 0 && live.usedUsd != null ? [t('usage.dayReported', { provider: routerName(provider), used: money(live.usedUsd), limit: money(live.usdPerDay) })] : []),
-        ];
-      });
-      // Keys of one workspace all answer with its one balance, so it is said once.
-      if (lines.length) parts.push(`<div class="usage__credit"><p class="usage__strong">${escapeHtml(routerName(provider))}</p>${[...new Set(lines)].map((line) => `<p>${escapeHtml(line)}</p>`).join('')}</div>`);
-      if (rows?.length) parts.push(`<div class="usage__actions"><a class="btn btn--ghost btn--small" href="${CONSOLE[provider]}" target="_blank" rel="noopener">${escapeHtml(t('usage.openConsole'))} ↗</a></div>`);
+      parts.push(drawn(routerName(provider), () => accountCredit(provider, rows)));
     }
     // The month as the server counts it (CODE-066): the hour rows reach back fifteen
     // days, so summing them came out too low from the 16th on.
@@ -501,6 +517,21 @@ export function createUsagePanel(host, deps) {
     const calls = Number(month?.calls) || 0;
     parts.push(`<p>${escapeHtml(t('usage.estimate', { cost: money(estimate), n: count(calls) }))}</p><p class="usage__muted">${escapeHtml(t('usage.estimateHint'))}</p>`);
     return parts.join('');
+  }
+
+  /** What a provider's account holds or has spent today, in its own name, and where it says so itself. */
+  function accountCredit(provider, rows) {
+    const lines = (rows || []).filter((live) => live.ok).flatMap((live) => {
+      const balance = live.workspace?.balance ?? live.balance;
+      return [
+        ...(balance != null ? [t('usage.balanceReported', { provider: routerName(provider), amount: money(balance) })] : []),
+        ...(live.usdPerDay > 0 && live.usedUsd != null ? [t('usage.dayReported', { provider: routerName(provider), used: money(live.usedUsd), limit: money(live.usdPerDay) })] : []),
+      ];
+    });
+    // Keys of one workspace all answer with its one balance, so it is said once.
+    const said = lines.length ? `<div class="usage__credit"><p class="usage__strong">${escapeHtml(routerName(provider))}</p>${[...new Set(lines)].map((line) => `<p>${escapeHtml(line)}</p>`).join('')}</div>` : '';
+    const link = rows?.length ? `<div class="usage__actions"><a class="btn btn--ghost btn--small" href="${CONSOLE[provider]}" target="_blank" rel="noopener">${escapeHtml(t('usage.openConsole'))} ↗</a></div>` : '';
+    return `${said}${link}`;
   }
 
   /**
@@ -561,7 +592,7 @@ export function createUsagePanel(host, deps) {
       </div>
       ${freeShareCard()}
       <div class="usage__limits">${known.map(limitBar).join('')}${notes}${known.length || notes ? '' : `<p class="usage__muted">${escapeHtml(t('usage.noLimitsKnown'))}</p>`}</div>
-      ${DETAILS[view.scope] ? DETAILS[view.scope](view.report, { ...helpers, keyLabel: (index, provider) => keyLabel(index, deps.providers(), { provider }) }) : ''}
+      ${DETAILS[view.scope] ? drawn(routerName(view.scope), () => DETAILS[view.scope](view.report, { ...helpers, keyLabel: (index, provider) => keyLabel(index, deps.providers(), { provider }) })) : ''}
       <section><h4>${escapeHtml(t('usage.resetsTitle'))}</h4>${resets(coming)}</section>
       <section><h4>${escapeHtml(t('usage.whereTitle'))}</h4>${segmented('where', [['model', t(view.scope === 'all' ? 'usage.byProvider' : 'usage.byModel')], ['device', t('usage.byDevice')]], view.where)}<div class="usage__where">${view.where === 'device' ? byDevice() : byModel(view.scope, rows)}</div></section>
       <section><h4>${escapeHtml(t('usage.weekTitle'))}</h4>${segmented('week', [['grid', t('usage.thisWeek')], ['pace', t('usage.pace')]], view.week)}<div class="usage__week">${view.week === 'pace' ? paceChart(rows) : thisWeek(rows)}</div></section>

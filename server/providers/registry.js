@@ -381,6 +381,13 @@ const PLAIN_WIRE = {
 // provider's answer, as it came live (checked 2026-11-23).
 const figure = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const text = (value) => (typeof value === 'string' ? value.slice(0, 80) : null);
+// A moment a provider states — epoch milliseconds, or ISO — as milliseconds; null for one nobody can
+// mean: a count of seconds, a number no date has, words. A page that draws a date it cannot is blank.
+const MOMENTS = [Date.UTC(2020, 0, 1), Date.UTC(2060, 0, 1)];
+export const moment = (value) => {
+  const at = typeof value === 'number' ? value : typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? Date.parse(value) : NaN;
+  return at >= MOMENTS[0] && at <= MOMENTS[1] ? at : null;
+};
 
 // Runcrate's `GET /v1/auth/key`. Undocumented, but it answered live, and a wrong key gets 401
 // there — as it does on the list, the fallback if it ever goes. Its `is_free_tier` is false on a
@@ -439,9 +446,9 @@ const coarenaAccount = (body) => {
     usedUsd: figure(today.used_usd ?? today.cost_usd),
     heldUsd: figure(today.held_usd),
     requestsToday: figure(today.requests),
-    resetsAt: figure(today.resets_at),
+    resetsAt: moment(today.resets_at),
     refused: { rate: figure(refused.rate), concurrency: figure(refused.concurrency), quota: figure(refused.quota), shared: figure(refused.shared) },
-    expiresAt: figure(data.expires_at),
+    expiresAt: moment(data.expires_at),
     // Null when it does not say: no list is not an empty one.
     modelsOff: Array.isArray(data.switches?.models_off) ? data.switches.models_off.map(String).slice(0, 100) : null,
   };

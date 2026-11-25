@@ -421,6 +421,117 @@ section('a figure nobody stated is never drawn as a zero, for any provider');
   await hush();
 }
 
+section('the Overview, drawn: no provider is named for another\'s figure');
+{
+  const subs = (html) => [...html.matchAll(/usage__limit-label">([^<]*)<\/span>(?:<span class="usage__limit-sub">([^<]*)<)?/g)].map(([, label, sub]) => [label, sub || '']);
+  const bar = (html, label) => subs(html).find(([one]) => one === label)?.[1] ?? null;
+  const report = async (keys, over = {}) => {
+    const user = await newUser(keys);
+    return { report: await usage.usageReport(user, { fetchImpl: answering(over) }), status: await providerStatus(user.id) };
+  };
+  // Only a Runcrate key, with a limit of its own: "Spending limit", as Runcrate reports it.
+  const only = await report({ runcrate: KEYS.runcrate });
+  const one = await drawPage(only.report, 'all', { status: only.status });
+  check('an account with only a Runcrate key: its limit is said to be Runcrate\'s', bar(one, 'Spending limit') === 'as Runcrate reports it' && !/OpenRouter/.test(one), JSON.stringify(subs(one)));
+  for (const id of TABLE) {
+    const alone = await report({ [id]: KEYS[id] });
+    const html = await drawPage(alone.report, 'all', { status: alone.status });
+    const others = TABLE.filter((other) => other !== id).filter((other) => html.includes(FACT(other).label));
+    check(`${id}: an account with only its key sees no other provider named on the Overview`, others.length === 0, others.join());
+  }
+  // Several: each that makes the bar up is named, and whose figure it is.
+  const all = await report(KEYS);
+  const html = await drawPage(all.report, 'all', { status: all.status });
+  check('with a key of each, the spending limit names every provider in it, and no other', bar(html, 'Spending limit') !== null && ['OpenRouter', 'OrcaRouter', 'Runcrate'].every((name) => bar(html, 'Spending limit').includes(name)) && !/CoArena/.test(bar(html, 'Spending limit')), bar(html, 'Spending limit'));
+  check('  a total of one provider\'s free requests says whose', /OpenRouter/.test(bar(html, 'Free model requests today') || ''), bar(html, 'Free model requests today'));
+  // "Does not reset": only where every one of them said so.
+  const key = 'https://openrouter.ai/api/v1/key';
+  const orNever = { [key]: { data: { ...LIVE[key].data, limit_reset: null } } };
+  const orSilent = structuredClone({ [key]: LIVE[key] });
+  delete orSilent[key].data.limit_reset;
+  const never = await report({ openrouter: KEYS.openrouter }, orNever);
+  check('OpenRouter says its key\'s limit never resets, and so does the bar', /^Does not reset/.test(bar(await drawPage(never.report, 'all', { status: never.status }), 'Spending limit') || ''), bar(await drawPage(never.report, 'all', { status: never.status }), 'Spending limit'));
+  const mixed = await report({ openrouter: KEYS.openrouter, runcrate: KEYS.runcrate }, orNever);
+  const both = bar(await drawPage(mixed.report, 'all', { status: mixed.status }), 'Spending limit');
+  check('  beside Runcrate\'s, which says nothing of it, the total does not claim it', both !== null && !/Does not reset/.test(both) && /OpenRouter/.test(both) && /Runcrate/.test(both), both);
+  const quietly = await report({ openrouter: KEYS.openrouter }, orSilent);
+  check('  nor does OpenRouter\'s own, when it says nothing', !/Does not reset/.test(await drawPage(quietly.report, 'all', { status: quietly.status })) && !/Does not reset/.test(await drawPage(quietly.report, 'openrouter', { status: quietly.status })));
+  const orca = await report({ orcarouter: KEYS.orcarouter });
+  check('  nor OrcaRouter\'s key, which never did', !/Does not reset/.test(await drawPage(orca.report, 'orcarouter', { status: orca.status })), bar(await drawPage(orca.report, 'orcarouter', { status: orca.status }), 'Spending limit · Key 1'));
+  // The new providers' notes and money are on the Overview too.
+  const quiet = await report(KEYS, { 'https://api.runcrate.ai/v1/auth/key': 503, 'https://coarena.ai/api/v1/key': 401 });
+  const notes = await drawPage(quiet.report, 'all', { status: quiet.status });
+  check('a key of either that does not answer is noted on the Overview, by provider', /1 Runcrate keys have not answered/.test(notes) && /1 CoArena keys have not answered/.test(notes) && !/OpenRouter keys have not answered/.test(notes), (notes.match(/[^>]*keys have not answered[^<]*/g) || []).join(' | '));
+  check('  Runcrate\'s free allowance, which it reports nowhere, is noted there with its console', /Runcrate reports no figure for its free allowance/.test(html) && html.includes(`href="${FACT('runcrate').console}"`));
+  check('  and what each holds or has spent, in its own name', /Balance Runcrate reports: \$3\.25/.test(html) && /Spent today, as CoArena reports it: \$0\.25 of \$1\.00/.test(html) && html.includes(`href="${FACT('coarena').console}"`));
+  // The names: no helper has a provider to fall back on.
+  check('a limit\'s name never falls back on a provider', panel.limitName({ kind: 'cap', provider: 'runcrate' }, {}, 1).includes('Runcrate') && !/OpenRouter/.test(panel.limitName({ kind: 'shared' }, {}, 0)) && !/openrouter/i.test(panel.limitName({ kind: 'cap' }, {}, 0)), panel.limitName({ kind: 'cap' }, {}, 0));
+  check('  nor does where more of it can be had', panel.moreLink({ kind: 'cap', provider: 'runcrate' }) === panel.CONSOLE.runcrate && panel.moreLink({ kind: 'cap', providers: ['coarena'] }) === panel.CONSOLE.coarena && panel.moreLink({ kind: 'cap', providers: ['runcrate', 'coarena'] }) === null && panel.moreLink({ kind: 'free' }) === null && panel.moreLink({ kind: 'cap', provider: 'openrouter' }) === 'https://openrouter.ai/settings/keys', String(panel.moreLink({ kind: 'cap', providers: ['runcrate', 'coarena'] })));
+  const spentAll = { ...all.report, live: { ...all.report.live, openrouter: [{ ...all.report.live.openrouter[0], limit: { amount: 10, remaining: 0, reset: 'monthly', never: false } }], orcarouter: [], runcrate: [{ ...all.report.live.runcrate[0], left: 0 }], coarena: [] } };
+  const out = await drawPage(spentAll, 'all', { status: all.status });
+  check('  and a total that is used up offers each of its providers, by name', /Get more usage on OpenRouter/.test(out) && /Get more usage on Runcrate/.test(out) && out.includes(`href="${panel.CONSOLE.runcrate}"`), (out.match(/Get more usage[^<]*/g) || []).join(' | '));
+  await hush();
+}
+
+section('a date that is no date costs nothing but itself');
+{
+  const user = await newUser(KEYS);
+  const status = await providerStatus(user.id);
+  const COA = 'https://coarena.ai/api/v1/key';
+  const OPR = 'https://openrouter.ai/api/v1/key';
+  const with_ = (url, change) => {
+    const body = structuredClone(LIVE[url]);
+    change(body.data);
+    return { [url]: body };
+  };
+  const budget = (at) => with_(OPR, (data) => Object.assign(data, { effective_budget: { limit_usd: 20, spend_usd: 1, remaining_usd: 19, reset_interval: 'weekly', resets_at: at } }));
+  const rubbish = [1e20, -1e20, 0, -1, 1_795_564_800, 4e12, 'soon', '', {}, [], true, '99999-01-01T00:00:00Z'];
+  const read = async (over) => (await usage.usageReport(user, { fetchImpl: answering(over) })).live;
+  const kept = [];
+  for (const at of rubbish) {
+    const live = await read(with_(COA, (data) => Object.assign(data, { expires_at: at, usage_today: { ...data.usage_today, resets_at: at } })));
+    if (live.coarena[0].resetsAt !== null || live.coarena[0].expiresAt !== null) kept.push(`coarena ${JSON.stringify(at)}`);
+    const other = await read(budget(at));
+    if (other.openrouter[0].budget?.resetsAt !== null) kept.push(`openrouter ${JSON.stringify(at)}`);
+  }
+  check(`a moment out of any sane range, in seconds, or in words is no moment (${rubbish.length} of them, each provider's)`, kept.length === 0, kept.slice(0, 6).join(' | '));
+  const sane = await read(with_(COA, (data) => Object.assign(data, { expires_at: '2027-02-20T08:00:00Z', usage_today: { ...data.usage_today, resets_at: tomorrow.getTime() } })));
+  check('  epoch milliseconds are one, and ISO is one', sane.coarena[0].resetsAt === tomorrow.getTime() && sane.coarena[0].expiresAt === Date.UTC(2027, 1, 20, 8) && (await read(budget(tomorrow.toISOString()))).openrouter[0].budget.resetsAt === tomorrow.getTime());
+  const oddInterval = (await read(with_(OPR, (data) => Object.assign(data, { limit_reset: 'fortnightly' })))).openrouter[0];
+  check('  and a reset this page has no words for is not one', oddInterval.limit.reset === null && !/usage\.interval/.test(await drawPage(await usage.usageReport(user, { fetchImpl: answering(with_(OPR, (data) => Object.assign(data, { limit_reset: 'fortnightly' }))) }), 'openrouter', { status })));
+
+  // And a page handed one all the same: that provider's block is lost and says so, and every other is drawn.
+  const report = await usage.usageReport(user, { fetchImpl: answering() });
+  const broken = { ...report, live: { ...report.live, coarena: [{ ...report.live.coarena[0], resetsAt: 1e20, expiresAt: 1e20 }] } };
+  for (const scope of ['all', ...TABLE]) {
+    let html = '';
+    let threw = '';
+    try {
+      html = await drawPage(broken, scope, { status });
+    } catch (err) {
+      threw = err.message;
+    }
+    check(`${scope}: the Usage page is drawn with a date in it that cannot be`, !threw && /usage__foot/.test(html) && (scope === 'coarena' ? /CoArena(?:&#39;|')s figures could not be shown/.test(html) && /Free use today · CoArena/.test(html) : !/could not be shown/.test(html)), threw || html.length);
+    if (scope === 'all') check('  with every provider\'s parts, CoArena\'s bar drawn without a reset nobody stated', /Balance Runcrate reports: \$3\.25/.test(html) && /Balance OrcaRouter reports: \$20\.00/.test(html) && /Free model requests today/.test(html) && /Free use today · CoArena<\/span><span class="usage__limit-sub">as CoArena reports it</.test(html), (html.match(/Free use today · CoArena[^/]*\/span><span[^>]*>[^<]*/) || [''])[0]);
+  }
+  // Whatever it is that cannot be drawn: that provider's part of the money, and no other's.
+  const trap = { ...report, live: { ...report.live, runcrate: [{ ...report.live.runcrate[0], get workspace() { throw new Error('no such figure'); } }] } };
+  const trapped = await drawPage(trap, 'all', { status }).catch((err) => err.message);
+  check('a figure that cannot be drawn in one provider\'s money costs that part and no other', /Runcrate(?:&#39;|')s figures could not be shown/.test(trapped) && /Spent today, as CoArena reports it: \$0\.25 of \$1\.00/.test(trapped) && /Balance OrcaRouter reports/.test(trapped) && /usage__foot/.test(trapped), String(trapped).slice(0, 100));
+  check('  said in Vietnamese', /Không hiển thị được số liệu của CoArena/.test(await drawPage(broken, 'coarena', { language: 'vi', status })));
+  const free = await import('../public/js/free-allowances.js');
+  const rows = (await usage.deploymentFigures({ env: Object.fromEntries(TABLE.map((id) => [ENTRY(id).envKey, KEYS[id]])), fetchImpl: answering() })).map((row) => (row.provider === 'coarena' ? { ...row, figures: { ...row.figures, resetsAt: 1e20 }, refusal: { why: 'terms', at: 'x', until: 'y' } } : row));
+  await speak('en');
+  let admin = '';
+  try {
+    admin = free.providersHtml(rows, true);
+  } catch (err) {
+    admin = err.message;
+  }
+  check('the administrators\' page too: CoArena\'s row says so, and the others are there', /CoArena(?:&#39;|')s figures could not be shown/.test(admin) && ['OpenRouter', 'OrcaRouter', 'Runcrate'].every((name) => admin.includes(`${name} reports`)), admin.slice(0, 120));
+  await hush();
+}
+
 section('the model browser: a tab and a name for every provider');
 {
   const models = await import('../public/js/models.js');

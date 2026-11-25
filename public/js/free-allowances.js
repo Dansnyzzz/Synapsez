@@ -95,7 +95,15 @@ const REFUSALS = new Set(['card', 'github', 'terms']);
 export function providersHtml(rows, owner) {
   if (!rows?.length) return '';
   const helpers = { count: (n) => Number(n).toLocaleString(locale()), money: usd, when: moment };
+  // Each provider on its own: a figure that cannot be drawn costs its row and no other, and the row says so.
   const one = (row) => {
+    try {
+      return drawRow(row);
+    } catch {
+      return `<li class="freepool__provider" data-provider="${escapeHtml(row.provider)}"><strong>${escapeHtml(row.label)}</strong><p class="hint">${escapeHtml(t('usage.notShown', { provider: row.label }))}</p></li>`;
+    }
+  };
+  const drawRow = (row) => {
     const name = escapeHtml(row.label);
     const lines = row.ok ? figureLines(row.figures, helpers) : [];
     const figures = !row.ok
