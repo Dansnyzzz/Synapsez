@@ -2,8 +2,7 @@ import crypto from 'node:crypto';
 import { getStore } from '../store/index.js';
 import { streamCompletion } from '../providers/index.js';
 import { outsideIn } from '../memory.js';
-import { priceTurn } from '../providers/catalog.js';
-import { record as recordUsage } from '../usage.js';
+import { booked } from '../callSpend.js';
 import { resolveForUser, AUTO_ID } from '../autoPick.js';
 import { redactSecrets } from '../redact.js';
 import { log } from '../util/trace.js';
@@ -113,13 +112,11 @@ export async function maybeReview({ userId, chatId, stream = streamCompletion, r
     const prompt = `<entries>\n${listed}\n</entries>\n\n<conversation>\n${transcript || '(nothing said)'}\n</conversation>`;
 
     let answer = '';
-    let spent = null;
-    for await (const ev of stream({ userId, entry, system: SYSTEM, messages: [{ id: 'review', role: 'user', text: prompt }], tools: [], effort: 'low', maxTokens: 700, signal: AbortSignal.timeout(60_000) })) {
-      if (ev.type === 'text') answer += ev.delta ?? '';
-      else if (ev.type === 'done') spent = ev.usage || null;
-    }
+    const events = stream({ userId, entry, system: SYSTEM, messages: [{ id: 'review', role: 'user', text: prompt }], tools: [], effort: 'low', maxTokens: 700, signal: AbortSignal.timeout(60_000) });
     // Booked to the bot, as its turns are (the conversation names it).
-    if (spent) await recordUsage(userId, { chatId, model: entry.id, usage: spent, costUsd: priceTurn(entry, spent)?.usd || 0, role: 'memory_review' }).catch(() => {});
+    for await (const ev of booked(events, { userId, entry, chatId, role: 'memory_review' })) {
+      if (ev.type === 'text') answer += ev.delta ?? '';
+    }
 
     const plan = parseReview(answer);
     const mayChange = new Map(entries.filter((e) => e.source !== 'user' && !e.pinned).map((e) => [e.id, e]));

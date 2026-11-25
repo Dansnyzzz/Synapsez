@@ -459,7 +459,7 @@ const ROUNDS = 3;
  *       · {type:'done', stopReason, toolCalls, usage, usageCloses?, raw?}
  */
 async function* streamAny(opts) {
-  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, ...rest } = opts;
+  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, lost, ...rest } = opts;
   const entry = opts.entry;
   const provider = entry.provider;
   const label = PROVIDERS[provider]?.label || provider;
@@ -872,6 +872,8 @@ async function* streamAny(opts) {
           await release?.();
         }
 
+        if (failure?.usage) lost?.push(failure.usage);
+
         // They pressed stop. This is not a failure to grade, and none of the
         // recovery below applies: retrying now would be carrying on with work
         // somebody has just asked to end. Which SDK's wording an abort arrives
@@ -1127,6 +1129,19 @@ async function* streamAny(opts) {
   throw new Error(`${label}: every key was refused${refused ? ` (${refused})` : ''}.`);
 }
 
+// `streamAny`, with what each attempt that failed had said it cost: it was paid for, whether or not a later one answered (Task 2c,
+// review I-5). On the reply, or on what is thrown, as `spentBefore` — beside `usage`, which is the last attempt's own (callSpend.js).
+async function* counted(opts) {
+  const lost = [];
+  const before = (own) => lost.filter((usage) => usage !== own);
+  try {
+    for await (const event of streamAny({ ...opts, lost })) yield event.type === 'done' && before(event.usage).length ? { ...event, spentBefore: before(event.usage) } : event;
+  } catch (err) {
+    if (before(err?.usage).length) Object.assign(err, { spentBefore: before(err.usage) });
+    throw err;
+  }
+}
+
 /**
  * `streamAny`, with what was read from somebody's Google account kept away from
  * any model that may train on it (googleData.js). `opts.googleData` is the
@@ -1134,7 +1149,7 @@ async function* streamAny(opts) {
  */
 export async function* streamCompletion(opts) {
   if (!opts.googleData && !googleDataInScope()) {
-    yield* streamAny(opts);
+    yield* counted(opts);
     return;
   }
   const provider = opts.entry?.provider;
@@ -1147,7 +1162,7 @@ export async function* streamCompletion(opts) {
   // Strict where it reaches the wire (OpenRouter's `dataPolicy`); the others that may receive it keep nothing anyway.
   const strictable = !!providerEntry(provider)?.dataPolicy;
   try {
-    yield* streamAny(strictable ? { ...opts, privacy: 'strict' } : opts);
+    yield* counted(strictable ? { ...opts, privacy: 'strict' } : opts);
   } catch (err) {
     if (!strictable || !DATA_POLICY_REFUSED.test(String(err?.cause?.message ?? err?.message ?? err))) throw err;
     throw new Error(

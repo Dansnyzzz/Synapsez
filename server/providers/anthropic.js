@@ -221,7 +221,7 @@ export async function* streamAnthropic({
       break;
     } catch (err) {
       const aboutEffort = Number(err?.status) === 400 && /effort|thinking|output_config/i.test(String(err?.message || ''));
-      if (spoke || attempt >= 3 || !aboutEffort || !params.output_config?.effort) throw err;
+      if (spoke || attempt >= 3 || !aboutEffort || !params.output_config?.effort) throw signal?.aborted ? err : withStated(err, stream.currentMessage);
       const next = lower[params.output_config.effort];
       if (next) params.output_config = { ...params.output_config, effort: next };
       else delete params.output_config;
@@ -229,7 +229,10 @@ export async function* streamAnthropic({
   }
   if ((params.output_config?.effort ?? null) !== askedLevel) acceptedEffort.set(model, params.output_config?.effort ?? null);
 
-  const final = await stream.finalMessage();
+  // The same failure, where the reader was behind when it came: the SDK's iterator just ends, and this is where it is thrown.
+  const final = await stream.finalMessage().catch((err) => {
+    throw signal?.aborted ? err : withStated(err, stream.currentMessage);
+  });
   yield* finish(final, model);
 }
 
@@ -264,6 +267,15 @@ async function* relay(stream, onFirst) {
   }
 }
 
+// What a reply that broke off had said it cost (Task 2c, review I-5): its first event states what it was sent, and the one that
+// closes it what it wrote. Broken off before that, what it wrote is worked out from the words that came. Nothing, before the first.
+function withStated(err, message) {
+  const written = (message?.content || []).reduce((total, block) => total + String(block.text || block.thinking || (block.type === 'tool_use' ? JSON.stringify(block.input ?? {}) : '')).length, 0);
+  if (!written || !message.usage || err?.usage) return err;
+  const usage = usageOf(message.usage);
+  return Object.assign(err, { usage: message.stop_reason ? usage : { ...usage, output: Math.max(usage.output, Math.ceil(written / 4)) } });
+}
+
 /** The closing half: the finished message as a `done` event. */
 async function* finish(final, model) {
   const stop = normaliseStop(final.stop_reason, refusalDetail(final.stop_details));
@@ -289,26 +301,29 @@ async function* finish(final, model) {
     toolCalls,
     // Its record goes with its calls: one that holds a call nothing will answer cannot be sent back.
     ...(whole || !called.length ? { raw: { anthropic: final.content } } : {}),
-    /**
-     * `input` stays the **whole** prompt, cached parts included, because that is
-     * what the context gauge and the compaction trigger read: how much of the
-     * window this turn actually occupied. Netting the cache off here would make
-     * a long conversation look like it had room it does not have.
-     *
-     * The two cached figures ride alongside as subsets of it, so pricing can
-     * take them at their real rates — a cache read costs about a tenth of an
-     * input token and a cache write about a quarter more. They used to be summed
-     * into `input` and left there, and `estimateCost` then charged the full rate
-     * for all of it: on a well-cached agentic conversation the usage page
-     * reported several times what the turn had really cost.
-     */
-    usage: {
-      input: (final.usage?.input_tokens || 0) + (final.usage?.cache_read_input_tokens || 0) +
-        (final.usage?.cache_creation_input_tokens || 0),
-      output: final.usage?.output_tokens || 0,
-      cacheRead: final.usage?.cache_read_input_tokens || 0,
-      cacheWrite: final.usage?.cache_creation_input_tokens || 0,
-    },
+    usage: usageOf(final.usage),
+  };
+}
+
+/**
+ * `input` stays the **whole** prompt, cached parts included, because that is
+ * what the context gauge and the compaction trigger read: how much of the
+ * window this turn actually occupied. Netting the cache off here would make
+ * a long conversation look like it had room it does not have.
+ *
+ * The two cached figures ride alongside as subsets of it, so pricing can
+ * take them at their real rates — a cache read costs about a tenth of an
+ * input token and a cache write about a quarter more. They used to be summed
+ * into `input` and left there, and `estimateCost` then charged the full rate
+ * for all of it: on a well-cached agentic conversation the usage page
+ * reported several times what the turn had really cost.
+ */
+function usageOf(usage) {
+  return {
+    input: (usage?.input_tokens || 0) + (usage?.cache_read_input_tokens || 0) + (usage?.cache_creation_input_tokens || 0),
+    output: usage?.output_tokens || 0,
+    cacheRead: usage?.cache_read_input_tokens || 0,
+    cacheWrite: usage?.cache_creation_input_tokens || 0,
   };
 }
 

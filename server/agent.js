@@ -4,6 +4,7 @@ import { waitUntil } from '@vercel/functions';
 import { maybeReview } from './bots/review.js';
 import { getPrefs, getPauses, usesSharedKey, providerStatus } from './settings.js';
 import { checkQuota, record as recordUsage, turnTokenLimit } from './usage.js';
+import { booked, statedBy } from './callSpend.js';
 import { normaliseQuestions, askLayout } from './tools/askOptions.js';
 import { streamCompletion } from './providers/index.js';
 import { withMarkup } from './pricing.js';
@@ -22,7 +23,7 @@ import { workerStatus } from './localTools.js';
 import { skillMenu, skillNotes } from './skills.js';
 import { connectorSummary } from './connectors.js';
 import { mcpTools } from './mcp/registry.js';
-import { priceTurn, isFreeEntry, addCost, costSaid } from './providers/catalog.js';
+import { isFreeEntry, addCost, costSaid } from './providers/catalog.js';
 import { loadForTranscript, pdfTextsOf, toParts } from './attachments.js';
 import { projectPrompt } from './projects.js';
 import { freeFallbackFor } from './recommend.js';
@@ -2205,6 +2206,18 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   let stepInput = 0;
   /** The provider's last figures for this conversation, for how much of a stopped request was cached. */
   let lastCall = lastCallIn(messages);
+  // One request's figures, counted in the turn and said under it. What is returned goes in the books (`writeSpend`).
+  const countSpend = (usage) => {
+    totals.input += usage.input || 0;
+    totals.output += usage.output || 0;
+    totals.cacheRead += usage.cacheRead || 0;
+    // The provider's own figure where it gave one — OpenRouter and OrcaRouter
+    // both do — and our price table where it did not. See `priceTurn`.
+    const priced = addCost(totals, entry, usage);
+    turnTokens += (Number(usage.input) || 0) + (Number(usage.output) || 0);
+    return { chatId, model: entry.id, usage, costUsd: priced?.usd || 0, role: 'turn', origin: turnOrigin };
+  };
+  const writeSpend = (row) => recordUsage(userId, row).catch((err) => log.error('usage not recorded', err, { role: row.role, model: row.model }));
 
   // ── Resume: the previous run ended with tool calls still outstanding ──
   // Either it stopped for approval, or the connection was cut mid-run.
@@ -2773,20 +2786,11 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       for (let more = 0; more < MAX_REPLY_CONTINUATIONS; more += 1) {
         const cut = partCutOff(done, assistant);
         if (!cut || signal?.aborted) break;
-        const tokens = (Number(done.usage?.input) || 0) + (Number(done.usage?.output) || 0);
+        const tokens = statedBy(done).reduce((total, usage) => total + (Number(usage.input) || 0) + (Number(usage.output) || 0), 0);
         if (turnLimit && spentThisTurn() + tokens >= turnLimit) break;
         if (Number(deadline) - Date.now() < MIN_CONTINUATION_MS) break;
-        if (done.usage) {
-          lastCall = { model: entry.id, usage: done.usage };
-          totals.input += done.usage.input || 0;
-          totals.output += done.usage.output || 0;
-          totals.cacheRead += done.usage.cacheRead || 0;
-          const priced = addCost(totals, entry, done.usage);
-          turnTokens += tokens;
-          await recordUsage(userId, { chatId, model: entry.id, usage: done.usage, costUsd: priced?.usd || 0, role: 'turn', origin: turnOrigin }).catch((err) =>
-            log.error('usage not recorded', err, { role: 'turn', model: entry.id }),
-          );
-        }
+        if (done.usage) lastCall = { model: entry.id, usage: done.usage };
+        for (const usage of statedBy(done)) await writeSpend(countSpend(usage));
         emit('status', { phase: 'continuing' });
         const written = assistant.text;
         const asked = cut === 'text' ? CUT_OFF_NOTE : cut === 'tool_call' ? CUT_TOOL_CALL_NOTE : CUT_WHILE_REASONING_NOTE;
@@ -2810,6 +2814,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         done.toolCalls = done.toolCalls.filter((call) => !call.input?.__malformed);
       }
     } catch (err) {
+      // What each attempt that failed had stated, whatever becomes of the turn (Task 2c, review I-5). The last one's own is booked
+      // below, where what there was of it is kept, or here where nothing of it is.
+      for (const usage of err?.spentBefore || []) await writeSpend(countSpend(usage));
       if (signal?.aborted) {
         /**
          * Keep what was already said.
@@ -2849,11 +2856,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
          * for a request it never answered cannot be known from here, and zero is the
          * likelier truth. A provider that answered took no more than its window.
          */
-        if (answered) {
+        if (answered || err?.usage) {
           // Another model's cache is not this one's.
-          const usage = stoppedUsage(unbooked, Math.min(stepInput, entry.context || Infinity), lastCall?.model === entry.id ? lastCall.usage : null);
-          await recordUsage(userId, { chatId, model: entry.id, usage, costUsd: priceTurn(entry, usage)?.usd || 0, role: 'turn' }).catch((e) =>
-            log.error('usage not recorded', e, { role: 'turn', model: entry.id }));
+          await writeSpend(countSpend(err?.usage || stoppedUsage(unbooked, Math.min(stepInput, entry.context || Infinity), lastCall?.model === entry.id ? lastCall.usage : null)));
         }
         emit('done', { stopReason: 'aborted' });
         return;
@@ -2864,8 +2869,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
        * reload and the next turn paid for the same answer again; started over, they were written a second time. No call of it is
        * kept: it was never known to have arrived whole. What came is booked as the provider stated it, else as it is estimated for
        * a reply that was stopped. A reply being carried on that could not be asked for at all keeps its own way out, below.
+       * One that only reasoned before its provider ended it keeps that (review I-5).
        */
-      if (String(assistant.text || '').trim() && (!continuedReply || err?.code === 'cut_off')) {
+      if ((String(assistant.text || '').trim() && (!continuedReply || err?.code === 'cut_off')) || (err?.code === 'cut_off' && assistant.thinking.trim())) {
         // Only this request's: earlier parts of a long reply were booked when they ended.
         const unbooked = { text: assistant.text.slice(writtenBefore.length), thinking: assistant.thinking.slice(thoughtBefore.length), drafted };
         const usage = err?.usage || stoppedUsage(unbooked, Math.min(stepInput, entry.context || Infinity), lastCall?.model === entry.id ? lastCall.usage : null);
@@ -2883,9 +2889,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           return null;
         });
         if (kept) emit('message', { message: { ...assistant, seq: kept.seq } });
-        await recordUsage(userId, { chatId, model: entry.id, usage, costUsd: priceTurn(entry, usage)?.usd || 0, role: 'turn', origin: turnOrigin }).catch((e) => log.error('usage not recorded', e, { role: 'turn', model: entry.id }));
+        await writeSpend(countSpend(usage));
         throw err;
       }
+      if (err?.usage) await writeSpend(countSpend(err.usage));
       /**
        * The provider says the model is gone, before it said anything else.
        *
@@ -3025,14 +3032,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       const moreSources = () => pdfTextsOf(shownFiles, { deadline });
       const ask = async (system, prompt) => {
         let said = '';
-        for await (const ev of stream({ userId, entry, system, messages: [{ role: 'user', text: prompt }], tools: [], effort: 'low', signal, googleData, deadline })) {
+        const events = stream({ userId, entry, system, messages: [{ role: 'user', text: prompt }], tools: [], effort: 'low', signal, googleData, deadline });
+        for await (const ev of booked(events, { userId, entry, chatId, role: 'qc' })) {
           if (ev.type === 'text') said += ev.delta ?? '';
-          else if (ev.type === 'done' && ev.usage) {
-            const priced = priceTurn(entry, ev.usage);
-            await recordUsage(userId, { chatId, model: entry.id, usage: ev.usage, costUsd: priced?.usd || 0, role: 'qc' }).catch((err) =>
-              log.error('usage not recorded', err, { role: 'qc', model: entry.id }),
-            );
-          }
         }
         return said;
       };
@@ -3074,12 +3076,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     if (done?.usage) {
       assistant.usage = done.usage;
       lastCall = { model: entry.id, usage: done.usage };
-      totals.input += done.usage.input || 0;
-      totals.output += done.usage.output || 0;
-      totals.cacheRead += done.usage.cacheRead || 0;
-      // The provider's own figure where it gave one — OpenRouter and OrcaRouter
-      // both do — and our price table where it did not. See `priceTurn`.
-      const priced = addCost(totals, entry, done.usage);
+    }
+    const rows = statedBy(done).map(countSpend);
+    if (rows.length) {
       /**
        * Booked *after* the reply is safely stored — see the append below.
        *
@@ -3091,8 +3090,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
        * Losing the accounting for one turn is a far smaller harm than losing
        * the turn itself, so the order now reflects that.
        */
-      pendingUsage = { chatId, model: entry.id, usage: done.usage, costUsd: priced?.usd || 0, role: 'turn' };
-      turnTokens += (Number(done.usage.input) || 0) + (Number(done.usage.output) || 0);
+      pendingUsage = rows;
     }
     assistant.model = entry.id;
 
@@ -3110,12 +3108,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
      * a write that keeps failing is unmetered spend on the deployment's key —
      * swallowing it without a word is how that goes unnoticed for a month.
      */
-    if (pendingUsage) {
-      await recordUsage(userId, pendingUsage).catch((err) =>
-        log.error('usage not recorded', err, { role: pendingUsage.role, model: pendingUsage.model }),
-      );
-      pendingUsage = null;
-    }
+    for (const row of pendingUsage || []) await writeSpend(row);
+    pendingUsage = null;
     messages.push(assistant);
     emit('message', { message: assistant });
     // Priced when we have a rate card *or* the provider invoiced us. The second

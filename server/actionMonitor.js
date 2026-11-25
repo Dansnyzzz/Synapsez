@@ -1,6 +1,5 @@
 import { streamCompletion } from './providers/index.js';
-import { priceTurn } from './providers/catalog.js';
-import { record as recordUsage } from './usage.js';
+import { booked } from './callSpend.js';
 import { modelForRole } from './roleModel.js';
 import { assessRisk } from './tools/definitions.js';
 import { log } from './util/trace.js';
@@ -132,7 +131,6 @@ export function monitorPrompt({ request, call, readOutside, thought }) {
 /** One check. Never throws: whatever goes wrong, the answer is to ask. */
 async function checkOne({ call, request, readOutside, thought, userId, chatId, writer, signal, googleData, stream }) {
   let said = '';
-  let spent = null;
   try {
     const limit = AbortSignal.timeout(TIMEOUT_MS);
     const events = stream({
@@ -146,12 +144,10 @@ async function checkOne({ call, request, readOutside, thought, userId, chatId, w
       signal: signal ? AbortSignal.any([signal, limit]) : limit,
       googleData,
     });
-    for await (const ev of events) {
-      if (ev.type === 'text') said += ev.delta ?? '';
-      else if (ev.type === 'done') spent = ev.usage || null;
-    }
     // Booked like any other call: on a shared key the monthly limit has to see it.
-    if (spent) await recordUsage(userId, { chatId, model: writer.id, usage: spent, costUsd: priceTurn(writer, spent)?.usd || 0, role: 'action_monitor' }).catch(() => {});
+    for await (const ev of booked(events, { userId, entry: writer, chatId, role: 'action_monitor' })) {
+      if (ev.type === 'text') said += ev.delta ?? '';
+    }
   } catch (err) {
     log.warn('action monitor could not finish', { tool: call.name, error: err?.message });
     return { verdict: 'ask', why: null, failed: true };

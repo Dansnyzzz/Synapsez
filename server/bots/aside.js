@@ -1,7 +1,7 @@
 import { getStore } from '../store/index.js';
 import { streamCompletion } from '../providers/index.js';
-import { priceTurn } from '../providers/catalog.js';
-import { checkQuota, record as recordUsage } from '../usage.js';
+import { checkQuota } from '../usage.js';
+import { booked } from '../callSpend.js';
 import { resolveForUser, PICK_A_MODEL } from '../autoPick.js';
 import { getPrefs, usesSharedKey } from '../settings.js';
 import { botPersona } from './prompt.js';
@@ -62,18 +62,15 @@ export async function askAside({ user, botId, question, model = null, signal = A
   const system = [persona?.intro, persona?.section, SYSTEM_NOTE].filter(Boolean).join('\n\n');
 
   let said = '';
-  let spent = null;
   try {
-    for await (const ev of stream({ userId, entry, system, messages: [...history, { id: 'aside', role: 'user', text: asked }], tools: [], effort: 'low', maxTokens: 1200, signal })) {
+    const events = stream({ userId, entry, system, messages: [...history, { id: 'aside', role: 'user', text: asked }], tools: [], effort: 'low', maxTokens: 1200, signal });
+    // Booked to the bot (the conversation names it), on its own line.
+    for await (const ev of booked(events, { userId, entry, chatId: chat.id, role: 'ask_aside', origin: 'person' })) {
       if (ev.type === 'text') said += ev.delta ?? '';
-      else if (ev.type === 'done') spent = ev.usage || null;
     }
   } catch (err) {
-    if (spent) await recordUsage(userId, { chatId: chat.id, model: entry.id, usage: spent, costUsd: priceTurn(entry, spent)?.usd || 0, role: 'ask_aside', origin: 'person' }).catch(() => {});
     throw new BotError(`The model did not answer: ${String(err?.message || err).slice(0, 160)}`, 502, 'model_failed');
   }
-  // Booked to the bot (the conversation names it), on its own line.
-  if (spent) await recordUsage(userId, { chatId: chat.id, model: entry.id, usage: spent, costUsd: priceTurn(entry, spent)?.usd || 0, role: 'ask_aside', origin: 'person' }).catch(() => {});
   const answer = said.trim();
   if (!answer) throw new BotError('The model gave no answer. Try again, or another model.', 502, 'empty_answer');
   return { answer, model: entry.id };

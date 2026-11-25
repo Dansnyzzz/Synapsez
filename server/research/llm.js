@@ -1,7 +1,6 @@
 import { streamCompletion } from '../providers/index.js';
-import { priceTurn } from '../providers/catalog.js';
 import { declinedKind } from '../providers/stop.js';
-import { record as recordUsage } from '../usage.js';
+import { booked } from '../callSpend.js';
 import { modelFailure } from '../tools/plainFailure.js';
 
 /**
@@ -40,7 +39,6 @@ export async function askModelReply({
 }) {
   const messages = [{ id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role: 'user', text: prompt }];
   let text = '';
-  let spent = null;
   let stop = null;
 
   /*
@@ -55,47 +53,36 @@ export async function askModelReply({
   const clock = left != null ? AbortSignal.timeout(Math.max(1_000, left)) : null;
   const bounded = clock && signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, clock]) : clock || signal;
 
-  // The provider's own sentence (the deployment's key, its monthly limit, the router) is the log's: what a
-  // model reads of the failure — extract's answer, the debate's transcript — is modelFailure's (fix round 1).
-  // The caller's own Stop is passed through as it came.
-  try {
-    for await (const ev of stream({ userId, entry, system, messages, effort, signal: bounded })) {
-      if (ev.type === 'text') text += ev.delta ?? '';
-      if (ev.type === 'done') stop = ev.stop || null;
-      if (ev.type === 'done' && ev.usage) {
-        spent = ev.usage;
-        if (budget) {
-          const inTok = ev.usage.input || 0;
-          const outTok = ev.usage.output || 0;
-          budget.spent += inTok + outTok;
-          budget.tokensIn = (budget.tokensIn || 0) + inTok;
-          budget.tokensOut = (budget.tokensOut || 0) + outTok;
-        }
-      }
-    }
-  } catch (err) {
-    if (signal?.aborted) throw err;
-    throw modelFailure(err);
-  }
-
   /**
-   * Book it against the account.
+   * Booked against the account as well as counted here (`booked`).
    *
-   * The run budget above is a *safety stop* for one research run — it stops a
+   * The run budget is a *safety stop* for one research run — it stops a
    * debate that will not settle from spending a fortune — and it was being
    * mistaken for accounting. It is not: it lives for the length of one call and
    * is written nowhere the quota can see it. A run capped at 250,000 tokens
    * booked zero against a shared key's monthly limit, and `web_extract` passed
    * no budget at all, so its reading was counted in neither place.
    */
-  if (spent && userId) {
-    await recordUsage(userId, {
-      chatId,
-      model: entry?.id,
-      usage: spent,
-      costUsd: priceTurn(entry, spent)?.usd || 0,
-      role,
-    }).catch(() => {});
+  const onSpent = (usage) => {
+    if (!budget) return;
+    const inTok = usage.input || 0;
+    const outTok = usage.output || 0;
+    budget.spent += inTok + outTok;
+    budget.tokensIn = (budget.tokensIn || 0) + inTok;
+    budget.tokensOut = (budget.tokensOut || 0) + outTok;
+  };
+
+  // The provider's own sentence (the deployment's key, its monthly limit, the router) is the log's: what a
+  // model reads of the failure — extract's answer, the debate's transcript — is modelFailure's (fix round 1).
+  // The caller's own Stop is passed through as it came.
+  try {
+    for await (const ev of booked(stream({ userId, entry, system, messages, effort, signal: bounded }), { userId, entry, chatId, role, onSpent })) {
+      if (ev.type === 'text') text += ev.delta ?? '';
+      if (ev.type === 'done') stop = ev.stop || null;
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw modelFailure(err);
   }
 
   // Declined, with nothing said: a caller that asks again, or asks another role, would only send the same on (review I-7).

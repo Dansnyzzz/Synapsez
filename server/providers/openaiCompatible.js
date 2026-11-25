@@ -465,7 +465,7 @@ export const DATA_POLICY_REFUSED = /matching your data policy|no endpoints? (?:f
 // The chunks of one reply, with a failure inside it thrown as one (Task 2c). The SDK (7.9.0) throws a chunk that carries
 // `error` itself, with no status, since the line had already said 200. What it lets through as any other chunk is an error
 // on the choice, and `finish_reason: "error"` with nothing beside it (OpenRouter's errors page, read 2026-11-24).
-async function* chunksOf(stream, who) {
+async function* chunksOf(stream, told) {
   try {
     for await (const chunk of stream) {
       const choice = chunk.choices?.[0];
@@ -473,12 +473,13 @@ async function* chunksOf(stream, who) {
         // Words that came on the same chunk were still said.
         if (choice.delta?.content) yield { ...chunk, choices: [{ ...choice, finish_reason: null, delta: { content: choice.delta.content } }] };
         const said = choice.error && typeof choice.error === 'object' ? choice.error : null;
-        throw Object.assign(new Error(String(said?.message || 'The reply ended in an error.')), said ? { error: said } : {});
+        throw Object.assign(new Error(String(said?.message || 'The reply ended in an error.')), said ? { error: said } : {}, chunk.usage ? { usage: readUsage(chunk.usage) } : {});
       }
       yield chunk;
     }
   } catch (err) {
-    throw brokenStream(err, { answeredBy: who() });
+    const { usage, answeredBy: by } = told();
+    throw brokenStream(err, { usage: err?.usage ?? usage, answeredBy: by });
   }
 }
 
@@ -567,7 +568,7 @@ export async function* streamOpenAICompatible({
   const wire = providerEntry(router);
   const who = () => answeredBy(model, wire?.answered ? wire.answered(said, (name) => answerHeaders?.get(name) ?? null) : { model: said.model });
 
-  for await (const chunk of chunksOf(stream, who)) {
+  for await (const chunk of chunksOf(stream, () => ({ usage, answeredBy: who() }))) {
     if (!said.model && typeof chunk.model === 'string' && chunk.model) said.model = chunk.model;
     said.provider ??= /** @type {any} */ (chunk).provider ?? null;
     said.metadata ??= /** @type {any} */ (chunk).openrouter_metadata ?? null;

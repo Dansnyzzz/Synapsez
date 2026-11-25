@@ -7,6 +7,7 @@ import { connectorSummary } from './connectors.js';
 import { record as recordUsage } from './usage.js';
 import { workerStatus } from './localTools.js';
 import { priceTurn } from './providers/catalog.js';
+import { statedBy } from './callSpend.js';
 import { mapWithLimit, MAX_PARALLEL_TOOLS } from './util/parallel.js';
 import { getStore } from './store/index.js';
 import { searchProject } from './projects.js';
@@ -142,6 +143,17 @@ async function runOne({ userId, user, chatId = null, entry, prefs, tools, task, 
    * estimate, or by nothing at all for a model with no price on file.
    */
   const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, unstated: false };
+  // Each step's, however it ended: one that broke off was paid for too (Task 2c, review I-5).
+  const spend = (ended) => {
+    for (const stated of statedBy(ended)) {
+      usage.input += stated.input || 0;
+      usage.output += stated.output || 0;
+      usage.cacheRead += stated.cacheRead || 0;
+      usage.cacheWrite += stated.cacheWrite || 0;
+      usage.costUsd += stated.costUsd || 0;
+      if (typeof stated.costUsd !== 'number') usage.unstated = true;
+    }
+  };
 
   for (let step = 0; step < MAX_STEPS; step += 1) {
     if (signal?.aborted) break;
@@ -185,20 +197,14 @@ async function runOne({ userId, user, chatId = null, entry, prefs, tools, task, 
         else if (ev.type === 'done') done = ev;
       }
     } catch (err) {
+      spend(err);
       // In plain words, with what the user can do: the provider's own sentence is the log's (fix round 1).
       return { task, answer: `Failed: ${signal?.aborted ? 'stopped.' : modelFailure(err).message}`, usage, failed: true };
     }
 
     assistant.toolCalls = done?.toolCalls || [];
     if (done?.raw) assistant.raw = done.raw;
-    if (done?.usage) {
-      usage.input += done.usage.input || 0;
-      usage.output += done.usage.output || 0;
-      usage.cacheRead += done.usage.cacheRead || 0;
-      usage.cacheWrite += done.usage.cacheWrite || 0;
-      usage.costUsd += done.usage.costUsd || 0;
-      if (typeof done.usage.costUsd !== 'number') usage.unstated = true;
-    }
+    spend(done);
     answer = assistant.text.trim() || answer;
     messages.push(assistant);
 

@@ -1,10 +1,9 @@
 import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
 import { streamCompletion, outputBudget, estimatePromptTokens } from './providers/index.js';
-import { priceTurn } from './providers/catalog.js';
 import { providerEntry } from './providers/registry.js';
 import { log } from './util/trace.js';
-import { record as recordUsage } from './usage.js';
+import { booked } from './callSpend.js';
 import { modelForRole } from './roleModel.js';
 import { carriesGoogleData } from './googleData.js';
 import { TOOLS_BY_NAME } from './tools/definitions.js';
@@ -847,12 +846,11 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   // One try at it: what it wrote, how it stopped, and whether its usage closed the stream.
   const write = async (messages, effort, maxTokens) => {
     let text = '';
-    let spent = null;
     let stop = null;
     let ended = false;
     let closed = false;
     try {
-    for await (const ev of stream({
+    const events = stream({
       userId,
       entry: writer,
       system: SYSTEM,
@@ -870,7 +868,14 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
       // transcript — carrying on with it after the stop spends money on a
       // summary that nobody is waiting for.
       signal,
-    })) {
+    });
+    /**
+     * Booked. Folding a conversation up is a full model call over the whole
+     * transcript — routinely the largest single prompt the account sends — and it
+     * was recorded nowhere. On a deployment sharing one key that made the monthly
+     * limit enforceable only against the visible half of the spend.
+     */
+    for await (const ev of booked(events, { userId, entry: writer, chatId, role: 'compaction' })) {
       if (ev.type === 'text') {
         text += ev.delta;
         // Throttled: a model streams dozens of chunks a second and each one would be a status event.
@@ -884,7 +889,6 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
         ended = true;
         closed = ev.usageCloses === true;
         stop = ev.stop || null;
-        if (ev.usage) spent = ev.usage;
       }
     }
     } catch (err) {
@@ -892,23 +896,6 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
       if (err?.code === 'declined') stop = { kind: 'refused', raw: 'declined' };
       else if (err?.code === 'cut_off' || err?.inStream) stop = { kind: 'cut_off', raw: 'error' };
       else throw err;
-      if (err.usage) spent = err.usage;
-    }
-
-    /**
-     * Book it. Folding a conversation up is a full model call over the whole
-     * transcript — routinely the largest single prompt the account sends — and it
-     * was recorded nowhere. On a deployment sharing one key that made the monthly
-     * limit enforceable only against the visible half of the spend.
-     */
-    if (spent) {
-      await recordUsage(userId, {
-        chatId,
-        model: writer.id,
-        usage: spent,
-        costUsd: priceTurn(writer, spent)?.usd || 0,
-        role: 'compaction',
-      }).catch(() => {});
     }
     // Ended with no reason given, or never said to end: a connection that dropped does, and so does a provider that gives none.
     const silent = !ended || (!!stop && stop.raw == null);

@@ -1,10 +1,10 @@
 import { streamCompletion } from './providers/index.js';
-import { resolveModel, priceTurn } from './providers/catalog.js';
+import { resolveModel } from './providers/catalog.js';
 import { providerEntry, mayBeChosenFor } from './providers/registry.js';
 import { declinedKind } from './providers/stop.js';
 import { getApiKeys, maskPersonalFor, providerPrivacyFor } from './settings.js';
 import { getStore } from './store/index.js';
-import { record as recordUsage } from './usage.js';
+import { booked } from './callSpend.js';
 import { renderPdfPages } from './pdf.js';
 import { ocrImage } from './ocr.js';
 import { log } from './util/trace.js';
@@ -254,8 +254,7 @@ export async function see({ userId, chatId = null, images = [], pdf = null, ques
     const engineSignal = signal ? AbortSignal.any([signal, timer]) : timer;
     try {
       let text = '';
-      let usage = null;
-      for await (const ev of stream({
+      const events = stream({
         userId,
         entry,
         system: SYSTEM,
@@ -264,18 +263,13 @@ export async function see({ userId, chatId = null, images = [], pdf = null, ques
         // words, not on deliberating about them.
         effort: 'low',
         signal: engineSignal,
-      })) {
+      });
+      for await (const ev of booked(events, { userId, entry, chatId, role: 'vision' })) {
         if (ev.type === 'text') text += ev.delta ?? '';
-        else if (ev.type === 'done') {
-          usage = ev.usage || null;
-          declined = !text.trim() && declinedKind(ev.stop?.kind);
-        }
+        else if (ev.type === 'done') declined = !text.trim() && declinedKind(ev.stop?.kind);
       }
       if (declined) throw Object.assign(new Error('it declined the picture'), { code: 'declined' });
       if (!text.trim()) throw new Error('it answered with nothing');
-      if (usage && userId) {
-        await recordUsage(userId, { chatId, model: entry.id, usage, costUsd: priceTurn(entry, usage)?.usd || 0, role: 'vision' }).catch(() => {});
-      }
       return { text: text.trim(), model: entry.label || entry.id };
     } catch (err) {
       if (signal?.aborted) throw err;

@@ -1,9 +1,8 @@
 import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
 import { streamCompletion } from './providers/index.js';
-import { priceTurn } from './providers/catalog.js';
 import { providerEntry } from './providers/registry.js';
-import { record as recordUsage } from './usage.js';
+import { booked } from './callSpend.js';
 import { resolveForUser, AUTO_ID } from './autoPick.js';
 import { getPrefs, providerPrivacyFor, maskPersonalFor } from './settings.js';
 import { redactSecrets } from './redact.js';
@@ -165,12 +164,10 @@ export async function proposeTidy({ userId, stream = streamCompletion, resolve =
     const lines = listed.map(({ id, bucket, key, note }) => `[${id}] (${place(bucket)}, ${kindOf(note)}) ${key}: ${redactSecrets(note.content).text.replace(/\s+/g, ' ').slice(0, NOTE_CLIP)}`);
 
     let said = '';
-    let spent = null;
-    for await (const ev of stream({ userId, entry, system: SYSTEM, messages: [{ id: 'tidy', role: 'user', text: `<notes>\n${lines.join('\n')}\n</notes>` }], tools: [], effort: 'low', maxTokens: 1500, signal: AbortSignal.timeout(40_000), privacy, maskPersonal })) {
+    const events = stream({ userId, entry, system: SYSTEM, messages: [{ id: 'tidy', role: 'user', text: `<notes>\n${lines.join('\n')}\n</notes>` }], tools: [], effort: 'low', maxTokens: 1500, signal: AbortSignal.timeout(40_000), privacy, maskPersonal });
+    for await (const ev of booked(events, { userId, entry, role: 'memory_tidy' })) {
       if (ev.type === 'text') said += ev.delta ?? '';
-      else if (ev.type === 'done') spent = ev.usage || null;
     }
-    if (spent) await recordUsage(userId, { chatId: null, model: entry.id, usage: spent, costUsd: priceTurn(entry, spent)?.usd || 0, role: 'memory_tidy' }).catch(() => {});
 
     const byId = new Map(listed.map((n) => [n.id, n]));
     const allowed = { allowSensitive: prefs.memorySensitive === true };

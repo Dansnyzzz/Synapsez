@@ -208,7 +208,7 @@ export async function* streamGoogle({
   }
 
   const toolCalls = [];
-  let usage = { input: 0, output: 0 };
+  let usage = null;
   let stopReason = null;
   /** The most recent thought signature seen, for the call it belongs to. */
   let signature = null;
@@ -216,7 +216,7 @@ export async function* streamGoogle({
   let version = null;
   const who = () => answeredBy(model, { model: version });
 
-  for await (const chunk of chunksOf(stream, who)) {
+  for await (const chunk of chunksOf(stream, () => ({ usage, answeredBy: who() }))) {
     version ??= chunk.modelVersion ?? null;
     const candidate = chunk.candidates?.[0];
     if (candidate?.finishReason) stopReason = candidate.finishReason;
@@ -281,17 +281,18 @@ export async function* streamGoogle({
     // three used to reach the browser looking like a finished answer.
     stop,
     toolCalls: callsMayRun(stop.kind) ? toolCalls : [],
-    usage,
+    usage: usage || { input: 0, output: 0 },
     ...(answered ? { answeredBy: answered } : {}),
   };
 }
 
 // The reply's chunks, with a failure after it was accepted marked as one (Task 2c): the SDK throws what it can see of it.
-async function* chunksOf(stream, who) {
+// `told`: what the reply had said of itself by then.
+async function* chunksOf(stream, told) {
   try {
     yield* stream;
   } catch (err) {
-    throw brokenStream(err, { answeredBy: who() });
+    throw brokenStream(err, told());
   }
 }
 
