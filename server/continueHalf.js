@@ -96,7 +96,7 @@ function afterHalf(half, came, inside) {
   return !inside && /\s$/.test(half) ? next.replace(/^[ \t]+/, '') : next;
 }
 
-/** What follows a reply carried on in the same message: what came, without what it already says. @param {string} written @param {string} came */
+// What follows a reply carried on in the same message: what came, without what it already says.
 export const notRepeated = (written, came) => afterHalf(written, came, endsInside(written));
 
 /**

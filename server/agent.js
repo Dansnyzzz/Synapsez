@@ -2219,7 +2219,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   let stepInput = 0;
   /** The provider's last figures for this conversation, for how much of a stopped request was cached. */
   let lastCall = lastCallIn(messages);
-  /** Keys refused inside a reply this turn (providers/index.js `once`): not asked again before it is over, and only in memory. */
+  // Keys refused inside a reply this turn (providers/index.js `once`): not asked again before it is over, and only in memory.
   const refusedInside = new Map();
   /** Whether an answer of this turn that broke off has been carried on already: once, and no more. */
   let carriedOn = false;

@@ -4769,6 +4769,9 @@ async function streamOnce(run, decision, answers, handoff = false) {
   return run.abort.signal.aborted ? 'done' : outcome;
 }
 
+// Refusals a press of Continue would meet again (server/app.js `SAID_AGAIN`, less the rest the usage line says).
+const SAID_AGAIN = new Set(['capped', 'declined', 'too_costly', 'shared_key', 'refused_payment', 'refused_card', 'refused_github', 'refused_terms']);
+
 /**
  * Draw the reason a reply stopped short, once.
  *
@@ -4782,9 +4785,6 @@ async function streamOnce(run, decision, answers, handoff = false) {
  * and again on the way out, and two identical notices side by side read as two
  * separate failures.
  */
-/** Refusals a press of Continue would meet again (server/app.js `SAID_AGAIN`, less the rest the usage line says). */
-const SAID_AGAIN = new Set(['capped', 'declined', 'too_costly', 'shared_key', 'refused_payment', 'refused_card', 'refused_github', 'refused_terms']);
-
 function noteStop({ kind, message, detail, resumable }, run) {
   // `t` returns the key itself for a string it does not have — see i18n.js,
   // where that is deliberate so a gap is loud rather than silently English.
