@@ -1837,7 +1837,7 @@ section('Settings → Usage: the week, the busiest hour and the pace, in the rea
   const p = m.pace(rows, now, 1);
   // By Saturday 10:30 this week has 17; last week had 26 by the same hour.
   check('the pace is this week so far beside the same hours of the last', p.thisWeek.at(-1) === 17 && p.lastWeek[p.hoursIn - 1] === 26 && Math.abs(p.change - (17 - 26) / 26) < 1e-9, JSON.stringify({ a: p.thisWeek.at(-1), b: p.lastWeek[p.hoursIn - 1], h: p.hoursIn }));
-  check('free requests start again at midnight UTC', m.nextUtcMidnight(new Date(Date.UTC(2026, 9, 31, 16, 0))).toISOString() === '2026-11-01T00:00:00.000Z');
+  check('free requests start again at midnight UTC', m.periodOf('daily', new Date(Date.UTC(2026, 9, 31, 16, 0))).to.toISOString() === '2026-11-01T00:00:00.000Z');
   check('the standing is the tightest limit known, and "unknown" with none', m.standing([]) === 'unknown' && m.standing([{ used: 10, limit: 50 }]) === 'ok' && m.standing([{ used: 10, limit: 50 }, { used: 45, limit: 50 }]) === 'close' && m.standing([{ used: 50, limit: 50 }]) === 'out');
 
   // The limits, as the server counts them: UTC periods, the month the database sums.

@@ -2403,6 +2403,7 @@ export const en = {
   'usage.keyQuiet': '{provider} did not answer about {key} just now — press ↻ to ask again.',
   'usage.freeToday': 'Free-model requests today · {key}',
   'usage.resets': 'Resets {when}',
+  'usage.resetsOurs': 'resets {when}, as Ephapse works it out',
   'usage.ofLimit': '{used} of {limit}',
   'usage.keyLimit': 'Spending limit · {key}',
   'usage.interval.daily': 'Resets every day',

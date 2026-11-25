@@ -180,7 +180,9 @@ export function createUsagePanel(host, deps) {
       : l.providers
         ? [reported.length ? t(reported.length > 1 ? 'usage.reportedByAll' : 'usage.reportedBy', { provider: named(reported) }) : '', counted.length ? t('usage.countedOf', { provider: named(counted) }) : '']
         : [l.counted ? t('usage.countedHere') : reported.length && (l.kind === 'day' || !resets) ? t('usage.reportedBy', { provider: whose }) : ''];
-    const sub = [resets, ...said].filter(Boolean).join(' · ');
+    // A date that is this app's own does not open a line that goes on to say whose the figure is (review N-4).
+    const ours = l.to && l.ours && said.some((one) => one && one !== t('usage.countedHere'));
+    const sub = (ours ? [...said, t('usage.resetsOurs', { when: resetAt(l.to) })] : [resets, ...said]).filter(Boolean).join(' · ');
     return bar({ label, sub, used: l.used, limit: l.limit, note: t('usage.ofLimit', { used: limitAmount(l, l.used), limit: limitAmount(l, l.limit) }) });
   }
 

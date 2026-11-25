@@ -2387,6 +2387,7 @@ export const vi = {
   'usage.keyQuiet': '{provider} chưa trả lời về {key} — bấm ↻ để hỏi lại.',
   'usage.freeToday': 'Lượt model miễn phí hôm nay · {key}',
   'usage.resets': 'Đặt lại {when}',
+  'usage.resetsOurs': 'đặt lại {when}, theo Ephapse tính',
   'usage.ofLimit': '{used} / {limit}',
   'usage.keyLimit': 'Hạn mức chi · {key}',
   'usage.interval.daily': 'Đặt lại mỗi ngày',

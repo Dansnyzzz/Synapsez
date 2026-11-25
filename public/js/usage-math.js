@@ -148,12 +148,6 @@ export function usualDay(rows) {
   return most > 0 ? byWeekday.indexOf(most) : null;
 }
 
-/** The next midnight UTC — when OpenRouter counts free requests from zero again. */
-export function nextUtcMidnight(now) {
-  const d = new Date(now);
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1));
-}
-
 /**
  * The first instant of next month, UTC — when the deployment's monthly ceiling
  * resets. The server sums the month with `date_trunc('month', NOW())` in the
@@ -208,8 +202,11 @@ const usedOf = (used, limit, left) => used ?? (left == null || limit == null ? n
  *     because it is not this account's to have used.
  *
  * `unsaid`: the provider does not say when it resets, or whether it does. `never`: it says it does not.
+ * `ours`: the date is this app's, from what it knows of the provider, and the provider gave none
+ * with the figure; it is never said in the provider's name (review N-4). A date nobody gave and
+ * this app does not know is not made up.
  *
- * @returns {{ id: string, kind: 'free' | 'cap' | 'day' | 'shared' | 'deploy', provider?: string, index?: number, bucket?: string, per?: string, counted?: boolean, quiet?: boolean, unsaid?: boolean, never?: boolean, spentUntil?: string | null, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
+ * @returns {{ id: string, kind: 'free' | 'cap' | 'day' | 'shared' | 'deploy', provider?: string, index?: number, bucket?: string, per?: string, counted?: boolean, quiet?: boolean, unsaid?: boolean, never?: boolean, ours?: boolean, spentUntil?: string | null, used: number, limit: number, unit: 'requests' | 'usd' | 'tokens', interval?: string | null, from: Date | null, to: Date | null }[]}
  */
 export function knownLimits(report, scope = 'all', now = new Date()) {
   const out = [];
@@ -219,7 +216,7 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
     if (!live.ok) continue;
     const freeUsed = live.freeToday ? usedOf(live.freeToday.used, live.freeToday.limit, live.freeToday.remaining) : null;
     if (live.freeToday?.limit > 0 && freeUsed != null) {
-      out.push({ id: `free:${live.index}`, kind: 'free', provider: 'openrouter', index: live.index, used: freeUsed, limit: live.freeToday.limit, unit: 'requests', ...periodOf('daily', now) });
+      out.push({ id: `free:${live.index}`, kind: 'free', provider: 'openrouter', index: live.index, used: freeUsed, limit: live.freeToday.limit, unit: 'requests', ours: true, ...periodOf('daily', now) });
     }
     const budget = live.budget?.limit > 0 ? live.budget : null;
     const amount = live.limit?.amount > 0 ? live.limit : null;
@@ -264,8 +261,8 @@ export function knownLimits(report, scope = 'all', now = new Date()) {
     for (const live of rows || []) {
       if (!live.ok) continue;
       if (live.usdPerDay > 0 && live.usedUsd != null) {
-        const to = live.resetsAt ? new Date(live.resetsAt) : nextUtcMidnight(now);
-        out.push({ id: `day:${provider}:${live.index}`, kind: 'day', provider, index: live.index, used: live.usedUsd, limit: live.usdPerDay, unit: 'usd', from: new Date(to.getTime() - DAY), to });
+        const to = live.resetsAt ? new Date(live.resetsAt) : null;
+        out.push({ id: `day:${provider}:${live.index}`, kind: 'day', provider, index: live.index, used: live.usedUsd, limit: live.usdPerDay, unit: 'usd', unsaid: !to, from: to && new Date(to.getTime() - DAY), to });
       }
       const keyUsed = usedOf(live.left != null ? Math.max(0, live.limit - live.left) : live.used, live.limit, live.left);
       if (live.limit > 0 && keyUsed != null) {
@@ -324,12 +321,13 @@ export function overviewLimits(report, now = new Date()) {
     const total = groups.get(id);
     if (!total) {
       const { index: _index, provider, counted, ...rest } = limit;
-      groups.set(id, { ...rest, id, used, never: !!limit.never, providers: [provider], countedOf: counted ? [provider] : [] });
+      groups.set(id, { ...rest, id, used, never: !!limit.never, ours: !!limit.ours, providers: [provider], countedOf: counted ? [provider] : [] });
       continue;
     }
     if (!total.providers.includes(limit.provider)) total.providers.push(limit.provider);
     if (limit.counted && !total.countedOf.includes(limit.provider)) total.countedOf.push(limit.provider);
     total.never = total.never && !!limit.never;
+    total.ours = total.ours || !!limit.ours;
     total.used += used;
     total.limit += limit.limit;
     if (total.to?.getTime() !== limit.to?.getTime()) total.to = null;

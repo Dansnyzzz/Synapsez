@@ -392,36 +392,55 @@ section('a figure nobody stated is never drawn as a zero, for any provider');
     html.push(free.providersHtml(figures, true));
     return html.join('\n');
   };
-  const whole = await pages({});
+  // A day that turns over at a time nothing here works out for itself, so a date of ours in its place is seen (review N-4).
+  const COA_AT = 'https://coarena.ai/api/v1/key';
+  const ODD = structuredClone(LIVE[COA_AT]);
+  ODD.data.usage_today.resets_at = tomorrow.getTime() + 5 * 3_600_000 + 17 * 60_000;
+  const bodyAt = (url) => (url === COA_AT ? ODD : NUMBERS[url] || LIVE[url]);
+  const drawn = (over) => pages({ [COA_AT]: ODD, ...over });
+  // Every reset a page says, and of what: on a bar, in the list of them, on a tile, on the administrators' rows.
+  const resetsIn = (html) => [
+    ...[...html.matchAll(/usage__limit-label">([^<]*)<\/span><span class="usage__limit-sub">([^<]*)</g)].flatMap(([, label, sub]) => sub.split(' · ').filter((part) => /^resets /i.test(part)).map((part) => `${label} | ${part}`)),
+    ...[...html.matchAll(/<li><span>([^<]*)<\/span><span class="usage__muted">([^<]*)<\/span><\/li>/g)].map(([, what, at]) => `${what} | ${at}`),
+    ...[...html.matchAll(/The day resets<\/(?:span|dt)>\s*<(?:strong|dd)>([^<]*)</g)].map(([, at]) => `CoArena, the day resets | ${at}`),
+  ];
+  const whole = await drawn({});
   const base = zeros(whole);
+  const baseResets = new Set(resetsIn(whole));
+  check('(the dates read are there to be missed: CoArena\'s on a bar, in the list and on a tile, OpenRouter\'s limit)', [/Free use today · CoArena \| Resets/, /^Free use on CoArena \|/, /^CoArena, the day resets \|/, /^Spending limit · .*Resets/].every((one) => [...baseResets].some((line) => one.test(line))), [...baseResets].join(' || '));
+  // What says when, and of which limit: with it gone, or no date, nothing says when that resets.
+  const SAYS_WHEN = { resets_at: /CoArena/, limit_reset: /^Spending limit(?! on| ·.*(?:Runcrate|OrcaRouter))/ };
   const CLAIMS = [[/CoArena has no model turned off/, 'models_off'], [/Nothing was refused today/, 'refused'], [/Does not reset/, 'limit_reset'], [/This key has run out/, 'expires_at'], [/no spending limit of its own/, 'limit', true]];
   const addresses = Object.keys(LIVE).filter((url) => typeof LIVE[url] === 'object');
   let tried = 0;
   const made = [];
   for (const url of addresses) {
-    const body = NUMBERS[url] || LIVE[url];
+    const body = bodyAt(url);
     for (const at of leaves(body)) {
-      for (const put of [undefined, null, 'x', {}]) {
+      // A date in seconds, or one no calendar has, is no date.
+      const odd = /(_at|reset)$/.test(at.at(-1)) ? [1e20, Math.floor(Date.now() / 1000)] : [];
+      for (const put of [undefined, null, 'x', {}, ...odd]) {
         tried += 1;
         let html = '';
         try {
-          html = await pages({ [url]: without(body, at, put) });
+          html = await drawn({ [url]: without(body, at, put) });
         } catch (err) {
           made.push(`${new URL(url).pathname} ${at.join('.')}=${String(put)}: threw ${err.message}`);
           continue;
         }
         if (zeros(html) > base) made.push(`${new URL(url).host}${new URL(url).pathname} ${at.join('.')}=${String(put)}: a zero`);
+        for (const line of resetsIn(html)) if (!baseResets.has(line) || SAYS_WHEN[at.at(-1)]?.test(line)) made.push(`${at.join('.')}=${String(put)}: "${line}"`);
         // A provider's own null may mean none (OpenRouter's limit, and its reset): that much it does say.
         for (const [claim, field, nullSaysIt] of CLAIMS) if (claim.test(html) && !claim.test(whole) && !(put === null && (nullSaysIt || field === 'limit_reset'))) made.push(`${at.join('.')}=${String(put)}: "${claim.source}" (${field})`);
       }
     }
   }
-  check(`every figure missing on its own (${tried} cases over ${addresses.length} addresses): no zero, and no claim, in a provider's name`, tried > 120 && made.length === 0, made.slice(0, 8).join(' | '));
+  check(`every figure missing on its own (${tried} cases over ${addresses.length} addresses): no zero, no reset and no claim, in a provider's name`, tried > 120 && made.length === 0, made.slice(0, 8).join(' | '));
   // The metrics document, line by line: a series that is not there is not a zero either.
   const lines = LIVE['https://api.orcarouter.ai/metrics/workspace'].trim().split('\n');
   const gone = [];
   for (let i = 0; i < lines.length; i += 1) {
-    const html = await pages({ 'https://api.orcarouter.ai/metrics/workspace': lines.filter((_, at) => at !== i).join('\n') });
+    const html = await drawn({ 'https://api.orcarouter.ai/metrics/workspace': lines.filter((_, at) => at !== i).join('\n') });
     if (zeros(html) > base) gone.push(lines[i].split('{')[0]);
   }
   check('  nor a series left out of OrcaRouter\'s metrics', lines.length === 5 && gone.length === 0, gone.join());
@@ -472,6 +491,11 @@ section('the Overview, drawn: no provider is named for another\'s figure');
   await speak('en');
   const openrouterOnly = await report({ openrouter: KEYS.openrouter });
   check('  while OpenRouter\'s alone says its own, and "reports"', /^Resets .+ · as OpenRouter reports it$/.test(bar(await drawPage(openrouterOnly.report, 'all', { status: openrouterOnly.status }), 'Spending limit') || ''), bar(await drawPage(openrouterOnly.report, 'all', { status: openrouterOnly.status }), 'Spending limit'));
+  // N-4: OpenRouter's free day is "daily" and gives no date; the one drawn is this app's, and said to be.
+  const freeSub = bar(await drawPage(openrouterOnly.report, 'all', { status: openrouterOnly.status }), 'Free model requests today') || '';
+  check('  a date OpenRouter did not give is the app\'s own, beside a figure that is OpenRouter\'s', /^as OpenRouter reports it · resets .+, as Ephapse works it out$/.test(freeSub), freeSub);
+  check('  in Vietnamese too', subs(await drawPage(openrouterOnly.report, 'all', { status: openrouterOnly.status, language: 'vi' })).some(([, sub]) => /^theo OpenRouter báo · đặt lại .+, theo Ephapse tính$/.test(sub)), '');
+  await speak('en');
   check('  a total of one provider\'s free requests says whose', /OpenRouter/.test(bar(html, 'Free model requests today') || ''), bar(html, 'Free model requests today'));
   // "Does not reset": only where every one of them said so.
   const key = 'https://openrouter.ai/api/v1/key';
