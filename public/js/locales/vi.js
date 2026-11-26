@@ -1630,6 +1630,7 @@ export const vi = {
   'onb.video.pause': 'Tạm dừng video',
   'onb.video.play': 'Phát video',
   'onb.video.label': 'Video minh hoạ: {title}',
+  'onb.video.full': 'Xem clip cỡ lớn',
 
   /* ── cài đặt ───────────────────────────────────────────────────── */
   'settings.title': 'Cài đặt',

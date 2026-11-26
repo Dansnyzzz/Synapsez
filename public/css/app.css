@@ -3541,6 +3541,31 @@ details.block .step__key {
   background: #fff;
   object-fit: contain;
 }
+/* A guide's clip, full size with its own controls (1.36.0): as large as the screen allows
+   up to its own pixels, on black. No words under it; the zoom and copy tools are a
+   picture's, and stand aside. */
+.gallery__video {
+  display: block;
+  max-width: min(96vw, 1440px);
+  max-height: calc(100vh - 120px);
+  max-height: calc(100dvh - 120px);
+  border-radius: 12px;
+  background: #000;
+}
+.gallery__video[hidden] { display: none; }
+.gallery.is-video .gallery__tools { visibility: hidden; }
+/* Opened over a modal dialog it is a popover inside that dialog (gallery.js): the
+   browser's own popover box is put back to the lightbox's. */
+.gallery[popover] {
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+}
 .gallery__frame.is-from-right { animation: gallery-in-right 0.24s ease-out; }
 .gallery__frame.is-from-left { animation: gallery-in-left 0.24s ease-out; }
 @keyframes gallery-in-right { from { opacity: 0.15; transform: translateX(56px); } }
@@ -4567,6 +4592,9 @@ details.block > summary > .mark--pending { margin: 0 3.5px; }
  * and the two decisions — carry on, or skip — stay in reach however tall a step
  * is: the body scrolls, the foot does not. */
 .sheet--onb { width: min(860px, 100%); }
+/* The widest a step's clip is shown: its frames are twice this (1440 pixels), so it stays
+   sharp on a 2× screen. test/features holds the clips to it. */
+.onb { --onb-clip-max: 720px; }
 .onb {
   display: flex;
   flex-direction: column;
@@ -4599,6 +4627,8 @@ details.block > summary > .mark--pending { margin: 0 3.5px; }
    sheet (owner, 2026-11-16): a thin bar on a transparent track, and a soft
    fade at the edge that has more behind it. */
 .onb__steps {
+  /* Never squeezed: a step taller than a phone's sheet flattened the row to nothing. */
+  flex: none;
   display: flex;
   gap: 6px;
   margin: 0 0 14px;
@@ -4654,7 +4684,8 @@ details.block > summary > .mark--pending { margin: 0 3.5px; }
 .onb__dot.is-current .onb__dot-n { background: var(--accent); color: var(--on-accent); }
 .onb__dot.is-done button { border-bottom-color: var(--ok); color: var(--text-dim); }
 .onb__dot.is-done .onb__dot-n { background: color-mix(in srgb, var(--ok) 22%, transparent); color: var(--ok); }
-/* The clip: 16:10, the shape it was recorded in, so nothing is cropped. */
+/* The clip: 16:10, the shape it was recorded in, so nothing is cropped. A press on it
+   opens it full size (gallery.js). */
 .onb__media {
   position: relative;
   flex: none;
@@ -4669,7 +4700,7 @@ details.block > summary > .mark--pending { margin: 0 3.5px; }
   overflow: hidden;
 }
 .onb__media[hidden] { display: none; }
-.onb__video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.onb__video { display: block; width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; }
 .onb__play {
   position: absolute;
   right: 10px;
@@ -4686,6 +4717,42 @@ details.block > summary > .mark--pending { margin: 0 3.5px; }
 }
 .onb__play:hover { background: rgb(0 0 0 / 0.72); }
 .onb__play:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+/* Full size, beside the play button: the way to it from the keyboard. */
+.onb__full {
+  position: absolute;
+  right: 54px;
+  bottom: 10px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+  cursor: pointer;
+}
+.onb__full:hover { background: rgb(0 0 0 / 0.72); }
+.onb__full:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+/* Wide enough for both, a step's clip sits beside its words, as large as it can be while
+   the head, the step names and the buttons still fit on a short laptop screen (1280×720),
+   so the words are never pushed out of sight under it. */
+@media (min-width: 1000px) {
+  .sheet--onb { width: min(1120px, 100%); }
+  .onb.has-clip {
+    display: grid;
+    grid-template-columns: minmax(0, min(var(--onb-clip-max), calc((88dvh - 196px) * 1.6))) minmax(300px, 1fr);
+    grid-template-areas: 'head head' 'steps steps' 'media body' 'foot foot';
+    column-gap: 22px;
+    align-content: start;
+  }
+  .onb.has-clip > * { min-width: 0; }
+  .onb.has-clip > .onb__head { grid-area: head; }
+  .onb.has-clip > .onb__steps { grid-area: steps; }
+  .onb.has-clip > .onb__media { grid-area: media; align-self: start; width: 100%; margin: 0 0 14px; }
+  .onb.has-clip > .onb__body { grid-area: body; }
+  .onb.has-clip > .onb__foot { grid-area: foot; }
+}
 .onb__body { padding-bottom: 6px; }
 /* Getting a key, inside the guide (onboarding-keys.js). */
 .onbk { display: grid; gap: 12px; margin-bottom: 12px; }
@@ -4708,6 +4775,7 @@ details.block > summary > .mark--pending { margin: 0 3.5px; }
 .onbk__clip { display: grid; gap: 4px; margin: 0; }
 .onbk__video { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .onbk__video video, .onbk__video img { display: block; width: 100%; height: auto; }
+.onbk__video video { cursor: zoom-in; }
 .onbk__do { display: flex; flex-wrap: wrap; gap: 8px; }
 .onbk__do .btn { text-decoration: none; }
 .onbk__keys { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }

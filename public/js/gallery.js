@@ -30,13 +30,19 @@ import { announce, toast } from './render.js';
  * is a stored file is downloaded as that file, by `id`.
  *
  * @typedef {{ id: string, name?: string, path?: string, label?: string, thumb?: boolean,
- *   src?: string, ground?: string, png?: () => Promise<Blob> }} Picture
+ *   src?: string, ground?: string, png?: () => Promise<Blob>, video?: Clip }} Picture
  */
+// A guide's clip, shown full size with the player's own controls (1.36.0): its files in
+// the order to try them, its still frame, its accessible name, and where it was playing.
+/** @typedef {{ sources: { src: string, type: string }[], poster?: string, label?: string, time?: number }} Clip */
 
 /** @type {WeakMap<Element, () => Picture[]>} */
 const SOURCES = new WeakMap();
 let installed = false;
 
+// The button that opens a clip full size, in the lightbox (onboarding.js, onboarding-keys.js).
+export const FULL_ICON =
+  '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3.5h4.5V8M8 16.5H3.5V12M16.5 3.5 11 9M3.5 16.5 9 11"/></svg>';
 export const pictureUrl = (id) => `/api/attachments/${encodeURIComponent(id)}`;
 export const thumbUrl = (id) => `${pictureUrl(id)}/thumb`;
 /** @param {Picture} picture */
@@ -126,17 +132,19 @@ const STEP = 1.5;
 
 /**
  * @type {null | {
- *   root: HTMLElement, stage: HTMLElement, frame: HTMLElement, img: HTMLImageElement, label: HTMLElement,
+ *   root: HTMLElement, stage: HTMLElement, frame: HTMLElement, img: HTMLImageElement, video: HTMLVideoElement, label: HTMLElement,
  *   nav: HTMLElement, count: HTMLElement, prev: HTMLButtonElement, next: HTMLButtonElement, close: HTMLButtonElement,
  *   zoomOut: HTMLButtonElement, zoomIn: HTMLButtonElement, zoomSaid: HTMLButtonElement,
  *   copy: HTMLButtonElement, save: HTMLAnchorElement,
- *   items: Picture[], index: number, returnTo: HTMLElement|null,
+ *   items: Picture[], index: number, returnTo: HTMLElement|null, onClose: (() => void)|null,
  *   zoom: { scale: number, x: number, y: number } }}
  */
 let box = null;
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+// A clip has the player's own controls: the picture's zoom, drag and keys stay out of their way.
+const onClip = () => !!box?.items[box.index]?.video;
 
 function build() {
   const root = document.createElement('div');
@@ -150,7 +158,7 @@ function build() {
   root.tabIndex = -1;
   root.innerHTML = `
     <button type="button" class="gallery__close"><span aria-hidden="true">✕</span></button>
-    <div class="gallery__stage"><figure class="gallery__frame"><img class="gallery__img" alt="" draggable="false"></figure></div>
+    <div class="gallery__stage"><figure class="gallery__frame"><img class="gallery__img" alt="" draggable="false"><video class="gallery__video" controls playsinline loop muted preload="metadata" hidden></video></figure></div>
     <div class="gallery__bar">
       <span class="gallery__label"></span>
       <div class="gallery__nav">
@@ -173,6 +181,7 @@ function build() {
     stage: q('.gallery__stage'),
     frame: q('.gallery__frame'),
     img: q('.gallery__img'),
+    video: q('.gallery__video'),
     label: q('.gallery__label'),
     nav: q('.gallery__nav'),
     count: q('.gallery__count'),
@@ -222,7 +231,7 @@ function build() {
   root.addEventListener('pointerdown', (event) => {
     pressedOn = event.target;
     lastPress = event.target;
-    if (!(/** @type {HTMLElement} */ (event.target)).closest('button, a')) root.focus({ preventScroll: true });
+    if (!(/** @type {HTMLElement} */ (event.target)).closest('button, a, video')) root.focus({ preventScroll: true });
   }, true);
   root.addEventListener('click', (event) => {
     if (dragged) {
@@ -245,7 +254,7 @@ function build() {
   stage.addEventListener(
     'wheel',
     (event) => {
-      if (!box) return;
+      if (!box || onClip()) return;
       event.preventDefault();
       zoomTo(box.zoom.scale * Math.exp(-event.deltaY * 0.0015), event.clientX, event.clientY);
     },
@@ -254,7 +263,7 @@ function build() {
   // On the stage, which the captured pointer's double click arrives at; it
   // counts when the press was on the picture.
   stage.addEventListener('dblclick', (event) => {
-    if (!box || !(lastPress === parts.img || parts.img.contains(lastPress))) return;
+    if (!box || onClip() || !(lastPress === parts.img || parts.img.contains(lastPress))) return;
     zoomTo(box.zoom.scale > 1 ? 1 : 2.5, event.clientX, event.clientY);
   });
   /** @type {Map<number, { x: number, y: number }>} */
@@ -263,7 +272,7 @@ function build() {
   /** Two fingers were down during this gesture: it is a pinch, never a swipe. */
   let pinched = false;
   stage.addEventListener('pointerdown', (event) => {
-    if (!box || (event.target instanceof Element && event.target.closest('button, a'))) return;
+    if (!box || onClip() || (event.target instanceof Element && event.target.closest('button, a'))) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     try {
       stage.setPointerCapture(event.pointerId);
@@ -428,6 +437,8 @@ function onKey(event) {
   if (event.key === 'Escape') {
     event.preventDefault();
     closeGallery();
+  } else if (onClip() && event.key !== 'Tab') {
+    // The arrows, Home, End and the space are the player's: seeking, playing.
   } else if (event.key === 'ArrowRight') go(box.index + 1, 1);
   else if (event.key === 'ArrowLeft') go(box.index - 1, -1);
   else if (event.key === 'Home') go(0, -1);
@@ -443,8 +454,8 @@ function onKey(event) {
     zoomTo(1);
   } else if (event.key === 'Tab') {
     // Focus stays in the dialog, going round every control that works.
-    const stops = [box.close, box.prev, box.next, box.zoomOut, box.zoomSaid, box.zoomIn, box.copy, box.save].filter(
-      (b) => !(/** @type {any} */ (b).disabled) && !b.closest('[hidden]'),
+    const stops = [box.close, box.video, box.prev, box.next, box.zoomOut, box.zoomSaid, box.zoomIn, box.copy, box.save].filter(
+      (b) => !(/** @type {any} */ (b).disabled) && !b.closest('[hidden]') && !b.closest('.is-video .gallery__tools'),
     );
     const at = stops.indexOf(/** @type {any} */ (document.activeElement));
     event.preventDefault();
@@ -466,19 +477,22 @@ function show(index, direction = 0) {
   const picture = box.items[next];
   box.zoom = { scale: 1, x: 0, y: 0 };
   applyZoom();
-  box.img.src = srcOf(picture);
-  box.img.alt = picture.name || picture.label || '';
-  // A diagram is shown on the ground it was drawn for; a photo on white.
-  box.img.style.background = picture.ground || '';
+  showClip(picture.video);
+  if (!picture.video) {
+    box.img.src = srcOf(picture);
+    box.img.alt = picture.name || picture.label || '';
+    // A diagram is shown on the ground it was drawn for; a photo on white.
+    box.img.style.background = picture.ground || '';
+    const name = picture.name || picture.label || 'image';
+    box.save.setAttribute('download', picture.png && !/\.png$/i.test(name) ? `${name}.png` : name);
+    box.save.setAttribute('href', picture.png ? '#' : picture.src && !picture.id ? picture.src : `${pictureUrl(picture.id)}?download=1`);
+  }
   box.label.textContent = picture.label || '';
   // One picture has nothing to page to: no "1 of 1" between two dead arrows.
   box.nav.hidden = box.items.length < 2;
   box.count.textContent = t('gallery.count', { n: next + 1, total: box.items.length });
   box.prev.disabled = next === 0;
   box.next.disabled = next === box.items.length - 1;
-  const name = picture.name || picture.label || 'image';
-  box.save.setAttribute('download', picture.png && !/\.png$/i.test(name) ? `${name}.png` : name);
-  box.save.setAttribute('href', picture.png ? '#' : picture.src && !picture.id ? picture.src : `${pictureUrl(picture.id)}?download=1`);
   box.frame.classList.remove('is-from-left', 'is-from-right');
   if (direction && !still()) {
     void box.frame.offsetWidth; // restart the animation
@@ -488,32 +502,102 @@ function show(index, direction = 0) {
   if (/** @type {any} */ (document.activeElement)?.disabled) (box.next.disabled ? box.prev : box.next).focus();
   // The neighbours, so paging does not wait on the network.
   for (const at of [next - 1, next + 1]) {
-    if (box.items[at]) new Image().src = srcOf(box.items[at]);
+    if (box.items[at] && !box.items[at].video) new Image().src = srcOf(box.items[at]);
   }
+}
+
+// A clip in place of the picture, or the picture back: the player with its controls, its
+// still first, playing from where the small one was unless motion is unwelcome. No words
+// under it: the clip's name is its accessible name, and the dialog's.
+/** @param {Clip | undefined} clip */
+function showClip(clip) {
+  if (!box) return;
+  const { root, img, video } = box;
+  root.classList.toggle('is-video', !!clip);
+  root.setAttribute('aria-label', clip?.label || t('gallery.dialog'));
+  img.hidden = !!clip;
+  video.hidden = !clip;
+  if (!clip) {
+    stopClip();
+    return;
+  }
+  img.removeAttribute('src');
+  video.replaceChildren(
+    ...clip.sources.map(({ src, type }) => {
+      const source = document.createElement('source');
+      source.src = src;
+      if (type) source.type = type;
+      return source;
+    }),
+  );
+  video.poster = clip.poster || '';
+  video.setAttribute('aria-label', clip.label || '');
+  video.load();
+  if (clip.time) video.addEventListener('loadedmetadata', () => (video.currentTime = Math.min(clip.time, video.duration || clip.time)), { once: true });
+  if (!still()) video.play().catch(() => {});
+}
+
+// Stop the clip and let go of its file, so it does not go on loading behind a picture.
+function stopClip() {
+  const video = box?.video;
+  if (!video || (!video.childElementCount && !video.hasAttribute('src'))) return;
+  video.pause();
+  video.replaceChildren();
+  video.removeAttribute('src');
+  video.removeAttribute('poster');
+  video.load();
 }
 
 /**
  * @param {Picture[]} items
  * @param {number} [index]
  * @param {HTMLElement|null} [returnTo]  focused again when the lightbox closes
+ * @param {(() => void)|null} [onClose]  told when it closes (a guide resumes its clip)
  */
-export function openGallery(items, index = 0, returnTo = null) {
+export function openGallery(items, index = 0, returnTo = null, onClose = null) {
   if (!items?.length) return;
   hidePreview();
-  if (!box) box = { ...build(), items, index: -1, returnTo, zoom: { scale: 1, x: 0, y: 0 } };
+  if (!box) box = { ...build(), items, index: -1, returnTo, onClose, zoom: { scale: 1, x: 0, y: 0 } };
   box.items = items;
   box.returnTo = returnTo;
+  box.onClose = onClose;
   box.index = -1;
-  document.body.append(box.root);
+  // Opened from a modal dialog (the guide), it goes inside that dialog, as a popover: the
+  // top layer puts it over the dialog, and inside it, it is not made inert by it.
+  const host = [...document.querySelectorAll('dialog[open]')].filter((d) => d.matches(':modal')).pop();
+  (host || document.body).append(box.root);
+  if (host) {
+    box.root.popover = 'manual';
+    box.root.showPopover();
+  } else box.root.removeAttribute('popover');
   document.documentElement.classList.add('gallery-open');
   show(index, 0);
   (box.items.length > 1 && !box.next.disabled ? box.next : box.close).focus();
 }
 
+// A guide's clip, from its small player: the same files, still frame and name, carried on
+// from where it was. `returnTo` has the focus back when it closes.
+/**
+ * @param {HTMLVideoElement} video
+ * @param {HTMLElement|null} returnTo
+ * @param {(() => void)|null} [onClose]
+ */
+export function openClip(video, returnTo, onClose = null) {
+  const listed = [...video.querySelectorAll('source')].map((s) => ({ src: s.getAttribute('src') || '', type: s.getAttribute('type') || '' }));
+  const sources = listed.length ? listed : [{ src: video.getAttribute('src') || '', type: '' }];
+  if (!sources[0].src) return;
+  const clip = { sources, poster: video.getAttribute('poster') || '', label: video.getAttribute('aria-label') || '', time: video.currentTime || 0 };
+  openGallery([{ id: `clip:${sources[0].src}`, video: clip }], 0, returnTo, onClose);
+}
+
 export function closeGallery() {
   if (!box?.root.isConnected) return;
+  stopClip();
   box.root.remove();
   document.documentElement.classList.remove('gallery-open');
+  const told = box.onClose;
+  box.onClose = null;
+  told?.();
   // The thumbnail it opened from may have been drawn again meanwhile (a live run
   // repaints them): then the same picture's thumbnail now on the page (UI-001).
   const back = box.returnTo?.isConnected

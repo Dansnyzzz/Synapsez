@@ -95,7 +95,7 @@ section('the guide: a key, step by step');
     drawing: !!document.querySelector('.onbk__page'),
     clip: (() => {
       const v = document.querySelector('.onbk__video video');
-      return v && { src: v.getAttribute('src'), poster: v.getAttribute('poster'), muted: v.muted, loop: v.loop, inline: v.hasAttribute('playsinline'), name: v.getAttribute('aria-label'), playing: !v.paused, caption: !!document.querySelector('.onbk__sample, .onbk__clip figcaption') };
+      return v && { sources: [...v.querySelectorAll('source')].map((x) => `${x.getAttribute('src')} ${x.getAttribute('type')}`), poster: v.getAttribute('poster'), muted: v.muted, loop: v.loop, inline: v.hasAttribute('playsinline'), name: v.getAttribute('aria-label'), playing: !v.paused, caption: !!document.querySelector('.onbk__sample, .onbk__clip figcaption') };
     })(),
     box: document.querySelector('[data-key-box]')?.tagName,
   }));
@@ -107,16 +107,21 @@ section('the guide: a key, step by step');
   check('a real link, opening in a new tab', /^https:\/\/openrouter\.ai\/settings\/keys/.test(seen.link) && seen.newTab === '_blank', seen.link);
   check('no clip of somebody typing a key', !seen.video);
   check('the real page as a video, not a drawing, and one box to paste into', !seen.drawing && seen.box === 'INPUT');
-  check('  OpenRouter\'s video: its own file, muted, looping, inline, still frame first, named', seen.clip?.src === '/onboarding/keys/openrouter.webm' && seen.clip.poster === '/onboarding/keys/openrouter.jpg' && seen.clip.muted && seen.clip.loop && seen.clip.inline && /OpenRouter/.test(seen.clip.name || ''), JSON.stringify(seen.clip));
+  // MP4 first (iOS Safari plays it); the WebM recorded before stays as the fallback until the key clips are recorded again.
+  check('  OpenRouter\'s video: its own files, MP4 first, muted, looping, inline, still frame first, named', seen.clip?.sources.join() === '/onboarding/keys/openrouter.mp4 video/mp4,/onboarding/keys/openrouter.webm video/webm' && seen.clip.poster === '/onboarding/keys/openrouter.jpg' && seen.clip.muted && seen.clip.loop && seen.clip.inline && /OpenRouter/.test(seen.clip.name || ''), JSON.stringify(seen.clip));
   check('  and carries no visible caption under the video', seen.clip?.caption === false, String(seen.clip?.caption));
   await shot('guide-keys');
   await page.click('.onbk__card[data-key-provider="google"]');
   await page.waitForTimeout(100);
   check('another provider has its own steps', await page.evaluate(() => /aistudio\.google\.com\/apikey/.test(document.querySelector('[data-key-get]').href) && /Create API key/.test(document.querySelector('.onbk__steps').textContent)));
-  check('  Google\'s video, and the new key\'s first letters in the step', await page.evaluate(() => /keys\/google\.webm$/.test(document.querySelector('.onbk__video video').getAttribute('src')) && /AQ\./.test(document.querySelector('.onbk__steps').textContent) && !/AIza/.test(document.querySelector('.onbk__steps').textContent)));
+  // Until the key clips are recorded as MP4 the browser falls back to the WebM, and the clip stays.
+  await page.waitForFunction(() => /\.(mp4|webm)$/.test(document.querySelector('.onbk__video video')?.currentSrc || ''), null, { timeout: 5000 }).catch(() => {});
+  const fallback = await page.evaluate(() => ({ playing: document.querySelector('.onbk__video video')?.currentSrc || '', hidden: !!document.querySelector('.onbk__clip[hidden]') }));
+  check('  with no MP4 yet, the WebM plays and the clip is not hidden', /\/onboarding\/keys\/google\.webm$/.test(fallback.playing) && !fallback.hidden, JSON.stringify(fallback));
+  check('  Google\'s video, and the new key\'s first letters in the step', await page.evaluate(() => /keys\/google\.mp4$/.test(document.querySelector('.onbk__video video source').getAttribute('src')) && /AQ\./.test(document.querySelector('.onbk__steps').textContent) && !/AIza/.test(document.querySelector('.onbk__steps').textContent)));
   await page.click('.onbk__card[data-key-provider="orcarouter"]');
   await page.waitForTimeout(100);
-  check('  OrcaRouter\'s video, and what to do at the free plan\'s key limit', await page.evaluate(() => /keys\/orcarouter\.webm$/.test(document.querySelector('.onbk__video video').getAttribute('src')) && /delete a key you no longer use/.test(document.querySelector('.onbk__steps').textContent)));
+  check('  OrcaRouter\'s video, and what to do at the free plan\'s key limit', await page.evaluate(() => /keys\/orcarouter\.mp4$/.test(document.querySelector('.onbk__video video source').getAttribute('src')) && /delete a key you no longer use/.test(document.querySelector('.onbk__steps').textContent)));
   // Motion is unwelcome: the still frame waits behind a play button, and the person decides.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.click('.onbk__card[data-key-provider="openrouter"]');
@@ -320,6 +325,150 @@ section('the guide: seven steps, and the tabs scroll sideways when they do not f
   await page.click('#onb-steps [data-step="7"]');
   check('step 7 is the first task, and the last button finishes', await page.evaluate(() => document.querySelectorAll('.onb__try').length === 6 && /Done/.test(document.getElementById('onb-next').textContent)));
   await page.evaluate(() => document.getElementById('onboarding').close());
+}
+
+section('the guide\'s clips: sharp MP4s, bigger, beside the words, full size on a press (1.36.0)');
+{
+  const clipState = () =>
+    page.evaluate(() => {
+      const v = /** @type {HTMLVideoElement} */ (document.getElementById('onb-video'));
+      const media = document.getElementById('onb-media').getBoundingClientRect();
+      const title = document.querySelector('#onb-body .onb__title')?.getBoundingClientRect();
+      const first = document.querySelector('#onb-body p')?.getBoundingClientRect();
+      const next = document.getElementById('onb-next').getBoundingClientRect();
+      const box = document.getElementById('onboarding').getBoundingClientRect();
+      const seen = (r) => !!r && r.top >= box.top && r.bottom <= Math.min(box.bottom, innerHeight) && r.left >= 0 && r.right <= innerWidth;
+      return {
+        src: v.getAttribute('src'),
+        poster: v.getAttribute('poster'),
+        name: v.getAttribute('aria-label'),
+        muted: v.muted,
+        loop: v.loop,
+        inline: v.hasAttribute('playsinline'),
+        playing: !v.paused,
+        hidden: document.getElementById('onb-media').hidden,
+        caption: !!document.querySelector('#onb-media figcaption'),
+        width: Math.round(media.width),
+        height: Math.round(media.height),
+        beside: !!title && title.left >= media.right - 1,
+        words: seen(title) && seen(first),
+        buttons: seen(next),
+        full: document.querySelector('#onb-media .onb__full')?.getAttribute('aria-label') || '',
+        across: Math.abs(media.width - document.getElementById('onb-body').getBoundingClientRect().width) <= 2,
+        tabs: Math.round(document.getElementById('onb-steps').getBoundingClientRect().height),
+      };
+    });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+  await page.waitForSelector('#onboarding[open]');
+  await page.click('#onb-steps [data-step="1"]');
+  await page.waitForTimeout(900);
+  const one = await clipState();
+  check('step 1 plays its clip as an MP4 named for what it shows, poster first, in the interface language', one.src === '/onboarding/en/search.mp4' && one.poster === '/onboarding/en/search.jpg' && !one.hidden, JSON.stringify(one));
+  check('  muted, looping, inline, playing, with its accessible name and no caption', one.muted && one.loop && one.inline && one.playing && /^Illustration: /.test(one.name || '') && !one.caption, JSON.stringify(one));
+  check('  bigger than before (up to 720 px), beside the words, the buttons in view', one.width >= 680 && one.width <= 720 && one.beside && one.words && one.buttons, JSON.stringify(one));
+  for (const [step, name] of [[4, 'computer'], [5, 'autonomy'], [6, 'automations'], [7, 'first-task']]) {
+    await page.click(`#onb-steps [data-step="${step}"]`);
+    await page.waitForTimeout(120);
+    check(`  step ${step} plays ${name}.mp4`, (await clipState()).src === `/onboarding/en/${name}.mp4`);
+  }
+  await page.click('#onb-steps [data-step="1"]');
+  await page.waitForTimeout(400);
+
+  // A press on the full-size button opens the clip in the lightbox, over the guide, with controls.
+  check('  the full-size button is named', one.full === 'Watch the clip full size', one.full);
+  await page.click('#onb-media .onb__full');
+  await page.waitForSelector('.gallery.is-video video:not([hidden])');
+  await page.waitForTimeout(500);
+  const big = await page.evaluate(() => {
+    const root = document.querySelector('.gallery');
+    const v = /** @type {HTMLVideoElement} */ (root.querySelector('.gallery__video'));
+    const r = v.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return {
+      inGuide: root.parentElement?.id === 'onboarding',
+      top: root.matches(':popover-open'),
+      controls: v.controls,
+      sources: [...v.querySelectorAll('source')].map((x) => x.getAttribute('src')),
+      name: v.getAttribute('aria-label'),
+      dialog: root.getAttribute('aria-label'),
+      playing: !v.paused,
+      reachable: hit === v,
+      width: Math.round(r.width),
+      label: root.querySelector('.gallery__label').textContent,
+      tools: getComputedStyle(root.querySelector('.gallery__tools')).visibility,
+      small: /** @type {HTMLVideoElement} */ (document.getElementById('onb-video')).paused,
+      focus: document.activeElement?.className || '',
+    };
+  });
+  check('  it opens full size in the lightbox, over the guide and inside it, not behind it', big.inGuide && big.top && big.reachable && big.width > one.width, JSON.stringify(big));
+  check('  with the player\'s controls, the same file, the clip\'s name, playing; no words under it, no picture tools', big.controls && big.sources.join() === '/onboarding/en/search.mp4' && big.name === one.name && big.dialog === one.name && big.playing && big.label === '' && big.tools === 'hidden', JSON.stringify(big));
+  check('  the small one waits meanwhile, and focus is on Close', big.small && /gallery__close/.test(big.focus), JSON.stringify(big));
+  await page.keyboard.press('Tab');
+  check('  Tab reaches the player', await page.evaluate(() => document.activeElement?.classList.contains('gallery__video')));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  const back = await page.evaluate(() => ({
+    gallery: !!document.querySelector('.gallery')?.isConnected,
+    guide: /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).open,
+    focus: document.activeElement?.className || '',
+    playing: !(/** @type {HTMLVideoElement} */ (document.getElementById('onb-video')).paused),
+    step: document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step,
+  }));
+  check('  Escape closes the lightbox only: the guide stays on its step, focus back on the button, the clip playing again', !back.gallery && back.guide && back.step === '1' && /onb__full/.test(back.focus) && back.playing, JSON.stringify(back));
+  // A press on the clip itself opens it too; Close closes it.
+  await page.click('#onb-video');
+  await page.waitForSelector('.gallery.is-video');
+  await page.click('.gallery__close');
+  await page.waitForTimeout(250);
+  check('  a press on the clip itself opens it as well, and Close closes it', await page.evaluate(() => !document.querySelector('.gallery')?.isConnected && /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).open));
+  await shot('guide-clip-1280x900');
+
+  // A short laptop screen: the clip and the step's words both in view, the buttons too.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForTimeout(400);
+  const laptop = await clipState();
+  // How tall the app's 15 px text is in the guide's frame: the clip shows a 720-px-wide box of the app.
+  const text = Math.round((15 * laptop.width) / 720 * 10) / 10;
+  check(`1280×720: the clip (${laptop.width}×${laptop.height}) beside the step's words, both in view, the buttons too; text in it about ${text} px`, laptop.beside && laptop.words && laptop.buttons && laptop.width >= 640 && text >= 13.3, JSON.stringify(laptop));
+  await shot('guide-clip-1280x720');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  const phone = await clipState();
+  check('390 px wide: the step names whole, the clip across the sheet, the step\'s title and first words under it, in view',!phone.beside && phone.across && phone.words && phone.buttons && phone.tabs >= 28, JSON.stringify(phone));
+  await shot('guide-clip-390');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.evaluate(() => document.getElementById('onboarding').close());
+
+  // Reduced motion: the still frame and a Play button, here and full size.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+  await page.waitForSelector('#onboarding[open]');
+  await page.click('#onb-steps [data-step="4"]');
+  await page.waitForTimeout(600);
+  const calm = await page.evaluate(() => ({ paused: /** @type {HTMLVideoElement} */ (document.getElementById('onb-video')).paused, play: document.getElementById('onb-play').getAttribute('aria-label') }));
+  check('reduced motion: the guide\'s clip waits on its still frame, with Play', calm.paused && /Play/.test(calm.play || ''), JSON.stringify(calm));
+  await page.click('#onb-media .onb__full');
+  await page.waitForSelector('.gallery.is-video');
+  await page.waitForTimeout(400);
+  check('  and full size it waits too, its controls there to play it', await page.evaluate(() => { const v = /** @type {HTMLVideoElement} */ (document.querySelector('.gallery__video')); return v.paused && v.controls && /computer\.jpg$/.test(v.poster); }));
+  await page.keyboard.press('Escape');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.evaluate(() => document.getElementById('onboarding').close());
+
+  // A picture still opens as a picture: the clip's player stands aside, the tools come back.
+  await page.evaluate(async () => {
+    const { openGallery } = await import('/js/gallery.js');
+    openGallery([{ id: 'pic-1', src: '/onboarding/en/search.jpg', label: 'figure.png', name: 'figure.png' }], 0, document.getElementById('model-chip'));
+  });
+  await page.waitForTimeout(300);
+  const picture = await page.evaluate(() => {
+    const root = document.querySelector('.gallery');
+    return { img: !root.querySelector('.gallery__img').hidden, video: root.querySelector('.gallery__video').hidden, isVideo: root.classList.contains('is-video'), popover: root.hasAttribute('popover'), onBody: root.parentElement === document.body, tools: getComputedStyle(root.querySelector('.gallery__tools')).visibility, label: root.querySelector('.gallery__label').textContent, dialog: root.getAttribute('aria-label') };
+  });
+  check('a picture opened after a clip is a picture again: on the page, its tools and label back', picture.img && picture.video && !picture.isVideo && !picture.popover && picture.onBody && picture.tools === 'visible' && picture.label === 'figure.png' && picture.dialog === 'Pictures', JSON.stringify(picture));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
 }
 
 section('the guide: the models suggested, and nothing else to choose between');

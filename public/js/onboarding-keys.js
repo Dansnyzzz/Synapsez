@@ -5,6 +5,7 @@ import { hintText } from './key-hint.js';
 import { uncheckedNote } from './key-saved.js';
 import { CONNECTOR_BY_ID } from './connector-catalog.js';
 import { PROVIDER_FACTS, POSTER } from './provider-facts.js';
+import { openClip, FULL_ICON } from './gallery.js';
 
 const PLAY_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M6 4.5v11l9-5.5z" fill="currentColor"/></svg>';
 const PAUSE_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5.5 4.5h3v11h-3zM11.5 4.5h3v11h-3z" fill="currentColor"/></svg>';
@@ -116,9 +117,12 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
         </div>`;
     }
     const base = `/onboarding/keys/${guide.id}`;
+    // MP4 first (it plays on iOS Safari); the WebM recorded before it stays as the fallback
+    // until every provider's clip is recorded again as MP4 (scripts/record-keys.mjs).
     return `<div class="onbk__clip">
         <div class="onbk__video">
-          <video muted loop playsinline preload="metadata" poster="${base}.jpg" src="${base}.webm" width="${guide.width}" height="${guide.height}" aria-label="${escapeHtml(t('onb.keys.clipLabel', { provider: name }))}"></video>
+          <video muted loop playsinline preload="metadata" poster="${base}.jpg" width="${guide.width}" height="${guide.height}" aria-label="${escapeHtml(t('onb.keys.clipLabel', { provider: name }))}"><source src="${base}.mp4" type="video/mp4" /><source src="${base}.webm" type="video/webm" /></video>
+          <button type="button" class="onb__full" data-key-full aria-label="${escapeHtml(t('onb.video.full'))}" title="${escapeHtml(t('onb.video.full'))}">${FULL_ICON}</button>
           <button type="button" class="onb__play" data-key-play></button>
         </div>
       </div>`;
@@ -151,10 +155,26 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
     if (!video) return;
     video.addEventListener('play', paintPlay);
     video.addEventListener('pause', paintPlay);
-    // A clip that will not load leaves the words, which say everything.
-    video.addEventListener('error', () => {
-      video.closest('.onbk__clip')?.setAttribute('hidden', '');
-    });
+    // A clip that will not load leaves the words, which say everything. Its files are
+    // <source>s, whose errors are their own: heard on the way down, and the clip is gone
+    // only when the last has failed.
+    video.addEventListener(
+      'error',
+      () => {
+        if (video.networkState === video.NETWORK_NO_SOURCE || video.error) video.closest('.onbk__clip')?.setAttribute('hidden', '');
+      },
+      true,
+    );
+    // Full size, in the lightbox; this one waits, and carries on after.
+    const enlarge = () => {
+      const was = !video.paused;
+      video.pause();
+      openClip(video, /** @type {HTMLElement | null} */ (host?.querySelector('[data-key-full]')), () => {
+        if (was && !paused && video.isConnected) video.play().catch(() => paintPlay());
+      });
+    };
+    video.addEventListener('click', enlarge);
+    host?.querySelector('[data-key-full]')?.addEventListener('click', enlarge);
     if (!paused && !still()) video.play().catch(() => paintPlay());
     paintPlay();
   }

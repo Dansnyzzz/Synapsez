@@ -1,6 +1,7 @@
 import { t, applyI18n, currentLanguage } from './i18n.js';
 import { escapeHtml } from './markdown.js';
 import { createKeyGuide } from './onboarding-keys.js';
+import { openClip, FULL_ICON } from './gallery.js';
 
 /**
  * The seven-step guide a new account is shown once (rebuilt 2026-10-20, a step added 2026-11-16).
@@ -42,6 +43,10 @@ import { createKeyGuide } from './onboarding-keys.js';
 
 const TOTAL = 7;
 
+// Each watched step's clip (npm run onboarding:record), named for what it shows, so the
+// quick start and the docs can use the same files: public/onboarding/{vi,en}/<name>.mp4.
+const CLIPS = { 1: 'search', 4: 'computer', 5: 'autonomy', 6: 'automations', 7: 'first-task' };
+
 const PLAY_ICON =
   '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M6 4.5v11l9-5.5z" fill="currentColor"/></svg>';
 const PAUSE_ICON =
@@ -73,6 +78,13 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   const back = document.getElementById('onb-back');
   const next = document.getElementById('onb-next');
   const skip = document.getElementById('onb-skip');
+  // Full size, in the lightbox: made here rather than in the page, so a page still cached
+  // from before has the button too.
+  const full = document.createElement('button');
+  full.type = 'button';
+  full.className = 'onb__full';
+  full.innerHTML = FULL_ICON;
+  media.append(full);
 
   let step = 1;
   /** The person paused the clip: it stays paused from step to step until they play it. */
@@ -135,23 +147,43 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   /** This step's clip, in the interface's language; its still frame shows at once. */
   function paintMedia() {
     // Done here rather than watched, so there is nothing to show above them.
-    if (step === 2 || step === 3) {
+    if (!CLIPS[step]) {
       video.pause();
       media.hidden = true;
+      paintLayout();
       return;
     }
     const lang = currentLanguage() === 'vi' ? 'vi' : 'en';
-    const clip = `/onboarding/${lang}/step-${step}`;
+    const clip = `/onboarding/${lang}/${CLIPS[step]}`;
     media.hidden = broken.has(clip);
+    paintLayout();
     if (video.dataset.clip !== clip) {
       video.dataset.clip = clip;
       video.poster = `${clip}.jpg`;
-      video.src = `${clip}.webm`;
+      // H.264 in an MP4: it plays on iOS Safari too, where WebM does not reliably.
+      video.src = `${clip}.mp4`;
     }
     video.setAttribute('aria-label', t('onb.video.label', { title: t(`onb.${step}.title`) }));
+    full.setAttribute('aria-label', t('onb.video.full'));
+    full.title = t('onb.video.full');
     if (dialog.open && !paused && !still()) video.play().catch(() => paintPlay());
     else video.pause();
     paintPlay();
+  }
+
+  // A step with a clip sets it beside the words where the sheet is wide enough (app.css).
+  function paintLayout() {
+    dialog.querySelector('.onb')?.classList.toggle('has-clip', !media.hidden);
+  }
+
+  // The clip at full size, with its controls; this one waits, and carries on after.
+  function enlarge() {
+    if (media.hidden) return;
+    const was = !video.paused;
+    video.pause();
+    openClip(video, full, () => {
+      if (was && dialog.open && !paused) video.play().catch(() => paintPlay());
+    });
   }
 
   function paintPlay() {
@@ -300,7 +332,10 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   video.addEventListener('error', () => {
     if (video.dataset.clip) broken.add(video.dataset.clip);
     media.hidden = true;
+    paintLayout();
   });
+  video.addEventListener('click', enlarge);
+  full.addEventListener('click', enlarge);
   steps.addEventListener('scroll', fadeEdges, { passive: true });
   window.addEventListener('resize', fadeEdges);
   video.addEventListener('play', paintPlay);
@@ -330,8 +365,10 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
    * arrows went nowhere. A key pressed inside another dialog is that dialog's.
    */
   document.addEventListener('keydown', (event) => {
-    if (!dialog.open) return;
+    if (!dialog.open || event.defaultPrevented) return;
     const target = /** @type {HTMLElement} */ (event.target);
+    // A key pressed in the lightbox over the guide is the lightbox's (or its player's).
+    if (target.closest?.('.gallery')) return;
     const lost = target === document.body || target === document.documentElement;
     if (!lost && !dialog.contains(target)) return;
     if (target.closest?.('input, textarea, [contenteditable="true"]')) return;

@@ -3282,7 +3282,7 @@ section('the getting-started guide');
       named: document.querySelectorAll('#onb-steps [data-step]').length,
     };
   });
-  check('step 1 has its clip, in the interface language', clip.shown && /\/onboarding\/(vi|en)\/step-1\.webm$/.test(clip.src), JSON.stringify(clip));
+  check('step 1 has its clip, an MP4 in the interface language', clip.shown && /\/onboarding\/(vi|en)\/search\.mp4$/.test(clip.src), JSON.stringify(clip));
   check('  playing, with a way to pause it', clip.playing && /Pause|Tạm dừng/.test(clip.label), JSON.stringify(clip));
   check('  and all seven steps named across the top', clip.named === 7, `${clip.named}`);
   await page.click('#onb-play');

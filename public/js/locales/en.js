@@ -1645,6 +1645,7 @@ export const en = {
   'onb.video.pause': 'Pause video',
   'onb.video.play': 'Play video',
   'onb.video.label': 'Illustration: {title}',
+  'onb.video.full': 'Watch the clip full size',
 
   /* ── settings ──────────────────────────────────────────────────── */
   'settings.title': 'Settings',
