@@ -761,14 +761,25 @@ section('4. failures the model must act on, said so (I3, M6)');
   // reading is checked where it is made, and the tool's answer only for what it must never say.
   const { plainFailure } = await import('../server/tools/plainFailure.js');
   const DAY = "Quota exceeded for quota metric 'generate_content_free_tier_requests' and limit 'GenerateContent request limit per day'. limit: 0";
-  const spentDay = plainFailure(Object.assign(new Error(DAY), { name: 'ApiError', status: 429 }), { what: 'make the picture', tool: 'test' }).message;
-  check("a day's quota used reads as used, with no retry offered — not as busy", /allowance for this period is used/.test(spentDay) && !/too many requests|try again in a minute|try once more/i.test(spentDay), spentDay);
+  // A free-tier limit of 0 is no day to wait out: the model is not on the free tier at all (task-2c-addendum.md, D, LIVE).
+  const noFreeDay = plainFailure(Object.assign(new Error(DAY), { name: 'ApiError', status: 429 }), { what: 'make the picture', tool: 'test' }).message;
+  check('a free-tier limit of 0 reads as a key that needs billing, with no retry and no "later" — not as a day used', /on the free tier, which cannot do this/.test(noFreeDay) && /needs a key with billing on/.test(noFreeDay) && !/too many requests|try again in a minute|try once more|done later|allowance/i.test(noFreeDay), noFreeDay);
+  const spentDay = plainFailure(Object.assign(new Error(DAY.replace('limit: 0', 'limit: 20')), { name: 'ApiError', status: 429 }), { what: 'make the picture', tool: 'test' }).message;
+  check("  while a day's quota of 20 used reads as used, with no retry offered — not as busy", /allowance for this period is used/.test(spentDay) && !/too many requests|try again in a minute|try once more/i.test(spentDay), spentDay);
   const busyMinute = plainFailure(Object.assign(new Error('Resource has been exhausted (e.g. check quota).'), { name: 'ApiError', status: 429 }), { what: 'make the picture', tool: 'test' }).message;
   check('  while a 429 that says nothing of a day is busy', /too many requests at once/.test(busyMinute), busyMinute);
   await stubWeb({ 'generativelanguage.googleapis.com': asked(429, DAY) });
   const quota = await run('generate_image', { prompt: 'a cat on a roof' });
   scanResult("generate_image, a day's quota used", quota);
   check('  without the service\'s own words', !/Quota exceeded|googleapis|generate_content/i.test(quota.content), quota.content);
+  // LIVE, 2026-11-24 (task-2c-addendum.md, D): the image model with a free key, as Google refused it — the whole body.
+  const NOT_FREE = { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota, please check your plan and billing details.\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 0, model: gemini-3.1-flash-image, description: Generate content requests per day limit exceeded on Free Tier.\nPlease retry in 16h41m14.653024349s.', details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests', quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaDimensions: { location: 'global', model: 'gemini-3.1-flash-image' } }] }, { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '60074s' }] } };
+  await stubWeb({ 'generativelanguage.googleapis.com': () => json(NOT_FREE, 429) });
+  const notFree = await run('generate_image', { prompt: 'a cat on a roof' });
+  check('generate_image on a free key, whose image model is not on its free tier (LIVE): it needs billing on the key in Settings, said so, and not "later"', notFree.isError && /the key in Settings → Providers → Google Gemini is on the free tier, which cannot do this; it needs billing turned on/.test(notFree.content) && !/allowance|done later|16h|retry/i.test(notFree.content), notFree.content);
+  scanResult('generate_image on a free key', notFree);
+  const shared = plainFailure(Object.assign(new Error('429 limit: 0'), { status: 429, error: NOT_FREE }), { what: 'make the picture', keyAt: 'Settings → Providers → Google Gemini', tool: 'test' }).message;
+  check('  on the shared key: a key of their own with billing on, where it goes', /the shared key is on the free tier/.test(shared) && /add a key of their own with billing on in Settings → Providers → Google Gemini/.test(shared), shared);
 
   await stubWeb({ 'api.firecrawl.dev/v2/crawl': () => json({ success: false, error: 'Bad Request: includePaths[0] is not a valid regular expression' }, 400) });
   const badPaths = await run('site_pages', { op: 'crawl', url: `${base}/`, include_paths: ['blog/[('] });

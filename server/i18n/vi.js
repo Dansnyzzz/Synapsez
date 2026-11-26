@@ -676,6 +676,12 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Không thể {0}: hạn mức của kỳ này đã dùng hết, nên đừng thử lại lúc này{1}. Hãy nói với người dùng là có thể làm sau.",
   "Could not {0} just now. Try again in a moment{1}; if it fails again, tell the user it is unavailable right now.":
     "Vừa không thể {0}. Hãy thử lại sau giây lát{1}; nếu vẫn lỗi, hãy nói với người dùng là hiện chưa dùng được.",
+  "Could not {0}: the key in {1} is on the free tier, which cannot do this; it needs billing turned on for that key's project. Do not try again now; tell the user.":
+    "Không thể {0}: key trong {1} đang ở gói miễn phí, gói này không làm được việc này; cần bật thanh toán cho dự án của key đó. Đừng thử lại lúc này; hãy nói với người dùng.",
+  "Could not {0}: the shared key is on the free tier, which cannot do this. Do not try again now; tell the user they can add a key of their own with billing on in {1}.":
+    "Không thể {0}: key dùng chung đang ở gói miễn phí, gói này không làm được việc này. Đừng thử lại lúc này; hãy nói với người dùng là họ có thể thêm key riêng đã bật thanh toán trong {1}.",
+  "Could not {0}: the key it runs on is on the free tier, which cannot do this. Do not try again now; tell the user it needs a key with billing on.":
+    "Không thể {0}: key đang dùng ở gói miễn phí, gói này không làm được việc này. Đừng thử lại lúc này; hãy nói với người dùng là cần một key đã bật thanh toán.",
   "Could not {0}: the key in {1} was refused. Ask the user to check it there.":
     "Không thể {0}: key trong {1} bị từ chối. Hãy nhờ người dùng kiểm tra lại ở đó.",
   "Could not {0}: the request was refused as asked. Check {1} before trying again{2}.":

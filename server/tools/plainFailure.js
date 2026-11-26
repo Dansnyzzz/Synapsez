@@ -1,5 +1,6 @@
 import { log } from '../util/trace.js';
 import { redactSecrets } from '../redact.js';
+import { readGoogleError } from '../providers/googleErrors.js';
 
 // A service behind a tool failing, said to the model in words it can act on (owner, 2026-11-19).
 //
@@ -13,7 +14,8 @@ import { redactSecrets } from '../redact.js';
 // and law". It names the ability, never the service. `instead` is another way to get it done, as
 // an instruction: "use web_fetch on the pages instead". `args` names the arguments to check when
 // the request itself was refused. `ownKey`, for a call on the person's own key, names where that
-// key lives (Settings → Providers → …): they added it, so they can fix it.
+// key lives (Settings → Providers → …): they added it, so they can fix it. `keyAt`, where a key of their own would go, for a
+// call on the deployment's: what to say when only a key the person adds could do it.
 
 /** Whether an error came from a service behind a tool, rather than being one of this app's own sentences. */
 export function fromAService(err) {
@@ -52,6 +54,8 @@ function kindOf(err) {
   const limit = limitOf(err);
   if (limit === 'week' || limit === 'weekLater' || limit === 'day' || limit === 'dayLater') return 'spent';
   if (limit === 'overloaded') return 'busy';
+  // A model that is not on Google's free tier at all: its limit of 0 is no allowance to wait out (task-2c-addendum.md, D).
+  if (readGoogleError(err)?.why === 'billing') return 'billing';
   if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || /timed? ?out|aborted/i.test(said)) return 'slow';
   if (status === 402 || /per.?day|daily|limit:? ?0\b|credits?|payment|billing|insufficient/i.test(said)) return 'spent';
   if (status === 429 || /rate.?limit|too many requests|resource.?exhausted/i.test(said)) return 'busy';
@@ -64,9 +68,9 @@ function kindOf(err) {
  * The model's sentence for a service's failure, as an Error to throw; the original goes to the log.
  *
  * @param {any} err
- * @param {{ what: string, instead?: string, args?: string, ownKey?: string, tool?: string }} said
+ * @param {{ what: string, instead?: string, args?: string, ownKey?: string, keyAt?: string, tool?: string }} said
  */
-export function plainFailure(err, { what, instead = '', args = 'what was asked for', ownKey = '', tool = 'tool' }) {
+export function plainFailure(err, { what, instead = '', args = 'what was asked for', ownKey = '', keyAt = '', tool = 'tool' }) {
   log.warn(`${tool}: a service behind it failed`, {
     status: statusOf(err) || null,
     error: redactSecrets(String(err?.message || err || '')).text.slice(0, 300),
@@ -75,6 +79,9 @@ export function plainFailure(err, { what, instead = '', args = 'what was asked f
   const kind = kindOf(err);
   if (kind === 'slow') return new Error(`Could not ${what}: it did not answer in time. Try once more${or}.`);
   if (kind === 'busy') return new Error(`Could not ${what} right now: too many requests at once. Try again in a minute${or}.`);
+  if (kind === 'billing' && ownKey) return new Error(`Could not ${what}: the key in ${ownKey} is on the free tier, which cannot do this; it needs billing turned on for that key's project. Do not try again now; tell the user.`);
+  if (kind === 'billing' && keyAt) return new Error(`Could not ${what}: the shared key is on the free tier, which cannot do this. Do not try again now; tell the user they can add a key of their own with billing on in ${keyAt}.`);
+  if (kind === 'billing') return new Error(`Could not ${what}: the key it runs on is on the free tier, which cannot do this. Do not try again now; tell the user it needs a key with billing on.`);
   if (kind === 'spent') return new Error(`Could not ${what}: the allowance for this period is used, so do not try again now${or}. Tell the user it can be done later.`);
   if (kind === 'key' && ownKey) return new Error(`Could not ${what}: the key in ${ownKey} was refused. Ask the user to check it there.`);
   if (kind === 'refused') return new Error(`Could not ${what}: the request was refused as asked. Check ${args} before trying again${or}.`);

@@ -6,6 +6,10 @@ import { durationMs } from './registry.js';
 
 // A refusal's own body, `{ code, status, message, details }`, out of the message it travels in; null where there is none.
 export function googleError(err) {
+  // Its Interactions client (pictures) hands the body over parsed, with only Google's words in the message (seen with the
+  // SDK 2.20.0 against a stand-in, Task 2c).
+  const handed = err?.error?.error;
+  if (handed && typeof handed === 'object' && (Array.isArray(handed.details) || typeof handed.message === 'string')) return handed;
   let text = String(err?.message ?? '');
   for (let depth = 0; depth < 3; depth += 1) {
     const at = text.indexOf('{');
@@ -45,7 +49,7 @@ export function readGoogleError(err, asked = null) {
   const free = violations.filter((one) => /FreeTier/i.test(String(one?.quotaId ?? '')));
   // A limit of 0 on the free tier is no limit to wait out: the model is not on it at all. A zero is dropped from the JSON, so a
   // free-tier violation with no value says the same as the message's "limit: 0". On a paid metric it is a limit like any other.
-  const zero = String(said?.message ?? '').split('\n').some((line) => /\blimit:\s*0\b(?!\.\d)/.test(line) && /free[_ ]?tier/i.test(line));
+  const zero = String(said?.message ?? err?.message ?? '').split('\n').some((line) => /\blimit:\s*0\b(?!\.\d)/.test(line) && /free[_ ]?tier/i.test(line));
   if (zero || free.some((one) => !(Number(one.quotaValue) > 0))) return { kind: 'refused', why: 'billing' };
 
   const stated = ofType(said?.details, 'RetryInfo')[0]?.retryDelay ?? /Please retry in ([\d.hms]+)/.exec(String(said?.message ?? ''))?.[1]?.replace(/\.$/, '');

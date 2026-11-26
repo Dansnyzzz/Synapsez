@@ -3225,7 +3225,7 @@ async function generateImageTool({ prompt, name, aspect_ratio: aspectRatio, coun
   // model is told plainly (plainFailure.js). The Usage Policy refusal is this app's own sentence.
   const { images, usage, refusal } = await requestImages(ai, { model, prompt: text, count: wanted, aspectRatio }).catch((err) => {
     if (!fromAService(err)) throw err;
-    throw plainFailure(err, { what: 'make the picture', args: 'the description and the aspect ratio', ownKey: googleKey.shared ? '' : 'Settings → Providers → Google Gemini', tool: 'generate_image' });
+    throw plainFailure(err, { what: 'make the picture', args: 'the description and the aspect ratio', ownKey: googleKey.shared ? '' : 'Settings → Providers → Google Gemini', keyAt: 'Settings → Providers → Google Gemini', tool: 'generate_image' });
   });
 
   /*
