@@ -124,8 +124,8 @@ section('capture: a personal page is covered first, and its frames are never kep
           page.stopped += 1;
         },
       },
-      // The page's cover, as check() reads it: in place, on top, never found under anything.
-      evaluate: async () => ({ covered: true, onTop: true, below: [] }),
+      // The page's cover: it vouches for every moment, and finds nothing wrong now.
+      evaluate: async (fn) => (/vouch/.test(String(fn)) ? { ready: true, held: true, from: 0, to: Number.MAX_SAFE_INTEGER } : []),
       on: () => {},
       off: () => {},
       mainFrame: () => ({}),
@@ -179,12 +179,14 @@ section('capture: a personal page is covered first, and its frames are never kep
   check('every frame at another size is said plainly, with the sizes, not "no frames"', /2 at 80×50, none at 64×40/.test(said) && /display scaling/.test(said), said);
 }
 
-section('a personal page in Chrome: covered across a navigation, and over a dialog that opens later');
+section('a personal page in Chrome: nothing is written until the page vouches that its cover held');
 {
-  // Two pages showing a person's details; on the second, a dialog opens by itself with a key
-  // in it, as a provider's "your new key" dialog does. Every kept frame is then read back:
-  // where an email or a key is, the picture must be soft (no sharp edge between neighbouring
-  // pixels), while ordinary words beside them stay sharp, which shows the measure can tell.
+  // Pages showing a person's details: an email (blurred by name), a key under a box, and on
+  // the second page a dialog that opens by itself with keys in it, as a provider's "your new
+  // key" dialog does. Every written frame is read back: where an email or a key is, the
+  // picture must be soft (no sharp step between neighbouring pixels), while ordinary words
+  // beside them stay sharp, which shows the measure can tell. A square moves all the while,
+  // so frames keep coming.
   let chromium = null;
   try {
     ({ chromium } = await import('playwright-core'));
@@ -204,46 +206,32 @@ section('a personal page in Chrome: covered across a navigation, and over a dial
     console.log('  skipped: no Chrome, Edge or bundled Chromium to drive — this part needs a browser.');
   } else {
     const http = await import('node:http');
-    const body = (extra) => `<!doctype html><html><head><title>t</title></head><body style="margin:0;background:#fff;font:bold 22px Arial,sans-serif">
+    const BOX = { x: 30, y: 30, width: 260, height: 50 };
+    const body = (extra, head = '') => `<!doctype html><html><head><title>t</title>${head}</head><body style="margin:0;background:#fff;font:bold 22px Arial,sans-serif">
       <p class="email" style="position:absolute;left:20px;top:300px;margin:0">lan@example.com</p>
-      <p id="plain" style="position:absolute;left:360px;top:300px;margin:0">public words</p>${extra}
-      <div style="position:absolute;left:400px;top:360px;width:20px;height:20px;background:#08f;animation:m .8s linear infinite alternate"></div><style>@keyframes m{to{transform:translateX(120px)}}</style></body></html>`;
-    const pageB = body(`<dialog id="d" style="position:fixed;inset:auto;left:20px;top:20px;margin:0;width:560px;height:200px;border:0;padding:0;background:#fff">
+      <p id="plain" style="position:absolute;left:360px;top:300px;margin:0">public words</p>
+      <p id="k0" style="position:absolute;left:40px;top:40px;margin:0">rc_live_K3Y0</p>
+      <div style="position:absolute;left:400px;top:360px;width:20px;height:20px;background:#08f;animation:m .8s linear infinite alternate"></div>
+      <style>@keyframes m{to{transform:translateX(120px)}}</style>${extra}</body></html>`;
+    const pages = {
+      '/a': body(''),
+      '/b': body(`<dialog id="d" style="position:fixed;inset:auto;left:20px;top:20px;margin:0;width:560px;height:200px;border:0;padding:0;background:#fff">
         <p id="k1" style="position:absolute;left:20px;top:20px;margin:0">rc_live_K3Y1</p>
         <p class="secret" style="position:absolute;left:20px;top:130px;margin:0">sk-SECRET-2</p></dialog>
-      <script>setTimeout(() => { window.__openedAt = Date.now(); document.getElementById('d').showModal(); }, 400)</script>`);
+        <script>setTimeout(() => { window.__openedAt = Date.now(); document.getElementById('d').showModal(); }, 400)</script>`),
+    };
     // The second page comes slowly, as a real one does after a sign-in.
     const server = http.createServer((req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      setTimeout(() => res.end(req.url === '/b' ? pageB : body('')), req.url === '/b' ? 300 : 0);
+      setTimeout(() => res.end(pages[req.url] || pages['/a']), req.url === '/b' ? 300 : 0);
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
-    try {
-      const context = await browser.newContext({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
-      const page = await context.newPage();
-      await page.goto(`${base}/a`);
-      // The box lies where the dialog's key will be; the email and the second key are blurred by name.
-      const cover = await coverPage(page, { blur: ['.email', '.secret'], rects: [{ x: 30, y: 30, width: 260, height: 50 }] });
-      const capture = await startCapture(page, { width: 1280, height: 800, personal: true, cover });
-      await page.goto(`${base}/b`);
-      await page.waitForSelector('#d[open]');
-      await page.waitForTimeout(600);
-      const opened = await page.evaluate(() => window.__openedAt);
-      const frames = await capture.stop();
-      const report = await capture.check();
-      const where = await page.evaluate(() =>
-        Object.fromEntries(
-          ['.email', '#plain', '#k1', '.secret'].map((s) => {
-            const r = document.querySelector(s).getBoundingClientRect();
-            return [s, { x: r.x, y: r.y, width: r.width, height: r.height }];
-          }),
-        ),
-      );
-      // The sharpest step between two neighbouring pixels in each place, frame by frame.
-      const reader = await browser.newPage();
-      const sharpness = await reader.evaluate(
-        async ({ images, regions }) => {
+    // The sharpest step between two neighbouring pixels in each place, over every written frame.
+    const reader = await browser.newPage();
+    const sharpest = async (frames, regions) => {
+      const each = await reader.evaluate(
+        async ({ images, regions: places }) => {
           const out = [];
           for (const b64 of images) {
             const bitmap = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${b64}`)).blob());
@@ -251,7 +239,7 @@ section('a personal page in Chrome: covered across a navigation, and over a dial
             const g = canvas.getContext('2d');
             g.drawImage(bitmap, 0, 0);
             const one = {};
-            for (const [name, r] of Object.entries(regions)) {
+            for (const [name, r] of Object.entries(places)) {
               const [x, y, w, h] = [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 2));
               const { data } = g.getImageData(x, y, w, h);
               const lum = (k) => data[k] * 0.3 + data[k + 1] * 0.59 + data[k + 2] * 0.11;
@@ -263,47 +251,87 @@ section('a personal page in Chrome: covered across a navigation, and over a dial
           }
           return out;
         },
-        { images: frames.map((f) => fs.readFileSync(f.file).toString('base64')), regions: where },
+        { images: frames.map((f) => fs.readFileSync(f.file).toString('base64')), regions },
       );
-      await reader.close();
-      const worst = (name) => Math.max(0, ...sharpness.map((s) => s[name]));
-      const afterDialog = frames.filter((f) => f.t > opened).length;
-      check('frames were kept on the page navigated to, with its dialog open', frames.length > 3 && afterDialog > 0, `${frames.length} kept, ${afterDialog} with the dialog open`);
-      check('  the measure sees sharp words where nothing is covered', worst('#plain') >= 120, `sharpest step ${worst('#plain')}`);
-      check('  the email is blurred in every kept frame, after the navigation too', worst('.email') < 60, `sharpest step ${worst('.email')}`);
-      check('  the key in a dialog opened after the cover is under its box in every kept frame', worst('#k1') < 60, `sharpest step ${worst('#k1')}`);
-      check('  and the key blurred by name is blurred inside the dialog too', worst('.secret') < 60, `sharpest step ${worst('.secret')}`);
-      check('check() says the cover held: in place now, on top of the dialog, nothing kept from a navigation before it was', report.ok === true && report.covered === true && report.onTop === true && report.navigations >= 1 && report.keptInGaps === 0 && report.keptBefore === 0 && report.keptWhileBelow === 0, JSON.stringify(report));
-      // A page that hides a popover's opening from the document (it stops the event first):
-      // the 100 ms check finds it in the top layer, puts the boxes back on top, and flags the
-      // frames kept since the boxes were last known to be, so check() fails.
-      const again = await startCapture(page, { width: 1280, height: 800, personal: true, cover });
-      // Frames flowing first: a screencast's first frame can come after a quick catch, and a
-      // check with no frame in its window has nothing to flag.
-      await page.waitForTimeout(300);
-      await page.evaluate(() => {
-        window.addEventListener('beforetoggle', (event) => event.stopImmediatePropagation(), true);
-        const tip = document.createElement('div');
-        tip.setAttribute('popover', 'manual');
-        tip.textContent = 'rc_live_HIDDEN';
-        tip.style.cssText = 'position:fixed;inset:auto;left:40px;top:40px;margin:0;font:bold 22px Arial';
-        // Inside the open modal dialog: outside it, the page is inert and could not show it.
-        document.getElementById('d').append(tip);
-        tip.showPopover();
-      });
-      await page.waitForTimeout(400);
-      await again.stop();
-      const hidden = await again.check();
-      check('a top-layer element opened out of sight of the events is caught within 100 ms: the boxes go back on top, and the frames since fail check()', hidden.ok === false && hidden.onTop === true && hidden.keptWhileBelow > 0, JSON.stringify(hidden));
-      await again.discard();
-      // A page that drops the cover: check() must say so, not pass.
-      await page.evaluate(() => {
-        document.adoptedStyleSheets = [];
-      });
-      const bare = await capture.check();
-      check('  and fails when the cover is gone from the page', bare.ok === false && bare.covered === false, JSON.stringify(bare));
-      await context.close();
-      await capture.discard();
+      return Object.fromEntries(Object.keys(regions).map((name) => [name, Math.max(0, ...each.map((s) => s[name]))]));
+    };
+    const where = (page, selectors) =>
+      page.evaluate(
+        (names) =>
+          Object.fromEntries(
+            names.map((s) => {
+              const r = document.querySelector(s).getBoundingClientRect();
+              return [s, { x: r.x, y: r.y, width: r.width, height: r.height }];
+            }),
+          ),
+        selectors,
+      );
+    // One recording: a page opened at `start`, covered, captured while `act` runs.
+    const record = async (start, act, coverWith = { blur: ['.email', '.secret'], rects: [BOX] }) => {
+      const context = await browser.newContext({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
+      const page = await context.newPage();
+      await page.goto(`${base}${start}`);
+      const cover = await coverPage(page, coverWith);
+      const capture = await startCapture(page, { width: 1280, height: 800, personal: true, cover });
+      let thrown = null;
+      let frames = [];
+      let report = null;
+      let marks = {};
+      try {
+        await page.waitForTimeout(300);
+        marks = (await act(page)) || {};
+        frames = await capture.stop();
+      } catch (err) {
+        thrown = err;
+      }
+      report = await Promise.race([capture.check(), new Promise((r) => setTimeout(() => r(null), 3000))]);
+      return { page, context, capture, cover, frames, report, thrown, marks };
+    };
+    const done = async (run) => {
+      await run.context.close();
+      await run.capture.discard();
+    };
+    try {
+      {
+        // A clean recording across a navigation, with a dialog opening on the new page.
+        const run = await record('/a', async (page) => {
+          await page.goto(`${base}/b`);
+          await page.waitForSelector('#d[open]');
+          await page.waitForTimeout(600);
+          return { opened: await page.evaluate(() => window.__openedAt) };
+        });
+        const seen = await sharpest(run.frames, await where(run.page, ['.email', '#plain', '#k1', '.secret']));
+        const afterDialog = run.frames.filter((f) => f.t > run.marks.opened).length;
+        check('a clean recording: frames written on the page navigated to, with its dialog open', run.frames.length > 3 && afterDialog > 0, `${run.frames.length} written, ${afterDialog} with the dialog open`);
+        check('  the measure sees sharp words where nothing is covered', seen['#plain'] >= 120, `sharpest step ${seen['#plain']}`);
+        check('  in every written frame the email is blurred, the dialog\'s key under its box, the key named inside the dialog blurred', seen['.email'] < 60 && seen['#k1'] < 60 && seen['.secret'] < 60, JSON.stringify(seen));
+        check('  check() says it held, with nothing dropped for want of an answer', run.report?.ok === true && run.report.covered && run.report.broken.length === 0 && run.report.lost.overflow === 0 && run.report.lost.unconfirmed === 0 && run.report.navigations >= 1, JSON.stringify(run.report));
+        await done(run);
+      }
+      {
+        // The page drops the adopted sheet mid-recording.
+        const run = await record('/a', async (page) => {
+          await page.evaluate(() => {
+            document.adoptedStyleSheets = [];
+          });
+          await page.waitForTimeout(500);
+        });
+        const seen = await sharpest(run.frames, await where(run.page, ['.email', '#plain']));
+        check('the page drops the blur sheet: no written frame shows the email sharp', run.frames.length > 0 && seen['.email'] < 60 && seen['#plain'] >= 120, JSON.stringify({ frames: run.frames.length, ...seen }));
+        check('  check() says the sheet was dropped, the cover was put back, and the frames since were not written', run.report?.ok === false && run.report.covered === true && run.report.broken.some((b) => b.reasons.includes('the blur sheet was dropped')) && run.report.lost.broken > 0, JSON.stringify(run.report));
+        await done(run);
+      }
+      {
+        // The page hides a box mid-recording.
+        const run = await record('/a', async (page) => {
+          await page.evaluate(() => document.querySelector('.clip-cover-box').style.setProperty('opacity', '0', 'important'));
+          await page.waitForTimeout(500);
+        });
+        const seen = await sharpest(run.frames, await where(run.page, ['#k0', '#plain']));
+        check('the page hides a box: no written frame shows what is under it sharp', run.frames.length > 0 && seen['#k0'] < 60, JSON.stringify({ frames: run.frames.length, ...seen }));
+        check('  check() says a box was hidden, and nothing from then on was written', run.report?.ok === false && run.report.broken.some((b) => b.reasons.includes('a box is hidden or changed by the page')) && run.report.lost.broken > 0, JSON.stringify(run.report));
+        await done(run);
+      }
     } finally {
       server.close();
       await browser.close();
