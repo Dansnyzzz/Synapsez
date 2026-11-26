@@ -28,6 +28,21 @@ const LIBRARY_SHAPE_SETTING = 'model_library_shape';
 /** OrcaRouter's free tier as last published: the requests a day each lifetime spend unlocks. */
 export const ORCA_FREE_SETTING = 'orcarouter_free_package';
 
+// The free package as kept, held a few minutes in this instance: the same for everyone, published, and written once a day by the
+// refresh below, while the provider layer asks after it on every free OrcaRouter call of every step (review, item 4). Forgotten when
+// it is written here. A read that fails is not held.
+const FREE_PACKAGE_MS = 5 * 60_000;
+let freePackageHeld = null;
+export async function orcaFreePackage(now = Date.now()) {
+  if (freePackageHeld && freePackageHeld.until > now) return freePackageHeld.pack;
+  const pack = await getStore().getSetting(ORCA_FREE_SETTING);
+  freePackageHeld = { until: now + FREE_PACKAGE_MS, pack: pack ?? null };
+  return freePackageHeld.pack;
+}
+export const forgetOrcaFreePackage = () => {
+  freePackageHeld = null;
+};
+
 /**
  * The hour, on each person's own clock, by which the library is expected to be
  * fresh. The cron runs once a day on UTC; this is what makes "today's list"
@@ -522,7 +537,10 @@ export async function refreshLibrary() {
   // Only asked when OrcaRouter's own list answered: there is nothing to add to otherwise.
   const orca = listOf('orcarouter') ? await orcaSources(providerEntry('orcarouter').models) : null;
   const freePackage = orca?.freePackage ? readFreePackage(orca.freePackage) : null;
-  if (freePackage) await getStore().setSetting(ORCA_FREE_SETTING, freePackage);
+  if (freePackage) {
+    await getStore().setSetting(ORCA_FREE_SETTING, freePackage);
+    forgetOrcaFreePackage();
+  }
 
   /** @type {any[]} */
   const settled = lists.map((list, i) => {

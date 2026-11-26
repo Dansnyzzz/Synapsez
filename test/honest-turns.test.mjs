@@ -2342,6 +2342,8 @@ section('OrcaRouter: a free model with a ladder of its own is a pot of its own (
   check('the live free package reads as the common ladder, and hy4-preview\'s own', same(pack, { tiers: [{ minPaidUsd: 0, rpm: 10, rpd: 50 }, { minPaidUsd: 20, rpm: 20, rpd: 800 }], models: { 'tencent/hy4-preview-free': [{ minPaidUsd: 0, rpm: 50, rpd: 250 }, { minPaidUsd: 20, rpm: 100, rpd: 4000 }] } }), JSON.stringify(pack));
   check('  a daily_limit and minute_limit of 0 is no limit of its own, not none left: those models share the common ladder', Object.keys(pack?.models || {}).length === 1 && !('tencent/hy3-free' in (pack?.models || {})));
   await store.setSetting(ORCA_FREE_SETTING, pack);
+  // Written here by hand, not by the refresh, which forgets what the instance held of it.
+  (await import('../server/models.js')).forgetOrcaFreePackage?.();
 
   const HY4 = 'tencent/hy4-preview-free';
   const COMMON = 'deepseek/deepseek-v4-flash-free';
@@ -2402,6 +2404,24 @@ section('OrcaRouter: a free model with a ladder of its own is a pot of its own (
     const wallet = async () => new Response(JSON.stringify({ object: 'billing_subscription', hard_limit_usd: 0 }), { status: 200 });
     const free = (await usageReport(user, { fetchImpl: wallet, part: 'limits' })).free?.orcarouter;
     check('the free-tier counter: the common pot counts its own models, and hy4-preview is counted on its own ladder', free?.used === 3 && free.models?.length === 1 && free.models[0].id === `orcarouter/${HY4}` && free.models[0].used === 2 && same(free.tiers?.map((t) => [t.minPaidUsd, t.rpm, t.rpd]), [[0, 10, 50], [20, 20, 800]]), JSON.stringify(free));
+
+    // Review item 4: the package is asked of the database once in a while, not on every free call of every step.
+    const realGet = store.getSetting.bind(store);
+    let reads = 0;
+    store.getSetting = async (name, ...rest) => {
+      if (name === ORCA_FREE_SETTING) reads += 1;
+      return realGet(name, ...rest);
+    };
+    try {
+      const steady = await newUser({ orcarouter: KEYS.orcarouter });
+      for (let i = 0; i < 3; i += 1) await ask(steady, HY4, { text: 'Again.' });
+      check('three free calls on OrcaRouter read the free package from the database once at most', reads <= 1, String(reads));
+      (await import('../server/models.js')).forgetOrcaFreePackage?.();
+      await ask(steady, HY4, { text: 'Again.' });
+      check('  and again once it is forgotten, as the refresh does when it writes a new one', reads >= 1 && reads <= 2, String(reads));
+    } finally {
+      store.getSetting = realGet;
+    }
   } finally {
     restore();
   }

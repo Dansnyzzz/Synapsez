@@ -33,8 +33,7 @@ import { createShield } from '../deidentify.js';
 import { stealthRefusal, isStealthModel } from '../dataRoute.js';
 import { signingRoot } from '../secrets.js';
 import { learnGeminiQuota, noteOutcome } from '../providerOutcomes.js';
-import { getStore } from '../store/index.js';
-import { ORCA_FREE_SETTING } from '../models.js';
+import { orcaFreePackage } from '../models.js';
 
 // OrcaRouter's headers, cost header and all (registry.js); scripts/orca-probe.mjs and its suite ask for them by this name.
 export const orcaHeaders = () => providerEntry('orcarouter').headers();
@@ -60,7 +59,7 @@ async function ownFreePot(provider, model) {
   // A package that cannot be read says nothing: the model shares the common pot, as before.
   let pack = null;
   try {
-    pack = await getStore().getSetting(ORCA_FREE_SETTING);
+    pack = await orcaFreePackage();
   } catch {
     return false;
   }
