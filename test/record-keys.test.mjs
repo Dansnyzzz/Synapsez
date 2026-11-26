@@ -244,9 +244,16 @@ $('ok').onclick = async () => {
   $('made').hidden = false;
   window.__keyShownAt = Date.now();
 };
-$('copy').onclick = () => {
-  navigator.clipboard?.writeText($('key').textContent).catch(() => {});
+$('copy').onclick = async () => {
   ${s.breakOnCopy ? 'document.adoptedStyleSheets = [];' : ''}
+  const wrote = await (navigator.clipboard ? navigator.clipboard.writeText($('key').textContent).then(() => 'ok', () => 'refused') : 'none');
+  const area = document.createElement('textarea');
+  area.value = $('key').textContent;
+  document.body.append(area);
+  area.select();
+  const exec = document.execCommand('copy');
+  area.remove();
+  window.__copied = wrote + ' ' + exec;
 };
 let doomed = null;
 (async () => {
@@ -490,6 +497,12 @@ $('no').onclick = () => $('c').close();
         // ── a clean recording: signed in by hand, every step by itself ──
         const out = path.join(scratch, 'out');
         const { state, context } = await site({ signedIn: false });
+        // What the clipboard holds before: the Copy press must not change it.
+        await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: FIX });
+        const pad = await context.newPage();
+        await pad.goto(`${FIX}/keys`);
+        await pad.evaluate(() => navigator.clipboard.writeText('sentinel-before'));
+        await pad.close();
         const t = talk();
         const seen = {};
         const result = await R.recordProvider(context, provider(), {
@@ -530,10 +543,15 @@ $('no').onclick = () => $('c').close();
             seen.rawPage = await sharpest(frames.map((f) => f.file), page0);
             seen.rawDialog = await sharpest(frames.filter((f) => f.t > shownAt + 150).map((f) => f.file), inDialog);
             seen.afterKey = frames.filter((f) => f.t > shownAt + 150).length;
+            seen.copied = await page.evaluate(() => window.__copied);
           },
         });
+        const after = await context.newPage();
+        await after.goto(`${FIX}/keys`);
+        const clipboard = await after.evaluate(() => navigator.clipboard.readText()).catch((err) => `unread: ${err.message}`);
         await context.close();
         const files = fs.existsSync(out) ? fs.readdirSync(out).sort() : [];
+        check('the Copy press is answered as done, both ways a site copies, and the clipboard keeps what it held', seen.copied === 'ok true' && clipboard === 'sentinel-before', `the page saw "${seen.copied}"; the clipboard ${clipboard === 'sentinel-before' ? 'kept what it held' : state.made.includes(clipboard) ? 'held the new key' : 'held something else'}`);
         console.log(`  clean run: ${seen.count} frames written, ${seen.raw?.toFixed(1)} s recorded → ${result.seconds} s, ${seen.fast?.toFixed(1)} s at 4×; ${result.why || 'kept'}`);
         check('signed out: it asks the owner to sign in, in those words, and waits; nothing else is asked', t.asked.length === 1 && t.asked[0] === 'Sign in to Fixture in this window, then press Enter here (or type skip and press Enter to leave Fixture out; if the site will not let you sign in here, sign in first with npm run keys:signin, then run this again).', JSON.stringify(t.asked));
         check('a clean recording is kept: the clip and its poster, and clips.json', result.kept === true && JSON.stringify(files) === '["clips.json","fixture.jpg","fixture.mp4"]', `${result.why || ''} ${files.join(' ')}`);

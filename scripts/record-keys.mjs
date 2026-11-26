@@ -30,7 +30,8 @@
 //     frame's time and the kind of match.
 //   - The key the run makes is named ephapse-guide-<date> and deleted once its provider is
 //     recorded, where the site lets it; else the run says which to delete by hand. Its value
-//     is never read: no clipboard, no text of the key's field. On CoArena, a POST to its
+//     is never read: no clipboard, no text of the key's field, and the page's own Copy writes
+//     nothing to the clipboard (NO_CLIPBOARD). On CoArena, a POST to its
 //     /limits/requests (a request for higher limits) is stopped in every tab of the window while
 //     it is recorded. A request a service worker makes passes a route unseen, so the window
 //     blocks service workers.
@@ -491,6 +492,31 @@ const HAND = () => {
   else document.addEventListener('DOMContentLoaded', start, { once: true });
 };
 
+// The new key stays off the system's clipboard, where clipboard history or sync would keep a
+// live key: on the recording's page the page's own copy calls (the Clipboard API, and the old
+// execCommand('copy') and ('cut')) answer as if they had worked and write nothing, so its
+// "Copied" still shows. Pinned on the prototypes before the page's own scripts run, so a page
+// cannot have taken the real ones first.
+const NO_CLIPBOARD = () => {
+  const w = /** @type {any} */ (window);
+  const pin = (target, key, value) => {
+    try {
+      Object.defineProperty(target, key, { value, configurable: false, writable: false });
+    } catch {
+      /* pinned already, in this document */
+    }
+  };
+  const done = () => Promise.resolve();
+  if (w.Clipboard?.prototype) {
+    pin(w.Clipboard.prototype, 'writeText', done);
+    pin(w.Clipboard.prototype, 'write', done);
+  }
+  const exec = w.Document.prototype.execCommand;
+  pin(w.Document.prototype, 'execCommand', function execCommand(command, ...rest) {
+    return /^(copy|cut)$/i.test(String(command)) ? true : exec.call(this, command, ...rest);
+  });
+};
+
 // ── the camera and the moments ───────────────────────────────────────
 //
 // As the step clips have it (record-onboarding.mjs): key moments play at 1× with their beats,
@@ -782,6 +808,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
   const name = keyName(date);
   const result = { id: provider.id, kept: false, why: null, findings: [], key: 'none', seconds: 0 };
   const page = await context.newPage();
+  await page.addInitScript(NO_CLIPBOARD);
   const walk = { page, provider, name, ask, say, size, rec: recorder(size, box), readyMs, findMs, mouse: null, made: false, listening: false };
   let capture = null;
   let unguard = null;
@@ -971,7 +998,7 @@ async function main() {
   const labels = ids.map((id) => PROVIDERS[id].label);
   console.log(`Recording the key clips for ${labels.join(', ')}.`);
   console.log(`Sign in first with npm run keys:signin, if you have not: it opens an ordinary Chrome on the recording's profile, where Google lets you sign in; the recording's own window is one a script runs, and Google refuses it.`);
-  console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName(date)}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press puts the new key on your clipboard, as it would by hand; the key is deleted at the end.`);
+  console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName(date)}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
   console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')})${forbid.length ? `, with ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}.`);
 
   let context = null;
