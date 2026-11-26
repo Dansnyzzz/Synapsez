@@ -33,6 +33,8 @@ export const CAPTURE_ARGS = [`--force-device-scale-factor=${CAPTURE_SCALE}`];
 // Start keeping every frame the page draws, as JPEG files with the time each was drawn.
 // The browser must be launched with CAPTURE_ARGS and the context given
 // `deviceScaleFactor: CAPTURE_SCALE`. `stop()` resolves to the frames once all are written.
+// A frame of another size is dropped: a clipped `page.screenshot` sends a few of its own
+// through the screencast, and one would stop the encode.
 export async function startCapture(page, { width, height, quality = 92, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-frames-')) }) {
   const frames = [];
   const writes = [];
@@ -40,6 +42,8 @@ export async function startCapture(page, { width, height, quality = 92, dir = fs
     size: { width, height },
     quality,
     onFrame: ({ data, timestamp }) => {
+      const drawn = jpegSize(data);
+      if (drawn && (drawn.width !== width || drawn.height !== height)) return;
       const file = path.join(dir, `${String(frames.length).padStart(6, '0')}.jpg`);
       frames.push({ file, t: timestamp });
       writes.push(fs.promises.writeFile(file, data));
@@ -75,11 +79,23 @@ export function writeConcat(frames, from, to, file) {
   return file;
 }
 
+// The poster: the frame showing at `t` (the frames' clock), cut to `rect` (the frames'
+// pixels), so it is the clip's own picture at its own size.
+export function posterFrom(frames, t, rect, outJpg, { ffmpeg = findFfmpeg(), quality = 2 } = {}) {
+  const frame = frames.filter((f) => f.t <= t).at(-1) || frames[0];
+  if (!frame) throw new Error('No frame to take the poster from.');
+  const run = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', frame.file, '-vf', `crop=${rect.width}:${rect.height}:${rect.x}:${rect.y}`, '-q:v', String(quality), path.resolve(outJpg)], { encoding: 'utf8' });
+  if (run.status !== 0) throw new Error(`ffmpeg could not make the poster: ${String(run.stderr).slice(-400)}`);
+  return outJpg;
+}
+
 // ── pacing ───────────────────────────────────────────────────────────
 //
 // `events` in any order; the first and last mark where the recording starts and ends.
 // A `key` event may carry `ms`, for a moment that lasts (the levels of a menu read out).
-// Returns segments end to end, `{ from, to, speed }` in recording ms.
+// Returns segments end to end, `{ from, to, speed, kind }` in recording ms; `kind` says
+// what each is ('key', 'ramp', 'fast' or 'cut'), so the mark can say the speed the clip
+// runs at rather than one a ramp passes through.
 //
 // Beyond the four the brief names: `rampMs` (recording time each join takes, in
 // `rampSteps` equal steps) and `minFastMs` (a run between two beats shorter than this
@@ -138,16 +154,16 @@ export function pacedSegments(events, { keyHoldMs = 600, fast = 4, maxPauseMs = 
   for (const p of pieces) if (p.kind === 'fast' && p.to - p.from < minFastMs) p.kind = 'key';
 
   const out = [];
-  const push = (from, to, speed) => {
+  const push = (from, to, speed, kind) => {
     if (to <= from) return;
     const last = out.at(-1);
-    if (last && last.speed === speed && last.to === from) last.to = to;
-    else out.push({ from, to, speed });
+    if (last && last.speed === speed && last.kind === kind && last.to === from) last.to = to;
+    else out.push({ from, to, speed, kind });
   };
   const steps = (n) => Array.from({ length: n }, (_, i) => 1 + ((fast - 1) * (i + 1)) / (n + 1));
   pieces.forEach((p, i) => {
-    if (p.kind === 'key') return push(p.from, p.to, 1);
-    if (p.kind === 'pause') return push(p.from, p.to, (p.to - p.from) / cutPauseToMs);
+    if (p.kind === 'key') return push(p.from, p.to, 1, 'key');
+    if (p.kind === 'pause') return push(p.from, p.to, (p.to - p.from) / cutPauseToMs, 'cut');
     // A ramp only where it meets 1×: a still pause shows no change of speed.
     const rampIn = pieces[i - 1]?.kind === 'key';
     const rampOut = pieces[i + 1]?.kind === 'key';
@@ -156,13 +172,13 @@ export function pacedSegments(events, { keyHoldMs = 600, fast = 4, maxPauseMs = 
     const step = ramp / rampSteps;
     let at = p.from;
     if (rampIn) {
-      for (const speed of steps(rampSteps)) push(at, (at += step), speed);
+      for (const speed of steps(rampSteps)) push(at, (at += step), speed, 'ramp');
     }
     const until = rampOut ? p.to - ramp : p.to;
-    push(at, until, fast);
+    push(at, until, fast, 'fast');
     at = Math.max(at, until);
     if (rampOut) {
-      for (const speed of steps(rampSteps).reverse()) push(at, (at = Math.min(p.to, at + step)), speed);
+      for (const speed of steps(rampSteps).reverse()) push(at, (at = Math.min(p.to, at + step)), speed, 'ramp');
     }
   });
   // Floating steps can leave the last edge a hair short of the end.
@@ -185,24 +201,25 @@ export function toOutputMs(segments, t) {
 
 // When the "4×" mark shows, in the clip's seconds, and what it says: wherever the clip
 // runs at twice its speed or more, unless only for a blink (a cut wait between two key
-// moments), and the speed it mostly runs at there.
+// moments). It says the speed of the fast stretches (`kind: 'fast'`), not one a ramp
+// passes through or a cut wait's; for segments made elsewhere, the fastest that is not a cut.
 export function badgeTimes(segments, { minMs = 400 } = {}) {
   const spans = [];
-  const time = new Map();
   let at = 0;
   for (const s of segments) {
     const lasts = (s.to - s.from) / s.speed;
     if (s.speed >= 2) {
-      time.set(s.speed, (time.get(s.speed) || 0) + lasts);
       const last = spans.at(-1);
       if (last && Math.abs(last[1] - at) < 1e-6) last[1] = at + lasts;
       else spans.push([at, at + lasts]);
     }
     at += lasts;
   }
-  const mostly = [...time.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || 1;
+  const fast = segments.filter((s) => s.kind === 'fast').map((s) => s.speed);
+  const other = segments.filter((s) => s.kind !== 'cut' && s.speed >= 2).map((s) => s.speed);
+  const speed = Math.max(...(fast.length ? fast : other.length ? other : segments.map((s) => s.speed)));
   return {
-    text: `${Number(mostly.toFixed(1))}×`,
+    text: `${Number(speed.toFixed(1))}×`,
     spans: spans.filter(([a, b]) => b - a >= minMs).map(([a, b]) => [a / 1000, b / 1000]),
   };
 }

@@ -67,6 +67,10 @@ section('pacing: what matters at 1×, the rest at 4×');
   const unsorted = pacedSegments([...events].reverse());
   check('the log may come in any order', show(unsorted) === show(segments));
   const badge = badgeTimes(segments);
+  check('the segments say what each is: a key moment, a ramp, the fast stretch, a cut wait', segments.every((s) => ({ key: s.speed === 1, ramp: s.speed > 1 && s.speed < 4, fast: s.speed === 4, cut: s.speed > 4 })[s.kind]) && ['key', 'ramp', 'fast', 'cut'].every((k) => segments.some((s) => s.kind === k)), show(segments));
+  // A run of short fast stretches spends more time in its ramps than at 4×: the mark still says 4×.
+  const brisk = pacedSegments([{ t: 0, kind: 'key' }, { t: 2200, kind: 'key' }, { t: 4400, kind: 'key' }, { t: 5000, kind: 'idle' }]);
+  check('  the mark says the speed of the fast stretches, not of a ramp', badgeTimes(brisk).text === '4×', `${badgeTimes(brisk).text} · ${show(brisk)}`);
   check('the 4× mark is shown only while sped up, never during a key moment', badge.text === '4×' && badge.spans.length > 0 && badge.spans.every(([a, b]) => b > a && [3000, 8000, 13000].every((key) => { const k = toOutputMs(segments, key) / 1000; return k < a || k > b; })), JSON.stringify(badge));
 }
 
