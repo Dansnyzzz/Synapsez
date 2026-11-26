@@ -6489,7 +6489,8 @@ function fillSettings() {
         const label = status.own ? (keys.length > 1 ? t('keys.count', { n: keys.length }) : t('keys.yours')) : status.shared ? t('keys.shared') : t('keys.notSet');
         // The table's providers by their facts (provider-facts.js), the first-party ones here.
         const site = FACT_OF.get(key)?.site || { google: 'gemini.google.com', anthropic: 'anthropic.com', openai: 'openai.com' }[key] || '';
-        const own = FACT_OF.get(key)?.note;
+        // A Google key of their own: with billing on, its project pays for grounding past Google's monthly allowance (Task 2c).
+        const own = FACT_OF.get(key)?.note ?? (status.own && key === 'google' ? 'keys.googleBills' : null);
         const note = own ? t(own) : keys.length > 1 ? t('keys.triedInOrder') : keys.length ? t('keys.addFallback') : '';
         return `
         <section class="pcard pcard--${standing}" id="pcard-${escapeHtml(key)}" aria-labelledby="pcard-${escapeHtml(key)}-name">

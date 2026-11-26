@@ -527,6 +527,11 @@ section('the browser\'s lists follow the table');
     const words = (id) => [`providers.about.${id}`, `onb.keys.about.${id}`, ...entry(id).guide.steps.map((step) => `onb.keys.step.${step}.${id}`)];
     const missing = ids().flatMap((id) => words(id)).filter((key) => !vi[key] || !en[key]);
     check('every provider\'s card and guide has its words in both languages', missing.length === 0, missing.join(', '));
+    // Google's card no longer promises a free tier on every key without saying what it leaves out (Task 2c, Step 6; DOCS, read
+    // 2026-11-23 in provider-docs-2026-11-23.md: Pro models, image generation and grounding are not on the free tier).
+    const about = { en: en['providers.about.google'] || '', vi: vi['providers.about.google'] || '' };
+    check('Google\'s card says what a key without billing leaves out, in both languages', /without billing/.test(about.en) && /Pro models/.test(about.en) && /making pictures/.test(about.en) && /Google Search/.test(about.en) && !/every key has/.test(about.en) && /chưa bật thanh toán/.test(about.vi) && /model Pro/.test(about.vi) && /tạo ảnh/.test(about.vi) && /Google Search/.test(about.vi) && !/key nào cũng có/.test(about.vi), JSON.stringify(about));
+    check('  and beside a Google key of their own, that grounding past Google\'s monthly allowance is billed to its project', /billed to this key’s project/.test(en['keys.googleBills'] || '') && /tính tiền vào dự án của key này/.test(vi['keys.googleBills'] || '') && /FACT_OF\.get\(key\)\?\.note \?\? \(status\.own && key === 'google' \? 'keys\.googleBills' : null\)/.test(read('../public/js/app.js')));
   }
 }
 
