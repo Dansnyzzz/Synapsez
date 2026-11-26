@@ -475,7 +475,7 @@ async function press(page, rec, selector, { click = true, key = true, before = 3
 async function typeAsk(page, rec, text) {
   await page.locator('#input').click();
   rec.mark('type');
-  await page.keyboard.type(text, { delay: 38 });
+  await page.keyboard.type(text, { delay: 32 });
 }
 
 // ── conversations drawn by the app's own renderer ───────────────────
@@ -627,7 +627,7 @@ const SCENES = {
         },
         { title: words.title4, python: words.python4, result: pythonResult(words.printed4, assets.chart), between: words.between4, after: words.after4, chart: assets.chart, shots: assets.shots },
       );
-      await page.waitForTimeout(1300);
+      await page.waitForTimeout(1000);
       rec.still();
       await page.waitForTimeout(300);
     },
@@ -677,7 +677,15 @@ const SCENES = {
       await rec.zoom({ ...(await page.locator('#main').boundingBox()), height: BOX.height }, { align: 'top', margin: 0 });
       await press(page, rec, '[data-auto-tab="scheduled"]', { key: false });
       await page.waitForTimeout(1200);
-      await rec.zoom({ ...(await page.locator('#main').boundingBox()), height: BOX.height }, { align: 'top', margin: 0 });
+      // The tabs down to the bottom of the task's row: the row whole, its schedule with it.
+      const scheduled = await page.evaluate(() => {
+        const main = document.getElementById('main').getBoundingClientRect();
+        const tabs = document.querySelector('[data-auto-tab="scheduled"]').getBoundingClientRect();
+        const row = document.querySelector('#main .task.autorow').getBoundingClientRect();
+        // Inset by the margin zoom adds, so the box is the middle column exactly.
+        return { x: main.x + 12, y: tabs.y, width: main.width - 24, height: row.bottom - tabs.y };
+      });
+      await rec.zoom(scheduled, { align: 'bottom', fit: true });
       rec.mark('key', { before: 200, after: 1900 });
       await page.waitForTimeout(1000);
       rec.still();
@@ -754,7 +762,7 @@ const SCENES = {
         },
         { results: searchResult(COPY[lang].results6), answer: COPY[lang].answer6 },
       );
-      await page.waitForTimeout(1300);
+      await page.waitForTimeout(1000);
       rec.still();
       await page.waitForTimeout(500);
     },
@@ -792,6 +800,9 @@ async function record(lang, name, assets) {
   await page.waitForSelector('#model-chip', { state: 'visible' });
   await page.waitForTimeout(1000);
   await addPointer(page);
+  // Headless Chrome checks English spelling, and underlined every Vietnamese word typed
+  // into the box in red: a recording machine's dictionary, not the app.
+  await page.evaluate(() => document.getElementById('input')?.setAttribute('spellcheck', 'false'));
   const capture = await startCapture(page, { width: SIZE.width * CAPTURE_SCALE, height: SIZE.height * CAPTURE_SCALE, quality: 92 });
   const dates = watchDates(page, rec);
   try {
