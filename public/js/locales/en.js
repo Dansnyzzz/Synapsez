@@ -2251,6 +2251,8 @@ export const en = {
   'usage.nothingThisDay': 'No requests that day.',
   'usage.gemini.limitsTitle': 'Limits by model',
   'usage.gemini.limitsHint': 'Limits apply to the project, not the key. RPM and TPM are the busiest minute Ephapse counted in 28 days, beside the free tier\'s limit where it is known. The project\'s exact figures are in AI Studio.',
+  'usage.gemini.limitsRead': "The free tier's limits as AI Studio showed them on {date}, for a key without billing.",
+  'usage.gemini.limitsStated': "{model}: Google's own figure, from its refusal on {date}.",
   'usage.gemini.openLimits': 'See limits in AI Studio',
   'usage.gemini.openUsage': 'See usage in AI Studio',
   'usage.detail.model': 'Model',

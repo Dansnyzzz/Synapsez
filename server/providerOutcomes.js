@@ -1,6 +1,7 @@
 import { getStore } from './store/index.js';
 import { log } from './util/trace.js';
-import { setKeyMeta } from './settings.js';
+import { setKeyMeta, keyEntries } from './settings.js';
+import { googleError } from './providers/googleErrors.js';
 
 /**
  * What a provider answered when it did not answer (owner, 2026-11-06).
@@ -57,10 +58,41 @@ export function readGeminiQuota(failure) {
  *
  * @param {string} userId @param {string} key @param {any} failure
  */
-export async function learnGeminiQuota(userId, key, failure) {
+export async function learnGeminiQuota(userId, key, failure, now = new Date()) {
   const quota = readGeminiQuota(failure);
-  if (!quota?.perDay || !quota.freeTier) return;
-  await setKeyMeta(userId, 'google', key, { freePerDay: quota.perDay }).catch((err) => log.error('Gemini quota not kept', err));
+  const minute = readGeminiMinute(failure);
+  const meta = {};
+  if (quota?.perDay && quota.freeTier) meta.freePerDay = quota.perDay;
+  if (Object.keys(minute).length) {
+    // Beside what earlier refusals said of the key's other models, each with the day Google said it.
+    const held = (await keyEntries(userId, 'google').catch(() => [])).find((entry) => entry.key === key)?.freeMinute || {};
+    const at = now.toISOString();
+    meta.freeMinute = { ...held, ...Object.fromEntries(Object.entries(minute).map(([model, figures]) => [model, { ...held[model], ...figures, at }])) };
+  }
+  if (!Object.keys(meta).length) return;
+  await setKeyMeta(userId, 'google', key, meta).catch((err) => log.error('Gemini quota not kept', err));
+}
+
+// The per-minute limits a refusal states on the free tier, by the model each is counted on (Task 2c, Step 6): the one way to
+// know them for this key's project, where the Usage page otherwise shows figures typed in by hand. `…RequestsPerMinute…` is
+// requests, `…InputTokens…PerMinute…` input tokens; only a figure above 0 (a 0 is a model not on the free tier at all). The
+// shape is the daily one's, seen live (task-2c-addendum.md, H); a per-minute violation has not been seen live.
+export function readGeminiMinute(failure) {
+  if (Number(failure?.status) !== 429) return {};
+  const said = googleError(failure);
+  const out = {};
+  for (const detail of Array.isArray(said?.details) ? said.details : []) {
+    if (!String(detail?.['@type'] ?? '').endsWith('QuotaFailure')) continue;
+    for (const one of Array.isArray(detail.violations) ? detail.violations : []) {
+      const id = String(one?.quotaId ?? '');
+      const value = Number(one?.quotaValue);
+      const model = String(one?.quotaDimensions?.model ?? '');
+      if (!/FreeTier/i.test(id) || !/PerMinute/i.test(id) || !/^[\w.-]{1,80}$/.test(model) || !(Number.isInteger(value) && value > 0)) continue;
+      const kind = /InputTokens/i.test(id) ? 'tpm' : /Requests/i.test(id) ? 'rpm' : null;
+      if (kind) (out[model] ||= {})[kind] = value;
+    }
+  }
+  return out;
 }
 
 /**

@@ -1249,6 +1249,62 @@ section('cost: the provider\'s own figure where it gave one, our count where it 
   check('a free-marked turn its provider billed is booked at what it billed', Math.abs(Number(spent?.cost) - 0.004) < 1e-9, JSON.stringify(spent));
 }
 
+section('Gemini\'s limits: the day the typed ones were read, and Google\'s own where it stated one (Task 2c, Step 6)');
+{
+  // Tolerant of a module without the reader, so a red run counts what is missing rather than stopping here.
+  const outcomes = await import('../server/providerOutcomes.js');
+  const readGeminiMinute = outcomes.readGeminiMinute ?? (() => null);
+  const { learnGeminiQuota } = outcomes;
+  const { keyEntries } = await import('../server/settings.js');
+  const { geminiDetail } = await import('../public/js/usage-detail.js');
+  const { setLanguage } = await import('../public/js/i18n.js');
+  const refusedWith = (details) => Object.assign(new Error(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota.', details } })), { status: 429 });
+  // LIVE, 2026-11-24 (task-2c-addendum.md, H): a whole block as it came — a day's limit, no minute's.
+  const DAILY = [{ '@type': 'type.googleapis.com/google.rpc.Help', links: [{ description: 'Learn more about Gemini API quotas', url: 'https://aistudio.google.com/docs/rate-limits' }] }, { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ description: 'Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.', quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests', quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaDimensions: { model: 'gemini-3.8-flash', location: 'global' }, quotaValue: '20' }] }, { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '59649s' }];
+  // The same shape for a minute's (not seen live): requests, then input tokens.
+  const minute = (model, quotaId, quotaValue) => [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId, quotaDimensions: { model, location: 'global' }, quotaValue }] }, { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '21s' }];
+  check('a day\'s refusal states no minute\'s limit', same(readGeminiMinute(refusedWith(DAILY)), {}));
+  check('a minute\'s states its requests, by the model it is counted on', same(readGeminiMinute(refusedWith(minute('gemini-3.8-flash', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '7'))), { 'gemini-3.8-flash': { rpm: 7 } }));
+  check('  and its input tokens; a 0, a paid quota or a name of any other shape, nothing', same(readGeminiMinute(refusedWith(minute('gemini-3.8-flash', 'GenerateContentInputTokensPerModelPerMinute-FreeTier', '125000'))), { 'gemini-3.8-flash': { tpm: 125_000 } }) && same(readGeminiMinute(refusedWith(minute('gemini-3.8-flash', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '0'))), {}) && same(readGeminiMinute(refusedWith(minute('gemini-3.8-flash', 'GenerateRequestsPerMinutePerProjectPerModel', '9'))), {}) && same(readGeminiMinute(refusedWith(minute('<b>x</b>', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '9'))), {}));
+
+  const GKEY = 'AIza-surfaces-gemini-one';
+  const user = await newUser({ google: GKEY });
+  await learnGeminiQuota(user.id, GKEY, refusedWith(minute('gemini-3.8-flash', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '7')), new Date('2026-11-25T09:00:00Z'));
+  await learnGeminiQuota(user.id, GKEY, refusedWith(minute('gemini-3.8-flash', 'GenerateContentInputTokensPerModelPerMinute-FreeTier', '125000')), new Date('2026-11-25T10:00:00Z'));
+  await learnGeminiQuota(user.id, GKEY, refusedWith(DAILY), new Date('2026-11-25T11:00:00Z'));
+  const [kept] = await keyEntries(user.id, 'google');
+  check('what Google stated is kept beside the key: both figures of the model, the newest day, and the day\'s figure too', same(kept?.freeMinute, { 'gemini-3.8-flash': { rpm: 7, tpm: 125_000, at: '2026-11-25T10:00:00.000Z' } }) && kept.freePerDay === 20, JSON.stringify([kept?.freeMinute, kept?.freePerDay]));
+  const reported = await usage.usageReport(user, { fetchImpl: answering() });
+  check('  and the Usage report carries it beside Gemini\'s detail, never a key', same(reported.detail?.google?.stated, kept?.freeMinute) && !JSON.stringify(reported).includes(GKEY), JSON.stringify(reported.detail?.google?.stated));
+
+  globalThis.document ??= /** @type {any} */ ({ addEventListener() {}, visibilityState: 'hidden', documentElement: { lang: 'en', setAttribute() {} }, querySelectorAll: () => [], activeElement: null });
+  const say = (language) => {
+    try {
+      setLanguage(language);
+    } catch { /* no page here */ }
+  };
+  const h = { count: (n) => Number(n).toLocaleString('en'), money: String, pct: String, when: (date, options) => new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' }).format(date), modelShort: (id) => String(id).replace(/^google\//, '') };
+  const row = (model) => ({ model: `google/${model}`, calls: 3, input: 906, output: 40, peakRpm: 2, peakTpm: 906 });
+  const page = (stated) => geminiDetail({ detail: { google: { models: [row('gemini-3.8-flash'), row('gemini-embedding-001')], daily: [], errors: [], stated } } }, h);
+  say('en');
+  const typedOnly = page({});
+  check('the typed figures say the day they were read', /2 \/ 5/.test(typedOnly) && /as AI Studio showed them on 6 Nov 2026/.test(typedOnly) && !/Google(?:'|&#39;)s own figure/.test(typedOnly), typedOnly.match(/data-limits-source>[^<]*/g)?.join(' | '));
+  const withStated = page(kept.freeMinute);
+  check('  and Google\'s own replaces its typed twin, with the day Google said it', /2 \/ 7/.test(withStated) && /906 \/ 125,000/.test(withStated) && !/2 \/ 5</.test(withStated) && /gemini-3\.8-flash: Google(?:'|&#39;)s own figure, from its refusal on 25 Nov 2026/.test(withStated), withStated.match(/data-limits-source>[^<]*/g)?.join(' | '));
+  check('  while a model it said nothing of keeps its typed figure, and its date', /2 \/ 100/.test(withStated) && /as AI Studio showed them on 6 Nov 2026/.test(withStated));
+  let odd = '';
+  try {
+    odd = page({ 'gemini-3.8-flash': { rpm: 7, at: 'no day at all' } });
+  } catch (err) {
+    odd = `threw: ${err.message}`;
+  }
+  check('  a figure whose day is no day is passed over, and the page still draws', /2 \/ 5/.test(odd) && !/2 \/ 7/.test(odd), odd.slice(0, 120));
+  say('vi');
+  const inVi = page(kept.freeMinute);
+  check('  in Vietnamese too', /như AI Studio hiển thị ngày/.test(inVi) && /con số do chính Google đưa ra/.test(inVi), inVi.match(/data-limits-source>[^<]*/g)?.join(' | '));
+  say('en');
+}
+
 check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));
 void getPrefs;
 void getStore;

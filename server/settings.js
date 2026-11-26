@@ -698,6 +698,18 @@ export async function usesSharedKey(userId, provider) {
 /** The last four characters, which is how everybody tells one key from another. */
 const hintFor = (value) => `…${String(value).slice(-4)}`;
 
+// A Google key's per-minute free limits as its refusals stated them (providerOutcomes.js `readGeminiMinute`), by model, with
+// the day each was said: a model's name, two counts and a date, the newest twenty models and nothing else.
+const freeMinuteOf = (said) => {
+  const count = (value) => (Number.isInteger(value) && value > 0 ? value : null);
+  const rows = Object.entries(said)
+    .filter(([model, one]) => /^[\w.-]{1,80}$/.test(model) && one && typeof one === 'object' && Number.isFinite(Date.parse(one.at)) && (count(one.rpm) || count(one.tpm)))
+    .map(([model, one]) => [model, { ...(count(one.rpm) ? { rpm: one.rpm } : {}), ...(count(one.tpm) ? { tpm: one.tpm } : {}), at: new Date(Date.parse(one.at)).toISOString() }])
+    .sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at))
+    .slice(0, 20);
+  return Object.fromEntries(rows);
+};
+
 /**
  * What a check with the provider learned about a key, kept beside it
  * (keyIntake.js): a hash of its account, whether that account has paid for
@@ -715,6 +727,7 @@ const keyMeta = (meta = {}) => ({
   ...(meta.freeTier === 'low' || meta.freeTier === 'high' || meta.freeTier === null ? { freeTier: meta.freeTier } : {}),
   ...(typeof meta.freeTierAt === 'string' ? { freeTierAt: meta.freeTierAt } : {}),
   ...(Number.isInteger(meta.freePerDay) && meta.freePerDay > 0 ? { freePerDay: meta.freePerDay } : {}),
+  ...(meta.freeMinute && typeof meta.freeMinute === 'object' ? { freeMinute: freeMinuteOf(meta.freeMinute) } : {}),
   ...(typeof meta.freeUntil === 'string' && Number.isFinite(Date.parse(meta.freeUntil)) ? { freeUntil: meta.freeUntil } : {}),
   ...(Array.isArray(meta.modelsOff) && Number.isFinite(Date.parse(meta.modelsOffAt)) ? { modelsOff: meta.modelsOff.map((id) => String(id).slice(0, 120)).slice(0, 100), modelsOffAt: String(meta.modelsOffAt) } : {}),
   ...(meta.refused && ['card', 'github', 'terms'].includes(meta.refused.why) && Number.isFinite(Date.parse(meta.refused.until)) ? { refused: { why: meta.refused.why, until: String(meta.refused.until) } } : {}),
@@ -809,6 +822,7 @@ export async function keyEntries(userId, provider) {
     freeTier: entry.freeTier === 'low' || entry.freeTier === 'high' ? entry.freeTier : null,
     freeTierAt: typeof entry.freeTierAt === 'string' ? entry.freeTierAt : null,
     freePerDay: Number.isInteger(entry.freePerDay) ? entry.freePerDay : null,
+    freeMinute: entry.freeMinute && typeof entry.freeMinute === 'object' ? freeMinuteOf(entry.freeMinute) : null,
   }));
 }
 

@@ -315,6 +315,16 @@ async function geminiFreeToday(userId, rows, now = new Date()) {
   return { used, limit: limit || null, from: from.toISOString(), to: to.toISOString() };
 }
 
+// The per-minute free limits Google's refusals stated for this account's own keys (providerOutcomes.js `learnGeminiQuota`), by
+// model: the newest of each, with the day it was said. Never the deployment's key, whose figures are not this account's.
+async function geminiStated(userId) {
+  const out = {};
+  for (const entry of await keyEntries(userId, 'google').catch(() => [])) {
+    for (const [model, said] of Object.entries(entry.freeMinute || {})) if (!out[model] || Date.parse(said.at) > Date.parse(out[model].at)) out[model] = said;
+  }
+  return out;
+}
+
 /** A free id on OrcaRouter, as `usage_events.model` stores it. */
 const isOrcaFree = (model) => /^orcarouter\/(?:.*-free|orcarouter\/free)$/.test(String(model));
 
@@ -470,6 +480,8 @@ export async function usageReport(user, { fetchImpl = fetch, part = 'all' } = {}
   // Four weeks of how its requests went, as counted here, for a provider whose own records tell nobody.
   const detailed = part === 'limits' ? [] : ['google', 'orcarouter', ...asked.map(([id]) => id).filter((id) => id !== 'openrouter' && id !== 'orcarouter' && live[id].length)];
   const detail = { google: null, orcarouter: null, ...Object.fromEntries(await Promise.all(detailed.map(async (id) => [id, await store.providerDetail(user.id, id)]))) };
+  // Beside Gemini's, each model's per-minute free limits as Google itself stated them for this account's own keys, where it has.
+  if (detail.google) detail.google = { ...detail.google, stated: await geminiStated(user.id) };
   // The deployment's keys this account rides: what was counted on them here, against their ceilings.
   const riding = Object.keys(PROVIDER_TIERS).filter((id) => status[id]?.shared);
   const deployment = Object.fromEntries(await Promise.all(riding.map(async (id) => [id, await providerCounts(id).catch(() => [])])));

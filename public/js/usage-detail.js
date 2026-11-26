@@ -31,6 +31,9 @@ const FREE_LIMITS = {
   'gemini-2.5-flash': { rpm: 5, tpm: 250_000 },
   'gemini-embedding-001': { rpm: 100, tpm: 30_000 },
 };
+// The day those were read, said with them (Task 2c, Step 6). A figure Google stated itself, in a refusal to one of this
+// account's keys, takes the place of its typed twin (`detail.stated`, usageReport.js), and says the day Google said it.
+const FREE_LIMITS_READ = '2026-11-06';
 
 /** A figure against its limit, where there is one. @param {Helpers} h */
 const against = (used, limit, h) => (limit ? `${h.count(used)} / ${h.count(limit)}` : h.count(used));
@@ -100,18 +103,34 @@ export function geminiDetail(report, h) {
   const detail = report.detail?.google;
   if (!detail) return '';
   const rows = [...(detail.models || [])].sort((a, b) => b.calls - a.calls);
+  // Only a figure with a day that is one: a date that is no date would stop the page drawing at all.
+  const stated = Object.fromEntries(Object.entries(detail.stated && typeof detail.stated === 'object' ? detail.stated : {}).filter(([, said]) => Number.isFinite(Date.parse(said?.at))));
+  const day = (iso) => h.when(new Date(iso), { day: 'numeric', month: 'short', year: 'numeric' });
+  // Google's own figure where it stated one, the typed one otherwise; and which typed ones were shown, to say when they were read.
+  let typed = false;
+  const limitOf = (name, kind) => {
+    const own = Number(stated[name]?.[kind]);
+    if (own > 0) return own;
+    if (FREE_LIMITS[name]?.[kind]) typed = true;
+    return FREE_LIMITS[name]?.[kind];
+  };
   const table = rows.length
     ? `<div class="usage__tablebox"><table class="usage__models"><thead><tr>${['model', 'calls'].map((k) => `<th scope="col">${escapeHtml(t(`usage.detail.${k}`))}</th>`).join('')}<th scope="col">RPM</th><th scope="col">TPM</th><th scope="col">${escapeHtml(t('usage.detail.input'))}</th><th scope="col">${escapeHtml(t('usage.detail.output'))}</th></tr></thead><tbody>${rows
         .map((row) => {
           const name = h.modelShort(row.model);
-          const limit = FREE_LIMITS[name];
-          return `<tr><td>${escapeHtml(name)}</td><td>${h.count(row.calls)}</td><td>${against(row.peakRpm, limit?.rpm, h)}</td><td>${against(row.peakTpm, limit?.tpm, h)}</td><td>${escapeHtml(short(row.input))}</td><td>${escapeHtml(short(row.output))}</td></tr>`;
+          return `<tr><td>${escapeHtml(name)}</td><td>${h.count(row.calls)}</td><td>${against(row.peakRpm, limitOf(name, 'rpm'), h)}</td><td>${against(row.peakTpm, limitOf(name, 'tpm'), h)}</td><td>${escapeHtml(short(row.input))}</td><td>${escapeHtml(short(row.output))}</td></tr>`;
         })
         .join('')}</tbody></table></div>`
     : `<p class="usage__muted">${escapeHtml(t('usage.detail.nothing'))}</p>`;
+  const shownStated = rows.map((row) => h.modelShort(row.model)).filter((name, i, all) => all.indexOf(name) === i && (stated[name]?.rpm > 0 || stated[name]?.tpm > 0));
+  const sources = [
+    ...(typed ? [t('usage.gemini.limitsRead', { date: day(`${FREE_LIMITS_READ}T12:00:00Z`) })] : []),
+    ...shownStated.map((name) => t('usage.gemini.limitsStated', { model: name, date: day(stated[name].at) })),
+  ];
   return `<section><h4>${escapeHtml(t('usage.gemini.limitsTitle'))}</h4>
       <p class="usage__muted">${escapeHtml(t('usage.gemini.limitsHint'))}</p>
       ${table}
+      ${sources.map((line) => `<p class="usage__muted" data-limits-source>${escapeHtml(line)}</p>`).join('')}
       <div class="usage__actions"><a class="btn btn--ghost btn--small" href="${AI_STUDIO_LIMITS}" target="_blank" rel="noopener">${escapeHtml(t('usage.gemini.openLimits'))} ↗</a><a class="btn btn--ghost btn--small" href="${AI_STUDIO_USAGE}" target="_blank" rel="noopener">${escapeHtml(t('usage.gemini.openUsage'))} ↗</a></div>
     </section>
     <section><h4>${escapeHtml(t('usage.detail.requestsTitle'))}</h4>${requestsAndErrors(detail, h)}<p class="usage__muted">${escapeHtml(t('usage.detail.counted'))}</p></section>`;
