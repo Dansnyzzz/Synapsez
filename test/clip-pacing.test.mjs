@@ -9,12 +9,13 @@
 // The encode needs an ffmpeg that can make H.264 (Playwright's own cannot: it has VP8 and
 // PNG only). It is found as the recorder finds it, FFMPEG first; with none, that part says
 // it was skipped and why, and the other checks still run.
+/* global createImageBitmap, OffscreenCanvas */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const { pacedSegments, encodePaced, findFfmpeg, ffmpegCan, outputMs, toOutputMs, mp4Facts, badgeTimes, fastStretches, fastSeconds, startCapture, writeConcat, posterFrom, jpegSize } = await import('../scripts/clip-pacing.mjs');
+const { pacedSegments, encodePaced, findFfmpeg, ffmpegCan, outputMs, toOutputMs, mp4Facts, badgeTimes, fastStretches, fastSeconds, startCapture, coverPage, CAPTURE_ARGS, writeConcat, posterFrom, jpegSize } = await import('../scripts/clip-pacing.mjs');
 
 let failures = 0;
 const check = (label, pass, detail = '') => {
@@ -123,7 +124,11 @@ section('capture: a personal page is covered first, and its frames are never kep
           page.stopped += 1;
         },
       },
-      evaluate: async () => true,
+      // The page's cover, as check() reads it: in place, on top, never found under anything.
+      evaluate: async () => ({ covered: true, onTop: true, below: [] }),
+      on: () => {},
+      off: () => {},
+      mainFrame: () => ({}),
       send: () => sent.forEach((frame) => onFrame(frame)),
     };
     return page;
@@ -172,6 +177,108 @@ section('capture: a personal page is covered first, and its frames are never kep
   }
   await wrong.discard();
   check('every frame at another size is said plainly, with the sizes, not "no frames"', /2 at 80×50, none at 64×40/.test(said) && /display scaling/.test(said), said);
+}
+
+section('a personal page in Chrome: covered across a navigation, and over a dialog that opens later');
+{
+  // Two pages showing a person's details; on the second, a dialog opens by itself with a key
+  // in it, as a provider's "your new key" dialog does. Every kept frame is then read back:
+  // where an email or a key is, the picture must be soft (no sharp edge between neighbouring
+  // pixels), while ordinary words beside them stay sharp, which shows the measure can tell.
+  let chromium = null;
+  try {
+    ({ chromium } = await import('playwright-core'));
+  } catch {
+    /* no Playwright */
+  }
+  let browser = null;
+  for (const options of [{ channel: 'chrome' }, { channel: 'msedge' }, {}]) {
+    try {
+      browser = await chromium?.launch({ ...options, headless: true, args: CAPTURE_ARGS });
+      if (browser) break;
+    } catch {
+      /* the next one */
+    }
+  }
+  if (!browser) {
+    console.log('  skipped: no Chrome, Edge or bundled Chromium to drive — this part needs a browser.');
+  } else {
+    const http = await import('node:http');
+    const body = (extra) => `<!doctype html><html><head><title>t</title></head><body style="margin:0;background:#fff;font:bold 22px Arial,sans-serif">
+      <p class="email" style="position:absolute;left:20px;top:300px;margin:0">lan@example.com</p>
+      <p id="plain" style="position:absolute;left:360px;top:300px;margin:0">public words</p>${extra}
+      <div style="position:absolute;left:400px;top:360px;width:20px;height:20px;background:#08f;animation:m .8s linear infinite alternate"></div><style>@keyframes m{to{transform:translateX(120px)}}</style></body></html>`;
+    const pageB = body(`<dialog id="d" style="position:fixed;inset:auto;left:20px;top:20px;margin:0;width:560px;height:200px;border:0;padding:0;background:#fff">
+        <p id="k1" style="position:absolute;left:20px;top:20px;margin:0">rc_live_K3Y1</p>
+        <p class="secret" style="position:absolute;left:20px;top:130px;margin:0">sk-SECRET-2</p></dialog>
+      <script>setTimeout(() => { window.__openedAt = Date.now(); document.getElementById('d').showModal(); }, 400)</script>`);
+    // The second page comes slowly, as a real one does after a sign-in.
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      setTimeout(() => res.end(req.url === '/b' ? pageB : body('')), req.url === '/b' ? 300 : 0);
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const context = await browser.newContext({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
+      const page = await context.newPage();
+      await page.goto(`${base}/a`);
+      // The box lies where the dialog's key will be; the email and the second key are blurred by name.
+      const cover = await coverPage(page, { blur: ['.email', '.secret'], rects: [{ x: 30, y: 30, width: 260, height: 50 }] });
+      const capture = await startCapture(page, { width: 1280, height: 800, personal: true, cover });
+      await page.goto(`${base}/b`);
+      await page.waitForSelector('#d[open]');
+      await page.waitForTimeout(600);
+      const opened = await page.evaluate(() => window.__openedAt);
+      const frames = await capture.stop();
+      const report = await capture.check();
+      const where = await page.evaluate(() =>
+        Object.fromEntries(
+          ['.email', '#plain', '#k1', '.secret'].map((s) => {
+            const r = document.querySelector(s).getBoundingClientRect();
+            return [s, { x: r.x, y: r.y, width: r.width, height: r.height }];
+          }),
+        ),
+      );
+      // The sharpest step between two neighbouring pixels in each place, frame by frame.
+      const reader = await browser.newPage();
+      const sharpness = await reader.evaluate(
+        async ({ images, regions }) => {
+          const out = [];
+          for (const b64 of images) {
+            const bitmap = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${b64}`)).blob());
+            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+            const g = canvas.getContext('2d');
+            g.drawImage(bitmap, 0, 0);
+            const one = {};
+            for (const [name, r] of Object.entries(regions)) {
+              const [x, y, w, h] = [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 2));
+              const { data } = g.getImageData(x, y, w, h);
+              const lum = (k) => data[k] * 0.3 + data[k + 1] * 0.59 + data[k + 2] * 0.11;
+              let max = 0;
+              for (let row = 0; row < h; row += 1) for (let col = 1; col < w; col += 1) max = Math.max(max, Math.abs(lum((row * w + col) * 4) - lum((row * w + col - 1) * 4)));
+              one[name] = Math.round(max);
+            }
+            out.push(one);
+          }
+          return out;
+        },
+        { images: frames.map((f) => fs.readFileSync(f.file).toString('base64')), regions: where },
+      );
+      await reader.close();
+      const worst = (name) => Math.max(0, ...sharpness.map((s) => s[name]));
+      const afterDialog = frames.filter((f) => f.t > opened).length;
+      check('frames were kept on the page navigated to, with its dialog open', frames.length > 3 && afterDialog > 0, `${frames.length} kept, ${afterDialog} with the dialog open`);
+      check('  the measure sees sharp words where nothing is covered', worst('#plain') >= 120, `sharpest step ${worst('#plain')}`);
+      check('  the email is blurred in every kept frame, after the navigation too', worst('.email') < 60, `sharpest step ${worst('.email')}`);
+      check('the navigation was held back until the cover was in the new page, and the cover is there', report.covered === true && report.navigations >= 1 && report.held > 0 && report.keptInGaps === 0, JSON.stringify(report));
+      await context.close();
+      await capture.discard();
+    } finally {
+      server.close();
+      await browser.close();
+    }
+  }
 }
 
 section('encoding: H.264, yuv420p, +faststart, the paced length');

@@ -19,18 +19,23 @@
 // Recording a page that shows personal data (Task 4: provider pages with an email, a name,
 // a key). No unblurred frame may ever be written to disk, so:
 //   1. Cover the page first, in the page: `const cover = await coverPage(page, { blur:
-//      [selectors], rects: [{ x, y, width, height }] })` blurs the named elements and lays
-//      a blurred box over each rectangle (for what a site gives no handle to), then waits
-//      for the browser to draw it.
+//      [selectors], rects: [{ x, y, width, height }] })` blurs the named elements (in
+//      dialogs too) and lays a blurred box over each rectangle (for what a site gives no
+//      handle to). The cover goes into the page now and into every document the page loads
+//      after it (sign-in, then the keys page), before that document's first paint.
 //   2. Only then `startCapture(page, { ..., personal: true, cover })`. It refuses to start
-//      without a cover, and drops (never writes) any frame drawn before the cover was.
-//      `capture.check()` says how many it dropped and whether the cover is still there.
-//   3. Stop and discard in a `finally`, on success and on a throw: `await capture.stop()`,
-//      close the context, then `capture.discard()`. A personal capture is never kept, even
-//      with `{ keep: true }` (CLIP_DEBUG).
-// Keep the cover in place while the scene runs: whatever it blurs moves with the page, but a
-// fixed rectangle does not.
-/* global document, requestAnimationFrame */
+//      without a cover; it drops (never writes) any frame drawn before the cover was, and,
+//      from the moment a navigation starts, every frame until the cover is seen in the new
+//      document.
+//   3. `await capture.stop()`; `capture.check()` says how many frames it dropped, and how
+//      many navigations it held frames back for.
+//   4. In a `finally`, on success and on a throw: close the context, then
+//      `capture.discard()` (which also stops a screencast a throw left running). A personal
+//      capture is never kept, even with `{ keep: true }` (CLIP_DEBUG).
+// Out of the cover's reach: a rectangle is fixed to the window, not to the page (keep the page
+// from scrolling under it, or name the element instead); the blur by name does not reach
+// inside a shadow root: cover such a part with a rectangle.
+/* global window, document, requestAnimationFrame, MutationObserver, CSSStyleSheet */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,35 +53,62 @@ import { spawnSync } from 'node:child_process';
 export const CAPTURE_SCALE = 2;
 export const CAPTURE_ARGS = [`--force-device-scale-factor=${CAPTURE_SCALE}`];
 
+// The cover, as a script run in a document: a style sheet that blurs the named elements
+// wherever they are (a dialog included), and the rectangles as blurred boxes in the top
+// layer. Run as an init script it starts before the document has even its <html>
+// (measured: no documentElement yet), so the style is an adopted sheet, which a document
+// takes at once, and the boxes go into <html> the moment the parser makes it, before
+// anything is painted.
+const COVER = ({ blur, rects, radius }) => {
+  const w = /** @type {any} */ (window);
+  if (w.__clipCover) return;
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(
+    (blur.length ? `${blur.join(',')}{filter:blur(${radius}px)!important}` : '') +
+      '.clip-cover-box{position:fixed;inset:auto;margin:0;padding:0;border:0;pointer-events:none;overflow:hidden;' +
+      `backdrop-filter:blur(${radius}px);-webkit-backdrop-filter:blur(${radius}px);background:rgb(128 128 128 / .35)}`,
+  );
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  /** @type {HTMLElement[]} */
+  let boxes = [];
+  w.__clipCover = {
+    // The cover is in this document: its sheet adopted, its boxes in the page.
+    present: () => document.adoptedStyleSheets.includes(sheet) && boxes.length === (w.top === w ? rects.length : 0) && boxes.every((b) => b.isConnected),
+  };
+  // The rectangles are the window's, so only the top document draws them.
+  if (w.top !== w || !rects.length) return;
+  const place = () => {
+    const root = document.documentElement;
+    boxes = rects.map((box) => {
+      const div = document.createElement('div');
+      div.className = 'clip-cover-box';
+      // In the top layer; a dialog the site opens later goes in above it.
+      div.setAttribute('popover', 'manual');
+      Object.assign(div.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+      root.append(div);
+      div.showPopover?.();
+      return div;
+    });
+  };
+  if (document.documentElement) place();
+  else {
+    new MutationObserver((_, watch) => {
+      if (!document.documentElement) return;
+      watch.disconnect();
+      place();
+    }).observe(document, { childList: true });
+  }
+};
+
 // Blur what a page shows of a person, in the page, before any frame of it is kept: the
 // elements `blur` names (CSS selectors) and fixed rectangles `rects` (CSS pixels of the
-// window) for what has no handle. Resolves once the browser has drawn it, to the cover that
-// startCapture asks for.
+// window) for what has no handle. In this document now, and in every document the page
+// loads after it; resolves once the browser has drawn it, to the cover startCapture asks for.
 export async function coverPage(page, { blur = [], rects = [], radius = 18 } = {}) {
   if (!blur.length && !rects.length) throw new Error('Nothing to cover: name the elements to blur, or the rectangles.');
-  await page.evaluate(
-    ({ blur: names, rects: boxes, radius: px }) => {
-      document.getElementById('clip-cover')?.remove();
-      for (const old of document.querySelectorAll('.clip-cover-box')) old.remove();
-      const style = document.createElement('style');
-      style.id = 'clip-cover';
-      style.textContent =
-        (names.length ? `${names.join(',')}{filter:blur(${px}px)!important}` : '') +
-        '.clip-cover-box{position:fixed;inset:auto;margin:0;padding:0;border:0;pointer-events:none;' +
-        `backdrop-filter:blur(${px}px);-webkit-backdrop-filter:blur(${px}px);background:rgb(128 128 128 / .35)}`;
-      document.head.append(style);
-      for (const box of boxes) {
-        const div = document.createElement('div');
-        div.className = 'clip-cover-box';
-        // In the top layer, so a dialog that opens later is under it too.
-        div.setAttribute('popover', 'manual');
-        Object.assign(div.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
-        document.body.append(div);
-        div.showPopover?.();
-      }
-    },
-    { blur, rects, radius },
-  );
+  const args = { blur, rects, radius };
+  await page.addInitScript(COVER, args);
+  await page.evaluate(COVER, args);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   return { at: Date.now(), blur, rects };
 }
@@ -97,13 +129,70 @@ export async function startCapture(page, { width, height, quality = 92, personal
   const writes = [];
   const dropped = {};
   let early = 0;
+  let held = 0;
   let running = true;
+  // A personal page's navigations: from the moment one starts until the cover is seen in the
+  // new document, every frame is held back (never written).
+  const gaps = [];
+  let gap = null;
+  const hold = () => {
+    if (!gap) gaps.push((gap = { from: Date.now(), to: null }));
+  };
+  let confirming = false;
+  const confirm = async () => {
+    if (confirming) return;
+    confirming = true;
+    try {
+      for (let i = 0; i < 200 && gap; i += 1) {
+        const seen = await page
+          .evaluate(
+            () =>
+              new Promise((done) => {
+                const there = !!(/** @type {any} */ (window).__clipCover?.present());
+                requestAnimationFrame(() => requestAnimationFrame(() => done(there)));
+              }),
+          )
+          .catch(() => false);
+        if (seen && gap) {
+          gap.to = Date.now();
+          gap = null;
+        } else await new Promise((r) => setTimeout(r, 50));
+      }
+    } finally {
+      confirming = false;
+    }
+  };
+  const main = () => page.mainFrame();
+  const listeners = personal
+    ? {
+        request: (req) => {
+          if (req.isNavigationRequest() && req.frame() === main()) hold();
+        },
+        requestfinished: (req) => {
+          if (gap && req.isNavigationRequest() && req.frame() === main()) confirm();
+        },
+        requestfailed: (req) => {
+          if (gap && req.isNavigationRequest() && req.frame() === main()) confirm();
+        },
+        framenavigated: (frame) => {
+          if (frame !== main()) return;
+          hold();
+          confirm();
+        },
+      }
+    : {};
+  for (const [name, fn] of Object.entries(listeners)) page.on(name, fn);
+  const inGap = (t) => gaps.some((g) => t >= g.from && (g.to == null || t < g.to));
   await page.screencast.start({
     size: { width, height },
     quality,
     onFrame: ({ data, timestamp }) => {
       if (cover && timestamp < cover.at) {
         early += 1;
+        return;
+      }
+      if (personal && (gap || inGap(timestamp))) {
+        held += 1;
         return;
       }
       const drawn = jpegSize(data);
@@ -120,6 +209,7 @@ export async function startCapture(page, { width, height, quality = 92, personal
   const halt = async () => {
     if (!running) return;
     running = false;
+    for (const [name, fn] of Object.entries(listeners)) page.off(name, fn);
     await page.screencast.stop();
   };
   return {
@@ -135,10 +225,10 @@ export async function startCapture(page, { width, height, quality = 92, personal
       }
       return frames;
     },
-    // What was kept, and that nothing from before the cover was: run it before encoding.
+    // What was kept and what was dropped, and whether the cover is in the current document.
     async check() {
-      const covered = cover ? await page.evaluate(() => !!document.getElementById('clip-cover')).catch(() => false) : null;
-      return { frames: frames.length, early, dropped: { ...dropped }, covered, ok: early === 0 || !!cover };
+      const covered = cover ? await page.evaluate(() => !!(/** @type {any} */ (window).__clipCover?.present())).catch(() => false) : null;
+      return { frames: frames.length, early, held, dropped: { ...dropped }, navigations: gaps.length, covered, keptInGaps: frames.filter((f) => inGap(f.t)).length, ok: early === 0 || !!cover };
     },
     // Stop the screencast if a throw left it running, and delete the frames. `keep` (for
     // CLIP_DEBUG) is refused for a personal capture.
