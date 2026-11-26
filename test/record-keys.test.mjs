@@ -170,8 +170,9 @@ else {
     // Laid out so the pointer's travels (to Create key, to the name, to Create, and Copy in
     // Create's place) never cross what is measured, and the 4× mark (bottom left) never covers it.
     const html = (s) => {
+      // After a delete, a page that fails to show its list (an error, a sign-in) when asked to.
+      if (s.listFailsAfterDelete && s.deletes > 0) return '<!doctype html><title>Error</title><body><h1>Something went wrong</h1></body>';
       if (!s.signedIn) return '<!doctype html><title>Sign in</title><body><h1>Sign in</h1><button>Sign in</button></body>';
-      const rows = s.keys.map((k) => `<tr><td style="padding:2px 8px">${k.name}</td><td style="padding:2px 8px">rc_live_…${k.key.slice(-4)}</td><td>${s.noDelete ? '' : `<button data-delete="${k.name}">Delete</button>`}</td></tr>`).join('');
       return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture keys</title></head>
 <body style="margin:0;background:#fff;color:#111;font:16px Arial,sans-serif">
 <header style="position:fixed;left:0;top:0;width:736px;height:56px;background:#1d2433"></header>
@@ -182,7 +183,7 @@ else {
 <h1 style="position:absolute;left:20px;top:100px;margin:0;font-size:22px">API keys</h1>
 <p id="plain" style="position:absolute;left:300px;top:104px;margin:0;font:bold 18px Arial">Keys for your projects</p>
 <button id="create" style="position:absolute;left:20px;top:146px;font:16px Arial;padding:6px 12px">Create key</button>
-<table style="position:absolute;left:400px;top:372px;border-collapse:collapse;font:bold 15px Arial">${rows}</table>
+<table id="rows" style="position:absolute;left:400px;top:372px;border-collapse:collapse;font:bold 15px Arial"></table>
 ${s.leak ? `<div id="leak" style="position:absolute;left:20px;top:330px;width:360px;font:bold 17px Arial;line-height:22px">sk-or-v1-LEAKED0000 leak.person@example.com Lan Nguyen ${name}</div>` : ''}
 <dialog id="d" style="position:fixed;inset:auto;left:150px;top:120px;margin:0;width:420px;height:160px;padding:0;border:1px solid #888;background:#fff;font:16px Arial">
   <div id="form"><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Create a key</h2><label for="kn" style="position:absolute;left:14px;top:52px">Name</label><input id="kn" value="Default key" style="position:absolute;left:70px;top:48px;width:220px;font:16px Arial"><button id="ok" style="position:absolute;left:14px;top:100px;width:70px;font:16px Arial">Create</button></div>
@@ -205,14 +206,33 @@ $('copy').onclick = () => {
   ${s.breakOnCopy ? 'document.adoptedStyleSheets = [];' : ''}
 };
 let doomed = null;
-for (const b of document.querySelectorAll('[data-delete]')) b.onclick = () => { doomed = b.dataset.delete; $('c').showModal(); };
+(async () => {
+  for (const k of await (await fetch('/api/list')).json()) {
+    const tr = document.createElement('tr');
+    for (const text of [k.name, 'rc_live_…' + k.tail]) {
+      const td = document.createElement('td');
+      td.style.padding = '2px 8px';
+      td.textContent = text;
+      tr.append(td);
+    }
+    const cell = document.createElement('td');
+    if (!${s.noDelete}) {
+      const b = document.createElement('button');
+      b.textContent = 'Delete';
+      b.onclick = () => { doomed = k.name; $('c').showModal(); };
+      cell.append(b);
+    }
+    tr.append(cell);
+    $('rows').append(tr);
+  }
+})();
 $('yes').onclick = async () => { await fetch('/api/keys/' + encodeURIComponent(doomed), { method: 'DELETE' }); location.reload(); };
 $('no').onclick = () => $('c').close();
 </script></body></html>`;
     };
     // A context of its own for each run, its every request answered here or refused.
     const site = async (over) => {
-      const state = { signedIn: true, keys: [{ name: 'my-old-key', key: 'rc_live_0ld0ld0ld0ld0ld0ld0ld0ld0ld0ld0l' }], made: [], blocked: [], ...over };
+      const state = { signedIn: true, deletes: 0, keys: [{ name: 'my-old-key', key: 'rc_live_0ld0ld0ld0ld0ld0ld0ld0ld0ld0ld0l' }], made: [], blocked: [], ...over };
       const context = await browser.newContext({ viewport: WIN, deviceScaleFactor: 2 });
       await context.route('**/*', async (route) => {
         const req = route.request();
@@ -222,6 +242,11 @@ $('no').onclick = () => $('c').close();
           return route.abort();
         }
         if (url.pathname === '/keys') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html(state) });
+        if (url.pathname === '/api/list') {
+          // The list may come late once a key was deleted, as a slow dashboard's does.
+          if (state.deletes > 0 && state.listDelayAfterDelete) await new Promise((r) => setTimeout(r, state.listDelayAfterDelete));
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify(state.keys.map((k) => ({ name: k.name, tail: k.key.slice(-4) }))) });
+        }
         if (url.pathname === '/api/keys' && req.method() === 'POST') {
           const key = `rc_live_${crypto.randomBytes(16).toString('hex')}`;
           state.keys.push({ name: req.postData() || '', key });
@@ -230,7 +255,9 @@ $('no').onclick = () => $('c').close();
         }
         if (url.pathname.startsWith('/api/keys/') && req.method() === 'DELETE') {
           const gone = decodeURIComponent(url.pathname.slice('/api/keys/'.length));
-          state.keys = state.keys.filter((k) => k.name !== gone);
+          state.deletes += 1;
+          // A delete the site answers but does not do.
+          if (!state.deleteIgnored) state.keys = state.keys.filter((k) => k.name !== gone);
           return route.fulfill({ status: 204, body: '' });
         }
         return route.fulfill({ status: 404, body: 'not here' });
@@ -278,6 +305,30 @@ $('no').onclick = () => $('c').close();
     };
     const device = (r) => ({ x: Math.round(r.x * 2), y: Math.round(r.y * 2), width: Math.round(r.width * 2), height: Math.round(r.height * 2) });
     const worst = (named) => Object.entries(named).filter(([k]) => k !== '#plain').reduce((m, [, v]) => Math.max(m, v), 0);
+
+    {
+      // The key is said deleted only on proof: its list reached and showing (its create
+      // control there, the page's requests done) and its name not on it, twice. Anything
+      // else is "unsure", and the owner is told to delete it by hand.
+      const old = { name: 'my-old-key', key: 'rc_live_0ld0ld0ld0ld0ld0ld0ld0ld0ld0ld0l' };
+      const ours = { name, key: 'rc_live_0urs0urs0urs0urs0urs0urs0urs0u' };
+      const cases = [
+        ['a key on a list that shows: deleted, and the other key left alone', {}, {}, 'deleted', (st) => !st.keys.some((k) => k.name === name) && st.keys.some((k) => k.name === 'my-old-key')],
+        ['the list fails to show after the delete: not said deleted, though it was', { listFailsAfterDelete: true }, {}, 'unsure', (st) => st.deletes === 1],
+        ['the list comes 9 s late and the delete did not take: not said deleted', { deleteIgnored: true, listDelayAfterDelete: 9000 }, {}, 'unsure', (st) => st.keys.some((k) => k.name === name)],
+        ['a step on the way to the list is not found: nothing is concluded, nothing pressed', {}, { list: [[(scope) => scope.getByRole('link', { name: /^no such tab$/ })]] }, 'unsure', (st) => st.deletes === 0],
+        ['signed out (a session that ended): nothing is concluded, nothing pressed', { signedIn: false }, {}, 'unsure', (st) => st.deletes === 0],
+        ['a key that was never on the list: not said deleted', { keys: [old] }, {}, 'missing', (st) => st.deletes === 0],
+      ];
+      for (const [label, over, more, want, after] of cases) {
+        const { state, context } = await site({ keys: [old, ours], ...over });
+        const page = await context.newPage();
+        const started = Date.now();
+        const got = await R.deleteKey({ page, provider: provider(more), name, readyMs: 2500, findMs: 2500 });
+        check(`deleting: ${label}`, got === want && after(state), `${got} in ${((Date.now() - started) / 1000).toFixed(1)} s; ${JSON.stringify({ deletes: state.deletes, keys: state.keys.map((k) => k.name) })}`);
+        await context.close();
+      }
+    }
 
     const ffmpeg = (() => {
       try {

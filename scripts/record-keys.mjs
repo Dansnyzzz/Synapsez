@@ -626,23 +626,41 @@ const STEPS = {
 // exactly the key's, its own delete button (or the one Delete in its own menu), and the one
 // confirming button. Anything not exactly so, and the key is left for the owner: a wrong row
 // would be one of their real keys. Its name is all it is found by; its value is never read.
-async function deleteKey(walk) {
+//
+// "Deleted" only on proof that the list is there to read and the key is not on it: every step
+// to the list found, the list's own create control showing (a sign-in page, an error or a
+// page still loading has none), the page's requests done (a list that comes late is waited
+// for), and the name absent twice, two seconds apart. Anything less is "unsure", and the owner
+// is told to delete it by hand: a live key said deleted would stay on their account.
+export async function deleteKey(walk) {
   const { page, provider, name } = walk;
+  const readyMs = walk.readyMs ?? 15000;
+  const findMs = walk.findMs ?? 8000;
+  const listed = provider.listed || [button(CREATE_KEY)];
   const accept = (dialog) => dialog.accept().catch(() => {});
+  const showing = async () => {
+    await open(page, provider.keysPage);
+    for (const finds of provider.list || []) {
+      const nav = await resolve(page, { find: finds }, { ms: findMs });
+      if (!nav) return false;
+      await nav.click();
+      await page.waitForTimeout(1500);
+    }
+    if (!(await resolve(page, { find: listed }, { ms: readyMs, any: true }))) return false;
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    return true;
+  };
+  const named = page.getByText(name, { exact: true }).filter({ visible: true });
+  const absent = async () => {
+    if ((await named.count()) > 0) return false;
+    await page.waitForTimeout(2000);
+    return (await named.count()) === 0;
+  };
   page.on('dialog', accept);
   try {
     for (let round = 0; round < 3; round += 1) {
-      await open(page, provider.keysPage);
-      for (const finds of provider.list || []) {
-        const nav = await resolve(page, { find: finds }, { ms: 4000 });
-        if (nav) {
-          await nav.click();
-          await page.waitForTimeout(1500);
-        }
-      }
-      const named = page.getByText(name, { exact: true }).filter({ visible: true });
-      await named.first().waitFor({ timeout: 6000 }).catch(() => {});
-      if ((await named.count()) === 0) return round > 0 ? 'deleted' : 'missing';
+      if (!(await showing())) return 'unsure';
+      if (await absent()) return round > 0 ? 'deleted' : 'missing';
       const holds = page.locator(ROWS).filter({ has: page.getByText(name, { exact: true }) });
       const rows = holds.filter({ hasNot: page.locator(ROWS).filter({ has: page.getByText(name, { exact: true }) }) }).filter({ visible: true });
       if ((await rows.count()) !== 1) return 'unsure';
