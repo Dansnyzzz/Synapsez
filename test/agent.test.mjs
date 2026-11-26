@@ -109,6 +109,27 @@ section("a service whose keys are all stored is offered from a cold instance's f
   if (had !== undefined) process.env.FIRECRAWL_API_KEY = had;
 }
 
+// The conversation a turn is part of reaches the provider layer, which says it to a router as its entry asks (providers/index.js
+// `sessionFor`, Task 2c addendum E) — and a private chat is part of none (PRV-022).
+section('a turn says which conversation it is, and a private one says none');
+{
+  const said = [];
+  const stream = async function* told(opts) {
+    said.push(Object.hasOwn(opts, 'conversation') ? opts.conversation : 'not passed');
+    yield { type: 'text', delta: 'Hi.' };
+    yield { type: 'done', stopReason: 'end_turn', toolCalls: [], usage: { input: 10, output: 2 } };
+  };
+  // An account of its own: the sections below count what u-sub has spent.
+  const own = await store.createUser({ id: 'u-session', email: 'session@example.com', name: 'Session', passwordHash: 'x', role: 'user' });
+  for (const [id, extra] of [['c-session-plain', {}], ['c-session-private', { incognito: true }]]) {
+    await store.createChat(own.id, { id, title: 'session', ...extra });
+    await store.appendMessage(own.id, id, { id: `${id}-u`, role: 'user', text: 'Hello.' });
+    await runAgent({ userId: own.id, user: own, chatId: id, emit: () => {}, stream });
+  }
+  check('a chat\'s turn is part of that chat', said[0] === 'c-session-plain', JSON.stringify(said));
+  check('  an incognito chat\'s, of none', said.length === 2 && said[1] === null, JSON.stringify(said));
+}
+
 // ── sub-agents actually run ──────────────────────────────────────────
 section('sub-agents (run_parallel)');
 {

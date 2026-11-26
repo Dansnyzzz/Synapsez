@@ -501,6 +501,8 @@ export async function* streamOpenAICompatible({
   signal,
   /** 'strict' routes OpenRouter only to endpoints that keep and train on nothing. */
   privacy = 'standard',
+  // The conversation, as this key may be told it (providers/index.js `sessionFor`), or null.
+  session = null,
 }) {
   // maxRetries: 0 hands all retrying to streamCompletion, which is the layer
   // that knows about the account's other keys. The SDK's own default of 2 would
@@ -529,6 +531,10 @@ export async function* streamOpenAICompatible({
   Object.assign(params, reasoningParams({ router, model, entry, effort }));
   if (markCache) markPromptCache(params, model);
   Object.assign(params, privacyParams({ router, privacy }));
+  // Where its router takes the conversation (registry.js `session`): a field of the body, or a header of this request alone.
+  const told = typeof session === 'string' && session ? providerEntry(router)?.session : null;
+  if (told?.body) params[told.body] = session.slice(0, 256);
+  const sending = { signal, ...(told?.header ? { headers: { [told.header]: session.slice(0, 256) } } : {}) };
 
   // Start where this model last settled, rather than be refused on the way down again (PERF-025).
   const where = `${baseURL || router || 'openai'}|${model}`;
@@ -540,7 +546,7 @@ export async function* streamOpenAICompatible({
   let answerHeaders = null;
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const answer = await client.chat.completions.create(params, { signal }).withResponse();
+      const answer = await client.chat.completions.create(params, sending).withResponse();
       stream = answer.data;
       answerHeaders = answer.response?.headers ?? null;
       break;

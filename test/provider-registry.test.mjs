@@ -330,7 +330,8 @@ section('what each router is actually sent');
   const chunk = (delta, finish = null) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
   // One turn through the real dispatcher: a Claude model (the one family the cache marker is
   // for), Strict asked for, and a tool step behind it carrying OpenRouter's structured reasoning.
-  const sentTo = async (provider) => {
+  // `conversation`: the chat the turn is part of (agent.js); `user`, `free` and `model`: whose keys, and what is asked of them.
+  const sentTo = async (provider, { conversation = undefined, user = uid, free = false, model = 'anthropic/claude-wire-test', messages = null } = {}) => {
     const caught = [];
     const real = globalThis.fetch;
     globalThis.fetch = async (url, init = {}) => {
@@ -339,12 +340,11 @@ section('what each router is actually sent');
     };
     let done = null;
     try {
-      const model = 'anthropic/claude-wire-test';
       const events = streamCompletion({
-        userId: uid,
-        entry: { id: `${provider}/${model}`, provider, model, label: 'Wire', context: 200_000, maxOutput: 8_000, reasoning: true, efforts: 'any' },
+        userId: user,
+        entry: { id: `${provider}/${model}`, provider, model, label: 'Wire', context: 200_000, maxOutput: 8_000, reasoning: true, efforts: 'any', ...(free ? { price: { in: 0, out: 0 } } : {}) },
         system: 'Be brief.',
-        messages: [
+        messages: messages || [
           { role: 'user', text: 'Read the page.' },
           { role: 'assistant', text: '', toolCalls: [{ id: 'call_1', name: 'web_fetch', input: { url: 'https://a.example' } }], raw: { openrouter: { reasoningDetails: [{ type: 'reasoning.text', text: 'Reading it first.', index: 0 }] } } },
           { role: 'tool', results: [{ toolCallId: 'call_1', content: 'The page says hello.' }] },
@@ -352,6 +352,7 @@ section('what each router is actually sent');
         privacy: 'strict',
         maskPersonal: false,
         effort: 'high',
+        ...(conversation !== undefined ? { conversation } : {}),
       });
       for await (const event of events) if (event.type === 'done') done = event;
     } catch (err) {
@@ -392,6 +393,56 @@ section('what each router is actually sent');
     check(`${id}:   no attribution or cost header, no cache marker, no data policy`, r.headers.get('x-title') === null && r.headers.get('http-referer') === null && r.headers.get('x-orcarouter-include-cost') === null && !JSON.stringify(r.body).includes('cache_control') && r.body.provider === undefined);
     check(`${id}:   the standard dial for a model that reasons, and no reasoning replayed`, r.body.reasoning_effort === 'high' && !('reasoning' in r.body) && !JSON.stringify(r.body).includes('reasoning_details'), JSON.stringify([r.body.reasoning, r.body.reasoning_effort]));
   }
+
+  /*
+   * The conversation a turn is part of (Task 2c, addendum E; DOCS: OpenRouter's or_guides_best-practices_prompt-caching.md,
+   * https://openrouter.ai/docs/guides/best-practices/prompt-caching, "Using `session_id` for sticky sessions": a top-level body field,
+   * at most 256 characters; OrcaRouter's orca_routing_session-affinity.md, https://docs.orcarouter.ai/routing/session-affinity: the
+   * header `X-OrcaRouter-Session-Id`). On a person's own key, the chat's id; on the deployment's, a keyed hash of it; with none, nothing.
+   */
+  const { sessionFor } = await import('../server/providers/index.js');
+  const CHAT = '3f1c2a9e-7d4b-4a51-9a39-0d6f1e2b7c10';
+  const sessionIn = (r) => ({ body: r?.body?.session_id ?? null, header: r?.headers?.get('x-orcarouter-session-id') ?? null });
+  {
+    const [toOr1] = (await sentTo('openrouter', { conversation: CHAT })).caught;
+    const [toOrca1] = (await sentTo('orcarouter', { conversation: CHAT })).caught;
+    check('on an own key, OpenRouter is told the chat\'s id as `session_id` in the body, and no header', same(sessionIn(toOr1), { body: CHAT, header: null }), JSON.stringify(sessionIn(toOr1)));
+    check('  OrcaRouter, as its `X-OrcaRouter-Session-Id` header, and nothing in the body', same(sessionIn(toOrca1), { body: null, header: CHAT }) && !('session_id' in (toOrca1?.body || {})), JSON.stringify(sessionIn(toOrca1)));
+    for (const id of ['runcrate', 'coarena']) {
+      const [r] = (await sentTo(id, { conversation: CHAT })).caught;
+      check(`  ${id}, which documents neither, is told nothing`, !!r && same(sessionIn(r), { body: null, header: null }) && !JSON.stringify(r.body).includes(CHAT), JSON.stringify(sessionIn(r)));
+    }
+    const [none] = (await sentTo('openrouter', { conversation: null })).caught;
+    const [unsaid] = (await sentTo('orcarouter')).caught;
+    check('  a private chat, or a request that is part of none, is told nothing either', !!none && !!unsaid && same(sessionIn(none), { body: null, header: null }) && same(sessionIn(unsaid), { body: null, header: null }));
+  }
+  {
+    // The deployment's own keys, for an account with none, on a free model (the only kind they run).
+    const rider = 'u-registry-wire-rider';
+    await wireStore.createUser({ id: rider, email: 'rider@example.com', name: 'Rider', passwordHash: 'x', role: 'user' });
+    const had = { or: process.env.OPENROUTER_API_KEY, orca: process.env.ORCAROUTER_API_KEY };
+    process.env.OPENROUTER_API_KEY = 'sk-or-v1-wire-deployment-placeholder';
+    process.env.ORCAROUTER_API_KEY = 'sk-orca-wire-deployment-placeholder';
+    try {
+      const ask = async (provider, conversation) => (await sentTo(provider, { conversation, user: rider, free: true, model: 'lab/wire-free' })).caught[0];
+      const first = await ask('openrouter', CHAT);
+      const again = await ask('openrouter', CHAT);
+      const other = await ask('openrouter', 'a-different-chat');
+      const orca = await ask('orcarouter', CHAT);
+      const sent = sessionIn(first).body;
+      check('on the deployment\'s key, the request goes on that key', first?.headers.get('authorization') === `Bearer ${process.env.OPENROUTER_API_KEY}`);
+      check('  and OpenRouter is told a keyed hash of the chat, never the chat\'s id', typeof sent === 'string' && /^[\w-]{32}$/.test(sent) && sent !== CHAT && !JSON.stringify(first.body).includes(CHAT) && sent === sessionFor(CHAT, true), sent);
+      check('  the same for every turn of that chat, another for another chat', sessionIn(again).body === sent && sessionIn(other).body !== sent && typeof sessionIn(other).body === 'string');
+      check('  and OrcaRouter is told the same hash in its header', sessionIn(orca).header === sent && !('session_id' in (orca?.body || {})), JSON.stringify(sessionIn(orca)));
+      check('  which is keyed by the server\'s secret: another secret, another value; without one, nothing', sessionFor(CHAT, true, 'another-secret') !== sent && sessionFor(CHAT, true, '') === null);
+    } finally {
+      for (const [name, value] of [['OPENROUTER_API_KEY', had.or], ['ORCAROUTER_API_KEY', had.orca]]) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  }
+  check('only a chat id is ever sent as it is: anything else, an address or no id at all, is nothing', sessionFor(CHAT, false) === CHAT && sessionFor('someone@example.com', false) === null && sessionFor(null, false) === null && sessionFor('', true) === null && sessionFor('x'.repeat(129), false) === null);
 }
 
 section('the browser\'s lists follow the table');

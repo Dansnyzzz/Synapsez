@@ -37,6 +37,19 @@ import { learnGeminiQuota, noteOutcome } from '../providerOutcomes.js';
 // OrcaRouter's headers, cost header and all (registry.js); scripts/orca-probe.mjs and its suite ask for them by this name.
 export const orcaHeaders = () => providerEntry('orcarouter').headers();
 
+// The conversation a request is part of, as a router that keeps one on the host holding its cache is told it (registry.js
+// `session`; Task 2c, addendum E). On a key of the person's own, the chat's id: theirs to read on their own Logs page. On the
+// deployment's, a keyed hash of it, so whoever holds that key cannot join it back to a chat — and nothing without the server's
+// secret to key it. Only a chat id is ever given here, never a person's id or address; a private chat gives none.
+export function sessionFor(chatId, shared, root = signingRoot()) {
+  const id = typeof chatId === 'string' ? chatId : '';
+  if (!/^[\w-]{1,128}$/.test(id)) return null;
+  if (!shared) return id;
+  if (!root) return null;
+  const key = crypto.createHmac('sha256', root).update('provider-session-v1').digest();
+  return crypto.createHmac('sha256', key).update(id).digest('base64url').slice(0, 32);
+}
+
 /** One provider's stream, for one key. */
 async function* streamOne(entry, common) {
   switch (entry.provider) {
@@ -467,7 +480,8 @@ const ROUNDS = 3;
  *       · {type:'done', stopReason, toolCalls, usage, usageCloses?, raw?}
  */
 async function* streamAny(opts) {
-  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, lost, unread = false, refusedInside = new Map(), ...rest } = opts;
+  // `conversation`: the chat this request is part of, or null for none or a private one (agent.js); said per key (`sessionFor`).
+  const { streamOne: injected, sleep, googleData: _googleData, deadline: _deadline, onRoute, sharedKeyAllowed, onSharedKey, longOutput, lost, unread = false, refusedInside = new Map(), conversation = null, ...rest } = opts;
   const entry = opts.entry;
   const provider = entry.provider;
   const label = PROVIDERS[provider]?.label || provider;
@@ -832,6 +846,7 @@ async function* streamAny(opts) {
         // Whatever this model actually produces and the window still has room
         // for, rather than the 32000 every adapter used to fall back to.
         maxTokens,
+        session: sessionFor(conversation, shared),
       };
 
       for (let attempt = 0; attempt < tries; attempt += 1) {

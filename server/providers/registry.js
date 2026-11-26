@@ -78,6 +78,8 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {{ tier: string, source: string, quote: string | null, checked: string }} policy
  * @property {() => Record<string, string>} headers
  * @property {boolean} markCache         asked to cache the prompt prefix (markPromptCache)
+ * @property {{ body?: string, header?: string } | null} session  where it is told which conversation a request is part of,
+ *   so it keeps one on the host whose cache holds it: a field of the body, or a header (providers/index.js `sessionFor`)
  * @property {boolean} dataPolicy        takes a per-request data policy: Strict privacy reaches the wire
  * @property {boolean} replaysReasoning  structured reasoning is kept and sent back next step
  * @property {'reasoning' | 'reasoning_effort'} effortParam
@@ -353,6 +355,9 @@ const OPENROUTER = {
     attempt: metadata?.attempt,
   }),
   markCache: true,
+  // "A top-level field … at most 256 characters"; with it, sticky routing starts at the first request that succeeds (its
+  // prompt-caching page, read 2026-11-24). It also groups the requests on the key owner's Logs page: see `sessionFor`.
+  session: { body: 'session_id' },
   dataPolicy: true,
   replaysReasoning: true,
   effortParam: 'reasoning',
@@ -447,6 +452,9 @@ const ORCAROUTER = {
   // 2026-11-24). `x-orca-route` was seen live that day; the router's own and the fallback's are from the page, not seen yet.
   answered: ({ model }, header) => ({ model: header('x-orca-resolved-model') || header('x-orca-fallback-model') || /(?:^|;)\s*model=([^;]+)/.exec(header('x-orca-route') ?? '')?.[1] || model }),
   markCache: false,
+  // "Any stable string", the same for every turn of a conversation, and hashed before it is used (its session-affinity page,
+  // read 2026-11-24).
+  session: { header: 'X-OrcaRouter-Session-Id' },
   dataPolicy: false,
   replaysReasoning: false,
   effortParam: 'reasoning_effort',
@@ -476,6 +484,7 @@ const ORCAROUTER = {
 const PLAIN_WIRE = {
   headers: () => ({}),
   markCache: false,
+  session: null,
   dataPolicy: false,
   replaysReasoning: false,
   effortParam: /** @type {'reasoning_effort'} */ ('reasoning_effort'),

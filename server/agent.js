@@ -2730,6 +2730,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           tools: buildTools(),
           effort,
           signal,
+          // Which conversation this is, so a router keeps it where its cache is (providers/index.js `sessionFor`). Never a private one.
+          conversation: chat.incognito ? null : chatId,
           longOutput: long,
           // Own keys all refused, the deployment's next: its monthly ceiling applies from there.
           sharedKeyAllowed: usingSharedKey ? undefined : async () => (await checkQuota(user, { usingSharedKey: true })).allowed,
