@@ -120,6 +120,34 @@ section('what may not be read in a kept frame');
       thrown = err.message;
     }
     check('a clip that cannot be read back throws, and leaves no folder of its frames', /could not decode/.test(thrown) && [...temps()].every((n) => tempsBefore.has(n)), thrown);
+    // A picture the OCR left out has not been read: it fails the clip, never reads as clean.
+    const ff = (() => {
+      try {
+        const file = findFfmpeg();
+        return ffmpegCan(file).h264 ? file : null;
+      } catch {
+        return null;
+      }
+    })();
+    if (!ff) console.log('  skipped: a clip read back with a picture missing needs a full ffmpeg (FFMPEG).');
+    else {
+      const mp4 = path.join(dir, 'c.mp4');
+      const jpg = path.join(dir, 'c.jpg');
+      spawnSync(ff, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=white:s=64x64:r=30:d=0.2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', mp4]);
+      spawnSync(ff, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=white:s=64x64', '-frames:v', '1', jpg]);
+      const reader = (leaveOut) => (folder) => new Map(fs.readdirSync(folder).filter((n) => n !== leaveOut).map((n) => [n, '']));
+      const outcome = (read) => {
+        try {
+          return R.readBack(mp4, jpg, { ffmpeg: ff, read });
+        } catch (err) {
+          return err.message;
+        }
+      };
+      const missing = outcome(reader('poster.jpg'));
+      const whole = outcome(reader(null));
+      check('a picture the OCR left out fails the clip, instead of reading as clean', /^The OCR check did not read 1 of \d+ pictures/.test(String(missing)), JSON.stringify(missing));
+      check('  and with every picture read and nothing found, it passes', whole?.findings?.length === 0 && whole.read >= 2, JSON.stringify(whole));
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

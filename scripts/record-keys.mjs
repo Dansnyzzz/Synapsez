@@ -337,8 +337,10 @@ export function readPictures(folder) {
 
 // Every frame of a clip and its poster, read back. The frames are decoded into a temporary
 // folder (deleted at the end, on a throw too) and frames alike to the byte are read once.
-// Returns where something was found and of which kind, never what.
-export function readBack(mp4, jpg, { ffmpeg, forbid = [], date = null, name = null }) {
+// Returns where something was found and of which kind, never what. A picture the OCR gave no
+// words for, not even none, was not read: the clip fails rather than pass it as clean. `read`
+// is the OCR (readPictures), given for the tests.
+export function readBack(mp4, jpg, { ffmpeg, forbid = [], date = null, name = null, read = readPictures }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-ocr-'));
   try {
     const decode = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', mp4, '-fps_mode', 'passthrough', path.join(dir, 'f%06d.png')], { encoding: 'utf8' });
@@ -356,11 +358,12 @@ export function readBack(mp4, jpg, { ffmpeg, forbid = [], date = null, name = nu
         fs.rmSync(path.join(dir, file));
       } else seen.set(hash, file);
     }
-    const words = readPictures(dir);
-    if (words.size !== seen.size) throw new Error(`The OCR check read ${words.size} of ${seen.size} pictures: the clip is not kept unread.`);
+    const words = read(dir);
+    const unread = [...seen.values()].filter((file) => !words.has(file));
+    if (unread.length) throw new Error(`The OCR check did not read ${unread.length} of ${seen.size} pictures: the clip is not kept unread.`);
     const findings = [];
     for (const file of names) {
-      const kinds = findPersonal(words.get(sameAs.get(file) || file) || '', { forbid, date, name });
+      const kinds = findPersonal(words.get(sameAs.get(file) || file), { forbid, date, name });
       const frame = /^f(\d+)\.png$/.exec(file);
       for (const kind of kinds) findings.push({ at: frame ? Number(((Number(frame[1]) - 1) / fps).toFixed(2)) : null, kind });
     }
