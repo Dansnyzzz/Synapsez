@@ -57,7 +57,13 @@ export function sessionFor(chatId, shared, root = signingRoot()) {
 // not hold it back, and its own being spent holds back it alone. From the package the catalogue keeps (models.js `readFreePackage`).
 async function ownFreePot(provider, model) {
   if (!providerEntry(provider)?.models?.freePackage) return false;
-  const pack = await getStore().getSetting(ORCA_FREE_SETTING).catch(() => null);
+  // A package that cannot be read says nothing: the model shares the common pot, as before.
+  let pack = null;
+  try {
+    pack = await getStore().getSetting(ORCA_FREE_SETTING);
+  } catch {
+    return false;
+  }
   return !!pack?.models && typeof pack.models === 'object' && Object.hasOwn(pack.models, String(model));
 }
 
