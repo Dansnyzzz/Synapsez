@@ -46,7 +46,8 @@ export function figureLines(figures, h) {
   add('workspaceSpent', money(figures.workspace?.spent));
   add('workspaceRequests', count(figures.workspace?.requests));
   // An account's credit as its provider states it (OpenRouter's `/credits`, the deployment's key only): bought, used, and what is left.
-  if (figures.credits && typeof figures.credits === 'object') {
+  if (figures.credits?.unread) add('creditsLeft', figures.credits.status ? t('freetier.fig.notReadStatus', { status: String(figures.credits.status) }) : t('freetier.fig.notRead'));
+  else if (figures.credits && typeof figures.credits === 'object') {
     add('creditsLeft', money(figures.credits.left));
     add('creditsBought', money(figures.credits.bought));
     add('creditsUsed', money(figures.credits.used));

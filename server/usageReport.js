@@ -169,9 +169,11 @@ function askOpenRouterCredits(key, fetchImpl) {
   const answer = (async () => {
     try {
       const res = await fetchImpl(`${providerEntry('openrouter').baseURL}/credits`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(LIVE_TIMEOUT_MS) });
-      return res.ok ? readOpenRouterCredits(await res.json().catch(() => null)) : null;
+      // One it would not, or could not, say is said as that, with its status, as the other figures not read are (review, item 2).
+      if (!res.ok) return { unread: true, status: res.status };
+      return readOpenRouterCredits(await res.json().catch(() => null)) ?? { unread: true, status: null };
     } catch {
-      return null;
+      return { unread: true, status: null };
     }
   })();
   liveCache.set(id, { until: Date.now() + LIVE_FRESH_MS, answer, fetchImpl });

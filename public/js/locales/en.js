@@ -2716,6 +2716,8 @@ export const en = {
   'freetier.fig.creditsLeft': 'Credit left',
   'freetier.fig.creditsBought': 'Credit bought, in total',
   'freetier.fig.creditsUsed': 'Credit used, in total',
+  'freetier.fig.notRead': 'not read just now',
+  'freetier.fig.notReadStatus': 'not read (HTTP {status})',
   'freetier.fig.spendable': 'This key can still spend',
   'freetier.fig.workspaceSpent': 'Spent by the workspace',
   'freetier.fig.workspaceRequests': 'Requests by the workspace',

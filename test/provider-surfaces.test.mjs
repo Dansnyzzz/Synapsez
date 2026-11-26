@@ -394,7 +394,9 @@ section('the administrators\' view: OpenRouter\'s balance on the deployment\'s k
   check('the deployment\'s OpenRouter row carries its balance, beside what its key reports', row?.ok === true && same(row.figures?.credits, seen) && row.figures?.freeToday?.limit === 1000, JSON.stringify(row?.figures?.credits));
   check('  asked on the deployment\'s key, and the key is not in what comes back', asked.some((one) => one.url === CREDITS && one.auth === `Bearer ${DEPLOY.OPENROUTER_API_KEY}`) && !JSON.stringify(rows).includes(DEPLOY.OPENROUTER_API_KEY.slice(-12)));
   const refused = (await deploymentFigures?.({ env: DEPLOY, fetchImpl: answering({ [CREDITS]: 401 }) })) || [];
-  check('  an address that will not say leaves the balance out, and nothing else', refused[0]?.ok === true && !('credits' in (refused[0].figures || {})) && refused[0].figures?.freeToday?.limit === 1000, JSON.stringify(refused[0]?.figures));
+  check('  an address that will not say: the balance is said to be not read, with its status, and nothing else changes', refused[0]?.ok === true && same(refused[0].figures?.credits, { unread: true, status: 401 }) && refused[0].figures?.freeToday?.limit === 1000, JSON.stringify(refused[0]?.figures?.credits));
+  const silent = (await deploymentFigures?.({ env: DEPLOY, fetchImpl: answering({ [CREDITS]: { data: {} } }) })) || [];
+  check('    and one that answers with no figures, not read either: nothing is made up', same(silent[0]?.figures?.credits, { unread: true, status: null }), JSON.stringify(silent[0]?.figures?.credits));
   asked.length = 0;
   const own = await newUser({ openrouter: KEYS.openrouter });
   const mine = await usage.usageReport(own, { fetchImpl: answering({ [CREDITS]: { data: { total_credits: 0, total_usage: 0.18 } } }) });
@@ -415,6 +417,8 @@ section('the administrators\' view: OpenRouter\'s balance on the deployment\'s k
   check('  low: said before it goes below nothing', /the balance on this account is \$0\.40\. Below nothing, requests may fail, free models included: add credit there before it runs out\./.test(low), low.match(/freepool__error[^<]*/g)?.join(' | '));
   const fine = drawn(readOpenRouterCredits?.({ data: { total_credits: 25, total_usage: 3 } }));
   check('  with room, the figure and no warning', /\$22\.00/.test(fine) && !/freepool__error/.test(fine));
+  const unread = drawn({ unread: true, status: 401 });
+  check('  not read: said so on its line, as the other figures not read are, with no warning', /Credit left<\/dt><dd>not read \(HTTP 401\)/.test(unread) && !/freepool__error/.test(unread) && /not read just now/.test(drawn({ unread: true, status: null })), unread.match(/Credit left[^]*?<\/dd>/)?.[0]);
   say('vi');
   const inVi = drawn(seen);
   check('  in Vietnamese too', /Credit còn lại/.test(inVi) && /đã dưới 0/.test(inVi) && /yêu cầu có thể bị lỗi, kể cả với model miễn phí/.test(inVi), inVi.match(/freepool__error[^<]*/g)?.join(' | '));

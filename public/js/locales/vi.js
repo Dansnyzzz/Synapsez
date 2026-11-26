@@ -2697,6 +2697,8 @@ export const vi = {
   'freetier.fig.creditsLeft': 'Credit còn lại',
   'freetier.fig.creditsBought': 'Tổng credit đã mua',
   'freetier.fig.creditsUsed': 'Tổng credit đã dùng',
+  'freetier.fig.notRead': 'chưa đọc được lúc này',
+  'freetier.fig.notReadStatus': 'chưa đọc được (HTTP {status})',
   'freetier.fig.spendable': 'Khoá này còn được tiêu',
   'freetier.fig.workspaceSpent': 'Workspace đã tiêu',
   'freetier.fig.workspaceRequests': 'Số lượt của workspace',
