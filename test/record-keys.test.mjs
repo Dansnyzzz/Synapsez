@@ -247,11 +247,12 @@ $('no').onclick = () => $('c').close();
     };
     // A context of its own for each run, its every request answered here or refused.
     const site = async (over) => {
-      const state = { signedIn: true, deletes: 0, keys: [{ name: 'my-old-key', key: 'rc_live_0ld0ld0ld0ld0ld0ld0ld0ld0ld0ld0l' }], made: [], blocked: [], ...over };
+      const state = { signedIn: true, deletes: 0, seen: [], keys: [{ name: 'my-old-key', key: 'rc_live_0ld0ld0ld0ld0ld0ld0ld0ld0ld0ld0l' }], made: [], blocked: [], ...over };
       const context = await browser.newContext({ viewport: WIN, deviceScaleFactor: 2 });
       await context.route('**/*', async (route) => {
         const req = route.request();
         const url = new URL(req.url());
+        state.seen.push(`${req.method()} ${url.pathname}`);
         if (url.origin !== FIX) {
           state.blocked.push(url.origin);
           return route.abort();
@@ -408,6 +409,28 @@ $('no').onclick = () => $('c').close();
       } finally {
         fs.rmSync(profile, { recursive: true, force: true });
       }
+      {
+        // CoArena's request for higher limits is stopped in every tab of the window, not only
+        // the one recording; and the recording's context blocks service workers, whose requests
+        // would pass the route unseen.
+        const { state, context } = await site({});
+        const said = [];
+        const release = await R.guardContext?.(context, R.PROVIDERS.coarena, (line) => said.push(line));
+        const other = await context.newPage();
+        await other.goto(`${FIX}/keys`);
+        const send = (method) => other.evaluate((m) => fetch('/api/v1/limits/requests', { method: m }).then(() => 'sent', () => 'stopped'), method);
+        const post = await send('POST');
+        const get = await send('GET');
+        await release?.();
+        const after = await send('POST');
+        await context.close();
+        // Of the two POSTs, only the one after the guard came off reaches the site.
+        check('CoArena: a POST for higher limits from another tab of the window is stopped, and never reaches the site', typeof release === 'function' && post === 'stopped' && state.seen.filter((r) => r === 'POST /api/v1/limits/requests').length === 1 && said.length === 1, JSON.stringify({ post, seen: state.seen.filter((r) => r.includes('limits')), said }));
+        check('  anything else goes on, and the guard comes off when the provider is done', get === 'sent' && after === 'sent', `${get} ${after}`);
+        const source = fs.readFileSync(path.join(root, 'scripts/record-keys.mjs'), 'utf8');
+        check("  the guard is the context's, and the recording's context blocks service workers", /await guardContext\(context, provider, say\)/.test(source) && !/page\.route\(provider\.guard/.test(source) && /launchPersistentContext\(profile, \{[^}]*serviceWorkers: 'block'/.test(source));
+      }
+
       // The recorder's own sign-in prompt and its "left out" both point to keys:signin.
       const { context } = await site({ signedIn: false });
       const asked = [];

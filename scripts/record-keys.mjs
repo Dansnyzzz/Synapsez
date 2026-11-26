@@ -30,8 +30,10 @@
 //     frame's time and the kind of match.
 //   - The key the run makes is named ephapse-guide-<date> and deleted once its provider is
 //     recorded, where the site lets it; else the run says which to delete by hand. Its value
-//     is never read: no clipboard, no text of the key's field. On CoArena a request for higher
-//     limits is never sent from this window, whatever is pressed.
+//     is never read: no clipboard, no text of the key's field. On CoArena, a POST to its
+//     /limits/requests (a request for higher limits) is stopped in every tab of the window while
+//     it is recorded. A request a service worker makes passes a route unseen, so the window
+//     blocks service workers.
 //
 // Out: public/onboarding/keys/<id>.mp4 and .jpg, written only once a clip has passed every
 // check (a clip that fails leaves the last good one in place), and public/onboarding/keys/
@@ -112,8 +114,8 @@ const dialogs = (page) => page.locator('dialog[open], [role=dialog], [role=alert
 const inDialog = (find) => (page) => find(dialogs(page));
 const ROWS = 'tr, [role=row], li, [role=listitem]';
 
-// CoArena's POST /api/v1/limits/requests asks it for higher limits (the plan, Task 2b): never
-// sent from this window, whatever is pressed. Nothing else is touched.
+// CoArena's POST /api/v1/limits/requests asks it for higher limits (the plan, Task 2b): stopped
+// before it leaves, from any tab of the window (guardContext). Nothing else is touched.
 export function stopLimitRequests(say) {
   return async (route) => {
     if (route.request().method() === 'POST') {
@@ -210,6 +212,15 @@ export const PROVIDERS = {
   },
 };
 export const PROVIDER_IDS = Object.keys(PROVIDERS);
+
+// A provider's guard on every tab of the context, not only the one recording, for as long as
+// it is recorded; resolves to what takes it off again.
+export async function guardContext(context, provider, say) {
+  if (!provider.guard) return async () => {};
+  const handler = provider.guard.handler(say);
+  await context.route(provider.guard.url, handler);
+  return () => context.unroute(provider.guard.url, handler).catch(() => {});
+}
 
 // Which providers to record, from the command line: all five, or `--provider=<id>`. Anything
 // else is refused plainly, before anything opens. `npm run keys:record --provider=google`,
@@ -770,8 +781,9 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
   const page = await context.newPage();
   const walk = { page, provider, name, ask, say, size, rec: recorder(size, box), readyMs, findMs, mouse: null, made: false, listening: false };
   let capture = null;
+  let unguard = null;
   try {
-    if (provider.guard) await page.route(provider.guard.url, provider.guard.handler(say));
+    unguard = await guardContext(context, provider, say);
     if (!(await signedIn(walk))) {
       result.why = `left out. If it would not let you sign in inside this window, that is the site refusing a browser run by a script (the window is not disguised): sign in with npm run keys:signin, in an ordinary Chrome window, then run this again.`;
       return result;
@@ -861,6 +873,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     return result;
   } finally {
     await page.close().catch(() => {});
+    await unguard?.();
     if (capture) {
       await capture.discard().catch(() => {});
       live.dirs.delete(capture.dir);
@@ -905,7 +918,7 @@ export async function launchRecording({ profile = PROFILE } = {}) {
   let failed = '';
   for (const channel of ['chrome', 'msedge', undefined]) {
     try {
-      return await chromium.launchPersistentContext(profile, { channel, headless: false, args: [...CAPTURE_ARGS, '--window-position=0,0'], viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, handleSIGINT: false, handleSIGTERM: false });
+      return await chromium.launchPersistentContext(profile, { channel, headless: false, serviceWorkers: 'block', args: [...CAPTURE_ARGS, '--window-position=0,0'], viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, handleSIGINT: false, handleSIGTERM: false });
     } catch (err) {
       failed = firstLine(err);
     }
