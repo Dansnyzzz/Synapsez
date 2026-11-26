@@ -807,7 +807,7 @@ async function record(lang, name, assets) {
     const scaled = (box) => ({ x: box.x * CAPTURE_SCALE, y: box.y * CAPTURE_SCALE, width: box.width * CAPTURE_SCALE, height: box.height * CAPTURE_SCALE });
     const crop = rec.shots.map(({ t, rect, cut }) => ({ t, ...scaled(rect), cut }));
     const out = path.join(dir, `${name}.mp4`);
-    posterFrom(frames, rec.poster.t, scaled(rec.poster.box), path.join(dir, `${name}.jpg`), { ffmpeg: FFMPEG });
+    posterFrom(frames, rec.poster.t, scaled(rec.poster.box), path.join(dir, `${name}.jpg`), { ffmpeg: FFMPEG, size: { width: BOX.width * CAPTURE_SCALE, height: BOX.height * CAPTURE_SCALE } });
     const facts = await encodePaced(list, segments, out, { crf: 20, badge: true, crop, size: { width: BOX.width * CAPTURE_SCALE, height: BOX.height * CAPTURE_SCALE }, ffmpeg: FFMPEG });
     const raw = (rec.end - rec.t0) / 1000;
     const stretches = fastStretches(segments).map(([a, b]) => Number((b - a).toFixed(2)));

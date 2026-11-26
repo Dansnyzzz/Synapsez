@@ -239,6 +239,9 @@ section('encoding: H.264, yuv420p, +faststart, the paced length');
       const poster = path.join(dir, 'poster.jpg');
       posterFrom([{ file: still, t: 0 }], 50, { x: 100, y: 60, width: 320, height: 200 }, poster, { ffmpeg });
       check('posterFrom cuts the frame to the box, at the box\'s size', JSON.stringify(jpegSize(fs.readFileSync(poster))) === '{"width":320,"height":200}');
+      const sized = path.join(dir, 'poster-sized.jpg');
+      posterFrom([{ file: still, t: 0 }], 50, { x: 0, y: 0, width: 640, height: 400 }, sized, { ffmpeg, size: { width: 320, height: 200 } });
+      check('  and a box bigger than the clip is scaled to the clip\'s size', JSON.stringify(jpegSize(fs.readFileSync(sized))) === '{"width":320,"height":200}');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

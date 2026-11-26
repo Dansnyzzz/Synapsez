@@ -173,11 +173,13 @@ export function writeConcat(frames, from, to, file) {
 }
 
 // The poster: the frame showing at `t` (the frames' clock), cut to `rect` (the frames'
-// pixels), so it is the clip's own picture at its own size.
-export function posterFrom(frames, t, rect, outJpg, { ffmpeg = findFfmpeg(), quality = 2 } = {}) {
+// pixels), so it is the clip's own picture; scaled to `size` when the clip's box was bigger
+// than the clip (encodePaced's `size`), so the still frame is the clip's size too.
+export function posterFrom(frames, t, rect, outJpg, { ffmpeg = findFfmpeg(), quality = 2, size = null } = {}) {
   const frame = frames.filter((f) => f.t <= t).at(-1) || frames[0];
   if (!frame) throw new Error('No frame to take the poster from.');
-  const run = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', frame.file, '-vf', `crop=${rect.width}:${rect.height}:${rect.x}:${rect.y}`, '-q:v', String(quality), path.resolve(outJpg)], { encoding: 'utf8' });
+  const scale = size && (size.width !== rect.width || size.height !== rect.height) ? `,scale=${size.width}:${size.height}:flags=lanczos` : '';
+  const run = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', frame.file, '-vf', `crop=${rect.width}:${rect.height}:${rect.x}:${rect.y}${scale}`, '-q:v', String(quality), path.resolve(outJpg)], { encoding: 'utf8' });
   if (run.status !== 0) throw new Error(`ffmpeg could not make the poster: ${String(run.stderr).slice(-400)}`);
   return outJpg;
 }
