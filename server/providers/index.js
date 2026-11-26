@@ -33,6 +33,8 @@ import { createShield } from '../deidentify.js';
 import { stealthRefusal, isStealthModel } from '../dataRoute.js';
 import { signingRoot } from '../secrets.js';
 import { learnGeminiQuota, noteOutcome } from '../providerOutcomes.js';
+import { getStore } from '../store/index.js';
+import { ORCA_FREE_SETTING } from '../models.js';
 
 // OrcaRouter's headers, cost header and all (registry.js); scripts/orca-probe.mjs and its suite ask for them by this name.
 export const orcaHeaders = () => providerEntry('orcarouter').headers();
@@ -48,6 +50,15 @@ export function sessionFor(chatId, shared, root = signingRoot()) {
   if (!root) return null;
   const key = crypto.createHmac('sha256', root).update('provider-session-v1').digest();
   return crypto.createHmac('sha256', key).update(id).digest('base64url').slice(0, 32);
+}
+
+// A free model on a provider that publishes a free package, with a ladder of its own in it, is a pot of its own (task-2c-addendum.md,
+// G, LIVE: tencent/hy4-preview-free answered while orcarouter/free was refused until 00:00 UTC). The common pot being spent does
+// not hold it back, and its own being spent holds back it alone. From the package the catalogue keeps (models.js `readFreePackage`).
+async function ownFreePot(provider, model) {
+  if (!providerEntry(provider)?.models?.freePackage) return false;
+  const pack = await getStore().getSetting(ORCA_FREE_SETTING).catch(() => null);
+  return !!pack?.models && typeof pack.models === 'object' && Object.hasOwn(pack.models, String(model));
 }
 
 /** One provider's stream, for one key. */
@@ -538,6 +549,9 @@ async function* streamAny(opts) {
    * paid call on OpenRouter does not touch the free allowance either.
    */
   const freeModel = isFreeEntry(entry);
+  // A free model with an allowance of its own (`ownFreePot`): asked whatever the free models' common one says, and rested alone.
+  const ownPot = freeModel && (await ownFreePot(provider, entry.model));
+  const pot = ownPot ? { ownPot: true } : {};
   // The whole request's time, every key and retry together (HAR-012) — and
   // never past the caller's own deadline, the turn's (HAR-015): this budget
   // starts again with every call, so step 2 of a turn, or the move to Auto
@@ -724,11 +738,11 @@ async function* streamAny(opts) {
     );
 
   for (let round = 0; round < ROUNDS; round += 1) {
-    const keys = await getApiKeys(userId, provider, { free: freeModel, model: entry.model });
+    const keys = await getApiKeys(userId, provider, { free: freeModel, model: entry.model, ...pot });
 
     // Off on every key asked, and the rest of the person's own only resting: one of them may have it on.
     if (modelOff && !keys.some((one) => !one.shared && !gaveUp.has(one.key))) {
-      const until = keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model });
+      const until = keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model, ...pot });
       const left = until == null ? Infinity : until - Date.now();
       if (left > MAX_WAIT_MS || round >= ROUNDS - 1 || deadline - Date.now() - left < MIN_ATTEMPT_MS) {
         othersBack = until;
@@ -747,7 +761,7 @@ async function* streamAny(opts) {
       const all = await getApiKeys(userId, provider, { includeResting: true });
       if (!all.length) throw new Error(`No API key for ${label}. Add one in Settings → Providers.`);
 
-      const until = keyRestingUntil(userId, provider, { free: freeModel, model: entry.model });
+      const until = keyRestingUntil(userId, provider, { free: freeModel, model: entry.model, ...pot });
       // A limit set on a key of theirs, or a budget, kept beside it as spent (Task 2c): said as that, unless another comes back sooner.
       const stopped = await keyCap(userId, provider, { free: freeModel }).catch(() => null);
       if (stopped) cap(stopped);
@@ -957,7 +971,8 @@ async function* streamAny(opts) {
         // A free allowance is spent for free models: said of a paid one, the limit is only a limit.
         const resetsAt = verdict.freeOnly && !freeModel ? undefined : verdict.resetsAt;
         if (kind === 'UPSTREAM') lastOverloaded = !!overloaded;
-        const only = { free: freeModel, paid: !!verdict.paidOnly && !freeModel, models };
+        // A limit on a model with an allowance of its own is that allowance's: it rests alone, and the others are still asked.
+        const only = { free: freeModel, paid: !!verdict.paidOnly && !freeModel, models: ownPot && kind === 'RATE_LIMITED' ? [entry.model] : models };
 
         if (kind === 'DECLINED') {
           log.warn('a provider declined this message', { provider, why, code });
@@ -1158,7 +1173,7 @@ async function* streamAny(opts) {
   if (capped) throw capError();
   if (sharedRefusal) {
     // A key of their own that only rests is what there is to wait for.
-    const back = keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model });
+    const back = keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model, ...pot });
     if (held && back != null) throw heldError();
     if (back != null) throw Object.assign(new Error(`${label}: every key is rate limited until ${new Date(back).toISOString()}.`), { code: 'rate_limited' });
     if (expiredKey) throw expiredError();
@@ -1169,7 +1184,7 @@ async function* streamAny(opts) {
   // Off on one key, and the others held back by what lifts on its own: that is what there is to wait for.
   if (modelOff) {
     // Limited again after a wait: the loop ended with nobody having looked.
-    othersBack ??= keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model });
+    othersBack ??= keyRestingUntil(userId, provider, { free: freeModel, own: true, model: entry.model, ...pot });
     const stored = freeModel ? await keyFreeUntil(userId, provider).catch(() => null) : null;
     if (stored != null) hold(new Date(stored), providerEntry(provider)?.limits?.resetsAt ?? null);
     if (held && (othersBack == null || held.until.getTime() <= othersBack + 60_000)) throw heldError();

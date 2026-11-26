@@ -565,9 +565,10 @@ function sweepIfCrowded() {
  * models, so Auto and everything else on it goes on. An elapsed cooldown has lifted.
  *
  * @param {string} userId @param {string} provider @param {number} index
- * @param {{ free?: boolean | null, model?: string | null }} [options]
+ * @param {{ free?: boolean | null, model?: string | null, ownPot?: boolean }} [options]
+ *   `ownPot`: a free model with an allowance of its own, which the free models' common one being spent does not hold back
  */
-function isResting(userId, provider, index, { free = null, model = null } = {}) {
+function isResting(userId, provider, index, { free = null, model = null, ownPot = false } = {}) {
   const slotIsResting = (slot) => {
     const until = resting.get(slot);
     if (until == null) return false;
@@ -576,7 +577,7 @@ function isResting(userId, provider, index, { free = null, model = null } = {}) 
     resting.delete(slot);
     return false;
   };
-  return slotIsResting(restKey(userId, provider, index)) || (free !== null && slotIsResting(restKey(userId, provider, index, slotOf({ free, paid: !free })))) || (!!model && slotIsResting(restKey(userId, provider, index, `@${model}`)));
+  return slotIsResting(restKey(userId, provider, index)) || (free !== null && !(free && ownPot) && slotIsResting(restKey(userId, provider, index, slotOf({ free, paid: !free })))) || (!!model && slotIsResting(restKey(userId, provider, index, `@${model}`)));
 }
 
 /**
@@ -585,7 +586,7 @@ function isResting(userId, provider, index, { free = null, model = null } = {}) 
  * Dead keys are deliberately not counted: they have no reset, and reporting
  * `Infinity` as "try again at" would be a lie with a timestamp on it.
  */
-export function keyRestingUntil(userId, provider, { free = /** @type {boolean | null} */ (null), own = false, model = null } = {}) {
+export function keyRestingUntil(userId, provider, { free = /** @type {boolean | null} */ (null), own = false, model = null, ownPot = false } = {}) {
   const prefix = `${userId}:${provider}:`;
   const now = Date.now();
   let soonest = null;
@@ -594,6 +595,8 @@ export function keyRestingUntil(userId, provider, { free = /** @type {boolean | 
     // `own`: the account's own keys only; the deployment's is the slot before the first.
     if (own && slot.startsWith(`${prefix}-1`)) continue;
     if ((free !== true && slot.endsWith(FREE_SLOT)) || (free !== false && slot.endsWith(PAID_SLOT))) continue;
+    // A model with a free allowance of its own is not held back by the free models' common one (`isResting`).
+    if (ownPot && slot.endsWith(FREE_SLOT)) continue;
     // One model's limit is another's only when it is the one asked for.
     const of = slot.indexOf('@', prefix.length);
     if (of > 0 && slot.slice(of + 1) !== model) continue;
@@ -646,12 +649,12 @@ export const __testing = { isResting };
  *
  * @param {string} userId
  * @param {string} provider
- * @param {{ includeResting?: boolean, free?: boolean | null, model?: string | null }} [options]
+ * @param {{ includeResting?: boolean, free?: boolean | null, model?: string | null, ownPot?: boolean }} [options]
  *   `free`: the call is for a free model (true) or a paid one (false), so a key resting for
  *   that kind is left out too; `model`: the model it is for, so one whose limit on it is reached is
  * @returns `[{ key, index, shared }]`
  */
-export async function getApiKeys(userId, provider, { includeResting = false, free = null, model = null } = {}) {
+export async function getApiKeys(userId, provider, { includeResting = false, free = null, model = null, ownPot = false } = {}) {
   const list = keyList(await storedKeys(userId), provider);
 
   const own = [];
@@ -662,7 +665,7 @@ export async function getApiKeys(userId, provider, { includeResting = false, fre
     // OpenRouter the failed request it would earn still counts against the
     // day's allowance. `includeResting` exists so a caller can tell "no keys at
     // all" apart from "none free just now" — they need very different sentences.
-    if (!includeResting && (isResting(userId, provider, index, { free, model }) || (free && freeSpent(entry)) || (free !== null && capOn(entry, { free })))) return;
+    if (!includeResting && (isResting(userId, provider, index, { free, model, ownPot }) || (free && freeSpent(entry)) || (free !== null && capOn(entry, { free })))) return;
     // Still handed over while its account is refused, with the reason: the caller says it in plain words.
     const refused = refusedFor(entry, { free });
     own.push({ key: decrypted, index, shared: false, ...(refused ? { refused } : {}) });
@@ -673,7 +676,7 @@ export async function getApiKeys(userId, provider, { includeResting = false, fre
   const ordered = from > 0 ? [...own.slice(from), ...own.slice(0, from)] : own;
 
   const environment = process.env[ENV_KEYS[provider]];
-  if (environment && (includeResting || !isResting(userId, provider, -1, { free, model }))) {
+  if (environment && (includeResting || !isResting(userId, provider, -1, { free, model, ownPot }))) {
     ordered.push({ key: environment, index: -1, shared: true });
   }
   return ordered;

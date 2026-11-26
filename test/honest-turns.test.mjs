@@ -2324,6 +2324,89 @@ section('kept with the reply and its usage, shown again after a reload, and nowh
   }
 }
 
+section('OrcaRouter: a free model with a ladder of its own is a pot of its own (Task 2c, G)');
+{
+  const { readFreePackage } = (await import('../server/models.js')).__testing;
+  const { ORCA_FREE_SETTING } = await import('../server/models.js');
+  const recommend = await import('../server/recommend.js');
+  const { usageReport } = await import('../server/usageReport.js');
+  // LIVE, from `GET https://api.orcarouter.ai/api/free-package/public` (task-2c-addendum.md, G); `readFreePackage` is handed `data`.
+  const PACKAGE = { data: { active: true, name: '', claim_end: 0, models: [
+    { free_alias: 'deepseek/deepseek-v4-flash-free', base_model: 'deepseek/deepseek-v4-flash', initial_calls: 0, daily_limit: 0, minute_limit: 0, is_free_tier: true },
+    { free_alias: 'deepseek/deepseek-v4.1-flash-free', base_model: 'deepseek/deepseek-v4.1-flash', initial_calls: 0, daily_limit: 0, minute_limit: 0, is_free_tier: true },
+    { free_alias: 'tencent/hy3-free', base_model: 'tencent/hy3', initial_calls: 0, daily_limit: 0, minute_limit: 0, is_free_tier: true },
+    { free_alias: 'tencent/hy4-preview-free', base_model: 'tencent/hy4-preview', initial_calls: 0, daily_limit: 0, minute_limit: 0, is_free_tier: true, tiers: [{ min_paid_usd: 0, rpm: 50, rpd: 250 }, { min_paid_usd: 20, rpm: 100, rpd: 4000 }] },
+    { free_alias: 'z-ai/glm-5.3-flash-free', base_model: 'z-ai/glm-5.3-flash', initial_calls: 0, daily_limit: 0, minute_limit: 0, is_free_tier: true }],
+  free_tier: { tiers: [{ min_paid_usd: 0, rpm: 10, rpd: 50 }, { min_paid_usd: 20, rpm: 20, rpd: 800 }] } }, message: '', success: true };
+  const pack = readFreePackage(PACKAGE.data);
+  check('the live free package reads as the common ladder, and hy4-preview\'s own', same(pack, { tiers: [{ minPaidUsd: 0, rpm: 10, rpd: 50 }, { minPaidUsd: 20, rpm: 20, rpd: 800 }], models: { 'tencent/hy4-preview-free': [{ minPaidUsd: 0, rpm: 50, rpd: 250 }, { minPaidUsd: 20, rpm: 100, rpd: 4000 }] } }), JSON.stringify(pack));
+  check('  a daily_limit and minute_limit of 0 is no limit of its own, not none left: those models share the common ladder', Object.keys(pack?.models || {}).length === 1 && !('tencent/hy3-free' in (pack?.models || {})));
+  await store.setSetting(ORCA_FREE_SETTING, pack);
+
+  const HY4 = 'tencent/hy4-preview-free';
+  const COMMON = 'deepseek/deepseek-v4-flash-free';
+  // DOCS, orca_routing_free-models.md: the body; LIVE: the figure, 31290 s to 00:00 UTC.
+  const spentDay = refusal(429, { error: { message: 'Free model capacity is limited right now. Retry shortly, or add credits for higher, more stable limits: https://...', type: 'rate_limit_error', code: 'free_rate_limited', metadata: { reason: 'err_free_rate', retry_after_seconds: 31_290, buy_credits_url: 'https://...' } } });
+  const fake = fakeOpenAI({ base: BASE.orcarouter });
+  const restore = serve([fake]);
+  try {
+    const ask = async (user, model, ...turns) => {
+      fake.seen.length = 0;
+      if (turns.length) fake.queue(...turns);
+      const run = await call({ userId: user.id, entry: freeEntry('orcarouter', model) });
+      return { ...run, requests: fake.chats().map((c) => c.body?.model) };
+    };
+    const user = await newUser({ orcarouter: KEYS.orcarouter });
+    const common = await ask(user, COMMON, spentDay);
+    check('the common pot spent for the day (LIVE): said so', common.error?.code === 'rate_limited' && common.requests.length === 1, common.error?.message);
+    const hy4 = await ask(user, HY4, { text: 'Hello from hy4.' });
+    check('  and hy4-preview, a pot of its own, is still asked, and answers (LIVE: it did)', hy4.text === 'Hello from hy4.' && same(hy4.requests, [HY4]), `${hy4.error?.message} ${JSON.stringify(hy4.requests)}`);
+    const glm = await ask(user, 'z-ai/glm-5.3-flash-free', { text: 'never' });
+    check('  while another model of the common pot is not asked before it comes back', glm.requests.length === 0 && glm.error?.code === 'rate_limited', glm.error?.message);
+    // Both spent, the own one later: hy4-preview comes back when its own does, not when the common one does.
+    const laterDay = refusal(429, { error: { message: 'Free model capacity is limited right now.', type: 'rate_limit_error', code: 'free_rate_limited', metadata: { reason: 'err_free_rate', retry_after_seconds: 40_000 } } });
+    const startedAt = Date.now();
+    await ask(user, HY4, laterDay);
+    const bothSpent = await ask(user, HY4, { text: 'never' });
+    const backAt = Date.parse((/\d{4}-\d{2}-\d{2}T[\d:.]+Z/.exec(bothSpent.error?.message || '') || [''])[0]);
+    check('  and with both spent, hy4-preview is said to come back when its own pot does', bothSpent.requests.length === 0 && Math.abs(backAt - startedAt - 40_000_000) < 10_000, bothSpent.error?.message);
+
+    const other = await newUser({ orcarouter: KEYS.orcarouter });
+    const ownSpent = await ask(other, HY4, spentDay);
+    check('hy4-preview\'s own pot spent: said so', ownSpent.error?.code === 'rate_limited' && ownSpent.requests.length === 1, ownSpent.error?.message);
+    const thenCommon = await ask(other, COMMON, { text: 'Hello from the common pot.' });
+    check('  and the common pot is still asked: one pot spent holds back that pot alone', thenCommon.text === 'Hello from the common pot.' && same(thenCommon.requests, [COMMON]), `${thenCommon.error?.message} ${JSON.stringify(thenCommon.requests)}`);
+    const hy4Again = await ask(other, HY4, { text: 'never' });
+    check('  while hy4-preview is not asked again before its own comes back', hy4Again.requests.length === 0 && hy4Again.error?.code === 'rate_limited', hy4Again.error?.message);
+
+    // The rescue (agent.js): the administrators' second free model takes over a turn whose model is out — hy4 among them.
+    await listed(`orcarouter/${COMMON}`);
+    await listed(`orcarouter/${HY4}`);
+    const before = await recommend.getRecommended();
+    await recommend.setRecommended({ free: `orcarouter/${COMMON}`, freeSecond: `orcarouter/${HY4}` });
+    try {
+      const rescued = await newUser({ orcarouter: KEYS.orcarouter });
+      fake.seen.length = 0;
+      fake.queue(spentDay, { text: 'The second answered.' });
+      const out = await turn({ user: rescued, model: `orcarouter/${COMMON}` });
+      check('with the common pot spent, the rescue moves the turn to hy4-preview, which answers', out.shown.includes('The second answered.') && same(fake.chats().map((c) => c.body?.model), [COMMON, HY4]), `${out.shown} ${JSON.stringify(fake.chats().map((c) => c.body?.model))} ${out.last('error')?.message || ''}`);
+    } finally {
+      await recommend.setRecommended(before);
+    }
+
+    // The counter on the Usage page: the common pot's bar counts its models alone; hy4-preview has its own, at its own rung.
+    let n = 0;
+    const count = (model, calls) => Promise.all(Array.from({ length: calls }, () => store.recordUsage(user.id, { id: `ue-honest-pot-${(n += 1)}`, model: `orcarouter/${model}`, inputTokens: 1, outputTokens: 1, costUsd: 0 })));
+    await count(COMMON, 3);
+    await count(HY4, 2);
+    const wallet = async () => new Response(JSON.stringify({ object: 'billing_subscription', hard_limit_usd: 0 }), { status: 200 });
+    const free = (await usageReport(user, { fetchImpl: wallet, part: 'limits' })).free?.orcarouter;
+    check('the free-tier counter: the common pot counts its own models, and hy4-preview is counted on its own ladder', free?.used === 3 && free.models?.length === 1 && free.models[0].id === `orcarouter/${HY4}` && free.models[0].used === 2 && same(free.tiers?.map((t) => [t.minPaidUsd, t.rpm, t.rpd]), [[0, 10, 50], [20, 20, 800]]), JSON.stringify(free));
+  } finally {
+    restore();
+  }
+}
+
 section('Gemini: each setting asks the levels it may, a refused one is not asked again, and a busy model is not stepped down (Task 2c, H)');
 {
   const { __testing: g } = await import('../server/providers/google.js');
