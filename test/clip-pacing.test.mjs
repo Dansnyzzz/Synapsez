@@ -1,18 +1,20 @@
-// The clips' pacing and encoding (scripts/clip-pacing.mjs, 1.36.0 Task 3): key moments at
-// normal speed with a beat either side, everything between at 4×, long pauses cut short,
-// smooth ramps at the joins; and what comes out is H.264 in an MP4 a phone can play.
+// The clips' pacing, capture and encoding (scripts/clip-pacing.mjs, 1.36.0 Tasks 3 and 4):
+// key moments at normal speed with a beat either side, the dull parts between at 4×, long
+// pauses cut short, smooth ramps at the joins, no sped-up stretch too short to read; frames
+// of a personal page never kept from before it was covered; and what comes out is H.264 in
+// an MP4 a phone can play.
 //
 //   node test/clip-pacing.test.mjs
 //
 // The encode needs an ffmpeg that can make H.264 (Playwright's own cannot: it has VP8 and
 // PNG only). It is found as the recorder finds it, FFMPEG first; with none, that part says
-// it was skipped and why, and the pacing checks still run.
+// it was skipped and why, and the other checks still run.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const { pacedSegments, encodePaced, findFfmpeg, ffmpegCan, outputMs, toOutputMs, mp4Facts, badgeTimes } = await import('../scripts/clip-pacing.mjs');
+const { pacedSegments, encodePaced, findFfmpeg, ffmpegCan, outputMs, toOutputMs, mp4Facts, badgeTimes, fastStretches, fastSeconds, startCapture, writeConcat, posterFrom, jpegSize } = await import('../scripts/clip-pacing.mjs');
 
 let failures = 0;
 const check = (label, pass, detail = '') => {
@@ -22,56 +24,154 @@ const check = (label, pass, detail = '') => {
 const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
 const at = (segments, t) => segments.find((s) => s.from <= t && t < s.to);
 const show = (segments) => segments.map((s) => `${Math.round(s.from)}-${Math.round(s.to)}@${+s.speed.toFixed(2)}`).join(' ');
+const shown = (stretches) => stretches.map(([a, b]) => (b - a).toFixed(2)).join(' ');
 
-section('pacing: what matters at 1×, the rest at 4×');
+section('pacing: what matters at 1×, the dull parts at 4×');
 {
-  // A scene's log: the page loads, the pointer travels, three presses, typing between,
-  // and a two-second wait after the second press.
+  // A scene's log: a beat of the whole window, typing (dull), the press on Send, a search
+  // running (dull), its results (read), a wait, a stream of words (dull), the answer.
   const events = [
-    { t: 0, kind: 'load' },
-    { t: 1000, kind: 'move' },
-    { t: 3000, kind: 'key' },
-    { t: 4000, kind: 'type' },
-    { t: 8000, kind: 'key' },
-    { t: 9000, kind: 'idle' },
-    { t: 11000, kind: 'move' },
-    { t: 13000, kind: 'key' },
-    { t: 14000, kind: 'idle' },
+    { t: 0, kind: 'key', after: 700 },
+    { t: 700, kind: 'type' },
+    { t: 4000, kind: 'key', before: 350, after: 500 },
+    { t: 4600, kind: 'load' },
+    { t: 8600, kind: 'key', before: 200, after: 900 },
+    { t: 9500, kind: 'idle' },
+    { t: 11500, kind: 'type' },
+    { t: 15000, kind: 'key' },
+    { t: 16500, kind: 'idle' },
   ];
   const segments = pacedSegments(events);
-  check('the segments run end to end, from the first event to the last, with no gap or overlap', segments[0].from === 0 && segments.at(-1).to === 14000 && segments.every((s, i) => i === 0 || s.from === segments[i - 1].to) && segments.every((s) => s.to > s.from), show(segments));
-  for (const key of [3000, 8000, 13000]) {
-    check(`  the press at ${key} ms plays at 1×, and so do the 600 ms either side`, [key - 600, key - 1, key, key + 599].every((t) => at(segments, t)?.speed === 1), show(segments));
-  }
-  check('  just outside a key moment\'s beat it is already speeding up', at(segments, 3600 + 1)?.speed > 1 && at(segments, 2400 - 1)?.speed > 1, show(segments));
-  check('everything between plays at 4×', [500, 1500, 5000, 6000, 6500, 11500].every((t) => at(segments, t)?.speed === 4), show(segments));
+  check('the segments run end to end, from the first event to the last, with no gap or overlap', segments[0].from === 0 && segments.at(-1).to === 16500 && segments.every((s, i) => i === 0 || s.from === segments[i - 1].to) && segments.every((s) => s.to > s.from), show(segments));
+  check('a key moment plays at 1× with its own beats: the press 350 ms before and 500 after', [3650, 4000, 4499].every((t) => at(segments, t)?.speed === 1) && at(segments, 3640)?.speed > 1 && at(segments, 4510)?.speed > 1, show(segments));
+  check('  a result after a wait has little before it and a beat after it to be read', [8400, 8600, 9499].every((t) => at(segments, t)?.speed === 1) && at(segments, 8390)?.speed > 1, show(segments));
+  check('  with no beats of its own, 600 ms either side', [14400, 15000, 15599].every((t) => at(segments, t)?.speed === 1) && at(segments, 14390)?.speed > 1, show(segments));
+  check('the dull parts play at 4×: typing, a search running, words streaming', [2000, 6000, 12500].every((t) => at(segments, t)?.speed === 4), show(segments));
   const pause = at(segments, 10000);
-  check('a two-second pause is cut to 300 ms', pause && pause.from === 9000 && pause.to === 11000 && Math.abs((pause.to - pause.from) / pause.speed - 300) < 1e-6, JSON.stringify(pause));
-  // A join between 1× and 4× goes through speeds in between, each step a small one.
-  const join = segments.filter((s) => s.from >= 3600 && s.from < 4600).map((s) => s.speed);
-  const down = segments.filter((s) => s.to > 6400 && s.to <= 7400).map((s) => s.speed);
+  check('a two-second pause is cut to 300 ms', pause && pause.from === 9500 && pause.to === 11500 && Math.abs((pause.to - pause.from) / pause.speed - 300) < 1e-6, JSON.stringify(pause));
+  const up = segments.filter((s) => s.from >= 4500 && s.from < 5300).map((s) => s.speed);
+  const down = segments.filter((s) => s.to > 7600 && s.to <= 8400).map((s) => s.speed);
   const smooth = (list) => list.length >= 3 && list.every((v, i) => i === 0 || Math.abs(v - list[i - 1]) <= 0.75);
-  check('the join after a key moment ramps up through the speeds between, never a jump', join[0] > 1 && join[0] < 2 && join.some((v) => v === 4) && smooth([1, ...join]) && join.every((v, i) => i === 0 || v >= join[i - 1]), join.join(' → '));
+  check('the join after a key moment ramps up through the speeds between, never a jump', up[0] > 1 && up[0] < 2 && up.includes(4) && smooth([1, ...up]) && up.every((v, i) => i === 0 || v >= up[i - 1]), up.join(' → '));
   check('  and the one before the next ramps back down', down.at(-1) > 1 && down.at(-1) < 2 && smooth([...down, 1]) && down.every((v, i) => i === 0 || v <= down[i - 1]), down.join(' → '));
-  check('a short run between two beats is not worth speeding up: it plays at 1×', at(segments, 8800)?.speed === 1 && at(segments, 13800)?.speed === 1, show(segments));
-  const total = segments.reduce((sum, s) => sum + (s.to - s.from) / s.speed, 0);
-  check('outputMs adds up what each segment lasts once paced', Math.abs(outputMs(segments) - total) < 1e-6 && total < 14000 / 2, `${Math.round(total)} ms from 14000`);
-  check('toOutputMs maps a moment of the recording to its moment in the clip', toOutputMs(segments, 0) === 0 && Math.abs(toOutputMs(segments, 14000) - total) < 1e-6 && Math.abs(toOutputMs(segments, 11000) - toOutputMs(segments, 9000) - 300) < 1e-6);
-
-  const short = pacedSegments([{ t: 0, kind: 'load' }, { t: 2000, kind: 'key' }, { t: 4000, kind: 'idle' }, { t: 5400, kind: 'move' }, { t: 8000, kind: 'key' }, { t: 9000, kind: 'idle' }]);
-  check('a pause of 1.4 s is not cut: it is sped through like the rest', at(short, 4700)?.speed === 4, show(short));
-  const long = pacedSegments([{ t: 0, kind: 'load' }, { t: 2000, kind: 'key', ms: 2500 }, { t: 7000, kind: 'idle' }]);
-  check('a key moment that lasts (ms) is 1× from its start to its end, with the beat either side', [1400, 2000, 4000, 4500, 5099].every((t) => at(long, t)?.speed === 1), show(long));
-  const custom = pacedSegments(events, { keyHoldMs: 300, fast: 3, maxPauseMs: 1000, cutPauseToMs: 200 });
-  check('the defaults can be changed: a shorter beat, 3×, a pause cut to 200 ms', at(custom, 2650)?.speed > 1 && at(custom, 5000)?.speed === 3 && Math.abs((10000 - 9000 + 1000) / at(custom, 10000).speed - 200) < 1e-6, show(custom));
-  const unsorted = pacedSegments([...events].reverse());
-  check('the log may come in any order', show(unsorted) === show(segments));
-  const badge = badgeTimes(segments);
+  const rampOnScreen = segments.filter((s) => s.kind === 'ramp' && s.from >= 4500 && s.to <= 4900).reduce((sum, s) => sum + (s.to - s.from) / s.speed, 0);
+  check('  a ramp is short on screen (about 140 ms), not a slow drift', rampOnScreen > 100 && rampOnScreen < 220, `${Math.round(rampOnScreen)} ms`);
   check('the segments say what each is: a key moment, a ramp, the fast stretch, a cut wait', segments.every((s) => ({ key: s.speed === 1, ramp: s.speed > 1 && s.speed < 4, fast: s.speed === 4, cut: s.speed > 4 })[s.kind]) && ['key', 'ramp', 'fast', 'cut'].every((k) => segments.some((s) => s.kind === k)), show(segments));
-  // A run of short fast stretches spends more time in its ramps than at 4×: the mark still says 4×.
-  const brisk = pacedSegments([{ t: 0, kind: 'key' }, { t: 2200, kind: 'key' }, { t: 4400, kind: 'key' }, { t: 5000, kind: 'idle' }]);
-  check('  the mark says the speed of the fast stretches, not of a ramp', badgeTimes(brisk).text === '4×', `${badgeTimes(brisk).text} · ${show(brisk)}`);
-  check('the 4× mark is shown only while sped up, never during a key moment', badge.text === '4×' && badge.spans.length > 0 && badge.spans.every(([a, b]) => b > a && [3000, 8000, 13000].every((key) => { const k = toOutputMs(segments, key) / 1000; return k < a || k > b; })), JSON.stringify(badge));
+  const stretches = fastStretches(segments);
+  check('every sped-up stretch is on screen for 0.8 s or more', stretches.length === 3 && stretches.every(([a, b]) => b - a >= 0.8), shown(stretches));
+  const total = segments.reduce((sum, s) => sum + (s.to - s.from) / s.speed, 0);
+  check('outputMs adds up what each segment lasts once paced: well under half the recording here', Math.abs(outputMs(segments) - total) < 1e-6 && total < 16500 * 0.5, `${Math.round(total)} ms from 16500`);
+  check('fastSeconds is the time at the full 4×, ramps not counted', Math.abs(fastSeconds(segments) - segments.filter((s) => s.speed === 4).reduce((sum, s) => sum + (s.to - s.from) / 4000, 0)) < 1e-9 && fastSeconds(segments) > 2, fastSeconds(segments).toFixed(2));
+  check('toOutputMs maps a moment of the recording to its moment in the clip', toOutputMs(segments, 0) === 0 && Math.abs(toOutputMs(segments, 16500) - total) < 1e-6 && Math.abs(toOutputMs(segments, 11500) - toOutputMs(segments, 9500) - 300) < 1e-6);
+
+  // Short dull runs: at 4× they would be on screen a blink, so they play as they were.
+  const brief = pacedSegments([{ t: 0, kind: 'key' }, { t: 2200, kind: 'key' }, { t: 4400, kind: 'key' }, { t: 6400, kind: 'key' }, { t: 7000, kind: 'idle' }]);
+  check('a dull run that would show for under 0.8 s at 4× plays at 1×: no "4×" flashing for half a second', brief.every((s) => s.speed === 1) && fastStretches(brief).length === 0, show(brief));
+  const pauseOnly = pacedSegments([{ t: 0, kind: 'key' }, { t: 600, kind: 'idle' }, { t: 3000, kind: 'key' }, { t: 3600, kind: 'idle' }]);
+  check('  a long wait between two beats is still cut, and a cut alone is not a sped-up stretch', pauseOnly.some((s) => s.kind === 'cut') && fastStretches(pauseOnly).length === 0 && badgeTimes(pauseOnly).spans.length === 0, show(pauseOnly));
+  const short = pacedSegments([{ t: 0, kind: 'key' }, { t: 600, kind: 'idle' }, { t: 2000, kind: 'move' }, { t: 6000, kind: 'key' }, { t: 6600, kind: 'idle' }]);
+  check('a pause of 1.4 s is not cut: it is sped through like the rest', at(short, 1300)?.speed === 4, show(short));
+  const long = pacedSegments([{ t: 0, kind: 'load' }, { t: 2000, kind: 'key', ms: 2500 }, { t: 9000, kind: 'idle' }]);
+  check('a key moment that lasts (ms) is 1× from its start to its end, with the beat either side', [1400, 2000, 4000, 4500, 5099].every((t) => at(long, t)?.speed === 1), show(long));
+  const touching = pacedSegments([{ t: 0, kind: 'load' }, { t: 1000, kind: 'key' }, { t: 1500, kind: 'key' }, { t: 2100, kind: 'idle' }]);
+  check('two key moments whose beats overlap are one stretch at 1×', touching.length === 1 && touching[0].speed === 1 && touching[0].from === 0 && touching[0].to === 2100, show(touching));
+  check('no events, or one, is nothing to pace', pacedSegments([]).length === 0 && pacedSegments([{ t: 5, kind: 'key' }]).length === 0 && pacedSegments([{ t: 5, kind: 'key' }, { t: 5, kind: 'idle' }]).length === 0);
+  const custom = pacedSegments(events, { keyHoldMs: 300, fast: 3, maxPauseMs: 1000, cutPauseToMs: 200 });
+  check('the defaults can be changed: a shorter beat, 3×, a pause cut to 200 ms', at(custom, 14650)?.speed > 1 && at(custom, 6000)?.speed === 3 && Math.abs(2000 / at(custom, 10000).speed - 200) < 1e-6, show(custom));
+  check('the log may come in any order', show(pacedSegments([...events].reverse())) === show(segments));
+  const badge = badgeTimes(segments);
+  check('the 4× mark is shown over each sped-up stretch and never during a key moment', badge.text === '4×' && badge.spans.length === 3 && badge.spans.every(([a, b]) => b > a && [4000, 8600, 15000].every((key) => { const k = toOutputMs(segments, key) / 1000; return k < a || k > b; })), JSON.stringify(badge));
+  const brisk = pacedSegments([{ t: 0, kind: 'key' }, { t: 5000, kind: 'key' }, { t: 5600, kind: 'idle' }], { rampMs: 1200 });
+  check('  it says the speed of the fast stretches, not of a ramp', badgeTimes(brisk).text === '4×', `${badgeTimes(brisk).text} · ${show(brisk)}`);
+}
+
+section('reading files back: JPEG sizes, the frame list, the poster');
+{
+  // A JPEG's start, as far as its frame header: enough for jpegSize.
+  const jpegHead = (width, height) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 255, width >> 8, width & 255, 0x03, ...Array(12).fill(0)]);
+  check('jpegSize reads a JPEG\'s width and height from its frame header', JSON.stringify(jpegSize(jpegHead(2048, 1280))) === '{"width":2048,"height":1280}' && jpegSize(Buffer.from('not a picture')) === null);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-concat-'));
+  try {
+    const frames = [100, 140, 300, 900].map((t, i) => ({ file: path.join(dir, `f${i}.jpg`), t }));
+    const list = fs.readFileSync(writeConcat(frames, 200, 1000, path.join(dir, 'list.ffconcat')), 'utf8').trim().split('\n');
+    check('writeConcat opens on the frame showing at the start, times each to the next, and lists the last again', list[0] === 'ffconcat version 1.0' && /f1\.jpg'$/.test(list[1]) && list[2] === 'duration 0.100000' && /f2\.jpg'$/.test(list[3]) && list[4] === 'duration 0.600000' && list[6] === 'duration 0.100000' && /f3\.jpg'$/.test(list.at(-1)) && !list.some((line) => /f0\.jpg/.test(line)), list.join(' | '));
+    let empty = '';
+    try {
+      writeConcat([], 0, 10, path.join(dir, 'none.ffconcat'));
+    } catch (err) {
+      empty = err.message;
+    }
+    check('  and says so when no frame was drawn', /No frames were drawn/.test(empty), empty);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+section('capture: a personal page is covered first, and its frames are never kept');
+{
+  // A page that is only a screencast, sending the frames it is given.
+  const fakePage = (sent) => {
+    let onFrame = null;
+    const page = {
+      stopped: 0,
+      screencast: {
+        start: async (options) => {
+          onFrame = options.onFrame;
+        },
+        stop: async () => {
+          page.stopped += 1;
+        },
+      },
+      evaluate: async () => true,
+      send: () => sent.forEach((frame) => onFrame(frame)),
+    };
+    return page;
+  };
+  const frame = (t, width = 64, height = 40) => ({ timestamp: t, data: Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 255, width >> 8, width & 255, 0x03, ...Array(12).fill(0)]) });
+
+  let refused = '';
+  try {
+    await startCapture(fakePage([]), { width: 64, height: 40, personal: true });
+  } catch (err) {
+    refused = err.message;
+  }
+  check('a personal capture will not start until the page is covered', /cover it first \(coverPage\)/.test(refused), refused);
+
+  const cover = { at: 1000, blur: ['.email'], rects: [] };
+  const page = fakePage([frame(990), frame(1010), frame(1020, 32, 20), frame(1050)]);
+  const capture = await startCapture(page, { width: 64, height: 40, personal: true, cover });
+  page.send();
+  const kept = await capture.stop();
+  const report = await capture.check();
+  check('  a frame drawn before the cover is dropped, never written', kept.length === 2 && kept.every((f) => f.t >= 1000) && report.early === 1 && fs.readdirSync(capture.dir).length === 2, JSON.stringify(report));
+  check('  a frame of another size is dropped and counted by its size', report.dropped['32×20'] === 1, JSON.stringify(report.dropped));
+  check('  discard deletes them, and keep is refused for a personal capture', (await capture.discard({ keep: true })) === true && !fs.existsSync(capture.dir));
+
+  const plain = fakePage([frame(10), frame(20)]);
+  const kept2 = await startCapture(plain, { width: 64, height: 40 });
+  plain.send();
+  await kept2.stop();
+  check('a capture that is not personal can be kept (CLIP_DEBUG)', (await kept2.discard({ keep: true })) === false && fs.existsSync(kept2.dir) && fs.readdirSync(kept2.dir).length === 2);
+  fs.rmSync(kept2.dir, { recursive: true, force: true });
+
+  const thrown = fakePage([frame(10)]);
+  const left = await startCapture(thrown, { width: 64, height: 40 });
+  thrown.send();
+  await left.discard();
+  check('discard after a throw stops the screencast too, and deletes the frames', thrown.stopped === 1 && !fs.existsSync(left.dir));
+
+  const scaled = fakePage([frame(10, 80, 50), frame(20, 80, 50)]);
+  const wrong = await startCapture(scaled, { width: 64, height: 40 });
+  scaled.send();
+  let said = '';
+  try {
+    await wrong.stop();
+  } catch (err) {
+    said = err.message;
+  }
+  await wrong.discard();
+  check('every frame at another size is said plainly, with the sizes, not "no frames"', /2 at 80×50, none at 64×40/.test(said) && /display scaling/.test(said), said);
 }
 
 section('encoding: H.264, yuv420p, +faststart, the paced length');
@@ -102,22 +202,43 @@ section('encoding: H.264, yuv420p, +faststart, the paced length');
       check('  +faststart: the index comes before the pictures', facts.faststart === true, facts.boxes.join(' '));
       check('  three seconds long: one at 1×, four at 4×, one at 1×', Math.abs(facts.duration - 3) <= 0.07, `${facts.duration.toFixed(3)} s`);
       check('  the size it was given', facts.width === 640 && facts.height === 400, `${facts.width}×${facts.height}`);
-      // The average colour inside the mark's box, top right (its size and place follow the
+      // The average colour inside the mark's box, bottom left (its size and place follow the
       // clip's height: a margin of 3 %, the box about 9 % tall).
-      const corner = (seconds) => {
-        const grab = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', String(seconds), '-i', out, '-frames:v', '1', '-vf', 'crop=ih*0.04:ih*0.04:iw-ih*0.075:ih*0.04,scale=1:1:flags=area', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 20 });
+      const corner = (seconds, file = out) => {
+        const grab = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', String(seconds), '-i', file, '-frames:v', '1', '-vf', 'crop=ih*0.04:ih*0.04:ih*0.045:ih-ih*0.08,scale=1:1:flags=area', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 20 });
         return [...grab.stdout];
       };
       const flat = corner(0.5);
       const fast = corner(1.5);
       const after = corner(2.5);
       const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-      check('the 4× mark shows while it is sped up, and not at 1×', far(flat, after) < 12 && far(flat, fast) > 25, `1×: ${flat} · 4×: ${fast} · 1× again: ${after}`);
+      check('the 4× mark shows in the bottom left while it is sped up, and not at 1×', far(flat, after) < 12 && far(flat, fast) > 25, `1×: ${flat} · 4×: ${fast} · 1× again: ${after}`);
+      const topRight = (seconds) => {
+        const grab = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-ss', String(seconds), '-i', out, '-frames:v', '1', '-vf', 'crop=ih*0.04:ih*0.04:iw-ih*0.075:ih*0.04,scale=1:1:flags=area', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 20 });
+        return [...grab.stdout];
+      };
+      check('  and no longer in the top right, where a message\'s bubble sits', far(topRight(0.5), topRight(1.5)) < 12, `${topRight(0.5)} · ${topRight(1.5)}`);
 
       const cropped = path.join(dir, 'cropped.mp4');
       await encodePaced(raw, segments, cropped, { badge: false, crop: [{ t: 0, x: 0, y: 0, width: 640, height: 400 }, { t: 1200, x: 160, y: 100, width: 320, height: 200 }, { t: 3000, x: 320, y: 200, width: 320, height: 200 }], size: { width: 320, height: 200 } });
       const croppedFacts = mp4Facts(cropped);
       check('a camera: the whole frame, then a box it moves across, all at the size asked for', croppedFacts.codec === 'avc1' && croppedFacts.width === 320 && croppedFacts.height === 200 && Math.abs(croppedFacts.duration - 3) <= 0.07, `${croppedFacts.width}×${croppedFacts.height}, ${croppedFacts.duration.toFixed(3)} s`);
+
+      // Without +faststart the index is written after the pictures, and mp4Facts says so.
+      const slow = path.join(dir, 'slow.mp4');
+      spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', slow]);
+      const slowFacts = mp4Facts(slow);
+      check('an MP4 written without +faststart is read as such', slowFacts.codec === 'avc1' && slowFacts.faststart === false && slowFacts.boxes.indexOf('mdat') < slowFacts.boxes.indexOf('moov'), slowFacts.boxes.join(' '));
+      const rgb = path.join(dir, 'rgb.mp4');
+      spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', raw, '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv444p', rgb]);
+      check('  and one in 4:4:4 is not taken for yuv420p', mp4Facts(rgb).chroma === '4:4:4', mp4Facts(rgb).chroma);
+
+      // The poster: the frame showing at a moment, cut to a box, at that box's size.
+      const still = path.join(dir, 'frame.jpg');
+      spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x400', '-frames:v', '1', still]);
+      const poster = path.join(dir, 'poster.jpg');
+      posterFrom([{ file: still, t: 0 }], 50, { x: 100, y: 60, width: 320, height: 200 }, poster, { ffmpeg });
+      check('posterFrom cuts the frame to the box, at the box\'s size', JSON.stringify(jpegSize(fs.readFileSync(poster))) === '{"width":320,"height":200}');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

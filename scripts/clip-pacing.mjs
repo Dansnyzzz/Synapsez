@@ -6,13 +6,31 @@
 // clip tua nhanh (những khúc quan trọng)"). A recording logs what happens as `{ t, kind }`
 // (ms from the start of the recording): `key` for a moment that matters (the button
 // pressed, the menu that opens, the file that appears), and `idle`, `move`, `type`, `load`
-// for the rest. A key moment plays at 1× with a beat before and after it, everything
-// between at 4×, a long wait is cut short, and the speed changes in small steps rather
-// than jumping. A small "4×" mark shows in a corner while a clip is sped up; there is no
-// caption.
+// for the rest (waiting, typing, the pointer travelling, a page loading). A key moment plays
+// at 1× with a beat before and after it, everything between at 4×, a long wait is cut
+// short, and the speed changes in small steps rather than jumping. A stretch that would be
+// on screen at 4× for less than 0.8 s plays at 1× instead: a "4×" mark flashing for half a
+// second reads as a glitch. A small "4×" mark shows in the bottom left corner while a clip
+// is sped up; there is no caption.
 //
 // Encoded as H.264 in an MP4 (yuv420p, +faststart) at a quality, not a byte cap: MP4 plays
 // on iOS Safari, where WebM does not reliably.
+//
+// Recording a page that shows personal data (Task 4: provider pages with an email, a name,
+// a key). No unblurred frame may ever be written to disk, so:
+//   1. Cover the page first, in the page: `const cover = await coverPage(page, { blur:
+//      [selectors], rects: [{ x, y, width, height }] })` blurs the named elements and lays
+//      a blurred box over each rectangle (for what a site gives no handle to), then waits
+//      for the browser to draw it.
+//   2. Only then `startCapture(page, { ..., personal: true, cover })`. It refuses to start
+//      without a cover, and drops (never writes) any frame drawn before the cover was.
+//      `capture.check()` says how many it dropped and whether the cover is still there.
+//   3. Stop and discard in a `finally`, on success and on a throw: `await capture.stop()`,
+//      close the context, then `capture.discard()`. A personal capture is never kept, even
+//      with `{ keep: true }` (CLIP_DEBUG).
+// Keep the cover in place while the scene runs: whatever it blurs moves with the page, but a
+// fixed rectangle does not.
+/* global document, requestAnimationFrame */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,31 +48,106 @@ import { spawnSync } from 'node:child_process';
 export const CAPTURE_SCALE = 2;
 export const CAPTURE_ARGS = [`--force-device-scale-factor=${CAPTURE_SCALE}`];
 
+// Blur what a page shows of a person, in the page, before any frame of it is kept: the
+// elements `blur` names (CSS selectors) and fixed rectangles `rects` (CSS pixels of the
+// window) for what has no handle. Resolves once the browser has drawn it, to the cover that
+// startCapture asks for.
+export async function coverPage(page, { blur = [], rects = [], radius = 18 } = {}) {
+  if (!blur.length && !rects.length) throw new Error('Nothing to cover: name the elements to blur, or the rectangles.');
+  await page.evaluate(
+    ({ blur: names, rects: boxes, radius: px }) => {
+      document.getElementById('clip-cover')?.remove();
+      for (const old of document.querySelectorAll('.clip-cover-box')) old.remove();
+      const style = document.createElement('style');
+      style.id = 'clip-cover';
+      style.textContent =
+        (names.length ? `${names.join(',')}{filter:blur(${px}px)!important}` : '') +
+        '.clip-cover-box{position:fixed;inset:auto;margin:0;padding:0;border:0;pointer-events:none;' +
+        `backdrop-filter:blur(${px}px);-webkit-backdrop-filter:blur(${px}px);background:rgb(128 128 128 / .35)}`;
+      document.head.append(style);
+      for (const box of boxes) {
+        const div = document.createElement('div');
+        div.className = 'clip-cover-box';
+        // In the top layer, so a dialog that opens later is under it too.
+        div.setAttribute('popover', 'manual');
+        Object.assign(div.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+        document.body.append(div);
+        div.showPopover?.();
+      }
+    },
+    { blur, rects, radius },
+  );
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  return { at: Date.now(), blur, rects };
+}
+
 // Start keeping every frame the page draws, as JPEG files with the time each was drawn.
 // The browser must be launched with CAPTURE_ARGS and the context given
 // `deviceScaleFactor: CAPTURE_SCALE`. `stop()` resolves to the frames once all are written.
-// A frame of another size is dropped: a clipped `page.screenshot` sends a few of its own
-// through the screencast, and one would stop the encode.
-export async function startCapture(page, { width, height, quality = 92, dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-frames-')) }) {
+// A frame of another size is dropped, and counted by its size: a clipped `page.screenshot`
+// sends a few of its own through the screencast, and a window drawn at another scale (Windows
+// display scaling, a browser launched without CAPTURE_ARGS) sends nothing else.
+// `personal: true` needs the `cover` coverPage returned (see the top of this file).
+export async function startCapture(page, { width, height, quality = 92, personal = false, cover = null, dir = null }) {
+  if (personal && !(cover?.at > 0)) {
+    throw new Error('This page shows personal data: cover it first (coverPage), then start the capture, so that no unblurred frame is ever written.');
+  }
+  const folder = dir || fs.mkdtempSync(path.join(os.tmpdir(), 'clip-frames-'));
   const frames = [];
   const writes = [];
+  const dropped = {};
+  let early = 0;
+  let running = true;
   await page.screencast.start({
     size: { width, height },
     quality,
     onFrame: ({ data, timestamp }) => {
+      if (cover && timestamp < cover.at) {
+        early += 1;
+        return;
+      }
       const drawn = jpegSize(data);
-      if (drawn && (drawn.width !== width || drawn.height !== height)) return;
-      const file = path.join(dir, `${String(frames.length).padStart(6, '0')}.jpg`);
+      if (drawn && (drawn.width !== width || drawn.height !== height)) {
+        const size = `${drawn.width}×${drawn.height}`;
+        dropped[size] = (dropped[size] || 0) + 1;
+        return;
+      }
+      const file = path.join(folder, `${String(frames.length).padStart(6, '0')}.jpg`);
       frames.push({ file, t: timestamp });
       writes.push(fs.promises.writeFile(file, data));
     },
   });
+  const halt = async () => {
+    if (!running) return;
+    running = false;
+    await page.screencast.stop();
+  };
   return {
-    dir,
+    dir: folder,
+    personal,
+    dropped,
     async stop() {
-      await page.screencast.stop();
+      await halt();
       await Promise.all(writes);
+      const odd = Object.entries(dropped);
+      if (!frames.length && odd.length) {
+        throw new Error(`Every frame was dropped: ${odd.map(([size, n]) => `${n} at ${size}`).join(', ')}, none at ${width}×${height}. The window is drawn at another scale: Windows display scaling, or a browser launched without CAPTURE_ARGS.`);
+      }
       return frames;
+    },
+    // What was kept, and that nothing from before the cover was: run it before encoding.
+    async check() {
+      const covered = cover ? await page.evaluate(() => !!document.getElementById('clip-cover')).catch(() => false) : null;
+      return { frames: frames.length, early, dropped: { ...dropped }, covered, ok: early === 0 || !!cover };
+    },
+    // Stop the screencast if a throw left it running, and delete the frames. `keep` (for
+    // CLIP_DEBUG) is refused for a personal capture.
+    async discard({ keep = false } = {}) {
+      await halt().catch(() => {});
+      await Promise.allSettled(writes);
+      if (keep && !personal) return false;
+      fs.rmSync(folder, { recursive: true, force: true });
+      return true;
     },
   };
 }
@@ -92,15 +185,18 @@ export function posterFrom(frames, t, rect, outJpg, { ffmpeg = findFfmpeg(), qua
 // ── pacing ───────────────────────────────────────────────────────────
 //
 // `events` in any order; the first and last mark where the recording starts and ends.
-// A `key` event may carry `ms`, for a moment that lasts (the levels of a menu read out).
+// A `key` event may carry `ms`, for a moment that lasts, and its own `before` and `after`
+// beats (ms) in place of keyHoldMs: a result that appears after a wait needs little before
+// it and a beat after it to be read; a press needs the pointer's arrival before it.
 // Returns segments end to end, `{ from, to, speed, kind }` in recording ms; `kind` says
 // what each is ('key', 'ramp', 'fast' or 'cut'), so the mark can say the speed the clip
-// runs at rather than one a ramp passes through.
+// runs at rather than one a ramp passes through. A dull run that is short plays at 1× and
+// is marked 'key' too.
 //
 // Beyond the four the brief names: `rampMs` (recording time each join takes, in
-// `rampSteps` equal steps) and `minFastMs` (a run between two beats shorter than this
-// plays at 1×: sped up, it would be a twitch).
-export function pacedSegments(events, { keyHoldMs = 600, fast = 4, maxPauseMs = 1500, cutPauseToMs = 300, rampMs = 480, rampSteps = 4, minFastMs = 600 } = {}) {
+// `rampSteps` equal steps; 320 ms is about 140 ms on screen) and `minFastMs` (the least
+// time a sped-up stretch is on screen; a dull run shorter than that once paced plays at 1×).
+export function pacedSegments(events, { keyHoldMs = 600, fast = 4, maxPauseMs = 1500, cutPauseToMs = 300, rampMs = 320, rampSteps = 4, minFastMs = 800 } = {}) {
   const list = [...events].sort((a, b) => a.t - b.t);
   if (list.length < 2) return [];
   const start = list[0].t;
@@ -111,8 +207,8 @@ export function pacedSegments(events, { keyHoldMs = 600, fast = 4, maxPauseMs = 
   const keys = [];
   for (const e of list) {
     if (e.kind !== 'key') continue;
-    const from = Math.max(start, e.t - keyHoldMs);
-    const to = Math.min(end, e.t + (e.ms || 0) + keyHoldMs);
+    const from = Math.max(start, e.t - (e.before ?? keyHoldMs));
+    const to = Math.min(end, e.t + (e.ms || 0) + (e.after ?? keyHoldMs));
     const last = keys.at(-1);
     if (last && from <= last.to) last.to = Math.max(last.to, to);
     else keys.push({ from, to });
@@ -150,8 +246,38 @@ export function pacedSegments(events, { keyHoldMs = 600, fast = 4, maxPauseMs = 
   }
   if (end > cursor) between(cursor, end);
 
-  // Too short to be worth speeding up: played as it was.
-  for (const p of pieces) if (p.kind === 'fast' && p.to - p.from < minFastMs) p.kind = 'key';
+  // How long a dull run (fast pieces and cut waits between two beats) is on screen once
+  // paced; one that would show for less than minFastMs plays as it was, at 1×.
+  const steps = (n) => Array.from({ length: n }, (_, i) => 1 + ((fast - 1) * (i + 1)) / (n + 1));
+  const rampsOf = (p, i) => {
+    const rampIn = pieces[i - 1]?.kind === 'key';
+    const rampOut = pieces[i + 1]?.kind === 'key';
+    const room = (p.to - p.from) / ((rampIn ? 1 : 0) + (rampOut ? 1 : 0) || 1);
+    return { rampIn, rampOut, ramp: Math.min(rampMs, room) };
+  };
+  const onScreen = (p, i) => {
+    if (p.kind === 'pause') return cutPauseToMs;
+    const { rampIn, rampOut, ramp } = rampsOf(p, i);
+    const ramps = (rampIn ? 1 : 0) + (rampOut ? 1 : 0);
+    const rampTime = steps(rampSteps).reduce((sum, speed) => sum + ramp / rampSteps / speed, 0) * ramps;
+    return rampTime + (p.to - p.from - ramp * ramps) / fast;
+  };
+  for (let i = 0; i < pieces.length; ) {
+    if (pieces[i].kind === 'key') {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    let shown = 0;
+    let hasFast = false;
+    while (j < pieces.length && pieces[j].kind !== 'key') {
+      shown += onScreen(pieces[j], j);
+      hasFast ||= pieces[j].kind === 'fast';
+      j += 1;
+    }
+    if (hasFast && shown < minFastMs) for (let k = i; k < j; k += 1) if (pieces[k].kind === 'fast') pieces[k].kind = 'key';
+    i = j;
+  }
 
   const out = [];
   const push = (from, to, speed, kind) => {
@@ -160,15 +286,11 @@ export function pacedSegments(events, { keyHoldMs = 600, fast = 4, maxPauseMs = 
     if (last && last.speed === speed && last.kind === kind && last.to === from) last.to = to;
     else out.push({ from, to, speed, kind });
   };
-  const steps = (n) => Array.from({ length: n }, (_, i) => 1 + ((fast - 1) * (i + 1)) / (n + 1));
   pieces.forEach((p, i) => {
     if (p.kind === 'key') return push(p.from, p.to, 1, 'key');
     if (p.kind === 'pause') return push(p.from, p.to, (p.to - p.from) / cutPauseToMs, 'cut');
     // A ramp only where it meets 1×: a still pause shows no change of speed.
-    const rampIn = pieces[i - 1]?.kind === 'key';
-    const rampOut = pieces[i + 1]?.kind === 'key';
-    const room = (p.to - p.from) / ((rampIn ? 1 : 0) + (rampOut ? 1 : 0) || 1);
-    const ramp = Math.min(rampMs, room);
+    const { rampIn, rampOut, ramp } = rampsOf(p, i);
     const step = ramp / rampSteps;
     let at = p.from;
     if (rampIn) {
@@ -199,28 +321,39 @@ export function toOutputMs(segments, t) {
   return sum;
 }
 
-// When the "4×" mark shows, in the clip's seconds, and what it says: wherever the clip
-// runs at twice its speed or more, unless only for a blink (a cut wait between two key
-// moments). It says the speed of the fast stretches (`kind: 'fast'`), not one a ramp
-// passes through or a cut wait's; for segments made elsewhere, the fastest that is not a cut.
-export function badgeTimes(segments, { minMs = 400 } = {}) {
-  const spans = [];
+// The sped-up stretches, in the clip's seconds: each run of segments faster than 1× that
+// holds some of the fast speed (ramps and cut waits inside it included). A run of cut waits
+// alone is a cut, not a stretch.
+export function fastStretches(segments) {
+  const runs = [];
   let at = 0;
+  let open = null;
   for (const s of segments) {
     const lasts = (s.to - s.from) / s.speed;
-    if (s.speed >= 2) {
-      const last = spans.at(-1);
-      if (last && Math.abs(last[1] - at) < 1e-6) last[1] = at + lasts;
-      else spans.push([at, at + lasts]);
-    }
+    if (s.speed > 1) {
+      if (!open) runs.push((open = { from: at, to: at, fast: false }));
+      open.to = at + lasts;
+      open.fast ||= s.kind ? s.kind !== 'cut' : true;
+    } else open = null;
     at += lasts;
   }
+  return runs.filter((r) => r.fast).map((r) => [r.from / 1000, r.to / 1000]);
+}
+
+// How long the clip plays at its full fast speed, in seconds (ramps not counted).
+export const fastSeconds = (segments) => segments.filter((s) => s.kind === 'fast').reduce((sum, s) => sum + (s.to - s.from) / s.speed, 0) / 1000;
+
+// When the "4×" mark shows, in the clip's seconds, and what it says: over each sped-up
+// stretch, unless one is only a blink (none is, once paced: see minFastMs). It says the speed
+// of the fast stretches (`kind: 'fast'`), not one a ramp passes through or a cut wait's; for
+// segments made elsewhere, the fastest that is not a cut.
+export function badgeTimes(segments, { minMs = 800 } = {}) {
   const fast = segments.filter((s) => s.kind === 'fast').map((s) => s.speed);
   const other = segments.filter((s) => s.kind !== 'cut' && s.speed >= 2).map((s) => s.speed);
   const speed = Math.max(...(fast.length ? fast : other.length ? other : segments.map((s) => s.speed)));
   return {
     text: `${Number(speed.toFixed(1))}×`,
-    spans: spans.filter(([a, b]) => b - a >= minMs).map(([a, b]) => [a / 1000, b / 1000]),
+    spans: fastStretches(segments).filter(([a, b]) => (b - a) * 1000 >= minMs - 1e-6),
   };
 }
 
@@ -308,7 +441,11 @@ const even = (n) => Math.max(2, Math.round(n / 2) * 2);
 // starts a new shot, cut to. Every shot is scaled to `size` (by default the first box's).
 function cameraFilters(crop, segments, size, input) {
   if (!crop) return { chains: [], out: input, size };
-  const shots = (Array.isArray(crop) ? crop : [{ t: segments[0].from, ...crop }]).map((s) => ({ ...s, at: toOutputMs(segments, s.t ?? segments[0].from) / 1000 }));
+  const all = (Array.isArray(crop) ? crop : [{ t: segments[0].from, ...crop }]).map((s) => ({ ...s, at: toOutputMs(segments, s.t ?? segments[0].from) / 1000 }));
+  all[0].at = 0;
+  // Two boxes within a frame of each other: the later one is the one meant, and the earlier
+  // would leave a shot with no frame in it.
+  const shots = all.filter((s, i) => !(all[i + 1] && all[i + 1].at - s.at < 1 / 30));
   shots[0].at = 0;
   const groups = [];
   for (const s of shots) {
@@ -386,7 +523,9 @@ export async function encodePaced(rawPath, segments, outMp4, { crf = 20, badge =
       const pad = h ? Math.round(h * 0.012) : 8;
       const margin = h ? Math.round(h * 0.03) : 16;
       const when = spans.map(([a, b]) => `between(t,${num(a)},${num(b)})`).join('+');
-      steps.push(`drawtext=fontfile='${path.basename(font)}':text='${badge === true ? text : String(badge).replace(/[\\':%]/g, '')}':expansion=none:fontcolor=white:fontsize=${fontsize}:box=1:boxcolor=black@0.6:boxborderw=${pad}:x=w-tw-${margin + pad}:y=${margin + pad}:enable='${when}'`);
+      // Bottom left, where a clip is mostly empty (the top right is where a message's
+      // bubble and a card's count sit), on a translucent backing.
+      steps.push(`drawtext=fontfile='${path.basename(font)}':text='${badge === true ? text : String(badge).replace(/[\\':%]/g, '')}':expansion=none:fontcolor=white:fontsize=${fontsize}:box=1:boxcolor=black@0.45:boxborderw=${pad}:x=${margin + pad}:y=h-th-${margin + pad}:enable='${when}'`);
     }
   }
   steps.push('scale=out_color_matrix=bt709:out_range=tv', 'format=yuv420p');
