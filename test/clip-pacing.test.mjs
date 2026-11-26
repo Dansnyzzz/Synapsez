@@ -278,6 +278,9 @@ section('a personal page in Chrome: covered across a navigation, and over a dial
       // the 100 ms check finds it in the top layer, puts the boxes back on top, and flags the
       // frames kept since the boxes were last known to be, so check() fails.
       const again = await startCapture(page, { width: 1280, height: 800, personal: true, cover });
+      // Frames flowing first: a screencast's first frame can come after a quick catch, and a
+      // check with no frame in its window has nothing to flag.
+      await page.waitForTimeout(300);
       await page.evaluate(() => {
         window.addEventListener('beforetoggle', (event) => event.stopImmediatePropagation(), true);
         const tip = document.createElement('div');
