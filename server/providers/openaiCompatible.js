@@ -521,7 +521,7 @@ export async function* streamOpenAICompatible({
   apiKey,
   baseURL,
   headers,
-  markCache = false,
+  markCache = /** @type {false | 'root' | 'blocks'} */ (false),
   /** A provider id from registry.js ('openrouter', 'orcarouter'), or undefined (OpenAI itself). */
   router,
   model,

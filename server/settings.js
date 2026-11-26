@@ -707,10 +707,10 @@ const freeMinuteOf = (said) => {
   const count = (value) => (Number.isInteger(value) && value > 0 ? value : null);
   const rows = Object.entries(said)
     .filter(([model, one]) => /^[\w.-]{1,80}$/.test(model) && one && typeof one === 'object' && Number.isFinite(Date.parse(one.at)) && (count(one.rpm) || count(one.tpm)))
-    .map(([model, one]) => [model, { ...(count(one.rpm) ? { rpm: one.rpm } : {}), ...(count(one.tpm) ? { tpm: one.tpm } : {}), at: new Date(Date.parse(one.at)).toISOString() }])
-    .sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at))
+    .map(([model, one]) => ({ model, figures: { ...(count(one.rpm) ? { rpm: one.rpm } : {}), ...(count(one.tpm) ? { tpm: one.tpm } : {}), at: new Date(Date.parse(one.at)).toISOString() } }))
+    .sort((a, b) => Date.parse(b.figures.at) - Date.parse(a.figures.at))
     .slice(0, 20);
-  return Object.fromEntries(rows);
+  return Object.fromEntries(rows.map((row) => [row.model, row.figures]));
 };
 
 /**
