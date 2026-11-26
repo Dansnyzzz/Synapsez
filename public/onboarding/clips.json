@@ -1,115 +1,115 @@
 {
   "clips": {
     "en/automations": {
-      "raw": 13.06,
-      "paced": 8.57,
-      "fast": 1.25,
+      "raw": 13.21,
+      "paced": 8.63,
+      "fast": 1.28,
       "stretches": [
-        0.91,
-        0.89
+        0.93,
+        0.9
       ],
-      "bytes": 1373437,
+      "bytes": 1324164,
       "recorded": "2026-11-26"
     },
     "en/autonomy": {
-      "raw": 10.12,
-      "paced": 6.8,
-      "fast": 0.99,
+      "raw": 10.36,
+      "paced": 6.87,
+      "fast": 1.04,
       "stretches": [
-        1.27
+        1.32
       ],
-      "bytes": 826367,
+      "bytes": 828927,
       "recorded": "2026-11-26"
     },
     "en/computer": {
-      "raw": 26.77,
-      "paced": 13.33,
-      "fast": 4.12,
+      "raw": 24.17,
+      "paced": 11.87,
+      "fast": 3.73,
       "stretches": [
-        2.07,
-        1.16,
-        1.72
+        1.76,
+        1.15,
+        1.66
       ],
-      "bytes": 1328340,
+      "bytes": 1454015,
       "recorded": "2026-11-26"
     },
     "en/first-task": {
-      "raw": 19.55,
-      "paced": 12.43,
-      "fast": 2.13,
+      "raw": 19.21,
+      "paced": 12.1,
+      "fast": 2.12,
       "stretches": [
         1,
         1.68
       ],
-      "bytes": 1544966,
+      "bytes": 1465163,
       "recorded": "2026-11-26"
     },
     "en/search": {
-      "raw": 17.79,
-      "paced": 8.6,
-      "fast": 2.7,
+      "raw": 18.68,
+      "paced": 8.83,
+      "fast": 2.92,
       "stretches": [
-        1.34,
+        1.6,
         1,
-        1.2
+        1.15
       ],
-      "bytes": 767217,
+      "bytes": 757681,
       "recorded": "2026-11-26"
     },
     "vi/automations": {
-      "raw": 12.94,
-      "paced": 8.53,
-      "fast": 1.22,
+      "raw": 13.31,
+      "paced": 8.7,
+      "fast": 1.3,
       "stretches": [
-        0.89,
-        0.88
+        0.93,
+        0.93
       ],
-      "bytes": 1371559,
+      "bytes": 1340338,
       "recorded": "2026-11-26"
     },
     "vi/autonomy": {
-      "raw": 10.32,
+      "raw": 10.24,
       "paced": 6.83,
-      "fast": 1.04,
+      "fast": 1.02,
       "stretches": [
-        1.31
+        1.29
       ],
-      "bytes": 855285,
+      "bytes": 864135,
       "recorded": "2026-11-26"
     },
     "vi/computer": {
-      "raw": 24.03,
-      "paced": 12.23,
-      "fast": 3.58,
+      "raw": 23.73,
+      "paced": 11.9,
+      "fast": 3.57,
       "stretches": [
-        1.61,
+        1.58,
         1.16,
-        1.64
+        1.66
       ],
-      "bytes": 1444226,
+      "bytes": 1378942,
       "recorded": "2026-11-26"
     },
     "vi/first-task": {
-      "raw": 20.9,
-      "paced": 12.87,
-      "fast": 2.44,
+      "raw": 20.97,
+      "paced": 12.93,
+      "fast": 2.43,
       "stretches": [
-        1,
-        1.99
+        1.01,
+        1.97
       ],
-      "bytes": 1520137,
+      "bytes": 1437095,
       "recorded": "2026-11-26"
     },
     "vi/search": {
-      "raw": 17.74,
-      "paced": 8.57,
-      "fast": 2.69,
+      "raw": 17.82,
+      "paced": 8.6,
+      "fast": 2.71,
       "stretches": [
-        1.26,
-        0.99,
-        1.26
+        1.28,
+        1.01,
+        1.25
       ],
-      "bytes": 760342,
+      "bytes": 806408,
       "recorded": "2026-11-26"
     }
   }
