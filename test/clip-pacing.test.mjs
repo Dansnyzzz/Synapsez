@@ -927,9 +927,12 @@ section('encoding: H.264, yuv420p, +faststart, the paced length');
       const ticked = Array.from({ length: 6 }, (_, i) => ({ file: frameOf(`ticked-${i}.jpg`, { count: i + 1 }), t: i * 100 }));
       const barred = Array.from({ length: 6 }, (_, i) => ({ file: frameOf(`barred-${i}.jpg`, { bar: true }), t: i * 100 }));
       check('personal frames are made with the tick in their corner, and the bar in the others is no tick', readTick(ticked[0].file) === 1 && readTick(ticked[5].file) === 6 && readTick(barred[0].file) === null, `${readTick(ticked[0].file)} ${readTick(barred[0].file)}`);
-      // The grey of each pixel in a box of a file's first picture.
-      const greysIn = (file, { x = 0, y = 0, w = TICK_CELLS * 8, h = 16 } = {}) => [...spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', file, '-frames:v', '1', '-vf', `crop=${w}:${h}:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1 << 20 }).stdout];
-      const off = (values, level) => Math.max(...values.map((v) => Math.abs(v - level)));
+      // How far from `level` the furthest pixel is, in a box of a file's first picture. One
+      // filter thread: with ffmpeg's default threading, a crop of 8 rows read back varies from
+      // one read of the same file to the next (measured: 8 outputs in 150 reads, the worst 179
+      // off; with one thread, 1 output). Each check reads once, and says what it read.
+      const greysIn = (file, { x = 0, y = 0, w = TICK_CELLS * 8, h = 16 } = {}) => [...spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-filter_threads', '1', '-i', file, '-frames:v', '1', '-vf', `crop=${w}:${h}:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1 << 20 }).stdout];
+      const off = (file, level, box) => Math.max(...greysIn(file, box).map((v) => Math.abs(v - level)));
       const whole = { t: 0, x: 0, y: 0, width: W, height: H };
       const paced = [{ from: 0, to: 600, speed: 1 }];
       const clip = async (frames, name, options) => {
@@ -940,17 +943,19 @@ section('encoding: H.264, yuv420p, +faststart, the paced length');
       const personal = await clip(ticked, 'personal.mp4', { personal: true });
       const unflagged = await clip(ticked, 'unflagged.mp4', {});
       const plainClip = await clip(barred, 'plain.mp4', {});
-      check("a personal recording whose box takes in the corner: the clip shows no tick there", off(greysIn(personal), PAGE) <= 12, `furthest from the page's grey: ${off(greysIn(personal), PAGE)}`);
-      check('  nor when the caller did not say it was personal: the frames carry the tick, and that is enough', off(greysIn(unflagged), PAGE) <= 12, `furthest: ${off(greysIn(unflagged), PAGE)}`);
-      check('  and the rest of the picture is as it was: the bar further in, the page around it', off(greysIn(personal, { x: 100, y: 40, w: 100, h: 8 }), 20) <= 12 && off(greysIn(personal, { x: 100, y: 52, w: 100, h: 8 }), PAGE) <= 12, `${off(greysIn(personal, { x: 100, y: 40, w: 100, h: 8 }), 20)} ${off(greysIn(personal, { x: 100, y: 52, w: 100, h: 8 }), PAGE)}`);
-      check('  a clip that is not personal keeps its corner as it was drawn', off(greysIn(plainClip, { h: 8 }), 0) <= 24, `furthest from black: ${off(greysIn(plainClip, { h: 8 }), 0)}`);
+      const read = { personal: off(personal, PAGE), unflagged: off(unflagged, PAGE), bar: off(personal, 20, { x: 100, y: 40, w: 100, h: 8 }), around: off(personal, PAGE, { x: 100, y: 52, w: 100, h: 8 }), plain: off(plainClip, 0, { h: 8 }) };
+      check("a personal recording whose box takes in the corner: the clip shows no tick there", read.personal <= 12, `furthest from the page's grey: ${read.personal}`);
+      check('  nor when the caller did not say it was personal: the frames carry the tick, and that is enough', read.unflagged <= 12, `furthest: ${read.unflagged}`);
+      check('  and the rest of the picture is as it was: the bar further in, the page around it', read.bar <= 12 && read.around <= 12, `${read.bar} ${read.around}`);
+      check('  a clip that is not personal keeps its corner as it was drawn', read.plain <= 24, `furthest from black: ${read.plain}`);
       const posterFlagged = path.join(dir, 'poster-personal.jpg');
       const posterUnflagged = path.join(dir, 'poster-unflagged.jpg');
       const posterPlain = path.join(dir, 'poster-plain.jpg');
       posterFrom(ticked, 250, { x: 0, y: 0, width: W, height: H }, posterFlagged, { ffmpeg, personal: true });
       posterFrom(ticked, 250, { x: 0, y: 0, width: W, height: H }, posterUnflagged, { ffmpeg });
       posterFrom(barred, 250, { x: 0, y: 0, width: W, height: H }, posterPlain, { ffmpeg });
-      check('a poster cut from a personal frame shows no tick, flagged or not; one that is not personal keeps its corner', off(greysIn(posterFlagged), PAGE) <= 12 && off(greysIn(posterUnflagged), PAGE) <= 12 && off(greysIn(posterPlain, { h: 8 }), 0) <= 24, `${off(greysIn(posterFlagged), PAGE)} ${off(greysIn(posterUnflagged), PAGE)} ${off(greysIn(posterPlain, { h: 8 }), 0)}`);
+      const posters = [off(posterFlagged, PAGE), off(posterUnflagged, PAGE), off(posterPlain, 0, { h: 8 })];
+      check('a poster cut from a personal frame shows no tick, flagged or not; one that is not personal keeps its corner', posters[0] <= 12 && posters[1] <= 12 && posters[2] <= 24, posters.join(' '));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

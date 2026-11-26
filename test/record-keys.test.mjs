@@ -426,13 +426,15 @@ $('no').onclick = () => $('c').close();
           const keptPoster = await sharpest([jpg], { ...seen.regions.page, ...seen.regions.dialog });
           check(`in every frame of the clip (${decoded.length}) and the poster, the named elements are soft and the page's words sharp`, decoded.length > 30 && worst(kept) < 60 && kept['#plain'] >= 100 && worst(keptPoster) < 60, `${JSON.stringify(kept)} · poster ${JSON.stringify(keptPoster)}`);
           // The tick's corner, against the bar's own colour beside it (x 100-300, the same rows).
-          const greys = (file, x) => [...spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', file, '-frames:v', '1', '-vf', `crop=64:16:${x}:0`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1 << 20 }).stdout];
+          // One filter thread, so a read of the same file is the same every time (clip-pacing.test).
+          const greys = (file, x) => [...spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-filter_threads', '1', '-i', file, '-frames:v', '1', '-vf', `crop=64:16:${x}:0`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1 << 20 }).stdout];
           const off = (file) => {
             const bar = greys(file, 200);
             const level = bar.reduce((a, b) => a + b, 0) / bar.length;
             return Math.max(...greys(file, 0).map((v) => Math.abs(v - level)));
           };
-          check("the whole-window shot takes in the tick's corner, and neither the clip nor the poster shows it", off(mp4) <= 12 && off(jpg) <= 12 && off(decoded.at(-1)) <= 12, `clip ${off(mp4)}, poster ${off(jpg)}, last frame ${off(decoded.at(-1))}`);
+          const corners = [off(mp4), off(jpg), off(decoded.at(-1))];
+          check("the whole-window shot takes in the tick's corner, and neither the clip nor the poster shows it", corners.every((n) => n <= 12), `clip ${corners[0]}, poster ${corners[1]}, last frame ${corners[2]}`);
         }
         check('the key it made was deleted, by its name, and the other key left alone', state.made.length === 1 && !state.keys.some((k) => k.name === name) && state.keys.some((k) => k.name === 'my-old-key') && result.key === 'deleted' && t.said.some((l) => l.includes(`the key named ${name} was deleted`)), JSON.stringify({ keys: state.keys.map((k) => k.name), key: result.key, said: t.said }));
         check('no request left for anywhere but the page, and nothing personal was printed', state.blocked.length === 0 && secretsIn(t, state).length === 0, JSON.stringify({ blocked: state.blocked, printed: secretsIn(t, state).length }));
