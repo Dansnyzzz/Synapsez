@@ -18,23 +18,27 @@
 //
 // Recording a page that shows personal data (Task 4: provider pages with an email, a name,
 // a key). No unblurred frame may ever be written to disk, so:
-//   1. Cover the page first, in the page: `const cover = await coverPage(page, { blur:
-//      [selectors], rects: [{ x, y, width, height }] })` blurs the named elements (in
-//      dialogs too) and lays a blurred box over each rectangle (for what a site gives no
-//      handle to). The cover goes into the page now and into every document the page loads
-//      after it (sign-in, then the keys page), before that document's first paint. A dialog
-//      or popover the site opens later is put under the boxes as it opens.
+//   1. Cover the page first, in the page, once, with everything the recording needs: `const
+//      cover = await coverPage(page, { blur: [selectors], rects: [{ x, y, width, height }]
+//      })` blurs the named elements (in dialogs too) and lays a blurred box over each
+//      rectangle (for what a site gives no handle to); a second call on the page throws. The
+//      cover goes into the page now and into every document the page loads after it
+//      (sign-in, then the keys page), before that document's first paint. A dialog or popover
+//      the site opens later is put under the boxes as it opens, and the boxes' look is pinned
+//      on them, so the site's own styles (a popover fade-in) do not reach them.
 //   2. Only then `startCapture(page, { ..., personal: true, cover })`. It refuses to start
 //      without a cover, and then writes no frame until the page has vouched, after it, that
 //      the cover held at its moment, read from what the browser draws: the sheet adopted and
 //      intact, each named element blurred, each box open, on top, where it was put and not
 //      hidden by the page's styles. A frame the page cannot vouch for is dropped: from before
 //      the cover, from a navigation until the new document's cover answers, from any moment
-//      the cover broke (it is put right at once, and the break is reported).
-//   3. `await capture.stop()`, then, with the page still open, `const report = await
-//      capture.check()`: `report.ok` is false, and the recording is to be made again, if the
-//      cover is not whole now, broke at any moment (`report.broken` says when and how), or
-//      frames were dropped for want of an answer.
+//      the cover broke and a moment after (it is put right at once, and the break is told to
+//      the recorder as it is found, so a page that navigates away cannot lose it).
+//   3. `await capture.stop()` (it throws if a navigation's new page never answered), then,
+//      with the page still open, `const report = await capture.check()`: `report.ok` is
+//      false, and the recording is to be made again, if the cover is not whole now, broke at
+//      any moment (`report.broken` says when and how), a navigation is still waiting
+//      (`report.waiting`), or frames were dropped for want of an answer (`report.lost`).
 //   4. In a `finally`, on success and on a throw: close the context, then
 //      `capture.discard()` (which also stops a screencast a throw left running). A personal
 //      capture is never kept, even with `{ keep: true }` (CLIP_DEBUG).
