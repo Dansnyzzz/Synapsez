@@ -178,12 +178,12 @@ section('the Gemini usage reader adds thoughts to output and keeps cache apart')
 
 section('the effort dial reaches Gemini');
 {
-  const { THINKING_LEVEL } = google;
-  check('low maps to LOW', THINKING_LEVEL.low === 'LOW');
-  check('high maps to HIGH', THINKING_LEVEL.high === 'HIGH');
-  // Our scale has two rungs above Gemini's top one; both land on HIGH rather
-  // than sending a value it would reject.
-  check('xhigh and max both clamp to HIGH', THINKING_LEVEL.xhigh === 'HIGH' && THINKING_LEVEL.max === 'HIGH');
+  const { THINKING_LEVELS } = google;
+  check('low maps to LOW', THINKING_LEVELS.low.join() === 'LOW');
+  check('high maps to HIGH', THINKING_LEVELS.high.join() === 'HIGH');
+  // XHIGH and MAX are Gemini's own levels (task-2c-addendum.md, H, measured 2026-11-24): each is asked for, and steps down to
+  // HIGH where a model refuses it — xhigh never up to MAX.
+  check('xhigh is XHIGH then HIGH, max is MAX then XHIGH then HIGH', THINKING_LEVELS.xhigh.join() === 'XHIGH,HIGH' && THINKING_LEVELS.max.join() === 'MAX,XHIGH,HIGH');
 }
 
 section('an unattended run has to earn the word ok');

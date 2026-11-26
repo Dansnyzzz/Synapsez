@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import { normaliseStop, callsMayRun, brokenStream } from './stop.js';
 import { answeredBy } from './answered.js';
+import { googleError } from './googleErrors.js';
 
 /**
  * The effort dial, in Gemini's units.
@@ -13,17 +14,19 @@ import { answeredBy } from './answered.js';
  * exactly as much — as one set to "max". A setting that silently does nothing
  * on a third of the providers is worse than no setting.
  *
- * `thinkingLevel` is the current control and takes MINIMAL / LOW / MEDIUM /
- * HIGH. Our scale has two rungs above Gemini's top one, so both land on HIGH —
- * asking for more than a provider offers is not a reason to send it something
- * it will reject.
+ * `thinkingLevel` is the current control. Each rung of the dial tries the levels it may, in order; a model
+ * that refuses one is asked the next (`thinkingAttempts`).
  */
-const THINKING_LEVEL = {
-  low: 'LOW',
-  medium: 'MEDIUM',
-  high: 'HIGH',
-  xhigh: 'HIGH',
-  max: 'HIGH',
+// XHIGH and MAX are real levels too (task-2c-addendum.md, H, measured 2026-11-24 with a free key: past validation, though nobody
+// has seen either answer yet), and which a model takes is not in order — the 3.x Flash models take MAX and refuse XHIGH. So `max`
+// steps down through XHIGH to HIGH, and `xhigh` never reaches MAX: nobody is given, or billed for, more thinking than they asked.
+const THINKING_LEVELS = {
+  low: ['LOW'],
+  // Not every Gemini 3 model takes MEDIUM; HIGH is the nearest every one does.
+  medium: ['MEDIUM', 'HIGH'],
+  high: ['HIGH'],
+  xhigh: ['XHIGH', 'HIGH'],
+  max: ['MAX', 'XHIGH', 'HIGH'],
 };
 
 /**
@@ -39,20 +42,67 @@ const THINKING_LEVEL = {
 const THINKING_BUDGET = { low: 1024, medium: 8192, high: 16_384, xhigh: 24_576, max: 24_576 };
 
 /**
- * What to try, in order, until the model takes one: the level the person
- * chose; the nearest level every Gemini 3 model accepts (not all of them take
- * MEDIUM); the budget form for an older model; and finally no setting at all,
- * which is still a working turn.
+ * What to try, in order, until the model takes one: the levels the person's
+ * setting may be sent as (`THINKING_LEVELS`); the budget form for an older
+ * model; and finally no setting at all, which is still a working turn.
  */
 export function thinkingAttempts(effort) {
-  const level = THINKING_LEVEL[effort] || 'HIGH';
+  const levels = THINKING_LEVELS[effort] || THINKING_LEVELS.high;
   /** @type {Record<string, any>[]} */
-  const attempts = [{ thinkingLevel: level }];
-  if (level === 'MEDIUM') attempts.push({ thinkingLevel: 'HIGH' });
+  const attempts = levels.map((thinkingLevel) => ({ thinkingLevel }));
   attempts.push({ thinkingBudget: THINKING_BUDGET[effort] ?? -1 });
   if ((THINKING_BUDGET[effort] ?? -1) !== -1) attempts.push({ thinkingBudget: -1 });
   attempts.push({});
   return attempts;
+}
+
+// What each model took and refused of those forms, for the life of the instance (addendum H), so a turn starts where the model
+// last settled rather than spending a refused request to get there: on the free tier that is one of twenty a day. By model, as
+// `acceptedEffort` is in openaiCompatible.js: a form is the model's to take or refuse, whatever key asks. Bounded, the oldest
+// forgotten first, and a day old forgotten too: an alias such as `-latest` moves.
+const thinkingSeen = new Map();
+const SEEN_MAX = 200;
+const SEEN_MS = 24 * 3_600_000;
+// A form as one word, and its kind: a level, a budget or nothing; a model that took a later kind has refused the earlier.
+const formOf = (attempt) => ('thinkingLevel' in attempt ? `level:${attempt.thinkingLevel}` : 'thinkingBudget' in attempt ? `budget:${attempt.thinkingBudget}` : 'none');
+const KIND_RANK = { level: 0, budget: 1, none: 2 };
+const rankOf = (form) => KIND_RANK[form.split(':')[0]];
+
+function seenOf(model, now = Date.now()) {
+  const seen = thinkingSeen.get(model);
+  if (seen && now - seen.at > SEEN_MS) thinkingSeen.delete(model);
+  return thinkingSeen.get(model) ?? null;
+}
+
+function noteThinking(model, form, took, now = Date.now()) {
+  const seen = seenOf(model, now) ?? { took: null, refused: new Set(), at: now };
+  if (took) seen.took = form;
+  else seen.refused.add(form);
+  seen.at = now;
+  thinkingSeen.delete(model);
+  thinkingSeen.set(model, seen);
+  while (thinkingSeen.size > SEEN_MAX) thinkingSeen.delete(thinkingSeen.keys().next().value);
+}
+
+// The forms to try for this model now: none it refused, and no earlier kind than the one it took.
+export function thinkingFor(model, effort) {
+  const all = thinkingAttempts(effort);
+  const seen = seenOf(String(model));
+  if (!seen) return all;
+  const floor = seen.took ? rankOf(seen.took) : 0;
+  const left = all.filter((attempt) => !seen.refused.has(formOf(attempt)) && rankOf(formOf(attempt)) >= floor);
+  return left.length ? left : [{}];
+}
+
+// Only Google refusing the thinking setting moves to the next form: a 400 whose words are about it (the two refusals in addendum
+// H, word for word: "Thinking level XHIGH is not supported for this model…", and "Invalid value at
+// 'generation_config.thinking_config.thinking_level' …"). A 503 or a 429 is the answer, and goes straight back.
+const ABOUT_THINKING = /\bthinking\b|thinking_?(?:config|level|budget)|thinking(?:Config|Level|Budget)/i;
+export function refusedThinking(err) {
+  const said = googleError(err);
+  const status = Number(err?.status) || Number(said?.code) || 0;
+  if (status ? status !== 400 : said?.status !== 'INVALID_ARGUMENT') return false;
+  return ABOUT_THINKING.test(String(said?.message ?? err?.message ?? ''));
 }
 
 /**
@@ -192,18 +242,20 @@ export async function* streamGoogle({
   };
 
   const contents = toContents(messages);
-  const attempts = entry?.effort === false ? [{}] : thinkingAttempts(effort);
+  const attempts = entry?.effort === false ? [{}] : thinkingFor(model, effort);
   let stream;
   for (const [i, attempt] of attempts.entries()) {
     config.thinkingConfig = { includeThoughts: true, ...attempt };
     try {
       stream = await ai.models.generateContentStream({ model, contents, config });
+      if (entry?.effort !== false) noteThinking(String(model), formOf(attempt), true);
       break;
     } catch (err) {
       // Only a refusal of the thinking setting moves to the next form; anything
-      // else — a bad key, a quota — is the real answer and goes straight back.
-      const aboutThinking = /thinking|budget|level/i.test(String(err?.message || '')) && /400|INVALID_ARGUMENT/i.test(String(err?.status ?? err?.message ?? ''));
-      if (!aboutThinking || i === attempts.length - 1) throw err;
+      // else — a bad key, a quota, a busy model — is the real answer and goes straight back.
+      if (!refusedThinking(err)) throw err;
+      noteThinking(String(model), formOf(attempt), false);
+      if (i === attempts.length - 1) throw err;
     }
   }
 
@@ -297,4 +349,4 @@ async function* chunksOf(stream, told) {
 }
 
 /** Exposed so the suite can assert what Gemini is actually handed. */
-export const __testing = { toContents, readUsage, THINKING_LEVEL };
+export const __testing = { toContents, readUsage, THINKING_LEVELS, thinkingSeen, SEEN_MAX, noteThinking };

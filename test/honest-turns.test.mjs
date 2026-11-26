@@ -2324,6 +2324,78 @@ section('kept with the reply and its usage, shown again after a reload, and nowh
   }
 }
 
+section('Gemini: each setting asks the levels it may, a refused one is not asked again, and a busy model is not stepped down (Task 2c, H)');
+{
+  const { __testing: g } = await import('../server/providers/google.js');
+  // Tolerant of a module without the memory, so a red run counts what is missing rather than stopping here.
+  const seen = g.thinkingSeen ?? new Map();
+  seen.clear();
+  // Thinking on: no `effort: false`, so the dial reaches the wire.
+  const thinking = (model) => ({ id: `google/${model}`, provider: 'google', model, label: model, context: 1_000_000, maxOutput: 8_192, price: { in: 0.3, out: 2.5 }, tags: [] });
+  // LIVE, 2026-11-24 (task-2c-addendum.md, H): the two refusals, word for word.
+  const NOT_THIS_LEVEL = { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Thinking level XHIGH is not supported for this model. Please retry with other thinking level.' } };
+  const NOT_A_LEVEL = { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Invalid value at \'generation_config.thinking_config.thinking_level\' (type.googleapis.com/google.ai.generativelanguage.v1beta.ThinkingConfig.ThinkingLevel), "MAX"' } };
+  // LIVE: busy, and a real daily limit (the whole block as it came).
+  const BUSY = { error: { code: 503, status: 'UNAVAILABLE', message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.' } };
+  const DAILY = { error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota. Please retry in 16h34m9s.', details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'generativelanguage.googleapis.com/generate_content_free_tier_requests', quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaDimensions: { model: 'gemini-3.8-flash', location: 'global' }, quotaValue: '20' }] }, { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '59649s' }] } };
+  // Not from H: a 400 of another kind, and what a model with no levels at all says (the shape of Google's unknown-field refusal).
+  const OTHER_400 = { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Request contains an invalid argument.' } };
+  const NO_LEVELS = { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'Invalid JSON payload received. Unknown name "thinkingLevel" at \'generation_config.thinking_config\': Cannot find field.' } };
+  const ok = { chunks: [{ candidates: [{ content: { role: 'model', parts: [{ text: 'Hello there.' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 9, candidatesTokenCount: 3 } }] };
+  const fake = fakeGoogle({});
+  const restore = serve([fake]);
+  try {
+    const user = await newUser({ google: KEYS.google });
+    const ask = async (model, effort, ...turns) => {
+      fake.seen.length = 0;
+      if (turns.length) fake.queue(...turns);
+      const run = await call({ userId: user.id, entry: thinking(model), effort });
+      const forms = fake.chats().map(({ body }) => {
+        const said = body?.generationConfig?.thinkingConfig || {};
+        return said.thinkingLevel ?? (said.thinkingBudget != null ? `budget ${said.thinkingBudget}` : 'none');
+      });
+      return { ...run, forms };
+    };
+    const maxOn38 = await ask('gemini-3.8-flash', 'max', ok);
+    check('max on a model that takes MAX (3.8 Flash, LIVE): MAX, once', maxOn38.text === 'Hello there.' && maxOn38.forms.join() === 'MAX', maxOn38.forms.join());
+    const xhighOn38 = await ask('gemini-3.8-flash', 'xhigh', { refuse: { status: 400, body: NOT_THIS_LEVEL } }, ok);
+    check('xhigh on one that refuses XHIGH (LIVE): XHIGH, then HIGH — never MAX', xhighOn38.text === 'Hello there.' && xhighOn38.forms.join() === 'XHIGH,HIGH', xhighOn38.forms.join());
+    const again = await ask('gemini-3.8-flash', 'xhigh', ok);
+    check('  the next turn starts at HIGH: what it refused is not asked again', again.text === 'Hello there.' && again.forms.join() === 'HIGH', again.forms.join());
+    const maxAgain = await ask('gemini-3.8-flash', 'max', ok);
+    check('  and max on it is still MAX, which it takes', maxAgain.forms.join() === 'MAX', maxAgain.forms.join());
+    const hydrogen = await ask('gemini-4-hydrogen', 'xhigh', ok);
+    check('xhigh on one that takes it (4 Hydrogen, LIVE): XHIGH, once', hydrogen.forms.join() === 'XHIGH', hydrogen.forms.join());
+    const noMax = await ask('gemini-lab-no-max', 'max', { refuse: { status: 400, body: NOT_A_LEVEL } }, ok);
+    check('max on one whose levels have no MAX (the enum refusal, LIVE words): MAX, then XHIGH', noMax.text === 'Hello there.' && noMax.forms.join() === 'MAX,XHIGH', noMax.forms.join());
+
+    const busy = await ask('gemini-3.7-flash', 'max', { refuse: { status: 503, body: BUSY } });
+    check('a busy model (503, LIVE) is not stepped down: every request asked MAX', busy.forms.length >= 1 && busy.forms.every((form) => form === 'MAX') && !!busy.error, `${busy.forms.join()} ${busy.error?.code}`);
+    const daily = await ask('gemini-3.6-flash', 'max', { refuse: { status: 429, body: DAILY } });
+    check('  nor one out of its day (429, LIVE): one request, MAX, and said as the day', daily.forms.join() === 'MAX' && daily.error?.code === 'rate_limited', `${daily.forms.join()} ${daily.error?.code}`);
+    const afterBusy = await ask('gemini-3.7-flash', 'max', ok);
+    check('  and neither is remembered as a refusal', afterBusy.forms.join() === 'MAX', afterBusy.forms.join());
+    const other = await ask('gemini-lab-other', 'max', { refuse: { status: 400, body: OTHER_400 } });
+    check('a 400 about something else moves nothing: one request, said as not taken', other.forms.join() === 'MAX' && other.error?.code === 'not_taken', `${other.forms.join()} ${other.error?.code}`);
+
+    const old = await ask('gemini-lab-budget-only', 'high', { refuse: { status: 400, body: NO_LEVELS } }, ok);
+    check('a model with no levels at all takes the budget form', old.text === 'Hello there.' && old.forms.join() === 'HIGH,budget 16384', old.forms.join());
+    const oldMedium = await ask('gemini-lab-budget-only', 'medium', ok);
+    check('  and is asked in that form from then on, at the budget the setting has', oldMedium.forms.join() === 'budget 8192', oldMedium.forms.join());
+
+    seen.clear();
+    const note = g.noteThinking ?? (() => {});
+    for (let i = 0; i <= (g.SEEN_MAX ?? 0) + 5; i += 1) note(`gemini-bound-${i}`, 'level:HIGH', true);
+    check('what is remembered is bounded, the oldest forgotten first', g.SEEN_MAX > 0 && seen.size === g.SEEN_MAX && !seen.has('gemini-bound-0') && seen.has(`gemini-bound-${g.SEEN_MAX + 5}`), String(seen.size));
+    note('gemini-old-news', 'level:XHIGH', false, Date.now() - 25 * 3_600_000);
+    const fresh = await ask('gemini-old-news', 'xhigh', ok);
+    check('  and a day old, forgotten: an alias moves', fresh.forms.join() === 'XHIGH', fresh.forms.join());
+  } finally {
+    restore();
+    seen.clear();
+  }
+}
+
 check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));
 
 await store.close?.();
