@@ -1320,11 +1320,11 @@ section('Gemini\'s limits: the day the typed ones were read, and Google\'s own w
 
   const GKEY = 'AIza-surfaces-gemini-one';
   const user = await newUser({ google: GKEY });
-  await learnGeminiQuota(user.id, GKEY, refusedWith(minute('gemini-3.8-flash', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '7')), new Date('2026-11-25T09:00:00Z'));
+  await learnGeminiQuota(user.id, GKEY, refusedWith(minute('gemini-3.8-flash', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier', '7')), new Date('2026-11-24T09:00:00Z'));
   await learnGeminiQuota(user.id, GKEY, refusedWith(minute('gemini-3.8-flash', 'GenerateContentInputTokensPerModelPerMinute-FreeTier', '125000')), new Date('2026-11-25T10:00:00Z'));
   await learnGeminiQuota(user.id, GKEY, refusedWith(DAILY), new Date('2026-11-25T11:00:00Z'));
   const [kept] = await keyEntries(user.id, 'google');
-  check('what Google stated is kept beside the key: both figures of the model, the newest day, and the day\'s figure too', same(kept?.freeMinute, { 'gemini-3.8-flash': { rpm: 7, tpm: 125_000, at: '2026-11-25T10:00:00.000Z' } }) && kept.freePerDay === 20, JSON.stringify([kept?.freeMinute, kept?.freePerDay]));
+  check('what Google stated is kept beside the key: both figures of the model, each with the day it was said (review, item 3), and the day\'s figure too', same(kept?.freeMinute, { 'gemini-3.8-flash': { rpm: 7, rpmAt: '2026-11-24T09:00:00.000Z', tpm: 125_000, tpmAt: '2026-11-25T10:00:00.000Z' } }) && kept.freePerDay === 20, JSON.stringify([kept?.freeMinute, kept?.freePerDay]));
   const reported = await usage.usageReport(user, { fetchImpl: answering() });
   check('  and the Usage report carries it beside Gemini\'s detail, never a key', same(reported.detail?.google?.stated, kept?.freeMinute) && !JSON.stringify(reported).includes(GKEY), JSON.stringify(reported.detail?.google?.stated));
 
@@ -1341,11 +1341,11 @@ section('Gemini\'s limits: the day the typed ones were read, and Google\'s own w
   const typedOnly = page({});
   check('the typed figures say the day they were read', /2 \/ 5/.test(typedOnly) && /as AI Studio showed them on 6 Nov 2026/.test(typedOnly) && !/Google(?:'|&#39;)s own figure/.test(typedOnly), typedOnly.match(/data-limits-source>[^<]*/g)?.join(' | '));
   const withStated = page(kept.freeMinute);
-  check('  and Google\'s own replaces its typed twin, with the day Google said it', /2 \/ 7/.test(withStated) && /906 \/ 125,000/.test(withStated) && !/2 \/ 5</.test(withStated) && /gemini-3\.8-flash: Google(?:'|&#39;)s own figure, from its refusal on 25 Nov 2026/.test(withStated), withStated.match(/data-limits-source>[^<]*/g)?.join(' | '));
+  check('  and Google\'s own replaces its typed twin, with the day Google said it', /2 \/ 7/.test(withStated) && /906 \/ 125,000/.test(withStated) && !/2 \/ 5</.test(withStated) && /gemini-3\.8-flash, RPM: Google(?:'|&#39;)s own figure, from its refusal on 24 Nov 2026/.test(withStated) && /gemini-3\.8-flash, TPM: Google(?:'|&#39;)s own figure, from its refusal on 25 Nov 2026/.test(withStated), withStated.match(/data-limits-source>[^<]*/g)?.join(' | '));
   check('  while a model it said nothing of keeps its typed figure, and its date', /2 \/ 100/.test(withStated) && /as AI Studio showed them on 6 Nov 2026/.test(withStated));
   let odd = '';
   try {
-    odd = page({ 'gemini-3.8-flash': { rpm: 7, at: 'no day at all' } });
+    odd = page({ 'gemini-3.8-flash': { rpm: 7, rpmAt: 'no day at all' } });
   } catch (err) {
     odd = `threw: ${err.message}`;
   }

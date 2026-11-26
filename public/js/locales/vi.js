@@ -2238,7 +2238,7 @@ export const vi = {
   'usage.gemini.limitsTitle': 'Giới hạn theo model',
   'usage.gemini.limitsHint': 'Giới hạn tính theo project, không theo khoá. RPM và TPM là phút cao nhất Ephapse đếm được trong 28 ngày, cạnh giới hạn gói miễn phí khi đã biết. Con số chính xác của project nằm ở AI Studio.',
   'usage.gemini.limitsRead': 'Giới hạn của gói miễn phí như AI Studio hiển thị ngày {date}, cho key chưa bật thanh toán.',
-  'usage.gemini.limitsStated': '{model}: con số do chính Google đưa ra, trong lần từ chối ngày {date}.',
+  'usage.gemini.limitsStated': '{model}, {what}: con số do chính Google đưa ra, trong lần từ chối ngày {date}.',
   'usage.gemini.openLimits': 'Xem giới hạn trên AI Studio',
   'usage.gemini.openUsage': 'Xem mức dùng trên AI Studio',
   'usage.detail.model': 'Model',

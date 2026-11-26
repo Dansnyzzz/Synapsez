@@ -701,14 +701,19 @@ export async function usesSharedKey(userId, provider) {
 /** The last four characters, which is how everybody tells one key from another. */
 const hintFor = (value) => `…${String(value).slice(-4)}`;
 
-// A Google key's per-minute free limits as its refusals stated them (providerOutcomes.js `readGeminiMinute`), by model, with
-// the day each was said: a model's name, two counts and a date, the newest twenty models and nothing else.
+// A Google key's per-minute free limits as its refusals stated them (providerOutcomes.js `readGeminiMinute`), by model, each
+// figure with the day it was said: a model's name, two counts and their dates, the newest twenty models and nothing else.
 const freeMinuteOf = (said) => {
-  const count = (value) => (Number.isInteger(value) && value > 0 ? value : null);
+  const figure = (one, kind) => {
+    const at = Date.parse(one?.[`${kind}At`]);
+    return Number.isInteger(one?.[kind]) && one[kind] > 0 && Number.isFinite(at) ? { [kind]: one[kind], [`${kind}At`]: new Date(at).toISOString() } : {};
+  };
+  const newest = (figures) => Math.max(...['rpmAt', 'tpmAt'].map((name) => Date.parse(figures[name]) || 0));
   const rows = Object.entries(said)
-    .filter(([model, one]) => /^[\w.-]{1,80}$/.test(model) && one && typeof one === 'object' && Number.isFinite(Date.parse(one.at)) && (count(one.rpm) || count(one.tpm)))
-    .map(([model, one]) => ({ model, figures: { ...(count(one.rpm) ? { rpm: one.rpm } : {}), ...(count(one.tpm) ? { tpm: one.tpm } : {}), at: new Date(Date.parse(one.at)).toISOString() } }))
-    .sort((a, b) => Date.parse(b.figures.at) - Date.parse(a.figures.at))
+    .filter(([model, one]) => /^[\w.-]{1,80}$/.test(model) && one && typeof one === 'object')
+    .map(([model, one]) => ({ model, figures: { ...figure(one, 'rpm'), ...figure(one, 'tpm') } }))
+    .filter((row) => Object.keys(row.figures).length)
+    .sort((a, b) => newest(b.figures) - newest(a.figures))
     .slice(0, 20);
   return Object.fromEntries(rows.map((row) => [row.model, row.figures]));
 };

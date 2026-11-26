@@ -359,7 +359,11 @@ async function geminiFreeToday(userId, rows, now = new Date()) {
 async function geminiStated(userId) {
   const out = {};
   for (const entry of await keyEntries(userId, 'google').catch(() => [])) {
-    for (const [model, said] of Object.entries(entry.freeMinute || {})) if (!out[model] || Date.parse(said.at) > Date.parse(out[model].at)) out[model] = said;
+    for (const [model, said] of Object.entries(entry.freeMinute || {})) {
+      // The newest of each figure, whichever key it was said of.
+      const held = (out[model] ||= {});
+      for (const kind of ['rpm', 'tpm']) if (said[kind] && !(Date.parse(held[`${kind}At`]) >= Date.parse(said[`${kind}At`]))) Object.assign(held, { [kind]: said[kind], [`${kind}At`]: said[`${kind}At`] });
+    }
   }
   return out;
 }

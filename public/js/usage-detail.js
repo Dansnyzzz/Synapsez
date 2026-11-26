@@ -103,14 +103,20 @@ export function geminiDetail(report, h) {
   const detail = report.detail?.google;
   if (!detail) return '';
   const rows = [...(detail.models || [])].sort((a, b) => b.calls - a.calls);
-  // Only a figure with a day that is one: a date that is no date would stop the page drawing at all.
-  const stated = Object.fromEntries(Object.entries(detail.stated && typeof detail.stated === 'object' ? detail.stated : {}).filter(([, said]) => Number.isFinite(Date.parse(said?.at))));
+  const stated = detail.stated && typeof detail.stated === 'object' ? detail.stated : {};
+  // Google's own figure of one kind, with the day it said that one (review, item 3); only with a day that is one: a date that is
+  // no date would stop the page drawing at all.
+  const ownOf = (name, kind) => {
+    const value = Number(stated[name]?.[kind]);
+    const at = stated[name]?.[`${kind}At`];
+    return value > 0 && Number.isFinite(Date.parse(at)) ? { value, at } : null;
+  };
   const day = (iso) => h.when(new Date(iso), { day: 'numeric', month: 'short', year: 'numeric' });
   // Google's own figure where it stated one, the typed one otherwise; and which typed ones were shown, to say when they were read.
   let typed = false;
   const limitOf = (name, kind) => {
-    const own = Number(stated[name]?.[kind]);
-    if (own > 0) return own;
+    const own = ownOf(name, kind);
+    if (own) return own.value;
     if (FREE_LIMITS[name]?.[kind]) typed = true;
     return FREE_LIMITS[name]?.[kind];
   };
@@ -122,10 +128,13 @@ export function geminiDetail(report, h) {
         })
         .join('')}</tbody></table></div>`
     : `<p class="usage__muted">${escapeHtml(t('usage.detail.nothing'))}</p>`;
-  const shownStated = rows.map((row) => h.modelShort(row.model)).filter((name, i, all) => all.indexOf(name) === i && (stated[name]?.rpm > 0 || stated[name]?.tpm > 0));
+  const shownStated = rows
+    .map((row) => h.modelShort(row.model))
+    .filter((name, i, all) => all.indexOf(name) === i)
+    .flatMap((name) => ['rpm', 'tpm'].map((kind) => ({ name, kind, own: ownOf(name, kind) })).filter((one) => one.own));
   const sources = [
     ...(typed ? [t('usage.gemini.limitsRead', { date: day(`${FREE_LIMITS_READ}T12:00:00Z`) })] : []),
-    ...shownStated.map((name) => t('usage.gemini.limitsStated', { model: name, date: day(stated[name].at) })),
+    ...shownStated.map(({ name, kind, own }) => t('usage.gemini.limitsStated', { model: name, what: kind.toUpperCase(), date: day(own.at) })),
   ];
   return `<section><h4>${escapeHtml(t('usage.gemini.limitsTitle'))}</h4>
       <p class="usage__muted">${escapeHtml(t('usage.gemini.limitsHint'))}</p>

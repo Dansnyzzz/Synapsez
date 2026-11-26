@@ -67,7 +67,8 @@ export async function learnGeminiQuota(userId, key, failure, now = new Date()) {
     // Beside what earlier refusals said of the key's other models, each with the day Google said it.
     const held = (await keyEntries(userId, 'google').catch(() => [])).find((entry) => entry.key === key)?.freeMinute || {};
     const at = now.toISOString();
-    meta.freeMinute = { ...held, ...Object.fromEntries(Object.entries(minute).map(([model, figures]) => [model, { ...held[model], ...figures, at }])) };
+    // Each figure with the day it was said: the requests' and the tokens' come in refusals of their own (review, item 3).
+    meta.freeMinute = { ...held, ...Object.fromEntries(Object.entries(minute).map(([model, figures]) => [model, { ...held[model], ...Object.fromEntries(Object.entries(figures).flatMap(([kind, value]) => [[kind, value], [`${kind}At`, at]])) }])) };
   }
   if (!Object.keys(meta).length) return;
   await setKeyMeta(userId, 'google', key, meta).catch((err) => log.error('Gemini quota not kept', err));
