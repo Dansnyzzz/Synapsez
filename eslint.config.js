@@ -114,7 +114,9 @@ const BROWSER_GLOBALS = {
 export default [
   // public/vendor holds third-party builds copied in by scripts/vendor-*.js.
   // An agent's worktree is a whole second copy of the repository, linted where it is.
-  { ignores: ['node_modules/**', 'data/**', '.vercel/**', 'public/vendor/**', '.claude/worktrees/**'] },
+  // .recordings/ is the key clips' recorder's Chrome profile, signed in to the owner's accounts
+  // (scripts/record-keys.mjs): never read, by the linter either.
+  { ignores: ['node_modules/**', 'data/**', '.vercel/**', 'public/vendor/**', '.claude/worktrees/**', '.recordings/**'] },
 
   js.configs.recommended,
 
