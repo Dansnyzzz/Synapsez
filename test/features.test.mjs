@@ -2249,7 +2249,7 @@ section('the getting-started guide says only what is true');
     const shownAt = Number(/--onb-clip-max:\s*(\d+)px/.exec(css)?.[1] || 0);
     const keysAt = Number(/\.onbk__how\s*\{[^}]*minmax\(0,\s*(\d+)px\)\s*;/.exec(css)?.[1] || 0);
     // Below this, a clip has been starved (the 600 KB cap made them about 300 kb/s and
-    // blurred their text); a sharp 1440×900 screen clip at CRF 20 runs 0.6 to 1.5 Mb/s.
+    // blurred their text); the sharp 1472×920 screen clips at CRF 20 run 0.7 to 1.3 Mb/s.
     const MIN_KBPS = 400;
     check('the widest a clip is shown is set where the layout uses it: 720 px in the guide, 380 in the key step', shownAt === 720 && keysAt === 380 && /var\(--onb-clip-max\)/.test(css), `${shownAt} / ${keysAt}`);
 

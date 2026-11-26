@@ -4592,8 +4592,8 @@ details.block > summary > .mark--pending { margin: 0 3.5px; }
  * and the two decisions — carry on, or skip — stay in reach however tall a step
  * is: the body scrolls, the foot does not. */
 .sheet--onb { width: min(860px, 100%); }
-/* The widest a step's clip is shown: its frames are twice this (1440 pixels), so it stays
-   sharp on a 2× screen. test/features holds the clips to it. */
+/* The widest a step's clip is shown: its frames are at least twice this (1472 pixels),
+   so it stays sharp on a 2× screen. test/features holds the clips to it. */
 .onb { --onb-clip-max: 720px; }
 .onb {
   display: flex;
