@@ -3144,7 +3144,9 @@ export async function requestImages(client, { model, prompt, count, aspectRatio 
         safety_settings: IMAGE_SAFETY_SETTINGS.map((setting) => ({ ...setting })),
         // Nothing about a picture request needs to be kept on Google's side.
         store: false,
-      })),
+        // Asked once. Its client (2.20.0) asks again by itself, four times, on a 408, 409, 429 or 5XX: five requests a picture and up
+        // to twenty for four, against a free key's twenty a day (review, item 8). Whether to ask again is this tool's to say.
+      }, { maxRetries: 0 })),
   );
 
   const images = [];

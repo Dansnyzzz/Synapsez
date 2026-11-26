@@ -778,6 +778,13 @@ section('4. failures the model must act on, said so (I3, M6)');
   const notFree = await run('generate_image', { prompt: 'a cat on a roof' });
   check('generate_image on a free key, whose image model is not on its free tier (LIVE): it needs billing on the key in Settings, said so, and not "later"', notFree.isError && /the key in Settings → Providers → Google Gemini is on the free tier, which cannot do this; it needs billing turned on/.test(notFree.content) && !/allowance|done later|16h|retry/i.test(notFree.content), notFree.content);
   scanResult('generate_image on a free key', notFree);
+  // Review item 8: the image client (SDK 2.20.0) asks again by itself on a 408, 409, 429 or 5XX, four times, unless told not to.
+  for (const [status, body, count] of [[429, NOT_FREE, 1], [503, { error: { code: 503, status: 'UNAVAILABLE', message: 'busy' } }, 2]]) {
+    let asked = 0;
+    await stubWeb({ 'generativelanguage.googleapis.com': () => ((asked += 1), json(body, status)) });
+    await run('generate_image', { prompt: 'a cat on a roof', count });
+    check(`  a ${status}: one request a picture (${count} asked), not five`, asked === count, String(asked));
+  }
   const shared = plainFailure(Object.assign(new Error('429 limit: 0'), { status: 429, error: NOT_FREE }), { what: 'make the picture', keyAt: 'Settings → Providers → Google Gemini', tool: 'test' }).message;
   check('  on the shared key: a key of their own with billing on, where it goes', /the shared key is on the free tier/.test(shared) && /add a key of their own with billing on in Settings → Providers → Google Gemini/.test(shared), shared);
 
