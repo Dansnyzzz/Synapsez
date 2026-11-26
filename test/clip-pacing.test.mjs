@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const { pacedSegments, encodePaced, findFfmpeg, ffmpegCan, outputMs, toOutputMs, mp4Facts, badgeTimes, fastStretches, fastSeconds, startCapture, coverPage, CAPTURE_ARGS, writeConcat, posterFrom, jpegSize } = await import('../scripts/clip-pacing.mjs');
+const { pacedSegments, encodePaced, findFfmpeg, ffmpegCan, outputMs, toOutputMs, mp4Facts, badgeTimes, fastStretches, fastSeconds, startCapture, coverPage, CAPTURE_ARGS, writeConcat, posterFrom, jpegSize, readTick, tickGreys, tickOf, TICK_CELLS } = await import('../scripts/clip-pacing.mjs');
 
 let failures = 0;
 const check = (label, pass, detail = '') => {
@@ -26,6 +26,49 @@ const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
 const at = (segments, t) => segments.find((s) => s.from <= t && t < s.to);
 const show = (segments) => segments.map((s) => `${Math.round(s.from)}-${Math.round(s.to)}@${+s.speed.toFixed(2)}`).join(' ');
 const shown = (stretches) => stretches.map(([a, b]) => (b - a).toFixed(2)).join(' ');
+
+// A baseline JPEG, one grey channel, 8 pixels tall: one flat 8×8 block per grey given (DC only,
+// quantised by 1, so its mean is exact), the blocks `rough` names with one more coefficient (not
+// flat), as SOF2 (progressive) when asked. Enough to give readTick a frame without a browser.
+const jpegOf = (greys, { rough = [], progressive = false } = {}) => {
+  const out = [0xff, 0xd8];
+  const segment = (marker, body) => out.push(0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255, ...body);
+  const width = greys.length * 8;
+  segment(0xdb, [0x00, ...Array(64).fill(1)]);
+  segment(progressive ? 0xc2 : 0xc0, [8, 0, 8, width >> 8, width & 255, 1, 1, 0x11, 0]);
+  // The standard table for DC sizes (JPEG Annex K.3); for AC only "end of block" ('0') and
+  // "one coefficient of size 1" ('10').
+  segment(0xc4, [0x00, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, ...Array.from({ length: 12 }, (_, i) => i)]);
+  segment(0xc4, [0x10, 1, 1, ...Array(14).fill(0), 0x00, 0x01]);
+  segment(0xda, [1, 1, 0x00, 0, 63, 0]);
+  const dcCodes = [[0b00, 2], [0b010, 3], [0b011, 3], [0b100, 3], [0b101, 3], [0b110, 3], [0b1110, 4], [0b11110, 5], [0b111110, 6], [0b1111110, 7], [0b11111110, 8], [0b111111110, 9]];
+  const bits = [];
+  const put = (value, n) => {
+    for (let i = n - 1; i >= 0; i -= 1) bits.push((value >> i) & 1);
+  };
+  let previous = 0;
+  greys.forEach((grey, i) => {
+    const dc = Math.round(8 * (grey - 128));
+    const diff = dc - previous;
+    previous = dc;
+    const size = diff === 0 ? 0 : Math.floor(Math.log2(Math.abs(diff))) + 1;
+    put(...dcCodes[size]);
+    if (size) put(diff > 0 ? diff : diff + (1 << size) - 1, size);
+    if (rough.includes(i)) {
+      put(0b10, 2);
+      put(1, 1);
+    }
+    put(0, 1);
+  });
+  while (bits.length % 8) bits.push(1);
+  for (let i = 0; i < bits.length; i += 8) {
+    const byte = parseInt(bits.slice(i, i + 8).join(''), 2);
+    out.push(byte);
+    if (byte === 0xff) out.push(0);
+  }
+  out.push(0xff, 0xd9);
+  return Buffer.from(out);
+};
 
 section('pacing: what matters at 1×, the dull parts at 4×');
 {
@@ -107,6 +150,22 @@ section('reading files back: JPEG sizes, the frame list, the poster');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+section('the tick: which picture of the page a frame shows, read from the frame itself');
+{
+  check('each count has its own greys, four levels, and 0 is a count too', [0, 1, 2748, 4095].every((n) => tickGreys(n).length === TICK_CELLS && tickGreys(n).every((g) => [0, 85, 170, 255].includes(g))) && new Set([0, 1, 2, 3, 4095].map((n) => tickGreys(n).join())).size === 5);
+  check('epochs take the counts 1 to 4095 in turn', tickOf(0) === 0 && tickOf(1) === 1 && tickOf(4095) === 4095 && tickOf(4096) === 1);
+  const reads = [0, 1, 7, 2748, 4095].map((n) => readTick(jpegOf([...tickGreys(n), 255, 30])));
+  check("readTick reads the count back from a baseline JPEG's first row of blocks", reads.join() === '0,1,7,2748,4095', reads.join());
+  check('  a frame with no tick in its corner has none (a white or a black page)', readTick(jpegOf(Array(9).fill(255))) === null && readTick(jpegOf(Array(9).fill(0))) === null);
+  const greys = tickGreys(2748);
+  check('  a square that is not flat is no tick (the corner of a picture, a tick half drawn)', readTick(jpegOf([...greys, 255], { rough: [3] })) === null && readTick(jpegOf([...greys, 255], { rough: [8] })) === 2748);
+  const wrong = [...greys];
+  wrong[7] = wrong[7] === 0 ? 85 : 0;
+  check('  nor is one whose check is wrong, or one whose greys are off the four levels', readTick(jpegOf([...wrong, 255])) === null && readTick(jpegOf([...greys.slice(0, 7), greys[7] === 255 ? 210 : greys[7] + 40, 255])) === null);
+  const whole = jpegOf([...greys, 255]);
+  check('  nor a progressive JPEG, one cut short inside its picture, or something that is not a JPEG', readTick(jpegOf([...greys, 255], { progressive: true })) === null && readTick(whole.subarray(0, whole.length - 8)) === null && readTick(Buffer.from('not a picture')) === null);
 }
 
 section('capture: a personal page is covered first, and its frames are never kept');

@@ -65,6 +65,162 @@ import { spawnSync } from 'node:child_process';
 export const CAPTURE_SCALE = 2;
 export const CAPTURE_ARGS = [`--force-device-scale-factor=${CAPTURE_SCALE}`];
 
+// ── the cover's tick ─────────────────────────────────────────────────
+//
+// What a frame shows is not what the page holds at the moment the frame is stamped: the page's
+// state reaches the screen through a commit, raster and a draw, the browser stamps the frame
+// when it gets it, and the compositor keeps drawing the last picture it has, with fresh stamps,
+// until the next one is ready. Measured 2026-11-26 (Chrome 158): on a page slow to raster (400
+// shadowed, blurred words laid out again), frames stamped up to 182 ms after the page's second
+// requestAnimationFrame following a change still showed the page from before it, in 22 of 24
+// trials past one frame interval (idle, at most 12 ms). No wait the page can time is long
+// enough, so frames are not judged by their stamps. Each says, in its own pixels, which state
+// of the page it was drawn from: the cover draws a 16-bit number in the window's top-left
+// corner, as eight grey squares of 8×8 device pixels (four greys, two bits each: a 12-bit
+// count and a 4-bit check), above everything, and the recorder gives the page a new count
+// every 100 ms. A commit carries the number and the rest of the page together, so a frame
+// showing count n was drawn from the page as it was while n was shown, however late it was
+// drawn or stamped. The number is read back from the JPEG itself: the first row of 8×8 luma
+// blocks, Huffman-decoded only as far as the squares (no picture is decoded), and each square
+// must be flat and one of the four greys, with the check right, or the frame has no number.
+export const TICK_CELLS = 8;
+const TICK_GREYS = [0, 85, 170, 255];
+const tickCheck = (n) => ((n ^ (n >> 4) ^ (n >> 8)) & 15) ^ 10;
+// The count shown for an epoch: 1-4095 in turn (0 is a page not yet given one).
+export const tickOf = (epoch) => (epoch > 0 ? ((epoch - 1) % 4095) + 1 : 0);
+// The grey of each square for a count.
+export function tickGreys(count) {
+  const value = ((count & 0xfff) << 4) | tickCheck(count & 0xfff);
+  return Array.from({ length: TICK_CELLS }, (_, i) => TICK_GREYS[(value >> (14 - 2 * i)) & 3]);
+}
+
+// The count a frame shows, or null when it shows none: not a baseline JPEG, a square not flat
+// or not one of the greys, or the check wrong.
+export function readTick(fileOrBuffer) {
+  const buf = Buffer.isBuffer(fileOrBuffer) ? fileOrBuffer : fs.readFileSync(fileOrBuffer);
+  if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+  const quant = [];
+  const tables = {};
+  let comps = null;
+  let scan = null;
+  let interval = 0;
+  let at = 2;
+  while (!scan) {
+    if (at + 4 > buf.length || buf[at] !== 0xff) return null;
+    const marker = buf[at + 1];
+    if (marker === 0xff) {
+      at += 1;
+      continue;
+    }
+    const end = at + 2 + buf.readUInt16BE(at + 2);
+    const body = at + 4;
+    if (end > buf.length) return null;
+    if (marker === 0xdb) {
+      for (let p = body; p < end; p += 1 + 64 * (buf[p] >> 4 ? 2 : 1)) quant[buf[p] & 15] = buf[p] >> 4 ? buf.readUInt16BE(p + 1) : buf[p + 1];
+    } else if (marker === 0xc0 || marker === 0xc1) {
+      comps = Array.from({ length: buf[body + 5] }, (_, i) => ({ id: buf[body + 6 + i * 3], h: buf[body + 7 + i * 3] >> 4, v: buf[body + 7 + i * 3] & 15, tq: buf[body + 8 + i * 3] }));
+    } else if (marker >= 0xc2 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return null; // progressive, lossless or arithmetic: not what Chrome sends
+    } else if (marker === 0xc4) {
+      for (let p = body; p < end; ) {
+        const counts = buf.subarray(p + 1, p + 17);
+        const total = counts.reduce((sum, n) => sum + n, 0);
+        // The canonical codes, as the JPEG standard builds them (F.2.2.3).
+        const max = new Int32Array(17).fill(-1);
+        const first = new Int32Array(17);
+        const start = new Int32Array(17);
+        for (let len = 1, code = 0, k = 0; len <= 16; len += 1, code <<= 1) {
+          start[len] = k;
+          first[len] = code;
+          code += counts[len - 1];
+          k += counts[len - 1];
+          if (counts[len - 1]) max[len] = code - 1;
+        }
+        tables[buf[p]] = { max, first, start, values: buf.subarray(p + 17, p + 17 + total) };
+        p += 17 + total;
+      }
+    } else if (marker === 0xdd) {
+      interval = buf.readUInt16BE(body);
+    } else if (marker === 0xda) {
+      scan = Array.from({ length: buf[body] }, (_, i) => ({ id: buf[body + 1 + i * 2], dc: tables[buf[body + 2 + i * 2] >> 4], ac: tables[0x10 | (buf[body + 2 + i * 2] & 15)] }));
+    }
+    at = end;
+  }
+  // The scan's components, in the scan's order, each with its sampling from the frame header;
+  // the first is luma. One scan with all of them: what a baseline JPEG from Chrome is.
+  if (!comps || scan.length !== comps.length) return null;
+  const parts = scan.map((s) => ({ ...comps.find((c) => c.id === s.id), dc: s.dc, ac: s.ac }));
+  if (parts.some((c) => c.h == null || !c.dc || !c.ac) || parts[0].id !== comps[0].id || quant[parts[0].tq] == null) return null;
+  const across = Math.max(...parts.map((c) => c.h)) * 8;
+  const mcus = Math.ceil((TICK_CELLS * 8) / across);
+  if (interval && interval < mcus) return null;
+  let pos = at;
+  let byte = 0;
+  let left = 0;
+  const bit = () => {
+    if (!left) {
+      if (pos >= buf.length) throw new Error('short');
+      byte = buf[pos++];
+      if (byte === 0xff) {
+        if (buf[pos] !== 0) throw new Error('marker');
+        pos += 1;
+      }
+      left = 8;
+    }
+    left -= 1;
+    return (byte >> left) & 1;
+  };
+  const bits = (n) => {
+    let v = 0;
+    for (let i = 0; i < n; i += 1) v = (v << 1) | bit();
+    return n && v < 1 << (n - 1) ? v - (1 << n) + 1 : v;
+  };
+  const symbol = (t) => {
+    for (let len = 1, code = bit(); len <= 16; len += 1, code = (code << 1) | bit()) {
+      if (t.max[len] >= 0 && code <= t.max[len]) return t.values[t.start[len] + code - t.first[len]];
+    }
+    throw new Error('code');
+  };
+  const dc = parts.map(() => 0);
+  const cells = [];
+  try {
+    for (let mcu = 0; mcu < mcus; mcu += 1) {
+      parts.forEach((c, ci) => {
+        for (let by = 0; by < c.v; by += 1) {
+          for (let bx = 0; bx < c.h; bx += 1) {
+            dc[ci] += bits(symbol(c.dc));
+            let flat = true;
+            for (let k = 1; k < 64; k += 1) {
+              const rs = symbol(c.ac);
+              if (!(rs & 15)) {
+                if (rs >> 4 !== 15) break;
+                k += 15;
+                continue;
+              }
+              k += rs >> 4;
+              bits(rs & 15);
+              flat = false;
+            }
+            // A luma block of the top row: its mean grey from its DC (8 × (mean - 128)).
+            if (ci === 0 && by === 0) cells.push({ x: (mcu * c.h + bx) * 8, grey: (dc[0] * quant[c.tq]) / 8 + 128, flat });
+          }
+        }
+      });
+    }
+  } catch {
+    return null;
+  }
+  let value = 0;
+  for (let i = 0; i < TICK_CELLS; i += 1) {
+    const cell = cells.find((c) => c.x === i * 8);
+    if (!cell?.flat) return null;
+    const level = Math.round(cell.grey / 85);
+    if (level < 0 || level > 3 || Math.abs(cell.grey - TICK_GREYS[level]) > 24) return null;
+    value = (value << 2) | level;
+  }
+  return (value & 15) === tickCheck(value >> 4) ? value >> 4 : null;
+}
+
 // The cover, as a script run in a document, before the page's own scripts: a style sheet that
 // blurs the named elements wherever they are (a dialog included), and the rectangles as
 // blurred boxes in the top layer. Run as an init script it starts before the document has
