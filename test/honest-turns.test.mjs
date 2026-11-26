@@ -2119,6 +2119,13 @@ section('a turn nobody is there to continue is carried on once from where it bro
     // The same for a reply the output limit cut, which is carried on in the same message by the same rule.
     const limited = await go([{ chunks: [...pieces(longHalf), chunk({}, 'length'), usageOf(900, 9), '[DONE]'] }, sayAll(POINTS)], { run: runAgent });
     check('  and the output limit\'s carry-on, by the same rule', !limited.error && limited.stored.length === 1 && limited.stored[0].text === POINTS, JSON.stringify([limited.error?.message, limited.stored[0]?.text.length, POINTS.length]));
+    // What starts a line is the line's: after a newline, a list's or a block's indent stays (review R-2). A space at the end is not doubled.
+    for (const [what, before, after] of [['a nested list', '- Fruit\n', '  - Apples\n  - Pears\n'], ['an indented block', 'Run:\n\n    npm install\n', '    npm test\n'], ['a space', 'We left the house and ', ' walked home.']]) {
+      const whole = `${before}${after.replace(/^ (?=walked)/, '')}`;
+      const cut = await go([{ chunks: [...pieces(before), chunk({}, 'length'), usageOf(900, 9), '[DONE]'] }, sayAll(after)], { run: runAgent });
+      const dropped = await go([{ chunks: [...pieces(before), OPENROUTER_MIDSTREAM, '[DONE]'] }, sayAll(after)]);
+      check(`${what}, carried on in the same message: as written, after the output limit and after a drop (review R-2)`, cut.stored[0]?.text === whole && dropped.stored[0]?.text === whole, JSON.stringify([cut.stored[0]?.text, dropped.stored[0]?.text]));
+    }
     const seam = await go([broke(), rest('every page of the report and found nothing new.')]);
     check('words it starts again with are not written twice', seam.stored[0]?.text === `${FIRST}found nothing new.`, JSON.stringify(seam.stored.map((m) => m.text)));
     const paid = await go([broke(FIRST, [usageOf(800, 8), OPENROUTER_MIDSTREAM, '[DONE]']), rest('found nothing new.')]);
@@ -2223,6 +2230,10 @@ section('Continue carries a half on from its last character, and writes nothing 
     ['the last sentence again', 'It was late. We left the house and', ['We left the house and', ' walked home.'], ' walked home.'],
     ['a few words back, after a line', 'It was late.\n\nWe left the old house and', ['left the old house and walked home.'], ' walked home.'],
     // Fewer than 20 characters is not taken for a repeat: words do come twice (review N-6).
+    // A line's indent is the line's, in the message that carries it on too (review R-2).
+    ['a nested list goes on indented', 'Fruit:\n\n- Fruit\n', ['  - Apples\n  - Pears'], '  - Apples\n  - Pears'],
+    ['an indented block goes on indented', 'Run:\n\n    npm install\n', ['    npm test\n'], '    npm test\n'],
+    ['a space at the end of the half is not doubled', 'We left the house and ', [' walked home.'], 'walked home.'],
     ['a short run of words that really comes twice', 'I said it twice. I said it', [' twice. I said it twice.'], ' twice. I said it twice.'],
     ['an ellipsis first', 'We left the house and', ['…walked home.'], 'walked home.'],
     ['a short half started over', 'Xin ch', letters('Xin chào bạn.'), 'ào bạn.'],

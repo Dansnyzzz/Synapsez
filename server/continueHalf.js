@@ -93,7 +93,8 @@ function afterHalf(half, came, inside) {
   if (whole.length >= 4 && /\p{L}{2,}/u.test(whole) && from.startsWith(whole)) next = from.slice(whole.length);
   else if (line.length >= 4 && /[\p{L}\p{N}]{2,}/u.test(line) && !inside?.cut && from.startsWith(line)) next = from.slice(line.length);
   else if (again) next = from.slice(again);
-  return !inside && /\s$/.test(half) ? next.replace(/^[ \t]+/, '') : next;
+  // A space the half ends on is not written twice; after a newline, what starts the line is the line's own indent (review R-2).
+  return !inside && /[ \t]$/.test(half) ? next.replace(/^[ \t]+/, '') : next;
 }
 
 // What follows a reply carried on in the same message: what came, without what it already says.
