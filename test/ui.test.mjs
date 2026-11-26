@@ -5502,13 +5502,17 @@ section('the file viewer');
       columns: [...document.querySelectorAll('#viewer-body .xlv__col')].slice(0, 2).map((th) => th.textContent),
       cells: said,
       numberAligned: !!amount && (getComputedStyle(amount).textAlign === 'right' || getComputedStyle(amount).justifyContent === 'flex-end'),
+      // What decides it, for the check's detail: the cell as drawn, and what the browser made of it.
+      aligned: amount
+        ? { found: true, className: amount.className, style: amount.style.cssText, textAlign: getComputedStyle(amount).textAlign, justifyContent: getComputedStyle(amount).justifyContent, display: getComputedStyle(amount).display, tag: amount.tagName }
+        : { found: false, near: said.filter((text) => /\d/.test(text)).slice(0, 6) },
       action: document.getElementById('viewer-do').textContent.trim(),
     };
   });
   check('a spreadsheet is drawn as a grid', sheet.grid);
   check('with column letters', sheet.columns.join('') === 'AB', sheet.columns.join(''));
   check('the values in it', sheet.cells.includes('Vận chuyển') && sheet.cells.includes('1,250,000'), sheet.cells.join('|'));
-  check('numbers set apart from text', sheet.numberAligned);
+  check('numbers set apart from text', sheet.numberAligned, JSON.stringify(sheet.aligned));
 
   /**
    * The one button, and the arrow beside it.
