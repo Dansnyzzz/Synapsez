@@ -676,6 +676,17 @@ async function deleteKey(walk) {
   }
 }
 
+// The key the run made: deleted, or named for the owner to delete by hand, and said so.
+async function settleKey(walk, result) {
+  const { provider, name, say } = walk;
+  const gone = await deleteKey(walk).catch(() => 'unsure');
+  result.key = gone === 'deleted' ? 'deleted' : 'by hand';
+  if (gone === 'deleted') {
+    live.keys.delete(provider.id);
+    say(`  ${provider.label}: the key named ${name} was deleted.`);
+  } else say(`  Delete the key named ${name} on ${provider.label} by hand.`);
+}
+
 async function open(page, url) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForLoadState('load', { timeout: 20000 }).catch(() => {});
@@ -774,14 +785,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     }
     const report = await capture.check();
     if (inspect) await inspect({ frames, report, page, rec: walk.rec });
-    if (walk.made) {
-      const gone = await deleteKey(walk);
-      result.key = gone === 'deleted' ? 'deleted' : 'by hand';
-      if (gone === 'deleted') {
-        live.keys.delete(provider.id);
-        say(`  ${provider.label}: the key named ${name} was deleted.`);
-      } else say(`  Delete the key named ${name} on ${provider.label} by hand.`);
-    }
+    if (walk.made) await settleKey(walk, result);
     if (result.why) return result;
     if (stopped || !report.ok) {
       result.why = `the recording is not kept: ${stopped || whatBroke(report)}.`;
@@ -822,12 +826,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     result.why = `the recording is not kept: ${firstLine(err)}`;
     if (walk.made && result.key === 'none') {
       if (capture) await capture.discard().catch(() => {});
-      const gone = await deleteKey(walk).catch(() => 'unsure');
-      result.key = gone === 'deleted' ? 'deleted' : 'by hand';
-      if (gone === 'deleted') {
-        live.keys.delete(provider.id);
-        say(`  ${provider.label}: the key named ${name} was deleted.`);
-      } else say(`  Delete the key named ${name} on ${provider.label} by hand.`);
+      await settleKey(walk, result);
     }
     return result;
   } finally {
