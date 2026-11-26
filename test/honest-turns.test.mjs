@@ -2407,6 +2407,40 @@ section('OrcaRouter: a free model with a ladder of its own is a pot of its own (
   }
 }
 
+section('OrcaRouter: a picture Claude or Grok will not take by this route is said so, and what is sent is unchanged (Task 2c, G)');
+{
+  // DOCS, orca_advanced_vision.md (https://docs.orcarouter.ai/advanced/vision): "`data:image/...;base64,...` inline URIs work for
+  // OpenAI and Gemini targets. For Anthropic and xAI Grok models, prefer hosting the image behind an `https://` URL". The owner's
+  // ruling: nothing sent changes; a refusal of such a request (400) says plainly what to do.
+  const fake = fakeOpenAI({ base: BASE.orcarouter });
+  const router = fakeOpenAI({ base: BASE.openrouter });
+  const restore = serve([fake, router]);
+  try {
+    const user = await newUser({ orcarouter: KEYS.orcarouter, openrouter: KEYS.openrouter });
+    const picture = [{ role: 'user', text: 'What is in this picture?', parts: [{ type: 'image', mime: 'image/png', data: 'iVBORw0KGgo=' }] }];
+    const refused = refusal(400, { error: { message: VENDOR, type: 'invalid_request_error', code: '' } });
+    const ask = async (stand, provider, model, messages) => {
+      stand.seen.length = 0;
+      stand.queue(refused);
+      const run = await call({ userId: user.id, entry: { ...paidEntry(provider, model), label: model.split('/').pop() }, messages });
+      return { run, sent: stand.chats().map((c) => JSON.stringify(c.body?.messages || [])) };
+    };
+    for (const model of ['anthropic/claude-wire-test', 'grok/grok-wire-test']) {
+      const { run, sent } = await ask(fake, 'orcarouter', model, picture);
+      check(`${model} through OrcaRouter, a picture refused: it may not read attached pictures by this route, and what to do`, run.error?.code === 'not_taken' && /may not read attached pictures through OrcaRouter\. Pick another model, or reach it through another provider\./.test(run.error.message) && plainly(run.error.message, refused.refuse.body), run.error?.message);
+      check('  the picture went as it always has, inline, once', sent.length === 1 && sent[0].includes('data:image/png;base64,iVBORw0KGgo='), String(sent.length));
+    }
+    const gpt = await ask(fake, 'orcarouter', 'openai/gpt-wire-test', picture);
+    check('an OpenAI model through OrcaRouter, which takes inline pictures: the sentence for any request not taken', gpt.run.error?.code === 'not_taken' && !/attached pictures/.test(gpt.run.error.message), gpt.run.error?.message);
+    const words = await ask(fake, 'orcarouter', 'anthropic/claude-wire-test', [{ role: 'user', text: 'Say hello.' }]);
+    check('  nor a Claude request with no picture in it', words.run.error?.code === 'not_taken' && !/attached pictures/.test(words.run.error.message), words.run.error?.message);
+    const elsewhere = await ask(router, 'openrouter', 'anthropic/claude-wire-test', picture);
+    check('  nor a picture to Claude through OpenRouter, whose docs say nothing of it', elsewhere.run.error?.code === 'not_taken' && !/attached pictures/.test(elsewhere.run.error.message), elsewhere.run.error?.message);
+  } finally {
+    restore();
+  }
+}
+
 section('Gemini: each setting asks the levels it may, a refused one is not asked again, and a busy model is not stepped down (Task 2c, H)');
 {
   const { __testing: g } = await import('../server/providers/google.js');

@@ -568,6 +568,8 @@ async function* streamAny(opts) {
     else error = new Error(`${label} could not reach this model on any key. Try again, or pick another model.`);
     return because(error, failure, { status: failure.status, upstream: true, ...(busy ? { code: 'overloaded' } : {}) });
   };
+  // Whether a picture is among what is sent: a model its provider says reads one best from an address may refuse it (registry.js).
+  const pictured = (opts.messages || []).some((m) => Array.isArray(m?.parts) && m.parts.some((part) => part?.type === 'image'));
   // A request the provider would not take as it was sent: broken in a way every key shares, and said in this app's words.
   const notTakenError = (failure) => {
     const status = Number(failure.status) || statusIn(failure.error) || statusIn(failure);
@@ -575,6 +577,7 @@ async function* streamAny(opts) {
     if (DATA_POLICY_REFUSED.test(failure.message)) error = new Error('No provider serving this model promises not to store or train on what you send, so the strict privacy setting kept it from running. Pick another model, or set Provider privacy back to Standard in Settings → Memory.');
     else if (status === 404 || status === 410) error = new Error(`${label} could not find this model. Pick another model.`);
     else if (TOO_LONG.test(failure.message)) error = new Error(`This conversation is longer than this model takes on ${label}. Compact it, start a new one, or pick a model with a larger window.`);
+    else if (status === 400 && pictured && providerEntry(provider)?.picturesByAddress?.test(String(entry.model))) error = new Error(`${entry.label || entry.model} may not read attached pictures through ${label}. Pick another model, or reach it through another provider.`);
     else error = new Error(`${label} did not take this request as it was sent. Shorten it, take out a file or a picture this model may not read, or pick another model.`);
     return because(error, failure, { status: failure.status, code: 'not_taken' });
   };

@@ -682,6 +682,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Không thể {0}: key dùng chung đang ở gói miễn phí, gói này không làm được việc này. Đừng thử lại lúc này; hãy nói với người dùng là họ có thể thêm key riêng đã bật thanh toán trong {1}.",
   "Could not {0}: the key it runs on is on the free tier, which cannot do this. Do not try again now; tell the user it needs a key with billing on.":
     "Không thể {0}: key đang dùng ở gói miễn phí, gói này không làm được việc này. Đừng thử lại lúc này; hãy nói với người dùng là cần một key đã bật thanh toán.",
+  "{0} may not read attached pictures through {1}. Pick another model, or reach it through another provider.":
+    "{0} có thể không đọc được ảnh đính kèm khi đi qua {1}. Hãy chọn model khác, hoặc dùng model này qua nhà cung cấp khác.",
   "Could not {0}: the key in {1} was refused. Ask the user to check it there.":
     "Không thể {0}: key trong {1} bị từ chối. Hãy nhờ người dùng kiểm tra lại ở đó.",
   "Could not {0}: the request was refused as asked. Check {1} before trying again{2}.":

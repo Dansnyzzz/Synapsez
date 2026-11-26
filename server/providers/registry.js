@@ -81,6 +81,8 @@ import { periodOf } from '../freeTierPeriod.js';
  *   the whole request, or markers on content blocks; false, not asked
  * @property {{ body?: string, header?: string } | null} session  where it is told which conversation a request is part of,
  *   so it keeps one on the host whose cache holds it: a field of the body, or a header (providers/index.js `sessionFor`)
+ * @property {RegExp | null} [picturesByAddress]  the families its docs say read a picture best from an https address than inline:
+ *   a request with a picture they refuse is said to be that (providers/index.js `notTakenError`)
  * @property {boolean} dataPolicy        takes a per-request data policy: Strict privacy reaches the wire
  * @property {boolean} replaysReasoning  structured reasoning is kept and sent back next step
  * @property {'reasoning' | 'reasoning_effort'} effortParam
@@ -461,6 +463,10 @@ const ORCAROUTER = {
   // "Any stable string", the same for every turn of a conversation, and hashed before it is used (its session-affinity page,
   // read 2026-11-24).
   session: { header: 'X-OrcaRouter-Session-Id' },
+  // Its vision page (read 2026-11-24): an inline `data:` picture works for OpenAI and Gemini; for Anthropic and xAI Grok models,
+  // "prefer" an https address. What is sent is not changed (the owner's ruling, Task 2c): such a model refusing a request with a
+  // picture is said plainly. Its maker names are the canonical ones (modelRoutes.js), `grok` for Grok.
+  picturesByAddress: /^(?:anthropic|grok|x-?ai)\//i,
   dataPolicy: false,
   replaysReasoning: false,
   effortParam: 'reasoning_effort',
