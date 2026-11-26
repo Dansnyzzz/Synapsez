@@ -273,7 +273,32 @@ section('a personal page in Chrome: covered across a navigation, and over a dial
       check('  the email is blurred in every kept frame, after the navigation too', worst('.email') < 60, `sharpest step ${worst('.email')}`);
       check('  the key in a dialog opened after the cover is under its box in every kept frame', worst('#k1') < 60, `sharpest step ${worst('#k1')}`);
       check('  and the key blurred by name is blurred inside the dialog too', worst('.secret') < 60, `sharpest step ${worst('.secret')}`);
-      check('the navigation was held back until the cover was in the new page, and the cover is there', report.covered === true && report.navigations >= 1 && report.held > 0 && report.keptInGaps === 0, JSON.stringify(report));
+      check('check() says the cover held: in place now, on top of the dialog, nothing kept from a navigation before it was', report.ok === true && report.covered === true && report.onTop === true && report.navigations >= 1 && report.keptInGaps === 0 && report.keptBefore === 0 && report.keptWhileBelow === 0, JSON.stringify(report));
+      // A page that hides a popover's opening from the document (it stops the event first):
+      // the 100 ms check finds it in the top layer, puts the boxes back on top, and flags the
+      // frames kept since the boxes were last known to be, so check() fails.
+      const again = await startCapture(page, { width: 1280, height: 800, personal: true, cover });
+      await page.evaluate(() => {
+        window.addEventListener('beforetoggle', (event) => event.stopImmediatePropagation(), true);
+        const tip = document.createElement('div');
+        tip.setAttribute('popover', 'manual');
+        tip.textContent = 'rc_live_HIDDEN';
+        tip.style.cssText = 'position:fixed;inset:auto;left:40px;top:40px;margin:0;font:bold 22px Arial';
+        // Inside the open modal dialog: outside it, the page is inert and could not show it.
+        document.getElementById('d').append(tip);
+        tip.showPopover();
+      });
+      await page.waitForTimeout(400);
+      await again.stop();
+      const hidden = await again.check();
+      check('a top-layer element opened out of sight of the events is caught within 100 ms: the boxes go back on top, and the frames since fail check()', hidden.ok === false && hidden.onTop === true && hidden.keptWhileBelow > 0, JSON.stringify(hidden));
+      await again.discard();
+      // A page that drops the cover: check() must say so, not pass.
+      await page.evaluate(() => {
+        document.adoptedStyleSheets = [];
+      });
+      const bare = await capture.check();
+      check('  and fails when the cover is gone from the page', bare.ok === false && bare.covered === false, JSON.stringify(bare));
       await context.close();
       await capture.discard();
     } finally {

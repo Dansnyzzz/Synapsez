@@ -28,8 +28,11 @@
 //      without a cover; it drops (never writes) any frame drawn before the cover was, and,
 //      from the moment a navigation starts, every frame until the cover is seen in the new
 //      document.
-//   3. `await capture.stop()`; `capture.check()` says how many frames it dropped, and how
-//      many navigations it held frames back for.
+//   3. `await capture.stop()`, then, with the page still open, `const report = await
+//      capture.check()`: `report.ok` is false, and nothing may be encoded, unless the cover
+//      is in the current document, its boxes are on top, and no kept frame is from before the
+//      cover, from a navigation before its cover was seen, or from a moment a box was found
+//      under something.
 //   4. In a `finally`, on success and on a throw: close the context, then
 //      `capture.discard()` (which also stops a screencast a throw left running). A personal
 //      capture is never kept, even with `{ keep: true }` (CLIP_DEBUG).
@@ -63,7 +66,8 @@ export const CAPTURE_ARGS = [`--force-device-scale-factor=${CAPTURE_SCALE}`];
 // takes at once, and the boxes go into <html> the moment the parser makes it, before
 // anything is painted. A dialog or a popover shown later goes into the top layer above the
 // boxes, so the boxes are shown again as it opens (in a microtask, before the browser
-// paints).
+// paints), and a check every 100 ms logs any moment a box is found under something else
+// (`window.__clipCover.below`).
 const COVER = ({ blur, rects, radius }) => {
   const w = /** @type {any} */ (window);
   if (w.__clipCover) return;
@@ -77,8 +81,10 @@ const COVER = ({ blur, rects, radius }) => {
   /** @type {HTMLElement[]} */
   let boxes = [];
   const log = (w.__clipCover = {
+    below: [],
     // The cover is in this document: its sheet adopted, its boxes in the page.
     present: () => document.adoptedStyleSheets.includes(sheet) && boxes.length === (w.top === w ? rects.length : 0) && boxes.every((b) => b.isConnected),
+    onTop: () => true,
     raise: () => {},
   });
   // The rectangles are the window's, so only the top document draws them.
@@ -94,11 +100,36 @@ const COVER = ({ blur, rects, radius }) => {
       div.showPopover?.();
       return div;
     });
+    // Whether the boxes are above everything else in the top layer. Not by hit-testing: a
+    // modal dialog makes everything outside it inert, the boxes too, and an inert element is
+    // never what a point hits (measured: the boxes were drawn over the dialog's key, and
+    // elementFromPoint still found the key). So by what is in the top layer: each modal
+    // dialog, open popover or full-screen element there now was there when the boxes were
+    // last shown again, so they went in after it, above it.
+    const topLayer = () => [...document.querySelectorAll('dialog:modal, :popover-open, :fullscreen')].filter((el) => !boxes.includes(/** @type {any} */ (el)));
+    let under = new Set();
+    let fine = Date.now();
+    log.onTop = () => topLayer().every((el) => under.has(el));
+    // Anything that reached the top layer without being seen as it opened (a page that stops
+    // the toggle event before the document hears it) is found here within 100 ms: the
+    // boxes go back on top, and the time since they were last known to be is logged, so a
+    // frame kept in it fails check().
+    const note = () => {
+      if (log.onTop()) {
+        fine = Date.now();
+        return;
+      }
+      log.below.push({ from: fine, to: null });
+      log.raise();
+      log.below.at(-1).to = Date.now();
+    };
     log.raise = () => {
       for (const div of boxes) {
         if (div.matches(':popover-open')) div.hidePopover();
         div.showPopover();
       }
+      under = new Set(topLayer());
+      fine = Date.now();
     };
     new MutationObserver((records) => {
       if (records.some((r) => /** @type {Element} */ (r.target).localName === 'dialog' && /** @type {Element} */ (r.target).hasAttribute('open'))) log.raise();
@@ -111,6 +142,7 @@ const COVER = ({ blur, rects, radius }) => {
       true,
     );
     document.addEventListener('fullscreenchange', () => log.raise(), true);
+    setInterval(note, 100);
   };
   if (document.documentElement) place();
   else {
@@ -247,10 +279,25 @@ export async function startCapture(page, { width, height, quality = 92, personal
       }
       return frames;
     },
-    // What was kept and what was dropped, and whether the cover is in the current document.
+    // What was kept, and, for a personal page, that the cover held: run it before the page
+    // is closed and before anything is encoded. `ok` is false unless the cover is in the
+    // current document with its boxes on top, and no kept frame is from before the cover,
+    // from a navigation before its cover was seen, or from a moment a box was under
+    // something (a dialog the page opened, found by the page's own check).
     async check() {
-      const covered = cover ? await page.evaluate(() => !!(/** @type {any} */ (window).__clipCover?.present())).catch(() => false) : null;
-      return { frames: frames.length, early, held, dropped: { ...dropped }, navigations: gaps.length, covered, keptInGaps: frames.filter((f) => inGap(f.t)).length, ok: early === 0 || !!cover };
+      const state = cover
+        ? await page
+            .evaluate(() => {
+              const c = /** @type {any} */ (window).__clipCover;
+              return { covered: !!c && c.present(), onTop: !!c && c.onTop(), below: c ? c.below.map((w) => ({ ...w })) : [] };
+            })
+            .catch(() => ({ covered: false, onTop: false, below: [] }))
+        : { covered: null, onTop: null, below: [] };
+      const keptBefore = cover ? frames.filter((f) => f.t < cover.at).length : 0;
+      const keptInGaps = frames.filter((f) => inGap(f.t)).length;
+      const keptWhileBelow = frames.filter((f) => state.below.some((w) => f.t >= w.from && (w.to == null || f.t <= w.to))).length;
+      const ok = !personal || (state.covered === true && state.onTop === true && !gap && keptBefore === 0 && keptInGaps === 0 && keptWhileBelow === 0);
+      return { frames: frames.length, early, held, dropped: { ...dropped }, navigations: gaps.length, covered: state.covered, onTop: state.onTop, keptBefore, keptInGaps, keptWhileBelow, ok };
     },
     // Stop the screencast if a throw left it running, and delete the frames. `keep` (for
     // CLIP_DEBUG) is refused for a personal capture.
