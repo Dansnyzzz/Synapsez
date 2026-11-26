@@ -5497,15 +5497,35 @@ section('the file viewer');
     const cells = [...document.querySelectorAll('#viewer-body .xlv__cell')];
     const said = cells.map((cell) => cell.textContent);
     const amount = cells.find((cell) => cell.textContent === '1,250,000');
+    const label = cells.find((cell) => cell.textContent === 'Vận chuyển');
+    // Where the words sit, measured, not the alignment keyword: Chrome and Edge 158 spell a computed `flex-end` as `flow-end`
+    // (review, ui.test 3). The cell's content box, inside its border and padding, against a Range around its own text.
+    const measure = (cell) => {
+      if (!cell) return null;
+      const box = cell.getBoundingClientRect();
+      const css = getComputedStyle(cell);
+      const px = (name) => parseFloat(css[name]) || 0;
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const words = range.getBoundingClientRect();
+      return {
+        left: box.left + px('borderLeftWidth') + px('paddingLeft'),
+        right: box.right - px('borderRightWidth') - px('paddingRight'),
+        wordsLeft: words.left,
+        wordsRight: words.right,
+      };
+    };
+    const number = measure(amount);
+    const text = measure(label);
     return {
       grid: !!document.querySelector('#viewer-body .xlv__sheet'),
       columns: [...document.querySelectorAll('#viewer-body .xlv__col')].slice(0, 2).map((th) => th.textContent),
       cells: said,
-      numberAligned: !!amount && (getComputedStyle(amount).textAlign === 'right' || getComputedStyle(amount).justifyContent === 'flex-end'),
-      // What decides it, for the check's detail: the cell as drawn, and what the browser made of it.
+      numberAligned: !!number && !!text && Math.abs(number.right - number.wordsRight) <= 1 && Math.abs(text.wordsLeft - text.left) <= 1,
+      // What decides it, for the check's detail: the cell as drawn, what the browser made of it, and where its words sit.
       aligned: amount
-        ? { found: true, className: amount.className, style: amount.style.cssText, textAlign: getComputedStyle(amount).textAlign, justifyContent: getComputedStyle(amount).justifyContent, display: getComputedStyle(amount).display, tag: amount.tagName }
-        : { found: false, near: said.filter((text) => /\d/.test(text)).slice(0, 6) },
+        ? { found: true, className: amount.className, style: amount.style.cssText, textAlign: getComputedStyle(amount).textAlign, justifyContent: getComputedStyle(amount).justifyContent, display: getComputedStyle(amount).display, tag: amount.tagName, number, text }
+        : { found: false, near: said.filter((one) => /\d/.test(one)).slice(0, 6) },
       action: document.getElementById('viewer-do').textContent.trim(),
     };
   });
