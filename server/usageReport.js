@@ -142,6 +142,41 @@ async function askOpenRouterNow(key, fetchImpl) {
   }
 }
 
+// Below this many dollars of OpenRouter balance, the administrators are warned: a balance below nothing stops even its free models
+// (its limits page, read 2026-11-24: "If your account has a negative credit balance, you may see errors, including for free models").
+export const OPENROUTER_LOW_BALANCE_USD = 1;
+
+// What OpenRouter's `GET /api/v1/credits` says of the account a key is on (Task 2c, Step 8): what was ever bought, what was used,
+// what is left, and whether that is low or below nothing. LIVE (2026-11-23, the controller with the owner's key): `total_credits`
+// and `total_usage`, seen as 0 and 0.18 — a balance below nothing. Null when it states neither.
+export function readOpenRouterCredits(body) {
+  const data = body?.data && typeof body.data === 'object' ? body.data : body;
+  const bought = num(data?.total_credits);
+  const used = num(data?.total_usage);
+  if (bought == null || used == null) return null;
+  const left = Math.round((bought - used) * 1e6) / 1e6;
+  return { bought, used, left, warn: left < 0 ? 'negative' : left < OPENROUTER_LOW_BALANCE_USD ? 'low' : null };
+}
+
+// Asked of the deployment's own key alone, for the administrators (`deploymentFigures`): a person's key is never asked, and the
+// key never leaves here. Shared for a few seconds, as the other readers are; never throws.
+function askOpenRouterCredits(key, fetchImpl) {
+  const id = `credits:${crypto.createHash('sha256').update(key).digest('base64url')}`;
+  const hit = liveCache.get(id);
+  if (hit && hit.until > Date.now() && hit.fetchImpl === fetchImpl) return hit.answer;
+  const answer = (async () => {
+    try {
+      const res = await fetchImpl(`${providerEntry('openrouter').baseURL}/credits`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(LIVE_TIMEOUT_MS) });
+      return res.ok ? readOpenRouterCredits(await res.json().catch(() => null)) : null;
+    } catch {
+      return null;
+    }
+  })();
+  liveCache.set(id, { until: Date.now() + LIVE_FRESH_MS, answer, fetchImpl });
+  for (const [k, v] of liveCache) if (v.until <= Date.now()) liveCache.delete(k);
+  return answer;
+}
+
 /**
  * OrcaRouter's workspace figures, from its OpenMetrics document. Its spend is in
  * quota units, 500,000 to the dollar (docs: operations/observability); every series
@@ -433,8 +468,13 @@ export async function deploymentFigures({ env = process.env, fetchImpl = fetch }
   const ids = openAiCompatibleIds().filter((id) => env[providerEntry(id).envKey] && USAGE_SOURCES[id]?.read);
   return Promise.all(
     ids.map(async (id) => {
-      const { ok, reason = null, why, status, ...figures } = await USAGE_SOURCES[id].read(env[providerEntry(id).envKey], fetchImpl, { metrics: false });
-      return { provider: id, label: providerEntry(id).label, ok, reason, ...(why ? { why } : {}), ...(status ? { status } : {}), figures: ok ? figures : null, refusal: refusals.get(id) || null };
+      const key = env[providerEntry(id).envKey];
+      const [{ ok, reason = null, why, status, ...figures }, credits] = await Promise.all([
+        USAGE_SOURCES[id].read(key, fetchImpl, { metrics: false }),
+        // OpenRouter's balance, beside what its `/key` says: below nothing, even its free models stop (Task 2c, Step 8).
+        id === 'openrouter' ? askOpenRouterCredits(key, fetchImpl) : null,
+      ]);
+      return { provider: id, label: providerEntry(id).label, ok, reason, ...(why ? { why } : {}), ...(status ? { status } : {}), figures: ok ? { ...figures, ...(credits ? { credits } : {}) } : null, refusal: refusals.get(id) || null };
     }),
   );
 }

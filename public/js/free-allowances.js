@@ -127,13 +127,16 @@ export function providersHtml(rows, owner) {
       : lines.length
         ? `<p class="crow__desc">${escapeHtml(t('freetier.src.provider', { service: row.label }))}</p><dl class="freepool__figures">${lines.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`
         : `<p class="hint">${escapeHtml(t('freetier.provider.silent', { provider: row.label }))}</p>`;
+    // A balance that is low, or below nothing, which stops even the provider's free models (usageReport.js `readOpenRouterCredits`).
+    const credit = row.ok && ['low', 'negative'].includes(row.figures?.credits?.warn) ? row.figures.credits : null;
+    const low = credit ? `<p class="freepool__error" role="status">${escapeHtml(t(`freetier.provider.credits.${credit.warn}`, { provider: row.label, left: usd(credit.left) }))}</p>` : '';
     const why = row.refusal && (REFUSALS.has(row.refusal.why) ? row.refusal.why : 'other');
     const refusal = why
       ? `<p class="freepool__error">${escapeHtml(t(`freetier.refused.${why}`, { provider: row.label, when: moment(row.refusal.at, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), until: moment(row.refusal.until, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) }))}</p>`
       : '';
     // Named by its provider, and there whether or not anything was refused: pressed, it stays, and so does the focus.
     const ask = owner ? `<span class="freepool__acts"><button type="button" class="btn btn--ghost btn--small" data-provider-check="${escapeHtml(row.provider)}" data-provider-name="${name}">${escapeHtml(t(why ? 'freetier.provider.again' : 'freetier.provider.ask', { provider: row.label }))}</button></span>` : '';
-    return `<li class="freepool__provider" data-provider="${escapeHtml(row.provider)}"><strong>${name}</strong>${figures}${refusal}${ask}</li>`;
+    return `<li class="freepool__provider" data-provider="${escapeHtml(row.provider)}"><strong>${name}</strong>${figures}${low}${refusal}${ask}</li>`;
   };
   return `<section class="freepool__providers"><h4>${escapeHtml(t('freetier.provider.title'))}</h4><p class="hint">${escapeHtml(t('freetier.provider.hint'))}</p><ul class="freepool__list">${rows.map(one).join('')}</ul><p class="hint" role="status" aria-live="polite" data-provider-said></p></section>`;
 }

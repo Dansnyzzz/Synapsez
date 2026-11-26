@@ -45,6 +45,12 @@ export function figureLines(figures, h) {
   add('balance', money(figures.workspace?.balance ?? figures.balance));
   add('workspaceSpent', money(figures.workspace?.spent));
   add('workspaceRequests', count(figures.workspace?.requests));
+  // An account's credit as its provider states it (OpenRouter's `/credits`, the deployment's key only): bought, used, and what is left.
+  if (figures.credits && typeof figures.credits === 'object') {
+    add('creditsLeft', money(figures.credits.left));
+    add('creditsBought', money(figures.credits.bought));
+    add('creditsUsed', money(figures.credits.used));
+  }
   if (figures.modelsOff?.length) add('modelsOff', figures.modelsOff.join(', '));
   return out;
 }

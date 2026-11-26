@@ -374,6 +374,51 @@ section('the administrators\' view: each deployment key\'s live figures and refu
   delete globalThis.document;
 }
 
+section('the administrators\' view: OpenRouter\'s balance on the deployment\'s key, and a warning before it goes below nothing (Task 2c, Step 8)');
+{
+  const { deploymentFigures, readOpenRouterCredits, OPENROUTER_LOW_BALANCE_USD } = usage;
+  const CREDITS = 'https://openrouter.ai/api/v1/credits';
+  // LIVE (2026-11-23, provider-docs-2026-11-23.md; the controller, on the owner's key): `{ total_credits: 0, total_usage: 0.18 }`.
+  // DOCS, openrouter.ai_docs_api_reference_limits.md (https://openrouter.ai/docs/api/reference/limits), "Credit limits": "If your
+  // account has a negative credit balance, you may see errors, including for free models."
+  const seen = readOpenRouterCredits?.({ data: { total_credits: 0, total_usage: 0.18 } });
+  check('what was seen live reads as a balance below nothing, and says so', same(seen, { bought: 0, used: 0.18, left: -0.18, warn: 'negative' }), JSON.stringify(seen));
+  check('  the same unwrapped; low below the line, nothing to say above it, and nothing made up of an answer that states neither', same(readOpenRouterCredits?.({ total_credits: 0, total_usage: 0.18 }), seen) && readOpenRouterCredits?.({ data: { total_credits: 10, total_usage: 10 - OPENROUTER_LOW_BALANCE_USD / 2 } })?.warn === 'low' && readOpenRouterCredits?.({ data: { total_credits: 25, total_usage: 3 } })?.warn === null && readOpenRouterCredits?.({ data: { total_credits: 'lots' } }) === null && readOpenRouterCredits?.(null) === null);
+
+  const DEPLOY = { OPENROUTER_API_KEY: `sk-or-v1-${'c5'.repeat(32)}` };
+  asked.length = 0;
+  const rows = (await deploymentFigures?.({ env: DEPLOY, fetchImpl: answering({ [CREDITS]: { data: { total_credits: 0, total_usage: 0.18 } } }) })) || [];
+  const row = rows.find((one) => one.provider === 'openrouter');
+  check('the deployment\'s OpenRouter row carries its balance, beside what its key reports', row?.ok === true && same(row.figures?.credits, seen) && row.figures?.freeToday?.limit === 1000, JSON.stringify(row?.figures?.credits));
+  check('  asked on the deployment\'s key, and the key is not in what comes back', asked.some((one) => one.url === CREDITS && one.auth === `Bearer ${DEPLOY.OPENROUTER_API_KEY}`) && !JSON.stringify(rows).includes(DEPLOY.OPENROUTER_API_KEY.slice(-12)));
+  const refused = (await deploymentFigures?.({ env: DEPLOY, fetchImpl: answering({ [CREDITS]: 401 }) })) || [];
+  check('  an address that will not say leaves the balance out, and nothing else', refused[0]?.ok === true && !('credits' in (refused[0].figures || {})) && refused[0].figures?.freeToday?.limit === 1000, JSON.stringify(refused[0]?.figures));
+  asked.length = 0;
+  const own = await newUser({ openrouter: KEYS.openrouter });
+  const mine = await usage.usageReport(own, { fetchImpl: answering({ [CREDITS]: { data: { total_credits: 0, total_usage: 0.18 } } }) });
+  check('  a person\'s own key is never asked for it, and their page carries none', !asked.some((one) => one.url === CREDITS) && !JSON.stringify(mine).includes('"credits"'), JSON.stringify(asked.map((one) => one.url)));
+
+  const free = await import('../public/js/free-allowances.js');
+  const { setLanguage } = await import('../public/js/i18n.js');
+  const say = (language) => {
+    try {
+      setLanguage(language);
+    } catch { /* no page here */ }
+  };
+  const drawn = (credits) => free.providersHtml?.([{ ...row, figures: { ...row.figures, credits } }], false) || '';
+  say('en');
+  const negative = drawn(seen);
+  check('drawn: what is left, bought and used, and that below nothing even its free models may not answer', /Credit left/.test(negative) && /-\$0\.18/.test(negative) && /Credit used, in total/.test(negative) && /OpenRouter: the balance on this account is below nothing \(-\$0\.18\), so even its free models may not answer\. Add credit there\./.test(negative), negative.match(/freepool__error[^<]*<|Credit[^<]*/g)?.join(' | '));
+  const low = drawn(readOpenRouterCredits?.({ data: { total_credits: 5, total_usage: 4.6 } }));
+  check('  low: said before it goes below nothing', /the balance on this account is \$0\.40\. Below nothing, even its free models stop answering: add credit there before it runs out\./.test(low), low.match(/freepool__error[^<]*/g)?.join(' | '));
+  const fine = drawn(readOpenRouterCredits?.({ data: { total_credits: 25, total_usage: 3 } }));
+  check('  with room, the figure and no warning', /\$22\.00/.test(fine) && !/freepool__error/.test(fine));
+  say('vi');
+  const inVi = drawn(seen);
+  check('  in Vietnamese too', /Credit còn lại/.test(inVi) && /đã dưới 0/.test(inVi) && /cả các model miễn phí cũng có thể không trả lời/.test(inVi), inVi.match(/freepool__error[^<]*/g)?.join(' | '));
+  say('en');
+}
+
 section('a figure nobody stated is never drawn as a zero, for any provider');
 {
   // Every figure each address answers, taken away on its own — absent, then null, then something that
