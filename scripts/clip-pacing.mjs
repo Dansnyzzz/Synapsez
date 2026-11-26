@@ -30,8 +30,9 @@
 //      without a cover, and then writes no frame until a check the page made after it says
 //      the cover held while that frame's picture was made. Each frame says which picture it
 //      is: the cover draws a small number in the window's top-left corner (a strip of eight
-//      grey squares, 32×4 pixels of the window at 2×; keep the camera's box off it) and the
-//      recorder changes it every 100 ms. Before each change the page checks the cover, read
+//      grey squares, 32×4 pixels of the window at 2×, painted out of every clip and poster
+//      made from such frames: see "the tick, painted out") and the recorder changes it every
+//      100 ms. Before each change the page checks the cover, read
 //      from what the browser draws (computed style): the sheet adopted and intact, each named
 //      element blurred, each box open, on top, where it was put and looking exactly as it was
 //      put. So a frame is written only once the number it shows was closed as held; a frame
@@ -228,6 +229,31 @@ export function readTick(fileOrBuffer) {
   }
   return (value & 15) === tickCheck(value >> 4) ? value >> 4 : null;
 }
+
+// ── the tick, painted out ────────────────────────────────────────────
+//
+// No clip or poster may show the tick, whatever box the camera takes (the whole window
+// included), so before anything is cut from frames that carry it, their corner is painted
+// over with the pixels just below it: the row of JPEG blocks the tick sits in (16 pixels
+// tall, as its greys reach into the colour of the whole row), as far across as the tick
+// goes, covered with the 16 rows under it. It is one rule for encodePaced and posterFrom:
+// frames carry the tick when the caller says they are personal, or when the first of them
+// reads as carrying one (readTick), so a caller that forgot to say is safe too; a frame of a
+// clip that is not personal carries none, and is left as it was.
+export const TICK_STRIP = { width: TICK_CELLS * 8, height: 16 };
+const UNTICK = `split=2[tick_page][tick_below];[tick_below]crop=${TICK_STRIP.width}:${TICK_STRIP.height}:0:${TICK_STRIP.height}[tick_patch];[tick_page][tick_patch]overlay=0:0`;
+const carriesTick = (file) => {
+  try {
+    return !!file && readTick(file) != null;
+  } catch {
+    return false;
+  }
+};
+// The first frame an ffconcat list (writeConcat) names.
+const firstListed = (list) => {
+  const line = /^file '((?:[^']|'\\'')*)'$/m.exec(fs.readFileSync(list, 'utf8'));
+  return line ? line[1].replace(/'\\''/g, "'") : null;
+};
 
 // The cover, as a script run in a document, before the page's own scripts: a style sheet that
 // blurs the named elements wherever they are (a dialog included), the rectangles as blurred
@@ -824,12 +850,15 @@ export function writeConcat(frames, from, to, file) {
 
 // The poster: the frame showing at `t` (the frames' clock), cut to `rect` (the frames'
 // pixels), so it is the clip's own picture; scaled to `size` when the clip's box was bigger
-// than the clip (encodePaced's `size`), so the still frame is the clip's size too.
-export function posterFrom(frames, t, rect, outJpg, { ffmpeg = findFfmpeg(), quality = 2, size = null } = {}) {
+// than the clip (encodePaced's `size`), so the still frame is the clip's size too. A frame
+// of a personal recording (`personal`, or one that carries the tick) has the tick painted out.
+export function posterFrom(frames, t, rect, outJpg, { ffmpeg = findFfmpeg(), quality = 2, size = null, personal = false } = {}) {
   const frame = frames.filter((f) => f.t <= t).at(-1) || frames[0];
   if (!frame) throw new Error('No frame to take the poster from.');
   const scale = size && (size.width !== rect.width || size.height !== rect.height) ? `,scale=${size.width}:${size.height}:flags=lanczos` : '';
-  const run = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', frame.file, '-vf', `crop=${rect.width}:${rect.height}:${rect.x}:${rect.y}${scale}`, '-q:v', String(quality), path.resolve(outJpg)], { encoding: 'utf8' });
+  const untick = personal || carriesTick(frame.file) ? `${UNTICK},` : '';
+  const graph = `[0:v]${untick}crop=${rect.width}:${rect.height}:${rect.x}:${rect.y}${scale}[poster]`;
+  const run = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', frame.file, '-filter_complex', graph, '-map', '[poster]', '-q:v', String(quality), path.resolve(outJpg)], { encoding: 'utf8' });
   if (run.status !== 0) throw new Error(`ffmpeg could not make the poster: ${String(run.stderr).slice(-400)}`);
   return outJpg;
 }
@@ -1141,8 +1170,10 @@ function cameraFilters(crop, segments, size, input) {
 
 // Encode `rawPath` (a video file, or an ffconcat list from writeConcat) paced by
 // `segments`, into an H.264 MP4. Beyond the three the brief names: `fps` (30), `size` (the
-// output's), `ffmpeg` (which binary), `preset`.
-export async function encodePaced(rawPath, segments, outMp4, { crf = 20, badge = true, crop = null, fps = 30, size = null, ffmpeg = null, preset = 'slow' } = {}) {
+// output's), `ffmpeg` (which binary), `preset`, and `personal`: the frames are a personal
+// recording's, whose tick is painted out (as it is, too, when the first frame listed carries
+// one).
+export async function encodePaced(rawPath, segments, outMp4, { crf = 20, badge = true, crop = null, fps = 30, size = null, ffmpeg = null, preset = 'slow', personal = false } = {}) {
   const bin = ffmpeg || findFfmpeg();
   const can = ffmpegCan(bin);
   const missing = [!can.h264 && 'an H.264 encoder (libx264)', !can.filters && 'the trim/setpts/fps/crop/scale filters', badge && !can.drawtext && 'drawtext, for the 4× mark'].filter(Boolean);
@@ -1155,7 +1186,9 @@ export async function encodePaced(rawPath, segments, outMp4, { crf = 20, badge =
   // The paced time of each frame: the sum, over the segments, of how far into each the
   // frame is, divided by that segment's speed. One expression, no nesting.
   const warp = segments.map((s) => `clip(T-${num(s.from / 1000)},0,${num((s.to - s.from) / 1000)})/${num(s.speed)}`).join('+');
-  const chains = [`[0:v]trim=start=${num(first)}:end=${num(last)},settb=1/90000,setpts='(${warp})/TB',fps=${fps}[paced]`];
+  const concat = /\.ffconcat$/i.test(rawPath);
+  const untick = personal || (concat && carriesTick(firstListed(rawPath))) ? `${UNTICK},` : '';
+  const chains = [`[0:v]${untick}trim=start=${num(first)}:end=${num(last)},settb=1/90000,setpts='(${warp})/TB',fps=${fps}[paced]`];
   const camera = cameraFilters(crop, segments, size, 'paced');
   chains.push(...camera.chains);
   let tail = camera.out;
@@ -1183,10 +1216,9 @@ export async function encodePaced(rawPath, segments, outMp4, { crf = 20, badge =
   steps.push('scale=out_color_matrix=bt709:out_range=tv', 'format=yuv420p');
   chains.push(`[${tail}]${steps.join(',')}[v]`);
   tail = 'v';
-  const concat = /\.ffconcat$/i.test(rawPath) ? ['-f', 'concat', '-safe', '0'] : [];
   const args = [
     '-hide_banner', '-loglevel', 'error', '-y',
-    ...concat, '-i', path.resolve(rawPath),
+    ...(concat ? ['-f', 'concat', '-safe', '0'] : []), '-i', path.resolve(rawPath),
     '-filter_complex', chains.join(';'),
     '-map', `[${tail}]`, '-an',
     '-c:v', 'libx264', '-preset', preset, '-crf', String(crf), '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-g', String(fps * 2),

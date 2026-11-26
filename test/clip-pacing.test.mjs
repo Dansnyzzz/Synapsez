@@ -906,6 +906,51 @@ section('encoding: H.264, yuv420p, +faststart, the paced length');
       const sized = path.join(dir, 'poster-sized.jpg');
       posterFrom([{ file: still, t: 0 }], 50, { x: 0, y: 0, width: 640, height: 400 }, sized, { ffmpeg, size: { width: 320, height: 200 } });
       check('  and a box bigger than the clip is scaled to the clip\'s size', JSON.stringify(jpegSize(fs.readFileSync(sized))) === '{"width":320,"height":200}');
+
+      // A personal frame carries the cover's tick in its top-left corner (Task 4): no clip or
+      // poster made from such frames may show it, whatever box the camera takes, and a clip that
+      // is not personal is left as it was. Frames made here from exact greys: a grey page, the
+      // tick (or, for the clip that is not personal, a black bar in the corner that is no tick),
+      // and a dark bar further in, to show the rest of the picture is not touched.
+      const [W, H, PAGE] = [256, 64, 200];
+      const frameOf = (name, { count = null, bar = false } = {}) => {
+        const px = Buffer.alloc(W * H, PAGE);
+        const greys = count == null ? (bar ? Array(8).fill(0) : null) : tickGreys(count);
+        greys?.forEach((g, i) => {
+          for (let y = 0; y < 8; y += 1) for (let x = 0; x < 8; x += 1) px[y * W + i * 8 + x] = g;
+        });
+        for (let y = 40; y < 48; y += 1) for (let x = 100; x < 200; x += 1) px[y * W + x] = 20;
+        const file = path.join(dir, name);
+        spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', `${W}x${H}`, '-i', '-', '-frames:v', '1', '-pix_fmt', 'yuvj420p', '-q:v', '2', file], { input: px });
+        return file;
+      };
+      const ticked = Array.from({ length: 6 }, (_, i) => ({ file: frameOf(`ticked-${i}.jpg`, { count: i + 1 }), t: i * 100 }));
+      const barred = Array.from({ length: 6 }, (_, i) => ({ file: frameOf(`barred-${i}.jpg`, { bar: true }), t: i * 100 }));
+      check('personal frames are made with the tick in their corner, and the bar in the others is no tick', readTick(ticked[0].file) === 1 && readTick(ticked[5].file) === 6 && readTick(barred[0].file) === null, `${readTick(ticked[0].file)} ${readTick(barred[0].file)}`);
+      // The grey of each pixel in a box of a file's first picture.
+      const greysIn = (file, { x = 0, y = 0, w = TICK_CELLS * 8, h = 16 } = {}) => [...spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', file, '-frames:v', '1', '-vf', `crop=${w}:${h}:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1 << 20 }).stdout];
+      const off = (values, level) => Math.max(...values.map((v) => Math.abs(v - level)));
+      const whole = { t: 0, x: 0, y: 0, width: W, height: H };
+      const paced = [{ from: 0, to: 600, speed: 1 }];
+      const clip = async (frames, name, options) => {
+        const out = path.join(dir, name);
+        await encodePaced(writeConcat(frames, 0, 600, path.join(dir, `${name}.ffconcat`)), paced, out, { badge: false, crop: [whole], ...options });
+        return out;
+      };
+      const personal = await clip(ticked, 'personal.mp4', { personal: true });
+      const unflagged = await clip(ticked, 'unflagged.mp4', {});
+      const plainClip = await clip(barred, 'plain.mp4', {});
+      check("a personal recording whose box takes in the corner: the clip shows no tick there", off(greysIn(personal), PAGE) <= 12, `furthest from the page's grey: ${off(greysIn(personal), PAGE)}`);
+      check('  nor when the caller did not say it was personal: the frames carry the tick, and that is enough', off(greysIn(unflagged), PAGE) <= 12, `furthest: ${off(greysIn(unflagged), PAGE)}`);
+      check('  and the rest of the picture is as it was: the bar further in, the page around it', off(greysIn(personal, { x: 100, y: 40, w: 100, h: 8 }), 20) <= 12 && off(greysIn(personal, { x: 100, y: 52, w: 100, h: 8 }), PAGE) <= 12, `${off(greysIn(personal, { x: 100, y: 40, w: 100, h: 8 }), 20)} ${off(greysIn(personal, { x: 100, y: 52, w: 100, h: 8 }), PAGE)}`);
+      check('  a clip that is not personal keeps its corner as it was drawn', off(greysIn(plainClip, { h: 8 }), 0) <= 24, `furthest from black: ${off(greysIn(plainClip, { h: 8 }), 0)}`);
+      const posterFlagged = path.join(dir, 'poster-personal.jpg');
+      const posterUnflagged = path.join(dir, 'poster-unflagged.jpg');
+      const posterPlain = path.join(dir, 'poster-plain.jpg');
+      posterFrom(ticked, 250, { x: 0, y: 0, width: W, height: H }, posterFlagged, { ffmpeg, personal: true });
+      posterFrom(ticked, 250, { x: 0, y: 0, width: W, height: H }, posterUnflagged, { ffmpeg });
+      posterFrom(barred, 250, { x: 0, y: 0, width: W, height: H }, posterPlain, { ffmpeg });
+      check('a poster cut from a personal frame shows no tick, flagged or not; one that is not personal keeps its corner', off(greysIn(posterFlagged), PAGE) <= 12 && off(greysIn(posterUnflagged), PAGE) <= 12 && off(greysIn(posterPlain, { h: 8 }), 0) <= 24, `${off(greysIn(posterFlagged), PAGE)} ${off(greysIn(posterUnflagged), PAGE)} ${off(greysIn(posterPlain, { h: 8 }), 0)}`);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
