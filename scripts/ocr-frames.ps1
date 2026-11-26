@@ -52,6 +52,7 @@ $pictures = Get-ChildItem -LiteralPath $Folder -File | Where-Object { $_.Extensi
 foreach ($picture in $pictures) {
   $file = Wait-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync($picture.FullName)) ([Windows.Storage.StorageFile])
   $stream = Wait-Result ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+  $bitmap = $null
   try {
     $decoder = Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
     $bitmap = Wait-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
@@ -64,6 +65,7 @@ foreach ($picture in $pictures) {
     }
     [Console]::Out.WriteLine($picture.Name + "`t" + [Convert]::ToBase64String($utf8.GetBytes(($lines -join "`n"))))
   } finally {
+    if ($bitmap) { $bitmap.Dispose() }
     $stream.Dispose()
   }
 }

@@ -391,6 +391,17 @@ export function sayFindings(findings) {
     .join(', ');
 }
 
+// Why a clip that the OCR check failed is not kept, said by kind and time. The key's name and
+// the day are not anything the owner shows: when either is read, the site itself writes it
+// sharp somewhere the blur does not reach (its list of keys, a notice), and that is said too.
+export function whyNotKept(findings) {
+  const kinds = new Set(findings.map((f) => f.kind));
+  const own = kinds.has("the key's name") || kinds.has("the recording's date")
+    ? " The key's name and the day are not yours to hide: the site itself shows them sharp, in a place the blur does not reach (its list of keys, or a notice), and that place needs a selector of its own."
+    : '';
+  return `the clip is not kept: the check of every frame found ${sayFindings(findings)}.${own}`;
+}
+
 // A picture with a made-up key and email on it, drawn by Chrome as a page draws them: the OCR
 // check must find both, or it would pass every clip unread.
 export async function ocrWorks(context) {
@@ -924,7 +935,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     const checked = readBack(clip, still, { ffmpeg, forbid, date, name });
     if (checked.findings.length) {
       result.findings = checked.findings;
-      result.why = `the clip is not kept: the check of every frame found ${sayFindings(checked.findings)}.`;
+      result.why = whyNotKept(checked.findings);
       return result;
     }
     const facts = mp4Facts(clip);
@@ -996,20 +1007,31 @@ export async function launchRecording({ profile = PROFILE } = {}) {
 }
 
 // Questions to the owner, in this terminal. Ctrl+C at a question stops the run as it does
-// anywhere else; a closed input answers "skip".
-function terminal() {
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+// anywhere else; a closed input answers "skip", the question waiting too. One listener for the
+// close, whatever the number of questions (one each printed MaxListenersExceededWarning).
+export function terminal({ input = process.stdin, output = process.stdout } = {}) {
+  const rl = readline.createInterface({ input, output });
   let closed = false;
+  let waiting = null;
   rl.on('close', () => {
     closed = true;
+    waiting?.('skip');
+    waiting = null;
   });
   rl.on('SIGINT', () => process.emit('SIGINT'));
   return {
-    ask: (question) => (closed ? Promise.resolve('skip') : new Promise((resolve) => {
-      rl.once('close', () => resolve('skip'));
-      rl.question(`\n${question}\n> `, resolve);
-    })),
+    ask: (question) => {
+      if (closed) return Promise.resolve('skip');
+      return new Promise((resolve) => {
+        waiting = resolve;
+        rl.question(`\n${question}\n> `, (answer) => {
+          waiting = null;
+          resolve(answer);
+        });
+      });
+    },
     close: () => rl.close(),
+    listeners: () => rl.listenerCount('close'),
   };
 }
 

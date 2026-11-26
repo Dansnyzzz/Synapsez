@@ -92,6 +92,29 @@ section('which providers: the five, and nothing else');
   check('  .recordings/ is kept out of git', /^\.recordings\/$/m.test(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')));
 }
 
+{
+  // The owner's terminal: question after question, with no listener left behind by each (a
+  // long run printed MaxListenersExceededWarning); a closed input answers "skip".
+  const { PassThrough } = await import('node:stream');
+  const warned = [];
+  const listen = (w) => warned.push(w.name);
+  process.on('warning', listen);
+  const input = new PassThrough();
+  const term = typeof R.terminal === 'function' ? R.terminal({ input, output: new PassThrough() }) : null;
+  const answers = [];
+  for (let i = 0; i < 15 && term; i += 1) {
+    const answer = term.ask(`question ${i}`);
+    input.write(`answer ${i}\n`);
+    answers.push(await answer);
+  }
+  const pending = term?.ask('the last');
+  term?.close();
+  const last = await pending;
+  await new Promise((r) => setImmediate(r));
+  process.off('warning', listen);
+  check('fifteen questions in a row leave no listener behind, and a closed input answers skip', !!term && answers.length === 15 && answers[14] === 'answer 14' && last === 'skip' && !warned.includes('MaxListenersExceededWarning') && term.listeners() <= 2, JSON.stringify({ answers: answers.length, last, warned, listeners: term?.listeners?.() }));
+}
+
 section('what may not be read in a kept frame');
 {
   const date = '2026-11-27';
@@ -106,6 +129,12 @@ section('what may not be read in a kept frame');
   check('an email, as OCR reads it', mails.every((m) => kinds(m) === 'an email'), mails.map((m) => `${m}: ${kinds(m)}`).join(' · '));
   check("the owner's own words, without accents, case or spacing, and only whole", kinds('Signed in as NGUYEN  THI LAN', { forbid: ['Nguyễn Thị Lan'] }) === 'a forbidden word' && kinds('Pricing plans', { forbid: ['Lan'] }) === '' && kinds('Lan', { forbid: ['lan'] }) === 'a forbidden word');
   check("the key's name and the day, in the forms a page writes them", kinds('ephapse-guide-2026-11-27') === "the key's name | the recording's date" && kinds('ephapse guide') === "the key's name" && ['2026-11-27', '27/11/2026', '11/27/2026', 'Nov 27, 2026', 'Created 27 Nov', '27 thg 11, 2026'].every((d) => kinds(d) === "the recording's date") && kinds('Nov 28, 2026') === '' && kinds('2026-11-2') === '');
+  // When the key's name or the day fails a clip, the site itself shows it sharp where the blur does
+  // not reach, and the owner is told so.
+  const why = (findings) => (typeof R.whyNotKept === 'function' ? R.whyNotKept(findings) : '');
+  const named = why([{ at: 3.2, kind: "the key's name" }, { at: 3.2, kind: "the recording's date" }]);
+  const mailed = why([{ at: 1, kind: 'an email' }]);
+  check("a clip failed by the key's name or the day says the site itself shows it sharp, where nothing blurs it", /^the clip is not kept: the check of every frame found the key's name at 3\.2 s, the recording's date at 3\.2 s\. /.test(named) && /the site itself shows/.test(named) && /^the clip is not kept: the check of every frame found an email at 1\.0 s\.$/.test(mailed), `${named} · ${mailed}`);
   const said = R.sayFindings([{ at: 2.43, kind: 'an email' }, { at: 2.5, kind: 'an email' }, { at: 3, kind: 'an email' }, { at: null, kind: 'a key prefix' }, { at: 1, kind: 'a key prefix' }]);
   check('what was found is said by kind and time, nothing of what was read', said === 'an email at 2.4 s (and 2 frames more), a key prefix at 1.0 s and in the poster', said);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'record-keys-test-'));
@@ -119,7 +148,7 @@ section('what may not be read in a kept frame');
     } catch (err) {
       thrown = err.message;
     }
-    check('a clip that cannot be read back throws, and leaves no folder of its frames', /could not decode/.test(thrown) && [...temps()].every((n) => tempsBefore.has(n)), thrown);
+    check('a clip that cannot be read back throws, and leaves no folder of its frames', /could not decode/.test(thrown) && [...temps()].every((n) => tempsBefore.has(n)), thrown.split(String.fromCharCode(10))[0]);
     // A picture the OCR left out has not been read: it fails the clip, never reads as clean.
     const ff = (() => {
       try {
