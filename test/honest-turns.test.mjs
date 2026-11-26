@@ -1197,6 +1197,30 @@ section('a key refused inside a reply that was accepted is asked once, and not a
     settings.clearKeyRest(user.id, 'openrouter');
     await turn({ user, model: 'openrouter/lab/inside' });
     check('  and the next turn asks it as any other', router.chats().length === 1, String(router.chats().length));
+
+    // It is that model's host that refused, not the key: the move a turn announces, to another model on the same key, is made (review R-1).
+    await listed('openrouter/lab/free-a', { priceIn: 0, priceOut: 0, isFree: true });
+    const mover = await newUser({ openrouter: KEYS.openrouter });
+    router.seen.length = 0;
+    router.queue(refusedInside(401), WHOLE);
+    const moved = await turn({ user: mover, model: 'openrouter/lab/free-a' });
+    const models = router.chats().map((c) => c.body?.model);
+    const said = moved.events.filter((e) => e.type === 'status').map((e) => e.payload?.message || '').join(' ');
+    check('an in-stream 401 on a free model: the move the turn announces is made, on the same key, and answers (review R-1)', !moved.error && moved.stored.at(-1)?.text === 'Hello there.' && models.length === 2 && models[0] === 'lab/free-a' && models[1] !== 'lab/free-a' && /is not answering right now/.test(said), JSON.stringify([moved.error?.message, models, said.slice(0, 120)]));
+    // Within one turn's map: that model on that key is not asked again, and another model on it is.
+    const orca = fakeOpenAI({ base: BASE.orcarouter });
+    const both = serve([orca]);
+    try {
+      const one = await newUser({ orcarouter: KEYS.orcarouter });
+      const map = new Map();
+      orca.queue(refusedInside(403), WHOLE);
+      const first = await call({ userId: one.id, entry: freeEntry('orcarouter', 'lab/model-a'), refusedInside: map });
+      const again = await call({ userId: one.id, entry: freeEntry('orcarouter', 'lab/model-a'), refusedInside: map });
+      const other = await call({ userId: one.id, entry: freeEntry('orcarouter', 'lab/model-b'), refusedInside: map });
+      check('  an in-stream 403: that model is not asked again on that key this turn, another model on it is', first.error?.upstream === true && again.error?.upstream === true && other.text === 'Hello there.' && same(orca.chats().map((c) => c.body?.model), ['lab/model-a', 'lab/model-b']), JSON.stringify([first.error?.message, again.error?.message, other.error?.message, orca.chats().map((c) => c.body?.model)]));
+    } finally {
+      both();
+    }
   } finally {
     delete process.env.OPENAI_BASE_URL;
     restore();

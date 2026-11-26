@@ -498,6 +498,8 @@ async function* streamAny(opts) {
   // For the reply's shield: how many of each kind were hidden, never which (dataRoute.js).
   onRoute?.({ privacy, masked: shield ? shield.counts() : null });
   let shrunk = false;
+  // Where a refusal inside a reply is kept for the turn: the model and the key together.
+  const refusedOn = (key) => `${entry.model}\n${key}`;
   // What an attempt drew before it failed is cleared as the next one starts, whichever way it comes to (review m4): this, said then.
   let undone = null;
   /**
@@ -782,10 +784,11 @@ async function* streamAny(opts) {
         askedAgainAt = new Date(accountRefused.until).toISOString();
         continue;
       }
-      // Refused inside a reply earlier in the turn (`once`): not asked again before it is over, and nothing kept of it after.
-      if (refusedInside.has(key)) {
+      // Refused inside a reply earlier in the turn (`once`): this model on this key is not asked again before it is over, and nothing
+      // is kept of it after. Another model on the key is: it was that model's host that refused (review R-1).
+      if (refusedInside.has(refusedOn(key))) {
         gaveUp.add(key);
-        lastUpstream ??= refusedInside.get(key);
+        lastUpstream ??= refusedInside.get(refusedOn(key));
         continue;
       }
       // An account's own keys are outside the monthly ceiling and the deployment's is
@@ -1058,7 +1061,7 @@ async function* streamAny(opts) {
           // "Retry-After: 240" was waited in full, and the function died first.
           const pause = Math.min(retryAfterMs ?? backoff(attempt), MAX_WAIT_MS);
           const timeLeft = deadline - Date.now();
-          if (once) refusedInside.set(key, failure);
+          if (once) refusedInside.set(refusedOn(key), failure);
           if (!once && attempt < tries - 1 && timeLeft - pause >= MIN_ATTEMPT_MS) {
             undone &&= `${label}: the provider dropped that reply; starting it again.`;
             await wait(pause, signal);
