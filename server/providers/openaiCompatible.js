@@ -578,7 +578,8 @@ export async function* streamOpenAICompatible({
   let unmarked = false;
   Object.assign(params, privacyParams({ router, privacy }));
   // Where its router takes the conversation (registry.js `session`): a field of the body, or a header of this request alone.
-  const told = typeof session === 'string' && session ? providerEntry(router)?.session : null;
+  const offered = typeof session === 'string' && session ? providerEntry(router)?.session : null;
+  const told = offered && !offered.notFor?.test(String(model)) ? offered : null;
   if (told?.body) params[told.body] = session.slice(0, 256);
   const sending = { signal, ...(told?.header ? { headers: { [told.header]: session.slice(0, 256) } } : {}) };
 

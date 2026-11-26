@@ -79,8 +79,9 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {() => Record<string, string>} headers
  * @property {false | 'root' | 'blocks'} markCache  how it is asked to cache the prompt prefix (markPromptCache): OpenRouter's marker on
  *   the whole request, or markers on content blocks; false, not asked
- * @property {{ body?: string, header?: string } | null} session  where it is told which conversation a request is part of,
- *   so it keeps one on the host whose cache holds it: a field of the body, or a header (providers/index.js `sessionFor`)
+ * @property {{ body?: string, header?: string, notFor?: RegExp } | null} session  where it is told which conversation a request is part
+ *   of, so it keeps one on the host whose cache holds it: a field of the body, or a header (providers/index.js `sessionFor`); `notFor`,
+ *   the models it is never said to
  * @property {RegExp | null} [picturesByAddress]  the families its docs say read a picture best from an https address than inline:
  *   a request with a picture they refuse is said to be that (providers/index.js `notTakenError`)
  * @property {boolean} dataPolicy        takes a per-request data policy: Strict privacy reaches the wire
@@ -462,7 +463,10 @@ const ORCAROUTER = {
   markCache: 'blocks',
   // "Any stable string", the same for every turn of a conversation, and hashed before it is used (its session-affinity page,
   // read 2026-11-24).
-  session: { header: 'X-OrcaRouter-Session-Id' },
+  // Not to its routers but the free one (review, item 6): the same page says a session is what lets a router move a conversation to a
+  // stronger model ("Escalation"), which costs more. `orcarouter/free` never leaves the free models. The catalogue keeps any row of its
+  // list that is a chat model with tools, so a router it lists there could be picked.
+  session: { header: 'X-OrcaRouter-Session-Id', notFor: /^orcarouter\/(?!free$)/i },
   // Its vision page (read 2026-11-24): an inline `data:` picture works for OpenAI and Gemini; for Anthropic and xAI Grok models,
   // "prefer" an https address. What is sent is not changed (the owner's ruling, Task 2c): such a model refusing a request with a
   // picture is said plainly. Its maker names are the canonical ones (modelRoutes.js), `grok` for Grok.

@@ -438,6 +438,10 @@ section('what each router is actually sent');
       const [r] = (await sentTo(id, { conversation: CHAT })).caught;
       check(`  ${id}, which documents neither, is told nothing`, !!r && same(sessionIn(r), { body: null, header: null }) && !JSON.stringify(r.body).includes(CHAT), JSON.stringify(sessionIn(r)));
     }
+    // Review item 6: a session lets an OrcaRouter router move a conversation to a stronger model (its session-affinity page,
+    // "Escalation"), so none goes to its routers but the free one, whose models stay free.
+    const toRouter = async (model) => sessionIn((await sentTo('orcarouter', { conversation: CHAT, model, free: true })).caught[0]).header;
+    check('  but not to an OrcaRouter router that may move it to a stronger model; the free router still is told', (await toRouter('orcarouter/free')) === CHAT && (await toRouter('orcarouter/auto')) === null && (await toRouter('orcarouter/fusion-mini')) === null && (await toRouter('orcarouter/my-team-router')) === null && (await toRouter('tencent/hy4-preview-free')) === CHAT);
     const [none] = (await sentTo('openrouter', { conversation: null })).caught;
     const [unsaid] = (await sentTo('orcarouter')).caught;
     check('  a private chat, or a request that is part of none, is told nothing either', !!none && !!unsaid && same(sessionIn(none), { body: null, header: null }) && same(sessionIn(unsaid), { body: null, header: null }));
