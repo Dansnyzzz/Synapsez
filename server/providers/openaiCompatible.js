@@ -263,9 +263,18 @@ export function reasoningParams({ router, model, entry, effort }) {
  * @type {Map<string, string | null>}
  */
 const acceptedEffort = new Map();
-// The models that refused a request with cache markers on its blocks and took it without them (review I-2): not marked again in this
-// instance's life, as `acceptedEffort` is kept. By provider address and model; bounded.
-const blocksRefused = new Set();
+// The models that refused a request with cache markers on its blocks and took it without them (review I-2), by provider address and
+// model, bounded, with when each was first refused: not marked again for a day after that, however often they are asked since, as
+// Gemini's forms are kept (review N-3). One unrelated 400 would otherwise leave a model unmarked for every user of the instance.
+const blocksRefused = new Map();
+const BLOCKS_FORGOTTEN_MS = 24 * 3_600_000;
+const blocksStillRefused = (where, now = Date.now()) => {
+  const at = blocksRefused.get(where);
+  if (at == null) return false;
+  if (now - at <= BLOCKS_FORGOTTEN_MS) return true;
+  blocksRefused.delete(where);
+  return false;
+};
 // The level a request carries, or null; and its place on the dial, none below every rung.
 const effortOf = (params) => params.reasoning?.effort ?? params.reasoning_effort ?? (params.reasoning?.enabled === false || params.thinking?.type === 'disabled' ? 'low' : null);
 const rungOf = (level) => (level == null ? -1 : EFFORTS.indexOf(level));
@@ -583,7 +592,7 @@ export async function* streamOpenAICompatible({
   // `markCache`: how its router is asked to cache (registry.js), OpenRouter's whole-request marker or OrcaRouter's blocks. Blocks are
   // not marked for a model that refused them before (`blocksRefused`); the request as it was before marking is kept, to send again
   // without them should they be refused now.
-  const blocks = markCache === 'blocks' && !blocksRefused.has(where);
+  const blocks = markCache === 'blocks' && !blocksStillRefused(where);
   const plain = [...params.messages];
   if (markCache === 'root' || blocks) markPromptCache(params, model, { how: blocks ? 'blocks' : 'root', key: typeof session === 'string' ? session : null });
   const marked = blocks && ('prompt_cache_key' in params || params.messages.some((message, i) => message !== plain[i]));
@@ -624,8 +633,8 @@ export async function* streamOpenAICompatible({
   }
   if (effortOf(params) !== asked) acceptedEffort.set(where, effortOf(params));
   if (unmarked) {
-    blocksRefused.add(where);
-    while (blocksRefused.size > 200) blocksRefused.delete(blocksRefused.values().next().value);
+    if (!blocksRefused.has(where)) blocksRefused.set(where, Date.now());
+    while (blocksRefused.size > 200) blocksRefused.delete(blocksRefused.keys().next().value);
   }
 
   /** index -> { id, name, args } — tool call arguments arrive as JSON fragments. */

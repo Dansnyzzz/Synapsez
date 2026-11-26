@@ -526,6 +526,19 @@ section('what each router is actually sent');
     check('  the conversation as stored is the same after both', JSON.stringify(stored) === before);
     const again = await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-nomarks', answer: refuseMarked });
     check('  and that model is not marked again: one request, as it took it', again.caught.length === 1 && !JSON.stringify(again.caught[0]?.body ?? 'cache_control').includes('cache_control') && !!again.done, String(again.caught.length));
+    // Review N-3: that is kept a day from when it was first refused, then the model is marked again.
+    const realNow = Date.now;
+    try {
+      for (const [model, hoursAgo] of [['anthropic/claude-wire-day-old', 25], ['anthropic/claude-wire-hour-old', 1]]) {
+        Date.now = () => realNow() - hoursAgo * 3_600_000;
+        await sentTo('orcarouter', { conversation: CHAT, messages: stored, model, answer: refuseMarked });
+      }
+    } finally {
+      Date.now = realNow;
+    }
+    const [dayOld] = (await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-day-old' })).caught;
+    const [hourOld] = (await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-hour-old' })).caught;
+    check('  for a day: refused 25 h ago, it is marked again; refused an hour ago, it is not', marksOf(dayOld).length > 0 && marksOf(hourOld).length === 0, JSON.stringify([marksOf(dayOld), marksOf(hourOld)]));
     const [other] = (await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-other' })).caught;
     check('  while another model still is', marksOf(other).length > 0);
     const gpt = await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'openai/gpt-wire-nokey', answer: refuseMarked });
