@@ -235,7 +235,7 @@ function unwrapped(text) {
 
 // Refusals the same press would be told again — held for the hour, the day or for good, or about the message itself (Task 2c): the
 // page is told which, and offers no Continue beside them. Every key resting is said by the usage line (UX-024).
-const SAID_AGAIN = ['rate_limited', 'capped', 'declined', 'too_costly', 'shared_key', 'refused_payment', 'refused_card', 'refused_github', 'refused_terms'];
+const SAID_AGAIN = ['rate_limited', 'capped', 'declined', 'too_costly', 'shared_key', 'refused_unpaid', 'refused_card', 'refused_github', 'refused_terms'];
 
 // What the page is told of a turn that failed: its words, and the code it acts on, where there is one.
 export function failureEvent(err) {

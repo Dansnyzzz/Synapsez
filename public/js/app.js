@@ -4770,7 +4770,7 @@ async function streamOnce(run, decision, answers, handoff = false) {
 }
 
 // Refusals a press of Continue would meet again (server/app.js `SAID_AGAIN`, less the rest the usage line says).
-const SAID_AGAIN = new Set(['capped', 'declined', 'too_costly', 'shared_key', 'refused_payment', 'refused_card', 'refused_github', 'refused_terms']);
+const SAID_AGAIN = new Set(['capped', 'declined', 'too_costly', 'shared_key', 'refused_unpaid', 'refused_card', 'refused_github', 'refused_terms']);
 
 /**
  * Draw the reason a reply stopped short, once.

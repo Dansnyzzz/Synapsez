@@ -129,7 +129,7 @@ export function modelFailure(err) {
   if (err?.code === 'shared_key') return new Error('This model cannot be answered with the shared key. Use another model, or tell the user to add their own key in Settings → Providers.');
   if (err?.code === 'capped') return new Error("The spending limit on the user's key is reached. Use another model, or tell the user to check the key's limit on its provider's site.");
   if (err?.code === 'model_not_yet') return new Error('This model is not available right now. Use another model.');
-  if (err?.code === 'refused_credits' || err?.code === 'refused_payment') return new Error("The user's key has no credit for this model. Use a free model, or tell the user it needs credit.");
+  if (err?.code === 'refused_credits' || err?.code === 'refused_payment' || err?.code === 'refused_unpaid') return new Error("The user's key has no credit for this model. Use a free model, or tell the user it needs credit.");
   if (err?.code === 'refused_permission' || err?.code === 'refused_not_allowed') return new Error("The user's key may not use this model. Use another model, or tell the user to check the key in Settings → Providers.");
   if (err?.code === 'refused_billing') return new Error("This model is not on the free tier of the user's key. Use another model, or tell the user the key needs billing for it.");
   if (err?.code === 'rate_limited' || statusOf(err) === 429 || /rate.?limit|too many requests/i.test(said)) {

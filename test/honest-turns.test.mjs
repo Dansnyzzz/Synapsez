@@ -986,7 +986,7 @@ section('OpenRouter: a 402 or a 403 is read for what it says, and a good key sta
     const r = await refused('openrouter', refusal(402, body));
     check('402 that names no cause: its paid models are done for now, and its free ones are not', !r.here.paid.asked && !r.elsewhere.paid.asked && r.here.free.asked && r.elsewhere.free.asked, JSON.stringify([r.here.paid.asked, r.here.free.asked]));
     const reason = /^OpenRouter would not run this model without payment, and gave no more reason\. Add credit there, or pick a free model\./;
-    check('  said as what it is, on this turn and the next, here and on another instance (review I-3)', r.code === 'refused_payment' && reason.test(r.sentence) && plainly(r.sentence, body) && r.here.paid.code === 'refused_payment' && reason.test(r.here.paid.sentence) && reason.test(r.elsewhere.paid.sentence), JSON.stringify([r.sentence, r.here.paid.sentence]));
+    check('  said as what it is, on this turn and the next, here and on another instance (review I-3)', r.code === 'refused_unpaid' && reason.test(r.sentence) && plainly(r.sentence, body) && r.here.paid.code === 'refused_unpaid' && reason.test(r.here.paid.sentence) && reason.test(r.elsewhere.paid.sentence), JSON.stringify([r.sentence, r.here.paid.sentence]));
     const realNow = Date.now;
     const fake = fakeOpenAI({ base: BASE.openrouter });
     const restore = serve([fake]);
@@ -1601,7 +1601,7 @@ section('every 429: the wait its headers state is the wait');
 section('inside a tool, the model is told what it can do, and no service is named');
 {
   const { modelFailure, plainFailure } = await import('../server/tools/plainFailure.js');
-  for (const code of ['cut_off', 'declined', 'too_costly', 'capped', 'model_not_yet', 'refused_credits', 'refused_payment', 'refused_permission', 'refused_not_allowed', 'refused_billing', 'not_taken', 'shared_key']) {
+  for (const code of ['cut_off', 'declined', 'too_costly', 'capped', 'model_not_yet', 'refused_credits', 'refused_payment', 'refused_unpaid', 'refused_permission', 'refused_not_allowed', 'refused_billing', 'not_taken', 'shared_key']) {
     const sentence = modelFailure(Object.assign(new Error(`OpenRouter: ${VENDOR}`), { code, until: iso(inTwoDays) })).message;
     check(`${code}: ${sentence}`, !/OpenRouter|OrcaRouter|CoArena|Runcrate|Google/.test(sentence) && !sentence.includes(VENDOR) && translateMessage(sentence, 'vi') !== sentence && sentence !== modelFailure(new Error('x')).message);
   }
@@ -1609,10 +1609,11 @@ section('inside a tool, the model is told what it can do, and no service is name
   // What the page is told of a turn that failed: the code, where pressing Continue would be told the same (review N-5).
   const { failureEvent } = /** @type {any} */ (await import('../server/app.js'));
   const told = (code) => failureEvent?.(Object.assign(new Error('OpenRouter: no.'), { code }));
-  check('the page is told which refusals the same press would meet again', ['capped', 'declined', 'too_costly', 'shared_key', 'refused_payment', 'refused_card', 'refused_github', 'refused_terms', 'rate_limited'].every((code) => told(code)?.code === code), JSON.stringify(['shared_key', 'refused_payment'].map(told)));
-  check('  and not of one a press may get past, nor of a code it has no use for', ['cut_off', 'refused_credits', 'not_taken', undefined].every((code) => told(code) && !('code' in told(code))) && told('capped').message === 'OpenRouter: no.', JSON.stringify(told('cut_off')));
+  check('the page is told which refusals the same press would meet again', ['capped', 'declined', 'too_costly', 'shared_key', 'refused_unpaid', 'refused_card', 'refused_github', 'refused_terms', 'rate_limited'].every((code) => told(code)?.code === code), JSON.stringify(['shared_key', 'refused_payment'].map(told)));
+  // A free model its provider asked to be paid for is asked again next time: credit added, Continue works (review round 3).
+  check('  and not of one a press may get past, nor of a code it has no use for', ['cut_off', 'refused_credits', 'refused_payment', 'not_taken', undefined].every((code) => told(code) && !('code' in told(code))) && told('capped').message === 'OpenRouter: no.', JSON.stringify(told('cut_off')));
   const page = (await import('node:fs')).readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
-  check('  and the page offers no Continue beside those', /const SAID_AGAIN = new Set\(\[[^\]]*'shared_key'[^\]]*'refused_payment'[^\]]*\]\);/.test(page) && /if \(SAID_AGAIN\.has\(code\)\) \{\s*noteStop\(\{ kind: code, message: said, detail: null, resumable: false \}, run\);/.test(page));
+  check('  and the page offers no Continue beside those', /const SAID_AGAIN = new Set\(\[[^\]]*'shared_key'[^\]]*'refused_unpaid'[^\]]*\]\);/.test(page) && !/const SAID_AGAIN = new Set\(\[[^\]]*'refused_payment'/.test(page) && /if \(SAID_AGAIN\.has\(code\)\) \{\s*noteStop\(\{ kind: code, message: said, detail: null, resumable: false \}, run\);/.test(page));
   // Google's day, as the dispatcher throws it: hours away, and not "busy, try in a few minutes".
   const day = Object.assign(new Error('x'), { code: 'rate_limited', resetsAt: 'day' });
   check('a day\'s allowance that comes back at some other hour is spent, and no midnight is said', /allowance for today is used/.test(modelFailure(day).message) && !/00:00/.test(modelFailure(day).message) && /allowance for this period is used/.test(plainFailure(day, { what: 'read it' }).message));

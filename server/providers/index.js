@@ -600,7 +600,8 @@ async function* streamAny(opts) {
   const capError = () => {
     const at = capped.until ? new Date(capped.until).toISOString() : null;
     let error;
-    if (capped.why === 'unpaid') return Object.assign(new Error(`${label} would not run this model without payment, and gave no more reason. Add credit there, or pick a free model. Ephapse asks again within an hour.`), { code: 'refused_payment' });
+    // Its own code: it is held for the hour, where a free model asked to be paid for (`refused_payment`) is asked again next time.
+    if (capped.why === 'unpaid') return Object.assign(new Error(`${label} would not run this model without payment, and gave no more reason. Add credit there, or pick a free model. Ephapse asks again within an hour.`), { code: 'refused_unpaid' });
     if (capped.why === 'key' && at) error = new Error(`${label}: this key has reached its own spending limit. It resets ${at}; if it is raised sooner, Ephapse asks again within an hour.`);
     else if (capped.why === 'key') error = new Error(`${label}: this key has reached its own spending limit, and no date was given for it. Raise it on ${label}: Ephapse asks again within an hour.`);
     else if (at) error = new Error(`${label}: the budget this key spends from is used up. It resets ${at}; if it is raised sooner, Ephapse asks again within an hour.`);
