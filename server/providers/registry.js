@@ -77,7 +77,8 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {{ clip: string | null, page: string, steps: string[] }} guide
  * @property {{ tier: string, source: string, quote: string | null, checked: string }} policy
  * @property {() => Record<string, string>} headers
- * @property {boolean} markCache         asked to cache the prompt prefix (markPromptCache)
+ * @property {false | 'root' | 'blocks'} markCache  how it is asked to cache the prompt prefix (markPromptCache): OpenRouter's marker on
+ *   the whole request, or markers on content blocks; false, not asked
  * @property {{ body?: string, header?: string } | null} session  where it is told which conversation a request is part of,
  *   so it keeps one on the host whose cache holds it: a field of the body, or a header (providers/index.js `sessionFor`)
  * @property {boolean} dataPolicy        takes a per-request data policy: Strict privacy reaches the wire
@@ -354,7 +355,7 @@ const OPENROUTER = {
     host: provider ?? (Array.isArray(metadata?.endpoints?.available) ? metadata.endpoints.available.find((one) => one?.selected === true)?.provider : null),
     attempt: metadata?.attempt,
   }),
-  markCache: true,
+  markCache: 'root',
   // "A top-level field … at most 256 characters"; with it, sticky routing starts at the first request that succeeds (its
   // prompt-caching page, read 2026-11-24). It also groups the requests on the key owner's Logs page: see `sessionFor`.
   session: { body: 'session_id' },
@@ -451,7 +452,9 @@ const ORCAROUTER = {
   // Its stream names the bare upstream model; its headers name the one it routed to, in full (its response-headers page, read
   // 2026-11-24). `x-orca-route` was seen live that day; the router's own and the fallback's are from the page, not seen yet.
   answered: ({ model }, header) => ({ model: header('x-orca-resolved-model') || header('x-orca-fallback-model') || /(?:^|;)\s*model=([^;]+)/.exec(header('x-orca-route') ?? '')?.[1] || model }),
-  markCache: false,
+  // Claude's `cache_control` on content blocks and OpenAI's `prompt_cache_key` are "passed through unchanged" (its prompt-cache
+  // page, read 2026-11-24): paid Claude and GPT turns paid the whole prompt on every step without them.
+  markCache: 'blocks',
   // "Any stable string", the same for every turn of a conversation, and hashed before it is used (its session-affinity page,
   // read 2026-11-24).
   session: { header: 'X-OrcaRouter-Session-Id' },

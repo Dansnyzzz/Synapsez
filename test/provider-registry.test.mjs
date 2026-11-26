@@ -63,7 +63,7 @@ section('the table: the two routers, then Runcrate and CoArena (Task 2)');
 
   const FIELDS = {
     id: 'string', label: 'string', baseURL: 'string', envKey: 'string', keyHint: 'string', console: 'string',
-    strictKeyShape: 'boolean', mayReceiveGoogleData: 'boolean', offeredInSettings: 'boolean', markCache: 'boolean',
+    strictKeyShape: 'boolean', mayReceiveGoogleData: 'boolean', offeredInSettings: 'boolean',
     dataPolicy: 'boolean', replaysReasoning: 'boolean', freeTierGated: 'boolean', oneAccountOneKey: 'boolean',
     isFree: 'function', readsError: 'function', headers: 'function', checkKey: 'function',
     models: 'object', limits: 'object', guide: 'object', policy: 'object', effortParam: 'string',
@@ -71,6 +71,8 @@ section('the table: the two routers, then Runcrate and CoArena (Task 2)');
   for (const id of ids()) {
     const e = entry(id);
     const wrong = Object.entries(FIELDS).filter(([name, type]) => typeof e?.[name] !== type).map(([name]) => name);
+    // How it is asked to cache, or that it is not (openaiCompatible.js `markPromptCache`).
+    if (![false, 'root', 'blocks'].includes(e?.markCache)) wrong.push('markCache');
     // A shape only where the provider states one (CoArena does not), and a strict box only with one.
     const shaped = e?.keyShape instanceof RegExp || (e?.keyShape === null && e?.strictKeyShape === false);
     check(`${id}: every field of the interface, of its type`, !!e && wrong.length === 0 && shaped && e.id === id, wrong.join(', '));
@@ -117,7 +119,7 @@ section('OpenRouter, as the code had it');
     else process.env.PUBLIC_URL = before;
     check('its attribution headers, read per call, and the one that asks what its router did', same(bare, { 'HTTP-Referer': 'https://github.com/', 'X-Title': 'Ephapse', 'X-OpenRouter-Metadata': 'enabled' }) && set['HTTP-Referer'] === 'https://ephapse.example', JSON.stringify(bare));
   }
-  check('the prompt cache is marked, Strict reaches the wire, and reasoning is replayed', e.markCache === true && e.dataPolicy === true && e.replaysReasoning === true);
+  check('the prompt cache is marked on the whole request, Strict reaches the wire, and reasoning is replayed', e.markCache === 'root' && e.dataPolicy === true && e.replaysReasoning === true);
   check('the effort dial is its `reasoning` object, and no family is a switch', e.effortParam === 'reasoning' && e.thinkingSwitch === null);
   check('a free variant is spelled `:free`; x-ai and moonshotai are its makers\' names', same(e.spelling, { free: ':free', makers: { grok: 'x-ai', kimi: 'moonshotai' } }), JSON.stringify(e.spelling));
   check('one account, one key; its free tier asks nothing of the workspace', e.oneAccountOneKey === true && e.freeTierGated === false);
@@ -141,7 +143,7 @@ section('OrcaRouter, as the code had it');
   check('its guide', same(e.guide, { clip: 'keys/orcarouter', page: 'www.orcarouter.ai/console', steps: ['open', 'signin', 'create', 'copy', 'paste'] }), JSON.stringify(e.guide));
   check('its policy row: nothing could be read', e.policy?.tier === 'unknown' && e.policy?.source === 'https://www.orcarouter.ai/privacy' && e.policy?.quote === null);
   check('it is asked to say what a call cost, on every request', e.headers?.()['X-OrcaRouter-Include-Cost'] === 'true' && e.headers?.()['X-Title'] === 'Ephapse');
-  check('no prompt-cache marker, no data policy, nothing replayed', e.markCache === false && e.dataPolicy === false && e.replaysReasoning === false);
+  check('the prompt cache is marked on content blocks (Task 2c), no data policy, nothing replayed', e.markCache === 'blocks' && e.dataPolicy === false && e.replaysReasoning === false);
   check('its dial is `reasoning_effort`, and DeepSeek and GLM are a switch', e.effortParam === 'reasoning_effort' && ['deepseek/deepseek-v4.1-flash-free', 'z-ai/glm-5.3-flash-free', 'thudm/glm-4'].every((m) => e.thinkingSwitch?.test(m)) && !e.thinkingSwitch?.test('openai/gpt-5.6-terra'));
   check('a free variant is spelled `-free`, its makers by the canonical names', same(e.spelling, { free: '-free', makers: {} }), JSON.stringify(e.spelling));
   check('its free tier refuses a workspace that has not paid enough; keys are not one-per-account', e.freeTierGated === true && e.oneAccountOneKey === false);
@@ -375,7 +377,12 @@ section('what each router is actually sent');
     const referer = process.env.PUBLIC_URL || 'https://github.com/';
     check('the attribution headers go to both', [a, b].every((r) => r.headers.get('http-referer') === referer && r.headers.get('x-title') === 'Ephapse'), JSON.stringify([a.headers.get('x-title'), b.headers.get('x-title')]));
     check('the cost header goes to OrcaRouter only', b.headers.get('x-orcarouter-include-cost') === 'true' && a.headers.get('x-orcarouter-include-cost') === null, JSON.stringify([a.headers.get('x-orcarouter-include-cost'), b.headers.get('x-orcarouter-include-cost')]));
-    check('the prompt-cache marker goes to OpenRouter only, on a Claude model', same(a.body.cache_control, { type: 'ephemeral' }) && !JSON.stringify(b.body).includes('cache_control'), JSON.stringify([a.body.cache_control, b.body.cache_control]));
+    // DOCS (Task 2c): OrcaRouter passes Claude's `cache_control` "on content blocks" through unchanged, and documents no marker on
+    // the whole request (orca_privacy_prompt-cache.md, https://docs.orcarouter.ai/privacy/prompt-cache). So OpenRouter gets its own
+    // whole-request marker, OrcaRouter the blocks — the system prompt, and the last message before the newest that has words.
+    const marks = (r) => r.body.messages.map((m) => (Array.isArray(m.content) && m.content.some((part) => same(part.cache_control, { type: 'ephemeral' })) ? m.role : null)).filter(Boolean);
+    check('a Claude model\'s prompt cache: OpenRouter\'s whole-request marker, and only there', same(a.body.cache_control, { type: 'ephemeral' }) && b.body.cache_control === undefined && marks(a).length === 0, JSON.stringify([a.body.cache_control, b.body.cache_control, marks(a)]));
+    check('  OrcaRouter\'s on blocks: the system prompt, and the question before the step that only called a tool', same(marks(b), ['system', 'user']) && b.body.messages[0].content[0].text.startsWith('Be brief.') && b.body.messages.at(-1).role === 'tool' && typeof b.body.messages.at(-1).content === 'string', JSON.stringify(marks(b)));
     check('under Strict, the data policy goes to OpenRouter only', same(a.body.provider, { data_collection: 'deny', zdr: true }) && b.body.provider === undefined && !JSON.stringify(b.body).includes('zdr'), JSON.stringify([a.body.provider, b.body.provider]));
     check('OpenRouter is asked for `reasoning`, OrcaRouter for `reasoning_effort`', same(a.body.reasoning, { effort: 'high' }) && !('reasoning_effort' in a.body) && b.body.reasoning_effort === 'high' && !('reasoning' in b.body), JSON.stringify([a.body.reasoning, a.body.reasoning_effort, b.body.reasoning, b.body.reasoning_effort]));
     const replayed = (r) => r.body.messages.some((m) => Array.isArray(m.reasoning_details) && m.reasoning_details.length);
@@ -440,6 +447,32 @@ section('what each router is actually sent');
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }
+    }
+  }
+  {
+    // OrcaRouter's two cache directives (DOCS, orca_privacy_prompt-cache.md, https://docs.orcarouter.ai/privacy/prompt-cache:
+    // "`prompt_cache_key` … Yes, unchanged" for OpenAI, "`cache_control` on content blocks … Yes, unchanged" for Anthropic), and the
+    // conversation as it is stored, which no request writes to. The live effect needs a paid model: UNVERIFIED.
+    const stored = [
+      { role: 'user', text: 'Question one.' },
+      { role: 'assistant', text: 'Answer one.' },
+      { role: 'user', text: 'Question two.', parts: [{ type: 'image', mime: 'image/png', data: 'iVBORw0KGgo=' }] },
+    ];
+    const before = JSON.stringify(stored);
+    const [claude] = (await sentTo('orcarouter', { conversation: CHAT, messages: stored })).caught;
+    const roles = (r) => r.body.messages.map((m) => (Array.isArray(m.content) && m.content.some((part) => part.cache_control) ? `${m.role}:${m.content.at(-1).text ?? m.content.at(-1).type}` : null)).filter(Boolean);
+    check('a Claude model through OrcaRouter: the system prompt and the answer before the newest question are marked, the newest is not', same(roles(claude), ['system:Be brief.', 'assistant:Answer one.']) && !claude.body.messages.at(-1).content.some((part) => part.cache_control) && claude.body.prompt_cache_key === undefined, JSON.stringify(roles(claude)));
+    check('  and the conversation as it is stored is the same after as before', JSON.stringify(stored) === before);
+    const gpt = async (provider, conversation, user = uid) => (await sentTo(provider, { conversation, messages: stored, model: 'openai/gpt-wire-test', user })).caught[0];
+    const orcaGpt = await gpt('orcarouter', CHAT);
+    check('an OpenAI model through OrcaRouter is given the conversation as its `prompt_cache_key`, and no block marker', orcaGpt?.body.prompt_cache_key === CHAT && !JSON.stringify(orcaGpt.body).includes('cache_control'), String(orcaGpt?.body.prompt_cache_key));
+    check('  none without a conversation', (await gpt('orcarouter', null))?.body.prompt_cache_key === undefined);
+    check('  and none through OpenRouter, whose `session_id` is the key it reads first', (await gpt('openrouter', CHAT))?.body.prompt_cache_key === undefined);
+    const [gemini] = (await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'google/gemini-wire-test' })).caught;
+    check('  a Gemini model through OrcaRouter is marked by neither (its directive is `cachedContent`, not sent)', !!gemini && !JSON.stringify(gemini.body).includes('cache_control') && gemini.body.prompt_cache_key === undefined);
+    for (const id of ['runcrate', 'coarena']) {
+      const [r] = (await sentTo(id, { conversation: CHAT, messages: stored })).caught;
+      check(`  ${id}: neither, on a Claude model`, !!r && !JSON.stringify(r.body).includes('cache_control') && r.body.prompt_cache_key === undefined);
     }
   }
   check('only a chat id is ever sent as it is: anything else, an address or no id at all, is nothing', sessionFor(CHAT, false) === CHAT && sessionFor('someone@example.com', false) === null && sessionFor(null, false) === null && sessionFor('', true) === null && sessionFor('x'.repeat(129), false) === null);

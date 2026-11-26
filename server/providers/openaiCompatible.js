@@ -433,8 +433,9 @@ function parseTextCalls(text, tools) {
  * takes it only on a content block, so it goes on the system prompt.
  * https://openrouter.ai/docs/features/prompt-caching
  */
-export function markPromptCache(params, model) {
+export function markPromptCache(params, model, { how = 'root', key = null } = {}) {
   const id = String(model || '').replace(/^~/, '');
+  if (how === 'blocks') return markBlocks(params, id, key);
   if (id.startsWith('anthropic/')) {
     params.cache_control = { type: 'ephemeral' };
   } else if (id.startsWith('google/gemini')) {
@@ -442,6 +443,38 @@ export function markPromptCache(params, model) {
     if (sys?.role === 'system' && typeof sys.content === 'string') {
       sys.content = [{ type: 'text', text: sys.content, cache_control: { type: 'ephemeral' } }];
     }
+  }
+  return params;
+}
+
+// OrcaRouter's way (Task 2c; its prompt-cache page, read 2026-11-24: both "passed through unchanged"). A Claude model's
+// `cache_control` goes on content blocks where the direct adapter puts them (anthropic.js `withCachePoint`): the system prompt,
+// which the tools sit in front of, and the last message before the newest, so what one step writes the next one reads. An OpenAI
+// model's `prompt_cache_key` is the conversation's (providers/index.js `sessionFor`), and none without one. A message marked is a
+// copy in this request: the stored history is never written to.
+function markBlocks(params, id, key) {
+  if (id.startsWith('openai/')) {
+    if (key) params.prompt_cache_key = key;
+    return params;
+  }
+  if (!id.startsWith('anthropic/')) return params;
+  const marked = (content) => {
+    if (typeof content === 'string') return content ? [{ type: 'text', text: content, cache_control: { type: 'ephemeral' } }] : null;
+    if (!Array.isArray(content) || !content.length) return null;
+    return [...content.slice(0, -1), { ...content[content.length - 1], cache_control: { type: 'ephemeral' } }];
+  };
+  const list = params.messages;
+  const first = list[0]?.role === 'system' ? 1 : 0;
+  if (first) {
+    const content = marked(list[0].content);
+    if (content) list[0] = { ...list[0], content };
+  }
+  // An assistant turn that only called tools has no words to mark: the one before it is marked instead.
+  for (let at = list.length - 2; at >= first; at -= 1) {
+    const content = marked(list[at].content);
+    if (!content) continue;
+    list[at] = { ...list[at], content };
+    break;
   }
   return params;
 }
@@ -529,7 +562,8 @@ export async function* streamOpenAICompatible({
     }));
   }
   Object.assign(params, reasoningParams({ router, model, entry, effort }));
-  if (markCache) markPromptCache(params, model);
+  // `markCache`: how its router is asked to cache (registry.js), OpenRouter's whole-request marker or OrcaRouter's blocks.
+  if (markCache) markPromptCache(params, model, { how: markCache === 'blocks' ? 'blocks' : 'root', key: typeof session === 'string' ? session : null });
   Object.assign(params, privacyParams({ router, privacy }));
   // Where its router takes the conversation (registry.js `session`): a field of the body, or a header of this request alone.
   const told = typeof session === 'string' && session ? providerEntry(router)?.session : null;
