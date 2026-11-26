@@ -239,8 +239,13 @@ const COVER = ({ blur, rects, radius }) => {
 // elements `blur` names (CSS selectors) and fixed rectangles `rects` (CSS pixels of the
 // window) for what has no handle. In this document now, and in every document the page
 // loads after it; resolves once the browser has drawn it, to the cover startCapture asks for.
+// One cover per page, with every selector and rectangle the recording needs: a second call is
+// refused, since each new document runs the first cover's script first and would ignore it.
+const covered = new WeakSet();
 export async function coverPage(page, { blur = [], rects = [], radius = 18 } = {}) {
   if (!blur.length && !rects.length) throw new Error('Nothing to cover: name the elements to blur, or the rectangles.');
+  if (covered.has(page)) throw new Error('This page is already covered: one cover per page, so pass every selector and rectangle the recording needs to one coverPage call.');
+  covered.add(page);
   const args = { blur, rects, radius };
   await page.addInitScript(COVER, args);
   await page.evaluate(COVER, args);

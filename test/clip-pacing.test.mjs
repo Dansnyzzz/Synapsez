@@ -293,6 +293,22 @@ section('a personal page in Chrome: nothing is written until the page vouches th
     };
     try {
       {
+        // One cover per page: a second call would be silently ignored by every new document
+        // (the first one's script is there first), so it is refused.
+        const context = await browser.newContext({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
+        const page = await context.newPage();
+        await page.goto(`${base}/a`);
+        await coverPage(page, { blur: ['.email'] });
+        let said = '';
+        try {
+          await coverPage(page, { rects: [BOX] });
+        } catch (err) {
+          said = err.message;
+        }
+        check('a second coverPage on the same page is refused, plainly: one cover, with everything the recording needs', /already covered/.test(said) && /one coverPage call/.test(said), said);
+        await context.close();
+      }
+      {
         // A clean recording across a navigation, with a dialog opening on the new page.
         const run = await record('/a', async (page) => {
           await page.goto(`${base}/b`);
