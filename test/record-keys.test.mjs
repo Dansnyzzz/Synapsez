@@ -200,6 +200,28 @@ else {
       const kept = ['h1', 'create', 'nav', 'words', 'dt', 'dl', 'copy', 'line'];
       check('blurred: a picture, the account menu, a name, a key list, code, an email, a field, the dialog\'s words and its picker', blurred.every((id) => named[id]), blurred.filter((id) => !named[id]).join(' '));
       check('  kept: the page\'s words, the buttons pressed, a link, the dialog\'s title and labels', kept.every((id) => !named[id]), kept.filter((id) => named[id]).join(' '));
+
+      // On a real account a loose match does harm: a cookie banner's "Accept" is not a page
+      // signed in, and a box in a dialog is typed into only when it says it is for the name.
+      await reader.setContent('<!doctype html><body><div role="dialog" aria-label="Cookies"><p>We use cookies.</p><button>Accept</button></div></body>');
+      const banner = (await Promise.all(R.PROVIDERS.coarena.ready.map((find) => find(reader).count()))).reduce((a, b) => a + b, 0);
+      check("CoArena: a cookie banner's Accept does not read as signed in", banner === 0, `${banner} match`);
+      const typing = R.keySteps().find((step) => step.do === 'type');
+      const hits = async (html) => {
+        await reader.setContent(`<!doctype html><body>${html}</body>`);
+        return Promise.all(typing.find.map((find) => find(reader).filter({ visible: true }).count()));
+      };
+      const boxes = {
+        confirmation: await hits('<dialog open><p>Type DELETE to confirm</p><input aria-label="Confirmation"></dialog>'),
+        unlabelled: await hits('<dialog open><input></dialog>'),
+        labelled: await hits('<dialog open><label for="n">Key name</label><input id="n"></dialog>'),
+        placeholder: await hits('<dialog open><input placeholder="Name your key"></dialog>'),
+        named: await hits('<dialog open><input name="keyName"></dialog>'),
+        vietnamese: await hits('<dialog open><label for="t">Tên khóa</label><input id="t"></dialog>'),
+      };
+      const none = (list) => list.every((n) => n === 0);
+      const one = (list) => list.some((n) => n === 1);
+      check("the key's name goes only into a box that says it is for a name: not an unlabelled one, nor one for something else", none(boxes.confirmation) && none(boxes.unlabelled) && one(boxes.labelled) && one(boxes.placeholder) && one(boxes.named) && one(boxes.vietnamese), JSON.stringify(boxes));
     }
 
     // ── the keys page of its own ─────────────────────────────────────

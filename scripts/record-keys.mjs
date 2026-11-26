@@ -134,7 +134,9 @@ export function stopLimitRequests(say) {
 export const keySteps = ({ before = [], options = null } = {}) => [
   ...before,
   { do: 'press', name: 'Create key', find: [button(CREATE_KEY)], opens: 'dialog' },
-  { do: 'type', name: "the key's name", find: [inDialog(textbox(NAME)), inDialog(textbox())] },
+  // Typed only into a box that says it is for the name, by its label, placeholder or own name:
+  // "the one box of whatever dialog opened" could be a confirmation, or a search.
+  { do: 'type', name: "the key's name", find: [inDialog(textbox(NAME)), inDialog((scope) => scope.getByPlaceholder(NAME)), inDialog((scope) => scope.locator(':is(input:not([type]), input[type="text" i], textarea):is([name*="name" i], [id*="name" i])'))] },
   ...(options ? [options] : []),
   { do: 'press', name: 'Create', find: [inDialog(button(CONFIRM))], creates: true, opens: button(COPY) },
   { do: 'press', name: 'Copy', find: [inDialog(button(COPY)), button(COPY)], poster: true, after: 1400 },
@@ -199,7 +201,8 @@ export const PROVIDERS = {
     id: 'coarena',
     label: 'CoArena',
     keysPage: 'https://coarena.ai/account/api',
-    ready: [button(CREATE_KEY), button(ACCEPT)],
+    // Its create button only: an "Accept" could be a cookie banner's, on a page signed out.
+    ready: [button(CREATE_KEY)],
     readyName: 'Create key',
     blur: BASE_BLUR,
     rects: [],
