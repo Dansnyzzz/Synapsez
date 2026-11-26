@@ -153,6 +153,41 @@ section('what may not be read in a kept frame');
   }
 }
 
+{
+  // A kept clip goes into public/ with its clips.json entry, or not at all: a throw midway (the
+  // entry not written) leaves what was there, and nothing half-done beside it.
+  const kc = fs.mkdtempSync(path.join(os.tmpdir(), 'record-keys-keep-'));
+  try {
+    const out = path.join(kc, 'out');
+    fs.mkdirSync(out);
+    const put = (file, body) => fs.writeFileSync(path.join(out, file), body);
+    put('fixture.mp4', 'the last good clip');
+    put('fixture.jpg', 'its poster');
+    put('clips.json', '{ "clips": { "fixture": not json');
+    const fresh = { mp4: path.join(kc, 'new.mp4'), jpg: path.join(kc, 'new.jpg') };
+    fs.writeFileSync(fresh.mp4, 'a new clip');
+    fs.writeFileSync(fresh.jpg, 'a new poster');
+    const entry = { id: 'fixture', recordedAt: '2026-11-27', seconds: 9.3, width: 1472, height: 920 };
+    const look = () => fs.readdirSync(out).sort().map((n) => `${n}:${fs.readFileSync(path.join(out, n), 'utf8')}`).join(' | ');
+    const before = look();
+    let thrown = '';
+    if (typeof R.keepClip === 'function') {
+      try {
+        R.keepClip(out, 'fixture', fresh, entry);
+      } catch (err) {
+        thrown = err.message.split('\n')[0];
+      }
+    }
+    check('a clip whose clips.json entry cannot be written is not placed: what was there stays, nothing half-done', !!thrown && look() === before, `${thrown || 'no throw'} · ${look()}`);
+    put('clips.json', '{"clips":{}}\n');
+    if (typeof R.keepClip === 'function') R.keepClip(out, 'fixture', fresh, entry);
+    const log = JSON.parse(fs.readFileSync(path.join(out, 'clips.json'), 'utf8'));
+    check('  and one that can is placed with its entry, nothing left beside it', fs.readdirSync(out).sort().join(' ') === 'clips.json fixture.jpg fixture.mp4' && fs.readFileSync(path.join(out, 'fixture.mp4'), 'utf8') === 'a new clip' && log.clips.fixture?.seconds === 9.3, look());
+  } finally {
+    fs.rmSync(kc, { recursive: true, force: true });
+  }
+}
+
 section('in Chrome: what the selectors blur, and a recording of a keys page of its own');
 let chromium = null;
 try {
@@ -323,6 +358,8 @@ $('no').onclick = () => $('c').close();
         if (url.pathname === '/api/keys' && req.method() === 'POST') {
           const key = `rc_live_${crypto.randomBytes(16).toString('hex')}`;
           state.keys.push({ name: req.postData() || '', key });
+          // What a Ctrl+C now would name for the owner to delete: the key, already.
+          state.pendingAtCreate = R.pendingKeys ? R.pendingKeys() : null;
           state.made.push(key);
           return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ key }) });
         }
@@ -614,6 +651,7 @@ $('no').onclick = () => $('c').close();
           check("the whole-window shot takes in the tick's corner, and neither the clip nor the poster shows it", corners.every((n) => n <= 12), `clip ${corners[0]}, poster ${corners[1]}, last frame ${corners[2]}`);
         }
         check('the key it made was deleted, by its name, and the other key left alone', state.made.length === 1 && !state.keys.some((k) => k.name === name) && state.keys.some((k) => k.name === 'my-old-key') && result.key === 'deleted' && t.said.some((l) => l.includes(`the key named ${name} was deleted`)), JSON.stringify({ keys: state.keys.map((k) => k.name), key: result.key, said: t.said }));
+        check('the key is named for Ctrl+C from the Create press on, before its wait; and not once it is deleted', !!state.pendingAtCreate?.includes(`Delete the key named ${name} on Fixture by hand.`) && !R.pendingKeys?.().length, JSON.stringify({ atCreate: state.pendingAtCreate, after: R.pendingKeys?.() }));
         check('no request left for anywhere but the page, and nothing personal was printed', state.blocked.length === 0 && secretsIn(t, state).length === 0, JSON.stringify({ blocked: state.blocked, printed: secretsIn(t, state).length }));
 
         // ── a page that shows a key, an email and a name unblurred ──

@@ -631,12 +631,19 @@ async function landed(walk, step) {
   return walk.page.waitForTimeout(900);
 }
 
+// The key is made from the Create press on: named for Ctrl+C at once, before the wait for what
+// the press opens, so a run stopped during it still says which key to delete.
+function made(walk) {
+  walk.made = true;
+  live.keys.set(walk.provider.id, `Delete the key named ${walk.name} on ${walk.provider.label} by hand.`);
+}
+
 const STEPS = {
   async press(walk, step) {
     const target = await resolve(walk.page, { ...step, never: walk.provider.never }, { ms: step.optional ? Math.min(3000, walk.findMs) : walk.findMs });
     if (!target) {
       if (step.optional) return;
-      if (step.creates) walk.made = true;
+      if (step.creates) made(walk);
       await byHand(walk, `Could not find "${step.name}" on ${walk.provider.label}'s page by itself. Do it in the window: press "${step.name}", then come back here and press Enter`);
     } else {
       const box = await target.boundingBox();
@@ -645,7 +652,7 @@ const STEPS = {
       await glide(walk, middle(box));
       walk.rec.mark('key', { before: 350, after: step.after ?? 600 });
       // Counted as made from the press on: if it throws after, the key may be there all the same.
-      if (step.creates) walk.made = true;
+      if (step.creates) made(walk);
       await target.click();
     }
     await landed(walk, step);
@@ -780,6 +787,39 @@ async function signedIn(walk) {
   return !skipped(answer);
 }
 
+// A kept clip into `out`: its MP4, its poster and its clips.json entry, together or not at all.
+// Each file is copied in beside its place first; then the entry is written, and only then do the
+// files take their places, the last good ones set aside until the new are in. A throw anywhere
+// puts back what was there, so public/ never holds a clip clips.json does not name.
+export function keepClip(out, id, files, entry) {
+  fs.mkdirSync(out, { recursive: true });
+  const log = path.join(out, 'clips.json');
+  const logBefore = fs.existsSync(log) ? fs.readFileSync(log) : null;
+  const moves = [['mp4', files.mp4], ['jpg', files.jpg]].map(([ext, from]) => ({ from, to: path.join(out, `${id}.${ext}`), part: path.join(out, `${id}.${ext}.part`), prev: path.join(out, `${id}.${ext}.prev`), placed: false, aside: false }));
+  try {
+    for (const m of moves) fs.copyFileSync(m.from, m.part);
+    logClip(log, entry);
+    for (const m of moves) {
+      if (fs.existsSync(m.to)) {
+        fs.renameSync(m.to, m.prev);
+        m.aside = true;
+      }
+      fs.renameSync(m.part, m.to);
+      m.placed = true;
+    }
+    for (const m of moves) if (m.aside) fs.rmSync(m.prev, { force: true });
+  } catch (err) {
+    for (const m of moves) {
+      fs.rmSync(m.part, { force: true });
+      if (m.placed) fs.rmSync(m.to, { force: true });
+      if (m.aside) fs.renameSync(m.prev, m.to);
+    }
+    if (logBefore) fs.writeFileSync(log, logBefore);
+    else fs.rmSync(log, { force: true });
+    throw err;
+  }
+}
+
 // clips.json: what each kept clip came to, and the day it was recorded.
 export function logClip(file, entry) {
   const log = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { clips: {} };
@@ -799,6 +839,8 @@ function whatBroke(report) {
 
 // Every capture folder and temporary folder in use, for Ctrl+C.
 const live = { dirs: new Set(), keys: new Map() };
+// The keys a Ctrl+C now would name for the owner to delete by hand.
+export const pendingKeys = () => [...live.keys.values()];
 const firstLine = (err) => String(err?.message || err).split('\n')[0].trim();
 
 // Record one provider, in a tab of its own in `context`, and keep its clip only if every check
@@ -842,10 +884,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     walk.rec.begin();
     await page.waitForTimeout(900);
     try {
-      for (const step of provider.steps) {
-        await STEPS[step.do](walk, step);
-        if (walk.made) live.keys.set(provider.id, `Delete the key named ${name} on ${provider.label} by hand.`);
-      }
+      for (const step of provider.steps) await STEPS[step.do](walk, step);
     } catch (err) {
       if (!(err instanceof Skip)) throw err;
       result.why = err.message.replace(`${provider.label}: `, '');
@@ -889,11 +928,8 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
       return result;
     }
     const facts = mp4Facts(clip);
-    fs.mkdirSync(out, { recursive: true });
-    fs.copyFileSync(clip, path.join(out, `${provider.id}.mp4`));
-    fs.copyFileSync(still, path.join(out, `${provider.id}.jpg`));
     result.seconds = Number(facts.duration.toFixed(2));
-    logClip(path.join(out, 'clips.json'), { id: provider.id, recordedAt: date, seconds: result.seconds, width: facts.width, height: facts.height });
+    keepClip(out, provider.id, { mp4: clip, jpg: still }, { id: provider.id, recordedAt: date, seconds: result.seconds, width: facts.width, height: facts.height });
     result.kept = true;
     return result;
   } catch (err) {
