@@ -1390,6 +1390,15 @@ alias was picked, says plainly when the provider answered with another model tha
 names the host where the provider does. The line under the box says *free* where the provider stated 0 or
 the model is free, and no cost at all where nobody stated one.
 
+**Cheaper paid turns, and each router as its docs say.** A turn tells OpenRouter (`session_id`) and OrcaRouter
+(`X-OrcaRouter-Session-Id`) which conversation it is part of, so it stays where its prompt cache is: the chat's id on
+your own key, a keyed hash of it on the deployment's, nothing for a private chat. Claude through OrcaRouter gets cache
+markers on the system prompt and the last message before the newest, and GPT a `prompt_cache_key`; the stored
+conversation is never changed. Gemini is asked for its own XHIGH and MAX levels (`max` steps down through XHIGH to HIGH,
+`xhigh` never up to MAX), only a refusal of the thinking setting moves to the next form, and what each model took is
+remembered. An OrcaRouter free model with a ladder of its own (hy4-preview) is a pot of its own: the common pot being
+spent does not stop it. The administrators see the deployment's OpenRouter balance, warned before it goes below nothing.
+
 ### A key pasted anywhere, kept where it belongs
 
 `POST /api/providers/intake` (`server/keyIntake.js`), which every box in Settings → Providers uses:
