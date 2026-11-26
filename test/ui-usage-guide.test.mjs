@@ -455,9 +455,10 @@ section('the guide\'s clips: sharp MP4s, bigger, beside the words, full size on 
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.waitForTimeout(400);
   const laptop = await clipState();
-  // How tall the app's 15 px text is in the guide's frame: the clip shows a 720-px-wide box of the app.
-  const text = Math.round((15 * laptop.width) / 720 * 10) / 10;
-  check(`1280×720: the clip (${laptop.width}×${laptop.height}) beside the step's words, both in view, the buttons too; text in it about ${text} px`, laptop.beside && laptop.words && laptop.buttons && laptop.width >= 640 && text >= 13.3, JSON.stringify(laptop));
+  // How tall the app's 15 px text is in the guide's frame: the clip shows a 736-px-wide box of the app
+  // (the middle column at 1024 px; scripts/record-onboarding.mjs BOX).
+  const text = Math.round((15 * laptop.width) / 736 * 10) / 10;
+  check(`1280×720: the clip (${laptop.width}×${laptop.height}) beside the step's words, both in view, the buttons too; text in it about ${text} px`, laptop.beside && laptop.words && laptop.buttons && laptop.width >= 640 && text >= 13.5, JSON.stringify(laptop));
   await shot('guide-clip-1280x720');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(400);

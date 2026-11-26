@@ -2289,6 +2289,36 @@ section('the getting-started guide says only what is true');
       );
     }
 
+    // Fast through the dull parts (owner, 2026-11-23: "tôi muốn clip tua nhanh (những khúc
+    // quan trọng)"), as the recorder measured it into clips.json: each clip spends 2 s or
+    // more at 4×, or plays in at most 75 % of the time it was recorded in; no sped-up
+    // stretch is on screen for under 0.8 s (a "4×" flashing for half a second reads as a
+    // glitch); and the log is of these files, not of an older recording.
+    const log = fs.existsSync(new URL('clips.json', root)) ? JSON.parse(fs.readFileSync(new URL('clips.json', root), 'utf8')) : { clips: {} };
+    const logged = Object.keys(log.clips || {}).sort();
+    const wanted = ['vi', 'en'].flatMap((lang) => Object.values(clips).map((name) => `${lang}/${name}`)).sort();
+    check('clips.json has every clip, and only those', JSON.stringify(logged) === JSON.stringify(wanted), logged.join(' '));
+    for (const name of wanted) {
+      const entry = log.clips?.[name];
+      const file = new URL(`${name}.mp4`, root);
+      const lasts = fs.existsSync(file) ? mp4Facts(fs.readFileSync(file)).duration : 0;
+      const quick = entry && (entry.fast >= 2 || entry.paced <= 0.75 * entry.raw);
+      check(
+        `${name}: its dull parts go by at 4× (2 s or more at 4×, or at most 75 % of the recording), no stretch under 0.8 s`,
+        !!quick && entry.stretches.length > 0 && entry.stretches.every((s) => s >= 0.8),
+        entry ? `${entry.raw} s recorded → ${entry.paced} s (${Math.round((100 * entry.paced) / entry.raw)} %), ${entry.fast} s at 4× in ${entry.stretches.join(' + ')} s` : 'not logged',
+      );
+      check(`  the log is of this file, recorded on a day it names`, !!entry && Math.abs(entry.paced - lasts) <= 0.15 && /^\d{4}-\d{2}-\d{2}$/.test(entry.recorded || ''), entry ? `${entry.paced} s logged, ${lasts.toFixed(2)} s in the file, ${entry.recorded}` : 'not logged');
+    }
+
+    // No date in a clip (review, 2026-11-26): the sample turns are drawn with no time, the
+    // scenes pass no date to anything drawn, a task's next run is hidden, and the words on
+    // screen are watched for a date while each scene plays, which stops the recording.
+    const drawn = recorder.slice(recorder.indexOf('const STAGE = () =>'), recorder.indexOf('// ── recording'));
+    check('the recorder passes no date to anything it draws', drawn.length > 1000 && !/new Date|Date\.now/.test(drawn) && /r\.userMessage\(ask, \[\], null, null\)/.test(drawn) && !/userMessage\([^)]*new Date/.test(recorder) && !/\.finish\([^)]/.test(drawn), drawn.match(/new Date[^;]*/)?.[0] || '');
+    check('  a task\'s next run is hidden in the recording', /\.autopill--next\{display:none!important\}/.test(recorder) && /'next', t\('auto\.pill\.next'/.test(text('../public/js/automations.js')) && /autopill--\$\{kind\}/.test(text('../public/js/automations.js')));
+    check('  and every scene is watched for a date, which stops its recording', /const dates = watchDates\(page, rec\);/.test(recorder) && /if \(shown\.length\) throw new Error/.test(recorder) && /AM\|PM\|SA\|CH/.test(recorder));
+
     // The players list MP4, and a press opens the clip full size, with its controls.
     check('the guide\'s <video> plays the MP4, muted, looping and inline, its still frame first', /video\.src = `\$\{clip\}\.mp4`/.test(guideSource) && /video\.poster = `\$\{clip\}\.jpg`/.test(guideSource) && !/\.webm/.test(guideSource) && /id="onb-video" muted loop playsinline/.test(text('../public/index.html')));
     check('the key step\'s <video> lists the MP4 first, the WebM after it', /<source src="\$\{base\}\.mp4" type="video\/mp4" \/><source src="\$\{base\}\.webm" type="video\/webm" \/>/.test(keysSource));
