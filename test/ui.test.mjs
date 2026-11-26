@@ -2878,10 +2878,12 @@ check('the search box stays inside the dialog', fit.searchInside);
 section('choosing a model by provider');
 const providers = await page.$$eval('#provider-filter .seg__btn', (els) => els.map((e) => e.dataset.provider));
 // Anthropic and OpenAI models come through OpenRouter and OrcaRouter, so their
-// own tabs are gone (owner, 2026-10-25).
+// own tabs are gone (owner, 2026-10-25). The rest are the providers Settings takes a key for, as the server's table
+// has them (1.36.0, Task 2: Runcrate and CoArena too); a tab with nothing in it is drawn hidden, and is still a tab.
+const { offeredKeyProviders } = await import('../server/providers/registry.js');
 check(
   'every provider is offered, and Anthropic and OpenAI no longer have tabs of their own',
-  providers.join() === 'all,google,openrouter,orcarouter',
+  providers.join() === ['all', ...offeredKeyProviders()].join() && !providers.includes('anthropic') && !providers.includes('openai'),
   providers.join(' '),
 );
 
@@ -3378,7 +3380,9 @@ section('the getting-started guide');
   await page.click('#tab-providers');
   await page.waitForTimeout(400);
   const offered = await page.$$eval('#provider-list [data-save-key]', (els) => els.map((e) => e.getAttribute('data-save-key')));
-  check('the key list offers Google, OpenRouter and OrcaRouter, and not Anthropic or OpenAI', offered.join() === 'google,openrouter,orcarouter', offered.join());
+  // Every provider Settings takes a key for, as the server's table has them (1.36.0, Task 2), and not Anthropic or OpenAI.
+  const { offeredKeyProviders: keyed } = await import('../server/providers/registry.js');
+  check('the key list offers every provider the table takes a key for, and not Anthropic or OpenAI', offered.join() === keyed().join() && !offered.includes('anthropic') && !offered.includes('openai'), offered.join());
   // A key added a moment ago was "in 0 min", and a minute later "overdue" — a
   // schedule's countdown, in English on every screen (2026-10-20).
   const added = await page.evaluate(() => document.querySelector('#provider-list .keyrow__when')?.textContent.trim() || '');
