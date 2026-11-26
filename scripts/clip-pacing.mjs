@@ -22,7 +22,8 @@
 //      [selectors], rects: [{ x, y, width, height }] })` blurs the named elements (in
 //      dialogs too) and lays a blurred box over each rectangle (for what a site gives no
 //      handle to). The cover goes into the page now and into every document the page loads
-//      after it (sign-in, then the keys page), before that document's first paint.
+//      after it (sign-in, then the keys page), before that document's first paint. A dialog
+//      or popover the site opens later is put under the boxes as it opens.
 //   2. Only then `startCapture(page, { ..., personal: true, cover })`. It refuses to start
 //      without a cover; it drops (never writes) any frame drawn before the cover was, and,
 //      from the moment a navigation starts, every frame until the cover is seen in the new
@@ -34,7 +35,9 @@
 //      capture is never kept, even with `{ keep: true }` (CLIP_DEBUG).
 // Out of the cover's reach: a rectangle is fixed to the window, not to the page (keep the page
 // from scrolling under it, or name the element instead); the blur by name does not reach
-// inside a shadow root: cover such a part with a rectangle.
+// inside a shadow root, and a dialog or popover opened inside one is not seen opening, so
+// it can go above the boxes unnoticed: cover such a part with a rectangle and keep it from
+// opening anything while recording.
 /* global window, document, requestAnimationFrame, MutationObserver, CSSStyleSheet */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -58,7 +61,9 @@ export const CAPTURE_ARGS = [`--force-device-scale-factor=${CAPTURE_SCALE}`];
 // layer. Run as an init script it starts before the document has even its <html>
 // (measured: no documentElement yet), so the style is an adopted sheet, which a document
 // takes at once, and the boxes go into <html> the moment the parser makes it, before
-// anything is painted.
+// anything is painted. A dialog or a popover shown later goes into the top layer above the
+// boxes, so the boxes are shown again as it opens (in a microtask, before the browser
+// paints).
 const COVER = ({ blur, rects, radius }) => {
   const w = /** @type {any} */ (window);
   if (w.__clipCover) return;
@@ -71,10 +76,11 @@ const COVER = ({ blur, rects, radius }) => {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   /** @type {HTMLElement[]} */
   let boxes = [];
-  w.__clipCover = {
+  const log = (w.__clipCover = {
     // The cover is in this document: its sheet adopted, its boxes in the page.
     present: () => document.adoptedStyleSheets.includes(sheet) && boxes.length === (w.top === w ? rects.length : 0) && boxes.every((b) => b.isConnected),
-  };
+    raise: () => {},
+  });
   // The rectangles are the window's, so only the top document draws them.
   if (w.top !== w || !rects.length) return;
   const place = () => {
@@ -82,13 +88,29 @@ const COVER = ({ blur, rects, radius }) => {
     boxes = rects.map((box) => {
       const div = document.createElement('div');
       div.className = 'clip-cover-box';
-      // In the top layer; a dialog the site opens later goes in above it.
       div.setAttribute('popover', 'manual');
       Object.assign(div.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
       root.append(div);
       div.showPopover?.();
       return div;
     });
+    log.raise = () => {
+      for (const div of boxes) {
+        if (div.matches(':popover-open')) div.hidePopover();
+        div.showPopover();
+      }
+    };
+    new MutationObserver((records) => {
+      if (records.some((r) => /** @type {Element} */ (r.target).localName === 'dialog' && /** @type {Element} */ (r.target).hasAttribute('open'))) log.raise();
+    }).observe(root, { subtree: true, attributes: true, attributeFilter: ['open'] });
+    document.addEventListener(
+      'beforetoggle',
+      (event) => {
+        if (/** @type {any} */ (event).newState === 'open' && !boxes.includes(/** @type {any} */ (event.target))) queueMicrotask(log.raise);
+      },
+      true,
+    );
+    document.addEventListener('fullscreenchange', () => log.raise(), true);
   };
   if (document.documentElement) place();
   else {

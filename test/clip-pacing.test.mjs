@@ -271,6 +271,8 @@ section('a personal page in Chrome: covered across a navigation, and over a dial
       check('frames were kept on the page navigated to, with its dialog open', frames.length > 3 && afterDialog > 0, `${frames.length} kept, ${afterDialog} with the dialog open`);
       check('  the measure sees sharp words where nothing is covered', worst('#plain') >= 120, `sharpest step ${worst('#plain')}`);
       check('  the email is blurred in every kept frame, after the navigation too', worst('.email') < 60, `sharpest step ${worst('.email')}`);
+      check('  the key in a dialog opened after the cover is under its box in every kept frame', worst('#k1') < 60, `sharpest step ${worst('#k1')}`);
+      check('  and the key blurred by name is blurred inside the dialog too', worst('.secret') < 60, `sharpest step ${worst('.secret')}`);
       check('the navigation was held back until the cover was in the new page, and the cover is there', report.covered === true && report.navigations >= 1 && report.held > 0 && report.keptInGaps === 0, JSON.stringify(report));
       await context.close();
       await capture.discard();
