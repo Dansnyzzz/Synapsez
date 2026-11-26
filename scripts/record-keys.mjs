@@ -212,11 +212,23 @@ export const PROVIDERS = {
 export const PROVIDER_IDS = Object.keys(PROVIDERS);
 
 // Which providers to record, from the command line: all five, or `--provider=<id>`. Anything
-// else is refused plainly, before anything opens.
-export function providersFrom(argv) {
-  const named = argv.filter((a) => a.startsWith('--provider=')).map((a) => a.slice('--provider='.length).trim().toLowerCase());
-  const other = argv.filter((a) => a.startsWith('--') && !a.startsWith('--provider='));
-  if (other.length) throw new Error(`Unknown option ${other[0]}. Use --provider=<id>, one of: ${PROVIDER_IDS.join(', ')}.`);
+// else is refused plainly, before anything opens. `npm run keys:record --provider=google`,
+// without npm's --, hands the script nothing and sets npm_config_provider instead: taken as
+// meant, unless the line says otherwise.
+export function providersFrom(argv, env = process.env) {
+  const named = [];
+  for (const arg of argv) {
+    if (arg.startsWith('--provider=')) named.push(arg.slice('--provider='.length).trim().toLowerCase());
+    else if (arg.startsWith('-')) throw new Error(`Unknown option ${arg}. Use --provider=<id>, one of: ${PROVIDER_IDS.join(', ')}.`);
+    else throw new Error(`Unknown argument ${arg}. To record one provider: npm run keys:record -- --provider=${arg.toLowerCase()} (npm needs the -- before it). The providers are: ${PROVIDER_IDS.join(', ')}.`);
+  }
+  const viaNpm = env?.npm_config_provider;
+  if (viaNpm != null && viaNpm !== '') {
+    // A flag with no value reaches npm as "true".
+    const id = viaNpm === 'true' ? '' : String(viaNpm).trim().toLowerCase();
+    if (named.length && !named.includes(id)) throw new Error(`Two providers asked for: --provider=${named[0]} and --provider=${id || '(nothing)'} (the second before npm's --, so npm kept it as npm_config_provider). Ask for one: npm run keys:record -- --provider=<id>.`);
+    if (!named.length) named.push(id);
+  }
   for (const id of named) {
     if (!Object.hasOwn(PROVIDERS, id)) throw new Error(`No provider called ${id || '(nothing)'}. The providers are: ${PROVIDER_IDS.join(', ')}.`);
   }

@@ -44,6 +44,21 @@ section('which providers: the five, and nothing else');
   check('anything else is refused plainly, naming the five', /^No provider called kilo\. The providers are: openrouter, orcarouter, google, runcrate, coarena\.$/.test(refused(['--provider=kilo'])) && /No provider called/.test(refused(['--provider='])) && /Unknown option --fast/.test(refused(['--fast'])), refused(['--provider=kilo']));
   const run = spawnSync(process.execPath, [path.join(root, 'scripts', 'record-keys.mjs'), '--provider=kilo'], { cwd: root, encoding: 'utf8', timeout: 60000 });
   check('  and from the command line it says so and stops, before anything opens', run.status === 1 && /No provider called kilo/.test(run.stderr) && !run.stdout.trim(), `exit ${run.status}: ${run.stderr.trim()}`);
+  // `npm run keys:record google` hands the script a bare word; `npm run keys:record
+  // --provider=google`, without npm's --, hands it nothing and sets npm_config_provider. Neither
+  // may record all five in silence.
+  check('a bare word is refused, with the command that does what it meant', /^Unknown argument google\. To record one provider: npm run keys:record -- --provider=google/.test(refused(['google'])), refused(['google']));
+  const viaNpm = (value, argv = []) => {
+    try {
+      return JSON.stringify(R.providersFrom(argv, { npm_config_provider: value }));
+    } catch (err) {
+      return err.message;
+    }
+  };
+  check('--provider without npm\'s --: taken as meant when valid, refused plainly when not, and when the line says otherwise', viaNpm('google') === '["google"]' && /^No provider called kilo\./.test(viaNpm('kilo')) && /^No provider called \(nothing\)/.test(viaNpm('true')) && /npm_config_provider|--provider=openrouter and --provider=google/.test(viaNpm('google', ['--provider=openrouter'])) && JSON.stringify(R.providersFrom([], {})) === JSON.stringify(R.PROVIDER_IDS), `${viaNpm('google')} · ${viaNpm('kilo')} · ${viaNpm('google', ['--provider=openrouter'])}`);
+  const bare = spawnSync(process.execPath, [path.join(root, 'scripts', 'record-keys.mjs'), 'google'], { cwd: root, encoding: 'utf8', timeout: 60000 });
+  const swallowed = spawnSync(process.execPath, [path.join(root, 'scripts', 'record-keys.mjs')], { cwd: root, encoding: 'utf8', timeout: 60000, env: { ...process.env, npm_config_provider: 'kilo' } });
+  check('  from the command line too: both stop before anything opens', bare.status === 1 && /Unknown argument google/.test(bare.stderr) && swallowed.status === 1 && /No provider called kilo/.test(swallowed.stderr) && !bare.stdout.trim() && !swallowed.stdout.trim(), `${bare.status}: ${bare.stderr.trim()} · ${swallowed.status}: ${swallowed.stderr.trim()}`);
 
   // The keys page of each, as the guide names it (provider-facts.js, and GUIDES for Google).
   const guide = Object.fromEntries(PROVIDER_FACTS.map((f) => [f.id, f.guide.page]));
