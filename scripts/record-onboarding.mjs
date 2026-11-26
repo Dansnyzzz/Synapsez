@@ -511,6 +511,9 @@ const STAGE = () => {
     return turn;
   };
   w.__sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Once what was just put in the page has been drawn and sent on as a frame: a cut to it
+  // before then would open on a frame of what was there before.
+  w.__drawn = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 80))));
   // A picture that has just arrived grows the transcript after its node was added: once
   // it has loaded, the transcript follows it down, as it does live.
   w.__settle = async () => {
@@ -552,6 +555,7 @@ const SCENES = {
           const w = /** @type {any} */ (window);
           const r = await w.__stage();
           const ask = w.__send(r);
+          await w.__drawn();
           await w.__zoom('thread', { cut: true });
           await w.__sleep(500);
           // A block per model step, as a live turn draws them.
@@ -596,6 +600,7 @@ const SCENES = {
           const w = /** @type {any} */ (window);
           const r = await w.__stage();
           w.__send(r);
+          await w.__drawn();
           await w.__zoom('thread', { cut: true });
           await w.__sleep(500);
           // A block per model step, as a live turn draws them: the cell, then a
@@ -745,6 +750,7 @@ const SCENES = {
           const r = await w.__stage();
           // Exactly what the suggestion put in the box, as sending it would.
           const ask = w.__send(r);
+          await w.__drawn();
           await w.__zoom('thread', { cut: true });
           await w.__sleep(500);
           const search = w.__block(r).startTool({ id: 's6', name: 'web_search', input: { query: ask } });
