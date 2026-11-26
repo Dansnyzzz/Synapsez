@@ -266,6 +266,35 @@ section('the model list: free by each provider\'s own word, each list read in it
   }
 }
 
+// The review's ruling (Task 2c, round 2): OrcaRouter's routers run with no cost shown before they do and follow a conversation of their
+// own (its session-affinity page), so the library lists none of them but `orcarouter/free`. One already in it goes as a withdrawn
+// model does: pruned, and an account on it moved, with a notice (modelRetirement.js `goneModel`).
+section('OrcaRouter\'s routers are not listed, except its free one');
+{
+  const { refreshLibrary } = await import('../server/models.js');
+  const { goneModel } = await import('../server/modelRetirement.js');
+  // A chat row as its /v1/models lists one: callable as OpenAI's chat, with tools.
+  const orcaRow = (id, priced = true) => ({ id, object: 'model', name: id, context_length: 131_072, supported_endpoint_types: ['openai'], supported_parameters: ['tools', 'temperature'], architecture: { input_modalities: ['text'], output_modalities: ['text'] }, ...(priced ? { pricing: { prompt: '0', completion: '0' } } : {}) });
+  await store.upsertModels([{ id: 'orcarouter/orcarouter/auto', provider: 'orcarouter', model: 'orcarouter/auto', family: 'other', label: 'OrcaRouter Auto', context: 131_072, priceIn: null, priceOut: null, isFree: false }]);
+  const fakes = [
+    fakeOpenAI({ base: 'https://openrouter.ai/api/v1', models: [] }),
+    fakeOpenAI({ base: 'https://api.orcarouter.ai/v1', models: [orcaRow('deepseek/deepseek-v4-flash-free'), orcaRow('orcarouter/free', false), orcaRow('orcarouter/auto', false), orcaRow('orcarouter/fusion-mini', false), orcaRow('orcarouter/my-team-router', false)] }),
+    fakeOpenAI({ base: 'https://api.orcarouter.ai/api' }),
+    fakeOpenAI({ base: BASE.runcrate, models: [] }),
+    fakeOpenAI({ base: BASE.coarena, models: [] }),
+  ];
+  const restore = serve(fakes);
+  try {
+    await refreshLibrary();
+    const row = (id) => store.getSharedModel(id);
+    check('a /v1/models answer carrying orcarouter/auto, fusion-mini and a team\'s named router imports none of them', (await row('orcarouter/orcarouter/auto')) === null && (await row('orcarouter/orcarouter/fusion-mini')) === null && (await row('orcarouter/orcarouter/my-team-router')) === null);
+    check('  while orcarouter/free is still there, and its other models too', !!(await row('orcarouter/orcarouter/free')) && !!(await row('orcarouter/deepseek/deepseek-v4-flash-free')));
+    check('  and one the library held from before goes as a withdrawn model does: an account on it is moved, and told', !!(await goneModel('orcarouter/orcarouter/auto')));
+  } finally {
+    restore();
+  }
+}
+
 section('each limit said in plain words, in both languages, with the wait where one was given');
 {
   const resetMoment = (resetsAt) => registry.resetMoment?.(resetsAt) ?? new Date(0);

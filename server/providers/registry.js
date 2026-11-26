@@ -464,8 +464,8 @@ const ORCAROUTER = {
   // "Any stable string", the same for every turn of a conversation, and hashed before it is used (its session-affinity page,
   // read 2026-11-24).
   // Not to its routers but the free one (review, item 6): the same page says a session is what lets a router move a conversation to a
-  // stronger model ("Escalation"), which costs more. `orcarouter/free` never leaves the free models. The catalogue keeps any row of its
-  // list that is a chat model with tools, so a router it lists there could be picked.
+  // stronger model ("Escalation"), which costs more. `orcarouter/free` never leaves the free models. The library lists none of its
+  // routers but the free one (models.js `keeps`); this is for a chat or a setting that still names one from before.
   session: { header: 'X-OrcaRouter-Session-Id', notFor: /^orcarouter\/(?!free$)/i },
   // Its vision page (read 2026-11-24): an inline `data:` picture works for OpenAI and Gemini; for Anthropic and xAI Grok models,
   // "prefer" an https address. What is sent is not changed (the owner's ruling, Task 2c): such a model refusing a request with a

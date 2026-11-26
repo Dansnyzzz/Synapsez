@@ -247,6 +247,11 @@ function rowFacts(entry, provider) {
 // here at all.
 function keeps(entry, provider) {
   if (providerEntry(provider)?.models?.tools === false) return false;
+  // None of OrcaRouter's routers but the free one (the review's ruling, 1.36.0): `orcarouter/auto`, `fusion`, `pod`, a team's named
+  // router would run with no cost shown before it does, and follow a conversation of their own (its session-affinity page). One already
+  // in the library goes as a withdrawn model does: pruned, and a chat or a setting on it told so (modelRetirement.js).
+  const id = String(entry?.id || '');
+  if (provider === 'orcarouter' && /^orcarouter\//i.test(id) && !ORCA_FREE_ROUTERS.has(id)) return false;
   const facts = rowFacts(entry, provider);
   return facts.chat && facts.tools;
 }
