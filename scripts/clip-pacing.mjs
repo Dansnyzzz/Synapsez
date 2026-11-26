@@ -381,11 +381,12 @@ export async function startCapture(page, { width, height, quality = 92, personal
       gap = null;
     }
   };
+  // The page's answer, or none: a page whose script never lets go never answers, and is not
+  // waited on for longer than a second.
+  const answer = (fn) => Promise.race([page.evaluate(fn).catch(() => null), new Promise((done) => setTimeout(() => done(null), 1000))]);
   let asking = null;
   const ask = () =>
-    (asking ||= page
-      .evaluate(() => /** @type {any} */ (window).__clipCover?.vouch() ?? { ready: false })
-      .catch(() => null)
+    (asking ||= answer(() => /** @type {any} */ (window).__clipCover?.vouch() ?? { ready: false })
       .then(vouched)
       .finally(() => {
         asking = null;
@@ -427,13 +428,21 @@ export async function startCapture(page, { width, height, quality = 92, personal
     async stop() {
       await halt();
       if (personal) {
-        // One last answer for what is still waiting, then nothing unanswered is kept.
+        // One last answer for what is still waiting (a navigation just begun is given two
+        // seconds to land and answer), then nothing unanswered is kept.
         await asking;
         await ask();
+        for (const until = Date.now() + 2000; gap && Date.now() < until; ) {
+          await new Promise((r) => setTimeout(r, 100));
+          await ask();
+        }
         lost.unconfirmed += pending.length;
         pending.length = 0;
       }
       await Promise.all(writes);
+      if (personal && gap) {
+        throw new Error('A navigation was never answered for its cover: the new page did not vouch for it (it may be stuck, or out of reach of the cover), so every frame since the navigation began was dropped. The recording is to be made again.');
+      }
       const odd = Object.entries(dropped);
       if (!frames.length && odd.length) {
         throw new Error(`Every frame was dropped: ${odd.map(([size, n]) => `${n} at ${size}`).join(', ')}, none at ${width}×${height}. The window is drawn at another scale: Windows display scaling, or a browser launched without CAPTURE_ARGS.`);
@@ -443,16 +452,16 @@ export async function startCapture(page, { width, height, quality = 92, personal
     // What was written and what was not, and, for a personal page, whether the cover held:
     // run it after stop(), before the page is closed. `ok` is false if the cover is not whole
     // in the current document now, if it broke at any moment of the recording (`broken`
-    // says when and how; nothing from then was written), or if frames were dropped for want
-    // of an answer.
+    // says when and how; nothing from then was written), if a navigation is still waiting for
+    // its new page to answer (`waiting`), or if frames were dropped for want of an answer.
     async check() {
-      const now = cover ? await page.evaluate(() => /** @type {any} */ (window).__clipCover?.faults() ?? ['no cover in this document']).catch(() => ['the page did not answer']) : [];
+      const now = cover ? ((await answer(() => /** @type {any} */ (window).__clipCover?.faults() ?? ['no cover in this document'])) ?? ['the page did not answer']) : [];
       // The breaks the page told as it found them, with those its answers gave: one told by
       // a document that was gone before it could answer is here too.
       const told = (cover?.reports || []).filter((r) => r.at >= started && !broken.some((b) => r.at >= b.from && r.at <= b.to));
       const all = [...broken.map((b) => ({ ...b })), ...told.map((r) => ({ from: r.at, to: r.at, at: r.at, reasons: [...r.reasons] }))].sort((a, b) => a.at - b.at);
-      const ok = !personal || (now.length === 0 && all.length === 0 && lost.overflow === 0 && lost.unconfirmed === 0);
-      return { frames: frames.length, early, dropped: { ...dropped }, lost: { ...lost }, navigations: gaps.length, covered: now.length === 0, faults: now, broken: all, ok };
+      const ok = !personal || (now.length === 0 && all.length === 0 && !gap && lost.overflow === 0 && lost.unconfirmed === 0);
+      return { frames: frames.length, early, dropped: { ...dropped }, lost: { ...lost }, navigations: gaps.length, waiting: !!gap, covered: now.length === 0, faults: now, broken: all, ok };
     },
     // Stop the screencast if a throw left it running, and delete the frames. `keep` (for
     // CLIP_DEBUG) is refused for a personal capture.

@@ -280,7 +280,7 @@ section('a personal page in Chrome: nothing is written until the page vouches th
       try {
         await page.waitForTimeout(300);
         marks = (await act(page)) || {};
-        frames = await capture.stop();
+        frames = await Promise.race([capture.stop(), new Promise((_, fail) => setTimeout(() => fail(new Error('stop() hung')), 8000))]);
       } catch (err) {
         thrown = err;
       }
@@ -367,6 +367,18 @@ section('a personal page in Chrome: nothing is written until the page vouches th
         const seen = await sharpest(run.frames, { tip: { x: 40, y: 40, width: 170, height: 26 }, ...(await where(run.page, ['#plain'])) });
         check('a popover hidden from the events, then a navigation: no written frame shows what it covered', run.frames.length > 0 && seen.tip < 60, JSON.stringify({ frames: run.frames.length, ...seen }));
         check('  check() still says something went above the boxes, though the page that saw it is gone', run.report?.ok === false && run.report.broken.some((b) => b.reasons.includes('something went above the boxes')), JSON.stringify(run.report));
+        await done(run);
+      }
+      {
+        // A navigation whose new page never answers (its script never lets go): the gap must
+        // not close by itself, nothing from it is written, and stop() says so.
+        pages['/stuck'] = body('<script>for (;;) {}</script>');
+        const run = await record('/a', async (page) => {
+          await page.goto(`${base}/stuck`, { waitUntil: 'commit' });
+          await page.waitForTimeout(800);
+        });
+        check('a navigation whose new page never answers: stop() throws, plainly', /never answered for its cover/.test(run.thrown?.message || ''), run.thrown?.message || 'no throw');
+        check('  and check() says a navigation is still waiting', run.report?.ok === false && run.report.waiting === true, JSON.stringify(run.report));
         await done(run);
       }
       {
