@@ -2230,33 +2230,73 @@ section('the getting-started guide says only what is true');
     check('the key step plays them (muted, looping, inline, poster first) and no longer draws', /\/onboarding\/keys\/\$\{/.test(keysSource) && /muted/.test(keysSource) && /loop/.test(keysSource) && /playsinline/.test(keysSource) && /poster=/.test(keysSource) && !/function picture\(/.test(keysSource));
   }
 
-  /**
-   * Every step has its clip and its still, in both languages, small enough to
-   * load on a phone (`npm run onboarding:record` makes them). A missing clip
-   * only hides the frame — the text says everything — so nothing else would
-   * notice one going missing.
-   */
-  const MAX_CLIP = 600 * 1024;
-  const MAX_ALL = 8 * 1024 * 1024;
-  let total = 0;
-  for (const lang of ['vi', 'en']) {
-    // Steps 2 and 3 are done in the guide itself rather than watched (owner, 2026-11-06).
-    for (const step of [1, 4, 5, 6, 7]) {
-      const clip = new URL(`../public/onboarding/${lang}/step-${step}.webm`, import.meta.url);
-      const still = new URL(`../public/onboarding/${lang}/step-${step}.jpg`, import.meta.url);
-      const video = fs.existsSync(clip) ? fs.readFileSync(clip) : null;
-      const picture = fs.existsSync(still) ? fs.readFileSync(still) : null;
-      total += (video?.length || 0) + (picture?.length || 0);
-      // WebM starts with the EBML magic number; a JPEG with FF D8.
-      check(
-        `${lang} step ${step}: a WebM clip under 600 KB`,
-        !!video && video.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && video.length <= MAX_CLIP,
-        video ? `${Math.round(video.length / 1024)} KB` : 'missing',
-      );
-      check(`${lang} step ${step}: and its still frame`, !!picture && picture[0] === 0xff && picture[1] === 0xd8, picture ? `${Math.round(picture.length / 1024)} KB` : 'missing');
+  // The guide's clips (1.36.0): recorded at 2×, paced, and encoded as H.264 MP4, which
+  // plays on iOS Safari too, at a quality rather than under a byte cap (npm run
+  // onboarding:record). Read from the files themselves (scripts/clip-pacing.mjs), so no
+  // ffprobe is needed. A missing clip only hides the frame (the words say everything), so
+  // nothing else would notice one going missing.
+  {
+    const nodePath = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const { mp4Facts, jpegSize } = await import('../scripts/clip-pacing.mjs');
+    const text = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
+    const css = text('../public/css/app.css');
+    const guideSource = text('../public/js/onboarding.js');
+    const keysSource = text('../public/js/onboarding-keys.js');
+    const gallerySource = text('../public/js/gallery.js');
+    const recorder = text('../scripts/record-onboarding.mjs');
+    // The widest each is shown at, in CSS pixels: the guide's frame, and the key step's column.
+    const shownAt = Number(/--onb-clip-max:\s*(\d+)px/.exec(css)?.[1] || 0);
+    const keysAt = Number(/\.onbk__how\s*\{[^}]*minmax\(0,\s*(\d+)px\)\s*;/.exec(css)?.[1] || 0);
+    // Below this, a clip has been starved (the 600 KB cap made them about 300 kb/s and
+    // blurred their text); a sharp 1440×900 screen clip at CRF 20 runs 0.6 to 1.5 Mb/s.
+    const MIN_KBPS = 400;
+    check('the widest a clip is shown is set where the layout uses it: 720 px in the guide, 380 in the key step', shownAt === 720 && keysAt === 380 && /var\(--onb-clip-max\)/.test(css), `${shownAt} / ${keysAt}`);
+
+    // Which clip each watched step plays, named for what it shows, and the recorder's scenes.
+    const clips = Object.fromEntries([...(/const CLIPS = \{([^}]*)\}/.exec(guideSource)?.[1] || '').matchAll(/(\d+): '([a-z-]+)'/g)].map((m) => [m[1], m[2]]));
+    const scenes = Object.fromEntries([...recorder.matchAll(/^ {2}'?([a-z-]+)'?: \{\r?\n {4}step: (\d+),/gm)].map((m) => [m[2], m[1]]));
+    check('the guide plays a clip on steps 1, 4, 5, 6 and 7, each named for what it shows', JSON.stringify(clips) === JSON.stringify({ 1: 'search', 4: 'computer', 5: 'autonomy', 6: 'automations', 7: 'first-task' }), JSON.stringify(clips));
+    check('  and the recorder records exactly those scenes, for those steps', JSON.stringify(scenes) === JSON.stringify(clips), JSON.stringify(scenes));
+
+    const root = new URL('../public/onboarding/', import.meta.url);
+    const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(nodePath.join(dir, e.name)) : [nodePath.join(dir, e.name)]));
+    const files = walk(fileURLToPath(root)).map((p) => nodePath.relative(fileURLToPath(root), p).replace(/\\/g, '/'));
+    for (const lang of ['vi', 'en']) {
+      for (const name of Object.values(clips)) {
+        check(`${lang}/${name}: its clip and its still frame are there`, files.includes(`${lang}/${name}.mp4`) && files.includes(`${lang}/${name}.jpg`));
+      }
+      const left = files.filter((p) => p.startsWith(`${lang}/`) && !Object.values(clips).some((name) => p === `${lang}/${name}.mp4` || p === `${lang}/${name}.jpg`));
+      check(`${lang}: nothing else is kept there (the old WebM step clips are gone)`, left.length === 0, left.join(' '));
     }
+    // The provider key clips are WebM until they are recorded again as MP4 (scripts/record-keys.mjs);
+    // nowhere else is a WebM kept.
+    const webm = files.filter((p) => p.endsWith('.webm'));
+    check('no WebM clip outside the key step\'s, which wait to be recorded again', webm.every((p) => /^keys\/[a-z]+\.webm$/.test(p)), webm.join(' '));
+    for (const clip of files.filter((p) => p.endsWith('.mp4'))) {
+      const facts = mp4Facts(fs.readFileSync(new URL(clip, root)));
+      const wide = clip.startsWith('keys/') ? keysAt : shownAt;
+      const still = files.includes(clip.replace(/\.mp4$/, '.jpg')) ? jpegSize(fs.readFileSync(new URL(clip.replace(/\.mp4$/, '.jpg'), root))) : null;
+      check(
+        `${clip}: H.264, yuv420p, +faststart`,
+        facts.codec === 'avc1' && facts.chroma === '4:2:0' && facts.bitDepth === 8 && facts.faststart,
+        `${facts.codec} ${facts.chroma} ${facts.bitDepth}-bit, ${facts.boxes.join(' ')}`,
+      );
+      check(
+        `  at least twice as wide as it is shown (${wide} px), above ${MIN_KBPS} kb/s, its still frame its size`,
+        facts.width >= 2 * wide && facts.bitrate >= MIN_KBPS * 1000 && still?.width === facts.width && still?.height === facts.height,
+        `${facts.width}×${facts.height}, ${Math.round(facts.bitrate / 1000)} kb/s, ${facts.duration.toFixed(1)} s, ${(facts.bytes / 1048576).toFixed(2)} MB; still ${still ? `${still.width}×${still.height}` : 'missing'}`,
+      );
+    }
+
+    // The players list MP4, and a press opens the clip full size, with its controls.
+    check('the guide\'s <video> plays the MP4, muted, looping and inline, its still frame first', /video\.src = `\$\{clip\}\.mp4`/.test(guideSource) && /video\.poster = `\$\{clip\}\.jpg`/.test(guideSource) && !/\.webm/.test(guideSource) && /id="onb-video" muted loop playsinline/.test(text('../public/index.html')));
+    check('the key step\'s <video> lists the MP4 first, the WebM after it', /<source src="\$\{base\}\.mp4" type="video\/mp4" \/><source src="\$\{base\}\.webm" type="video\/webm" \/>/.test(keysSource));
+    check('a press on either clip, or its full-size button, opens it in the lightbox', /video\.addEventListener\('click', enlarge\)/.test(guideSource) && /full\.addEventListener\('click', enlarge\)/.test(guideSource) && /openClip\(video, full,/.test(guideSource) && /video\.addEventListener\('click', enlarge\)/.test(keysSource) && /\[data-key-full\]'\)\?\.addEventListener\('click', enlarge\)/.test(keysSource));
+    check('  the lightbox shows it with the player\'s controls, over a modal dialog as a popover inside it', /<video class="gallery__video" controls playsinline/.test(gallerySource) && /export function openClip\(/.test(gallerySource) && /d\.matches\(':modal'\)/.test(gallerySource) && /box\.root\.showPopover\(\)/.test(gallerySource));
+    check('  and a key pressed there is the lightbox\'s, not the guide\'s', /target\.closest\?\.\('\.gallery'\)\) return;/.test(guideSource));
+    check('no caption under the guide\'s clip', !/<figcaption/.test(/<figure class="onb__media"[\s\S]*?<\/figure>/.exec(text('../public/index.html'))?.[0] || '<figcaption'));
   }
-  check('all the clips together stay under 8 MB', total <= MAX_ALL, `${Math.round(total / 1024)} KB`);
 }
 
 section('skills: uploaded and scanned, files carried and read back (owner, 2026-11-01)');

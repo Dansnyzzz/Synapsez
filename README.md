@@ -3003,18 +3003,24 @@ npm run gate                  # lint, hook tests, eval, type-check, npm test —
 npm run test:deploy           # just the Vercel paths
 npm run test:ui               # the real app in a real browser: layout, theme, filtering
 npm run test:ui-chat          # just the conversation screen's part of that, about a minute
-npm run onboarding:record     # re-record the getting-started guide's clips (vi + en)
+npm run onboarding:record     # re-record the getting-started guide's clips (vi + en; FFMPEG = a full ffmpeg)
 ```
 
-The getting-started guide has seven steps and shows a short clip on those that are watched rather than done (1, 4, 5, 6 and 7), in
-`public/onboarding/{vi,en}/step-N.webm` with a still frame beside each. The key step plays the real provider pages instead,
-recorded 2026-11-16 with everything personal blurred: `public/onboarding/keys/{openrouter,google,orcarouter}.webm`, one file for both languages. They are recorded from the
-app itself — a throwaway database, one demo account, headless Chrome — so re-record them after a
-change to anything they show (`npm run onboarding:record -- --step=6 --lang=vi` for one). The
-settings in them are operated for real; the conversations are sample turns drawn by the app's own
-renderer, with no model called, and the guide says so under every clip. Encoding uses the ffmpeg
-Playwright installs (`npx playwright-core install ffmpeg`), or the one `FFMPEG` names. Each clip must
-stay under 600 KB and all of them under 8 MB; `test/features` holds them to it.
+The getting-started guide has seven steps and shows a short clip on those that are watched rather than done (1, 4, 5, 6 and 7):
+`public/onboarding/{vi,en}/<scene>.mp4` with its still frame (`.jpg`), each scene named for what it shows: `search` (a web
+search, the answer citing it, a Word report), `computer` (Python draws a chart, the browser visits a shop), `autonomy` (the
+mode menu's five levels), `automations` (a scheduled task, then the Bot page) and `first-task` (a suggestion from the guide,
+sent). A press on a clip opens it full size in the lightbox. The key step plays the real provider pages instead, recorded
+2026-11-16 with everything personal blurred: `public/onboarding/keys/{openrouter,google,orcarouter}.webm`, one file for both
+languages, listed after an `.mp4` of the same name until they are recorded again. The step clips are recorded from the app
+itself — a throwaway database, one demo account, headless Chrome — so re-record them after a change to anything they show
+(`npm run onboarding:record -- --scene=automations --lang=vi` for one). The settings in them are operated for real; the
+conversations are sample turns drawn by the app's own renderer, with no model called. Chrome draws them at 2×, each clip is
+the 720×450 box of a 1024×640 window that its scene is about, and its key moments play at 1× while the rest runs at 4× with a
+small "4×" mark (`scripts/clip-pacing.mjs`, shared with the key clips). Encoding needs a full ffmpeg named by `FFMPEG` (one
+with libx264 and drawtext; Playwright's own makes VP8 only): H.264 MP4, yuv420p, +faststart, CRF 20, about 0.7–1.6 MB a clip.
+`test/features` reads each clip back and holds it to H.264, twice the width it is shown at, and a bitrate that is not
+starved; `test/clip-pacing` checks the pacing, and its encode check runs when `FFMPEG` is set (it says it was skipped if not).
 
 `npm test` runs every fast suite, one file per area. Six of them are worth knowing apart, and each
 has a script of its own:
