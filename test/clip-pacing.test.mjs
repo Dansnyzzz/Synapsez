@@ -325,6 +325,23 @@ section('a personal page in Chrome: nothing is written until the page vouches th
         await done(run);
       }
       {
+        // A site that fades its popovers in: its rules reach the boxes too (they are popovers),
+        // which would open at opacity 0 and take 0.6 s to show. The boxes keep their own style.
+        pages['/anim'] = body(
+          `<div id="tip" popover="manual" style="left:340px;top:120px;inset:auto;position:fixed;margin:0">a tip</div>
+          <script>setTimeout(() => document.getElementById('tip').showPopover(), 200)</script>`,
+          '<style>[popover]{opacity:0;transition:opacity .6s,display .6s allow-discrete,overlay .6s allow-discrete}:popover-open{opacity:1}@starting-style{:popover-open{opacity:0}}</style>',
+        );
+        const run = await record('/anim', async (page) => {
+          await page.waitForTimeout(800);
+          return { boxes: await page.evaluate(() => [...document.querySelectorAll('.clip-cover-box')].map((b) => getComputedStyle(b).opacity)) };
+        });
+        const seen = await sharpest(run.frames, await where(run.page, ['#k0', '#plain']));
+        check('a page that fades its popovers in: the boxes are whole at once, and every frame is written with the key under its box', run.frames.length > 10 && seen['#k0'] < 60 && run.marks.boxes?.every((o) => o === '1'), JSON.stringify({ frames: run.frames.length, ...seen, boxes: run.marks.boxes }));
+        check('  check() says the cover held throughout', run.report?.ok === true && run.report.broken.length === 0, JSON.stringify(run.report));
+        await done(run);
+      }
+      {
         // The page drops the adopted sheet mid-recording.
         const run = await record('/a', async (page) => {
           await page.evaluate(() => {

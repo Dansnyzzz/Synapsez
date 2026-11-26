@@ -101,11 +101,48 @@ const COVER = ({ blur, rects, radius }) => {
   let under = new Set();
   let ready = false;
   const topLayer = () => [...document.querySelectorAll('dialog:modal, :popover-open, :fullscreen')].filter((el) => !boxes.includes(/** @type {any} */ (el)));
+  // A box's whole look, pinned on the element itself with !important: a page's rules reach it
+  // too (it is a popover, and a site may fade its popovers in from opacity 0, measured at
+  // 0.004 when the box opened), and an inline !important wins over every rule of theirs. With
+  // no transition or animation of its own, @starting-style and keyframes do nothing to it.
+  const pin = (div, box) => {
+    const look = {
+      position: 'fixed',
+      inset: 'auto',
+      left: `${box.x}px`,
+      top: `${box.y}px`,
+      width: `${box.width}px`,
+      height: `${box.height}px`,
+      margin: '0',
+      padding: '0',
+      border: '0',
+      'box-sizing': 'border-box',
+      overflow: 'hidden',
+      'pointer-events': 'none',
+      opacity: '1',
+      visibility: 'visible',
+      display: 'block',
+      transform: 'none',
+      translate: 'none',
+      scale: 'none',
+      rotate: 'none',
+      'clip-path': 'none',
+      filter: 'none',
+      'mix-blend-mode': 'normal',
+      transition: 'none',
+      animation: 'none',
+      'content-visibility': 'visible',
+      background: 'rgb(128 128 128 / .35)',
+      'backdrop-filter': `blur(${radius}px)`,
+      '-webkit-backdrop-filter': `blur(${radius}px)`,
+    };
+    for (const [name, value] of Object.entries(look)) div.style.setProperty(name, value, 'important');
+  };
   const make = (box) => {
     const div = document.createElement('div');
     div.className = 'clip-cover-box';
     div.setAttribute('popover', 'manual');
-    Object.assign(div.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+    pin(div, box);
     return div;
   };
   const raise = () => {
@@ -155,7 +192,7 @@ const COVER = ({ blur, rects, radius }) => {
     rects.forEach((box, i) => {
       if (!boxes[i]) boxes[i] = make(box);
       if (!boxes[i].isConnected) document.documentElement.append(boxes[i]);
-      Object.assign(boxes[i].style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+      pin(boxes[i], box);
     });
     raise();
   };
