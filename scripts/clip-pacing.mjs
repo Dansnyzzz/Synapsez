@@ -313,9 +313,10 @@ export async function coverPage(page, { blur = [], rects = [], radius = 18 } = {
 // no frame reaches the disk until the page has vouched that the cover held at its moment:
 // frames wait in memory; every 100 ms the page is asked, and those the answer covers are
 // written, or, when it says the cover broke, dropped. A navigation's frames wait for the new
-// document's first answer; frames from before it are dropped. At most `holdFrames` wait (a
-// frame is about half a megabyte): past that the oldest is dropped, and counted.
-export async function startCapture(page, { width, height, quality = 92, personal = false, cover = null, dir = null, holdFrames = 240 }) {
+// document's first answer; frames from before it are dropped, and so are those for
+// `settleMs` after a break. At most `holdFrames` wait (a frame is about half a megabyte):
+// past that the oldest is dropped, and counted.
+export async function startCapture(page, { width, height, quality = 92, personal = false, cover = null, dir = null, holdFrames = 240, settleMs = 150 }) {
   if (personal && !(cover?.at > 0)) {
     throw new Error('This page shows personal data: cover it first (coverPage), then start the capture, so that no unblurred frame is ever written.');
   }
@@ -358,12 +359,20 @@ export async function startCapture(page, { width, height, quality = 92, personal
     : {};
   for (const [name, fn] of Object.entries(listeners)) page.on(name, fn);
   const pending = [];
+  // A frame is drawn from what the page had a little before the moment it carries: the
+  // frames just after a break was put right can still show it (measured: one frame with the
+  // email sharp, stamped after the answer that found the sheet dropped). So the frames for
+  // settleMs after a broken answer are dropped as well.
+  let brokeUntil = -Infinity;
   const vouched = (answer) => {
     if (!answer?.ready) return;
-    if (!answer.held) broken.push({ from: answer.from, to: answer.to, at: answer.at, reasons: answer.reasons });
+    if (!answer.held) {
+      broken.push({ from: answer.from, to: answer.to, at: answer.at, reasons: answer.reasons });
+      brokeUntil = Math.max(brokeUntil, answer.to + settleMs);
+    }
     while (pending.length && pending[0].t <= answer.to) {
       const frame = pending.shift();
-      if (!answer.held) lost.broken += 1;
+      if (!answer.held || frame.t <= brokeUntil) lost.broken += 1;
       else if (frame.t < answer.from) lost.unvouched += 1;
       else write(frame);
     }
