@@ -534,6 +534,22 @@ section('what each router is actually sent');
     check('a request refused with markers and without: two requests, the second unmarked, and the refusal is said', never.caught.filter((c) => c.url).length === 2 && !JSON.stringify(never.caught[1]?.body ?? 'cache_control').includes('cache_control') && !never.done && never.caught.some((c) => /did not take this request/.test(c.error || '')), JSON.stringify(never.caught.map((c) => c.error || marksOf(c))));
     const [marksInnocent] = (await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-never' })).caught;
     check('  and the markers are not blamed: that model is still marked next time', marksOf(marksInnocent).length > 0);
+    // Review N-1: a 400 its provider reads for what it is (DOCS, orca_operations_errors.md, https://docs.orcarouter.ai/operations/errors:
+    // `prompt_blocked`, `sensitive_words_detected`, `guardrail_blocked` "Don't retry", `firewall_blocked`, `firewall_approval_pending`
+    // "A plain retry just re-holds"), or one about length, is the message's: never sent again without markers.
+    const refusedAs = (error) => () => new Response(JSON.stringify({ error }), { status: 400, headers: { 'content-type': 'application/json' } });
+    for (const [code, said] of [
+      ['prompt_blocked', /OrcaRouter declined this message: a content filter flagged it\./],
+      ['sensitive_words_detected', /OrcaRouter declined this message: a content filter flagged it\./],
+      ['guardrail_blocked', /A rule set on the OrcaRouter account blocked this message\./],
+      ['firewall_blocked', /A rule set on the OrcaRouter account blocked this message\./],
+      ['firewall_approval_pending', /A rule set on the OrcaRouter account blocked this message\./],
+    ]) {
+      const once = await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: `anthropic/claude-wire-${code}`, answer: refusedAs({ message: 'VENDOR-SAYS', type: 'invalid_request_error', code }) });
+      check(`a marked request refused ${code}: one request, and said as it is`, once.caught.filter((c) => c.url).length === 1 && once.caught.some((c) => said.test(c.error || '')), JSON.stringify(once.caught.map((c) => c.error || 'request')));
+    }
+    const long = await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-too-long', answer: refusedAs({ message: "This model's maximum context length is 200000 tokens. However, your messages resulted in 250000 tokens.", type: 'invalid_request_error', code: 'context_length_exceeded' }) });
+    check('  and one refused for its length: one request, said as too long', long.caught.filter((c) => c.url).length === 1 && long.caught.some((c) => /longer than this model takes on OrcaRouter/.test(c.error || '')), JSON.stringify(long.caught.map((c) => c.error || 'request')));
     const plainRouter = await sentTo('openrouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-or', answer: refusal });
     check('  OpenRouter\'s own marker is not taken off: one request, refused', plainRouter.caught.filter((c) => c.url).length === 1, String(plainRouter.caught.length));
   }

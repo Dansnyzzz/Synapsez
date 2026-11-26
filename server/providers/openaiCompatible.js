@@ -501,6 +501,18 @@ export function privacyParams({ router, privacy }) {
 /** OpenRouter's refusal when no endpoint for the model meets that policy. */
 export const DATA_POLICY_REFUSED = /matching your data policy|no endpoints? (?:found )?(?:that )?(?:match|meet)\w* (?:your )?(?:data|privacy|zdr)/i;
 
+// A refusal of the request for its length, in the words providers use: said by providers/index.js, and never a cause to resend below.
+export const TOO_LONG = /context[ _-]length|maximum context|context window|prompt is too long|too many (?:input )?tokens|string[ _]too[ _]long/i;
+
+// Whether a 400 names no cause its provider reads (registry.js `readsError`) and is not about length: only such a refusal may be the
+// cache markers', and is worth asking once more without them (review N-1). A message declined, blocked or held is the message, and
+// is never sent again.
+function unexplained(err, router) {
+  const said = err?.error && typeof err.error === 'object' ? err.error : {};
+  if (providerEntry(router)?.readsError(400, { error: said }, err?.headers ?? null)) return false;
+  return !TOO_LONG.test([err?.message, said.message].filter(Boolean).join(' '));
+}
+
 // The chunks of one reply, with a failure inside it thrown as one (Task 2c). The SDK (7.9.0) throws a chunk that carries
 // `error` itself, with no status, since the line had already said 200. What it lets through as any other chunk is an error
 // on the choice, and `finish_reason: "error"` with nothing beside it (OpenRouter's errors page, read 2026-11-24).
@@ -601,7 +613,7 @@ export async function* streamOpenAICompatible({
       if (attempt < 3 && refusedEffort(err) && stepDown(params)) continue;
       // Refused as asked, with cache markers in it: once more without them (review I-2). Remembered below if that answers; if it is
       // refused too, the markers were not the cause, and its refusal is the one said.
-      if (marked && !unmarked && Number(err?.status) === 400) {
+      if (marked && !unmarked && Number(err?.status) === 400 && unexplained(err, router)) {
         unmarked = true;
         params.messages = plain;
         delete (/** @type {any} */ (params)).prompt_cache_key;

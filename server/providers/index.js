@@ -1,5 +1,5 @@
 import { streamAnthropic } from './anthropic.js';
-import { streamOpenAICompatible, DATA_POLICY_REFUSED } from './openaiCompatible.js';
+import { streamOpenAICompatible, DATA_POLICY_REFUSED, TOO_LONG } from './openaiCompatible.js';
 import { streamGoogle } from './google.js';
 import { mayReceiveGoogleData, googleDataInScope } from '../googleData.js';
 import {
@@ -1251,7 +1251,6 @@ export async function* streamCompletion(opts) {
 // An error from a provider, as against one of this app's own or one that reached nobody: it carries a status, a body or the
 // headers of an answer, or came out of a stream.
 const fromProvider = (failure) => !!(failure?.status || failure?.inStream || failure?.error || failure?.headers || failure?.response);
-const TOO_LONG = /context[ _-]length|maximum context|context window|prompt is too long|too many (?:input )?tokens|string[ _]too[ _]long/i;
 
 // Said in this app's words, with the provider's own kept on it for what reads them — whether the model is gone (modelRetirement.js),
 // the data policy — and for nobody to be shown: `cause` is in no message and no JSON. They go to the server's log and nowhere else,
