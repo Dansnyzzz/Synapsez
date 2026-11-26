@@ -685,40 +685,53 @@ export async function startCapture(page, { width, height, quality = 92, personal
     }
     settle();
   };
-  if (personal) {
-    cover.listeners?.add(told);
-    // The first epoch, drawn before the first frame is taken, so the recording starts with it.
-    await ask();
-    await answer(() => new Promise((done) => window.requestAnimationFrame(() => window.requestAnimationFrame(done))));
+  // A throw before the capture is handed back (the screencast refusing to start, a page closed
+  // under it) leaves nothing behind: no one could discard it.
+  let timer = null;
+  try {
+    if (personal) {
+      cover.listeners?.add(told);
+      // The first epoch, drawn before the first frame is taken, so the recording starts with it.
+      await ask();
+      await answer(() => new Promise((done) => window.requestAnimationFrame(() => window.requestAnimationFrame(done))));
+    }
+    timer = personal && Number.isFinite(askMs) ? setInterval(ask, askMs) : null;
+    await page.screencast.start({
+      size: { width, height },
+      quality,
+      onFrame: ({ data, timestamp }) => {
+        if (cover && timestamp < cover.at) {
+          early += 1;
+          return;
+        }
+        const drawn = jpegSize(data);
+        if (drawn && (drawn.width !== width || drawn.height !== height)) {
+          const size = `${drawn.width}×${drawn.height}`;
+          dropped[size] = (dropped[size] || 0) + 1;
+          return;
+        }
+        if (!personal) return write({ t: timestamp, data });
+        if (finished) return;
+        seen += 1;
+        const count = readTick(data);
+        if (count === 0) lose({ t: timestamp }, 'unvouched');
+        else if (count === null || !byCount.has(count)) lose({ t: timestamp }, 'unmarked');
+        else {
+          pending.push({ t: timestamp, data, epoch: byCount.get(count) });
+          if (pending.length > holdFrames) lose(pending.shift(), 'overflow');
+          settle();
+        }
+      },
+    });
+  } catch (err) {
+    running = false;
+    finished = true;
+    clearInterval(timer);
+    cover?.listeners?.delete(told);
+    for (const [name, fn] of Object.entries(listeners)) page.off(name, fn);
+    fs.rmSync(folder, { recursive: true, force: true });
+    throw err;
   }
-  const timer = personal && Number.isFinite(askMs) ? setInterval(ask, askMs) : null;
-  await page.screencast.start({
-    size: { width, height },
-    quality,
-    onFrame: ({ data, timestamp }) => {
-      if (cover && timestamp < cover.at) {
-        early += 1;
-        return;
-      }
-      const drawn = jpegSize(data);
-      if (drawn && (drawn.width !== width || drawn.height !== height)) {
-        const size = `${drawn.width}×${drawn.height}`;
-        dropped[size] = (dropped[size] || 0) + 1;
-        return;
-      }
-      if (!personal) return write({ t: timestamp, data });
-      if (finished) return;
-      seen += 1;
-      const count = readTick(data);
-      if (count === 0) lose({ t: timestamp }, 'unvouched');
-      else if (count === null || !byCount.has(count)) lose({ t: timestamp }, 'unmarked');
-      else {
-        pending.push({ t: timestamp, data, epoch: byCount.get(count) });
-        if (pending.length > holdFrames) lose(pending.shift(), 'overflow');
-        settle();
-      }
-    },
-  });
   const halt = async () => {
     if (!running) return;
     running = false;

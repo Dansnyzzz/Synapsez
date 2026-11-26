@@ -319,6 +319,22 @@ section('capture: a personal page is covered first, and a frame is written only 
       const report = await capture.check();
       check('at most holdFrames wait: past that the oldest is dropped, counted, and the recording fails', kept.length === 3 && report.lost.overflow === 2 && report.ok === false, JSON.stringify(report));
     }
+    {
+      const page = fakePage();
+      page.screencast.start = async () => {
+        throw new Error('Screencast is already started');
+      };
+      let said = '';
+      const before = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('clip-frames-')));
+      try {
+        await startCapture(page, { ...size, personal: true, cover: fakeCover() });
+      } catch (err) {
+        said = err.message;
+      }
+      const left = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('clip-frames-') && !before.has(n));
+      check('a capture that cannot start throws, and leaves no folder of frames behind', /already started/.test(said) && left.length === 0, `${said} · ${left.join(' ')}`);
+    }
+
     const plain = fakePage();
     const kept2 = await start(plain, size);
     plain.send([frame(10, null), frame(20, null)]);
