@@ -80,6 +80,9 @@ const COVER = ({ blur, rects, radius }) => {
   if (Object.getOwnPropertyDescriptor(w, '__clipCover')) return;
   // Taken before the page's own scripts run, so a page that replaces them changes nothing here.
   const now = Date.now.bind(Date);
+  // Each break is told to the recorder as it is found, through a binding coverPage set up, so
+  // it is known even if the document is gone before it is next asked to vouch.
+  const tell = typeof w.__clipCoverReport === 'function' ? w.__clipCoverReport : () => {};
   const computed = w.getComputedStyle.bind(w);
   const css = blur.length ? `${blur.join(',')}{filter:blur(${radius}px)!important}` : '';
   const sheet = new CSSStyleSheet();
@@ -204,6 +207,11 @@ const COVER = ({ blur, rects, radius }) => {
     if (!found.length) return;
     broke ||= { at: now(), reasons: new Set() };
     for (const reason of found) broke.reasons.add(reason);
+    try {
+      tell({ at: now(), reasons: found });
+    } catch {
+      /* the binding is the recorder's; a page that broke it is still caught at the next vouch */
+    }
     restore();
   };
   // Whether the cover held from the last vouch until now. Not ready: no answer.
@@ -284,10 +292,14 @@ export async function coverPage(page, { blur = [], rects = [], radius = 18 } = {
   if (covered.has(page)) throw new Error('This page is already covered: one cover per page, so pass every selector and rectangle the recording needs to one coverPage call.');
   covered.add(page);
   const args = { blur, rects, radius };
+  const reports = [];
+  await page.exposeFunction('__clipCoverReport', (report) => {
+    reports.push(report);
+  });
   await page.addInitScript(COVER, args);
   await page.evaluate(COVER, args);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  return { at: Date.now(), blur, rects };
+  return { at: Date.now(), blur, rects, reports };
 }
 
 // Start keeping every frame the page draws, as JPEG files with the time each was drawn.
@@ -314,6 +326,7 @@ export async function startCapture(page, { width, height, quality = 92, personal
   const lost = { unvouched: 0, broken: 0, overflow: 0, unconfirmed: 0 };
   const broken = [];
   let early = 0;
+  const started = Date.now();
   let running = true;
   const write = (frame) => {
     const file = path.join(folder, `${String(frames.length).padStart(6, '0')}.jpg`);
@@ -425,8 +438,12 @@ export async function startCapture(page, { width, height, quality = 92, personal
     // of an answer.
     async check() {
       const now = cover ? await page.evaluate(() => /** @type {any} */ (window).__clipCover?.faults() ?? ['no cover in this document']).catch(() => ['the page did not answer']) : [];
-      const ok = !personal || (now.length === 0 && broken.length === 0 && lost.overflow === 0 && lost.unconfirmed === 0);
-      return { frames: frames.length, early, dropped: { ...dropped }, lost: { ...lost }, navigations: gaps.length, covered: now.length === 0, faults: now, broken: broken.map((b) => ({ ...b })), ok };
+      // The breaks the page told as it found them, with those its answers gave: one told by
+      // a document that was gone before it could answer is here too.
+      const told = (cover?.reports || []).filter((r) => r.at >= started && !broken.some((b) => r.at >= b.from && r.at <= b.to));
+      const all = [...broken.map((b) => ({ ...b })), ...told.map((r) => ({ from: r.at, to: r.at, at: r.at, reasons: [...r.reasons] }))].sort((a, b) => a.at - b.at);
+      const ok = !personal || (now.length === 0 && all.length === 0 && lost.overflow === 0 && lost.unconfirmed === 0);
+      return { frames: frames.length, early, dropped: { ...dropped }, lost: { ...lost }, navigations: gaps.length, covered: now.length === 0, faults: now, broken: all, ok };
     },
     // Stop the screencast if a throw left it running, and delete the frames. `keep` (for
     // CLIP_DEBUG) is refused for a personal capture.

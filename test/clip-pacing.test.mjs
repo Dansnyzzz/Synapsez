@@ -342,6 +342,34 @@ section('a personal page in Chrome: nothing is written until the page vouches th
         await done(run);
       }
       {
+        // A popover the page hides from the events goes above the boxes, and the page navigates
+        // away 60 ms later: the break must still be told, not lost with the document.
+        const run = await record('/b', async (page) => {
+          await page.waitForSelector('#d[open]');
+          await page.waitForTimeout(200);
+          await page.evaluate(() => {
+            window.addEventListener('beforetoggle', (event) => event.stopImmediatePropagation(), true);
+            const tip = document.createElement('div');
+            tip.setAttribute('popover', 'manual');
+            tip.id = 'hidden-tip';
+            tip.textContent = 'rc_live_HIDDEN';
+            tip.style.cssText = 'position:fixed;inset:auto;left:40px;top:40px;margin:0;font:bold 22px Arial;background:#fff';
+            // Inside the open modal dialog: outside it, the page is inert and could not show it.
+            document.getElementById('d').append(tip);
+            tip.showPopover();
+            setTimeout(() => {
+              location.href = '/a';
+            }, 60);
+          });
+          await page.waitForURL('**/a');
+          await page.waitForTimeout(500);
+        });
+        const seen = await sharpest(run.frames, { tip: { x: 40, y: 40, width: 170, height: 26 }, ...(await where(run.page, ['#plain'])) });
+        check('a popover hidden from the events, then a navigation: no written frame shows what it covered', run.frames.length > 0 && seen.tip < 60, JSON.stringify({ frames: run.frames.length, ...seen }));
+        check('  check() still says something went above the boxes, though the page that saw it is gone', run.report?.ok === false && run.report.broken.some((b) => b.reasons.includes('something went above the boxes')), JSON.stringify(run.report));
+        await done(run);
+      }
+      {
         // The page drops the adopted sheet mid-recording.
         const run = await record('/a', async (page) => {
           await page.evaluate(() => {
