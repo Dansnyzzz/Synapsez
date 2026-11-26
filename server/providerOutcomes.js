@@ -64,7 +64,9 @@ export async function learnGeminiQuota(userId, key, failure, now = new Date()) {
   const meta = {};
   if (quota?.perDay && quota.freeTier) meta.freePerDay = quota.perDay;
   if (Object.keys(minute).length) {
-    // Beside what earlier refusals said of the key's other models, each with the day Google said it.
+    // Beside what earlier refusals said of the key's other models, each with the day Google said it. Two refusals at once may both
+    // read before either writes, and one figure is then lost (review, item 7). Left so: it is drawn on the Usage page alone, which
+    // then shows the typed figure with the day it was read, nothing chooses a model or a wait by it, and the next refusal states it again.
     const held = (await keyEntries(userId, 'google').catch(() => [])).find((entry) => entry.key === key)?.freeMinute || {};
     const at = now.toISOString();
     // Each figure with the day it was said: the requests' and the tokens' come in refusals of their own (review, item 3).
