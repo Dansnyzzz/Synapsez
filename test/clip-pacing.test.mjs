@@ -9,7 +9,7 @@
 // The encode needs an ffmpeg that can make H.264 (Playwright's own cannot: it has VP8 and
 // PNG only). It is found as the recorder finds it, FFMPEG first; with none, that part says
 // it was skipped and why, and the other checks still run.
-/* global createImageBitmap, OffscreenCanvas */
+/* global createImageBitmap, OffscreenCanvas, MessageChannel */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,7 +26,6 @@ const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
 const at = (segments, t) => segments.find((s) => s.from <= t && t < s.to);
 const show = (segments) => segments.map((s) => `${Math.round(s.from)}-${Math.round(s.to)}@${+s.speed.toFixed(2)}`).join(' ');
 const shown = (stretches) => stretches.map(([a, b]) => (b - a).toFixed(2)).join(' ');
-
 // A baseline JPEG, one grey channel, 8 pixels tall: one flat 8×8 block per grey given (DC only,
 // quantised by 1, so its mean is exact), the blocks `rough` names with one more coefficient (not
 // flat), as SOF2 (progressive) when asked. Enough to give readTick a frame without a browser.
@@ -168,13 +167,18 @@ section('the tick: which picture of the page a frame shows, read from the frame 
   check('  nor a progressive JPEG, one cut short inside its picture, or something that is not a JPEG', readTick(jpegOf([...greys, 255], { progressive: true })) === null && readTick(whole.subarray(0, whole.length - 8)) === null && readTick(Buffer.from('not a picture')) === null);
 }
 
-section('capture: a personal page is covered first, and its frames are never kept');
+section('capture: a personal page is covered first, and a frame is written only once its epoch is answered as held');
 {
-  // A page that is only a screencast, sending the frames it is given.
-  const fakePage = (sent) => {
+  // A page that is only a screencast and the cover's answers: each ask closes the epoch shown
+  // (held, unless `broke` names it) and shows the one it is given; an answer `lose` names never
+  // arrives; from `newPageAt` on, a new page answers, which never had the epochs before it.
+  const fakePage = ({ broke = [], lose = [], newPageAt = Infinity } = {}) => {
     let onFrame = null;
+    let shown = 0;
+    let closed = [];
     const page = {
       stopped: 0,
+      asked: [],
       screencast: {
         start: async (options) => {
           onFrame = options.onFrame;
@@ -183,69 +187,189 @@ section('capture: a personal page is covered first, and its frames are never kep
           page.stopped += 1;
         },
       },
-      // The page's cover: it vouches for every moment, and finds nothing wrong now.
-      evaluate: async (fn) => (/vouch/.test(String(fn)) ? { ready: true, held: true, from: 0, to: Number.MAX_SAFE_INTEGER } : []),
+      evaluate: async (fn, arg) => {
+        const source = String(fn);
+        if (/vouch/.test(source)) {
+          page.asked.push(arg.epoch);
+          if (arg.epoch === newPageAt) {
+            shown = 0;
+            closed = [];
+          }
+          if (shown) closed.push(broke.includes(shown) ? { epoch: shown, held: false, from: shown * 100, to: shown * 100 + 100, at: shown * 100 + 50, reasons: ['a test break'] } : { epoch: shown, held: true, from: shown * 100, to: shown * 100 + 100 });
+          shown = arg.epoch;
+          if (lose.includes(arg.epoch)) throw new Error('the answer was lost');
+          return { ready: true, doc: 'd', verdicts: closed.filter((v) => v.epoch > arg.known) };
+        }
+        if (/faults/.test(source)) return [];
+        return undefined;
+      },
       on: () => {},
       off: () => {},
       mainFrame: () => ({}),
-      send: () => sent.forEach((frame) => onFrame(frame)),
+      send: (list) => list.forEach((shot) => onFrame(shot)),
     };
     return page;
   };
-  const frame = (t, width = 64, height = 40) => ({ timestamp: t, data: Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 255, width >> 8, width & 255, 0x03, ...Array(12).fill(0)]) });
-
-  let refused = '';
+  const fakeCover = () => ({ at: 1000, blur: ['.email'], rects: [], reports: [], listeners: new Set(), counter: { given: 0 } });
+  // What the page tells the recorder through the binding, and a moment for it to answer.
+  const tell = async (cover, report) => {
+    for (const fn of cover.listeners) fn(report);
+    await new Promise((r) => setTimeout(r, 20));
+  };
+  // A frame showing the tick of an epoch (or `null`: no tick at all), 72×8 pixels.
+  const frame = (t, epoch, { width = 72 } = {}) => ({ timestamp: t, data: jpegOf([...(epoch == null ? Array(8).fill(255) : tickGreys(tickOf(epoch))), ...Array(width / 8 - 8).fill(255)]) });
+  const size = { width: 72, height: 8, askMs: Infinity };
+  const made = [];
+  const start = async (page, options) => {
+    const capture = await startCapture(page, options);
+    made.push(capture);
+    return capture;
+  };
   try {
-    await startCapture(fakePage([]), { width: 64, height: 40, personal: true });
-  } catch (err) {
-    refused = err.message;
+    let refused = '';
+    try {
+      await start(fakePage(), { ...size, personal: true });
+    } catch (err) {
+      refused = err.message;
+    }
+    check('a personal capture will not start until the page is covered', /cover it first \(coverPage\)/.test(refused), refused);
+
+    {
+      const page = fakePage();
+      const capture = await start(page, { ...size, personal: true, cover: fakeCover() });
+      page.send([frame(990, 1), frame(1010, 1), frame(1020, 1, { width: 80 }), frame(1050, 1)]);
+      const before = (await capture.check()).frames;
+      const kept = await capture.stop();
+      const report = await capture.check();
+      check('a frame waits in memory until its epoch is answered: none is written before', before === 0 && page.asked[0] === 1, `${before} written before the answer`);
+      check('  then those whose epoch held are written, and check() says it held', kept.length === 2 && kept.every((f) => f.t >= 1000) && fs.readdirSync(capture.dir).length === 2 && report.ok === true && report.written === 1, JSON.stringify(report));
+      check('  a frame drawn before the cover is dropped, never written', report.early === 1, JSON.stringify(report));
+      check('  a frame of another size is dropped and counted by its size', report.dropped['80×8'] === 1, JSON.stringify(report.dropped));
+      check('  discard deletes them, and keep is refused for a personal capture', (await capture.discard({ keep: true })) === true && !fs.existsSync(capture.dir));
+    }
+    {
+      const page = fakePage({ broke: [1] });
+      const capture = await start(page, { ...size, personal: true, cover: fakeCover() });
+      page.send([frame(1010, 1), frame(1020, 1)]);
+      const kept = await capture.stop();
+      const report = await capture.check();
+      check('a frame of an epoch the cover broke in is never written, and check() says what broke', kept.length === 0 && report.lost.broken === 2 && report.ok === false && report.broken.some((b) => b.reasons.includes('a test break')), JSON.stringify(report));
+    }
+    {
+      // The answer that closes epoch 1 is lost; the next one gives its verdict again.
+      const cover = fakeCover();
+      const page = fakePage({ lose: [2] });
+      const capture = await start(page, { ...size, personal: true, cover });
+      page.send([frame(1010, 1), frame(1020, 1)]);
+      await tell(cover, { hello: true, top: true });
+      const between = (await capture.check()).frames;
+      const kept = await capture.stop();
+      const report = await capture.check();
+      check('an answer lost on its way is given again with the next: its frames are written then, not lost', page.asked.join() === '1,2,3' && between === 0 && kept.length === 2 && report.ok === true, JSON.stringify({ asked: page.asked, between, report }));
+    }
+    {
+      // Frames that arrive after their epoch was answered (the browser is late with them).
+      const cover = fakeCover();
+      const page = fakePage();
+      const capture = await start(page, { ...size, personal: true, cover });
+      page.send([frame(1010, 1)]);
+      await tell(cover, { hello: true, top: true });
+      page.send([frame(1030, 1), frame(1040, 2)]);
+      const late = (await capture.check()).frames;
+      const kept = await capture.stop();
+      check('a frame that comes after its epoch was answered is judged by that answer, at once: no stutter', late === 2 && kept.length === 3, `${late} written at once, ${kept.length} in all`);
+    }
+    {
+      // A break the page tells through the binding, in an epoch it later answers for as held.
+      const cover = fakeCover();
+      const page = fakePage();
+      const capture = await start(page, { ...size, personal: true, cover });
+      page.send([frame(1010, 1), frame(1020, 1)]);
+      await tell(cover, { top: true, epoch: 1, at: 1015, since: 1005, reasons: ['told by the page'] });
+      page.send([frame(1030, 1)]);
+      const kept = await capture.stop();
+      const report = await capture.check();
+      check("a break told through the binding drops its epoch's frames, whatever the answer says later", kept.length === 0 && report.lost.broken === 3, JSON.stringify(report));
+    }
+    {
+      // Epoch 1's page goes away before answering for it; the new page answers for epoch 2.
+      const cover = fakeCover();
+      const page = fakePage({ newPageAt: 2 });
+      const capture = await start(page, { ...size, personal: true, cover });
+      page.send([frame(1010, 1), frame(1020, 1)]);
+      await tell(cover, { hello: true, top: true });
+      page.send([frame(1030, 2)]);
+      const kept = await capture.stop();
+      const report = await capture.check();
+      check('the frames of a page that went away before answering are dropped once a later epoch is answered', kept.length === 1 && kept[0].t === 1030 && report.lost.unvouched === 2 && report.lost.unconfirmed === 0, JSON.stringify(report));
+    }
+    {
+      const page = fakePage();
+      const capture = await start(page, { ...size, personal: true, cover: fakeCover() });
+      page.send([frame(1010, null), frame(1020, 0), frame(1030, 1)]);
+      const kept = await capture.stop();
+      const report = await capture.check();
+      check("a frame with no tick is dropped and fails the recording; a page's first tick (0) is dropped", kept.length === 1 && report.lost.unmarked === 1 && report.lost.unvouched === 1 && report.ok === false && Math.abs(report.written - 1 / 3) < 0.01, JSON.stringify(report));
+    }
+    {
+      const page = fakePage();
+      const capture = await start(page, { ...size, personal: true, cover: fakeCover(), holdFrames: 3 });
+      page.send([1, 2, 3, 4, 5].map((i) => frame(1000 + i, 1)));
+      const kept = await capture.stop();
+      const report = await capture.check();
+      check('at most holdFrames wait: past that the oldest is dropped, counted, and the recording fails', kept.length === 3 && report.lost.overflow === 2 && report.ok === false, JSON.stringify(report));
+    }
+    const plain = fakePage();
+    const kept2 = await start(plain, size);
+    plain.send([frame(10, null), frame(20, null)]);
+    await kept2.stop();
+    check('a capture that is not personal writes every frame and can be kept (CLIP_DEBUG)', (await kept2.discard({ keep: true })) === false && fs.existsSync(kept2.dir) && fs.readdirSync(kept2.dir).length === 2);
+    fs.rmSync(kept2.dir, { recursive: true, force: true });
+
+    const thrown = fakePage();
+    const left = await start(thrown, size);
+    thrown.send([frame(10, null)]);
+    await left.discard();
+    check('discard after a throw stops the screencast too, and deletes the frames', thrown.stopped === 1 && !fs.existsSync(left.dir));
+
+    const scaled = fakePage();
+    const wrong = await start(scaled, size);
+    scaled.send([frame(10, null, { width: 80 }), frame(20, null, { width: 80 })]);
+    let said = '';
+    try {
+      await wrong.stop();
+    } catch (err) {
+      said = err.message;
+    }
+    check('every frame at another size is said plainly, with the sizes, not "no frames"', /2 at 80×8, none at 72×8/.test(said) && /display scaling/.test(said), said);
+
+    const blind = fakePage();
+    const unmarked = await start(blind, { ...size, personal: true, cover: fakeCover() });
+    blind.send([frame(1010, null), frame(1020, null)]);
+    said = '';
+    try {
+      await unmarked.stop();
+    } catch (err) {
+      said = err.message;
+    }
+    check("  and a personal capture none of whose frames showed the tick says so, and where it is read", /No frame showed the cover's tick \(2 read without one\)/.test(said) && /top-left/.test(said), said);
+  } finally {
+    // Whatever threw above, no folder of frames is left behind.
+    for (const capture of made) await capture.discard().catch(() => {});
   }
-  check('a personal capture will not start until the page is covered', /cover it first \(coverPage\)/.test(refused), refused);
-
-  const cover = { at: 1000, blur: ['.email'], rects: [] };
-  const page = fakePage([frame(990), frame(1010), frame(1020, 32, 20), frame(1050)]);
-  const capture = await startCapture(page, { width: 64, height: 40, personal: true, cover });
-  page.send();
-  const kept = await capture.stop();
-  const report = await capture.check();
-  check('  a frame drawn before the cover is dropped, never written', kept.length === 2 && kept.every((f) => f.t >= 1000) && report.early === 1 && fs.readdirSync(capture.dir).length === 2, JSON.stringify(report));
-  check('  a frame of another size is dropped and counted by its size', report.dropped['32×20'] === 1, JSON.stringify(report.dropped));
-  check('  discard deletes them, and keep is refused for a personal capture', (await capture.discard({ keep: true })) === true && !fs.existsSync(capture.dir));
-
-  const plain = fakePage([frame(10), frame(20)]);
-  const kept2 = await startCapture(plain, { width: 64, height: 40 });
-  plain.send();
-  await kept2.stop();
-  check('a capture that is not personal can be kept (CLIP_DEBUG)', (await kept2.discard({ keep: true })) === false && fs.existsSync(kept2.dir) && fs.readdirSync(kept2.dir).length === 2);
-  fs.rmSync(kept2.dir, { recursive: true, force: true });
-
-  const thrown = fakePage([frame(10)]);
-  const left = await startCapture(thrown, { width: 64, height: 40 });
-  thrown.send();
-  await left.discard();
-  check('discard after a throw stops the screencast too, and deletes the frames', thrown.stopped === 1 && !fs.existsSync(left.dir));
-
-  const scaled = fakePage([frame(10, 80, 50), frame(20, 80, 50)]);
-  const wrong = await startCapture(scaled, { width: 64, height: 40 });
-  scaled.send();
-  let said = '';
-  try {
-    await wrong.stop();
-  } catch (err) {
-    said = err.message;
-  }
-  await wrong.discard();
-  check('every frame at another size is said plainly, with the sizes, not "no frames"', /2 at 80×50, none at 64×40/.test(said) && /display scaling/.test(said), said);
+  check('no capture of this section left its folder behind', made.every((c) => !fs.existsSync(c.dir)), made.filter((c) => fs.existsSync(c.dir)).map((c) => c.dir).join(' '));
 }
 
-section('a personal page in Chrome: nothing is written until the page vouches that its cover held');
+section('a personal page in Chrome: a frame is written only once a check after it says the cover held');
 {
   // Pages showing a person's details: an email (blurred by name), a key under a box, and on
   // the second page a dialog that opens by itself with keys in it, as a provider's "your new
   // key" dialog does. Every written frame is read back: where an email or a key is, the
   // picture must be soft (no sharp step between neighbouring pixels), while ordinary words
   // beside them stay sharp, which shows the measure can tell. A square moves all the while,
-  // so frames keep coming.
+  // so frames keep coming. Where it matters, a screencast of its own on a DevTools session
+  // beside the guarded one keeps every frame the browser drew, in memory, to show the page
+  // really did draw the email sharp, and that none of those frames was written.
   let chromium = null;
   try {
     ({ chromium } = await import('playwright-core'));
@@ -264,6 +388,7 @@ section('a personal page in Chrome: nothing is written until the page vouches th
   if (!browser) {
     console.log('  skipped: no Chrome, Edge or bundled Chromium to drive — this part needs a browser.');
   } else {
+    console.log(`  (${browser.version()})`);
     const http = await import('node:http');
     const BOX = { x: 30, y: 30, width: 260, height: 50 };
     const body = (extra, head = '') => `<!doctype html><html><head><title>t</title>${head}</head><body style="margin:0;background:#fff;font:bold 22px Arial,sans-serif">
@@ -272,12 +397,15 @@ section('a personal page in Chrome: nothing is written until the page vouches th
       <p id="k0" style="position:absolute;left:40px;top:40px;margin:0">rc_live_K3Y0</p>
       <div style="position:absolute;left:400px;top:360px;width:20px;height:20px;background:#08f;animation:m .8s linear infinite alternate"></div>
       <style>@keyframes m{to{transform:translateX(120px)}}</style>${extra}</body></html>`;
+    // Words that take long to draw (shadows, blurs): a page slow to raster.
+    const heavy = Array.from({ length: 400 }, (_, i) => `<span style="position:absolute;left:${(i * 37) % 620}px;top:${120 + ((i * 53) % 160)}px;font-size:${10 + (i % 30)}px;text-shadow:0 0 12px #f0f,0 0 24px #0ff,3px 3px 30px #000;filter:blur(${i % 5}px)">w${i}</span>`).join('');
     const pages = {
       '/a': body(''),
       '/b': body(`<dialog id="d" style="position:fixed;inset:auto;left:20px;top:20px;margin:0;width:560px;height:200px;border:0;padding:0;background:#fff">
         <p id="k1" style="position:absolute;left:20px;top:20px;margin:0">rc_live_K3Y1</p>
         <p class="secret" style="position:absolute;left:20px;top:130px;margin:0">sk-SECRET-2</p></dialog>
         <script>setTimeout(() => { window.__openedAt = Date.now(); document.getElementById('d').showModal(); }, 400)</script>`),
+      '/heavy': body(`<div id="heavy">${heavy}</div>`),
     };
     // The second page comes slowly, as a real one does after a sign-in.
     const server = http.createServer((req, res) => {
@@ -286,33 +414,43 @@ section('a personal page in Chrome: nothing is written until the page vouches th
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const base = `http://127.0.0.1:${server.address().port}`;
-    // The sharpest step between two neighbouring pixels in each place, over every written frame.
+    // The sharpest step between two neighbouring pixels in each place, over every frame given
+    // (files, or frames in memory), and how many frames are sharp (60 or more) in any place
+    // but `#plain`.
     const reader = await browser.newPage();
     const sharpest = async (frames, regions) => {
-      const each = await reader.evaluate(
-        async ({ images, regions: places }) => {
-          const out = [];
-          for (const b64 of images) {
-            const bitmap = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${b64}`)).blob());
-            const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-            const g = canvas.getContext('2d');
-            g.drawImage(bitmap, 0, 0);
-            const one = {};
-            for (const [name, r] of Object.entries(places)) {
-              const [x, y, w, h] = [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 2));
-              const { data } = g.getImageData(x, y, w, h);
-              const lum = (k) => data[k] * 0.3 + data[k + 1] * 0.59 + data[k + 2] * 0.11;
-              let max = 0;
-              for (let row = 0; row < h; row += 1) for (let col = 1; col < w; col += 1) max = Math.max(max, Math.abs(lum((row * w + col) * 4) - lum((row * w + col - 1) * 4)));
-              one[name] = Math.round(max);
+      const out = Object.fromEntries(Object.keys(regions).map((name) => [name, 0]));
+      let sharp = 0;
+      for (let i = 0; i < frames.length; i += 30) {
+        const each = await reader.evaluate(
+          async ({ images, places }) => {
+            const res = [];
+            for (const b64 of images) {
+              const bitmap = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${b64}`)).blob());
+              const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+              const g = canvas.getContext('2d');
+              g.drawImage(bitmap, 0, 0);
+              const one = {};
+              for (const [name, r] of Object.entries(places)) {
+                const [x, y, w, h] = [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 2));
+                const { data } = g.getImageData(x, y, w, h);
+                const lum = (k) => data[k] * 0.3 + data[k + 1] * 0.59 + data[k + 2] * 0.11;
+                let max = 0;
+                for (let row = 0; row < h; row += 1) for (let col = 1; col < w; col += 1) max = Math.max(max, Math.abs(lum((row * w + col) * 4) - lum((row * w + col - 1) * 4)));
+                one[name] = Math.round(max);
+              }
+              res.push(one);
             }
-            out.push(one);
-          }
-          return out;
-        },
-        { images: frames.map((f) => fs.readFileSync(f.file).toString('base64')), regions },
-      );
-      return Object.fromEntries(Object.keys(regions).map((name) => [name, Math.max(0, ...each.map((s) => s[name]))]));
+            return res;
+          },
+          { images: frames.slice(i, i + 30).map((f) => (f.data || fs.readFileSync(f.file)).toString('base64')), places: regions },
+        );
+        for (const one of each) {
+          for (const [name, v] of Object.entries(one)) out[name] = Math.max(out[name], v);
+          if (Object.entries(one).some(([name, v]) => name !== '#plain' && v >= 60)) sharp += 1;
+        }
+      }
+      return { ...out, sharp };
     };
     const where = (page, selectors) =>
       page.evaluate(
@@ -325,31 +463,44 @@ section('a personal page in Chrome: nothing is written until the page vouches th
           ),
         selectors,
       );
-    // One recording: a page opened at `start`, covered, captured while `act` runs.
-    const record = async (start, act, coverWith = { blur: ['.email', '.secret'], rects: [BOX] }) => {
+    // Every capture made here, discarded in the end whatever threw: no folder is left behind.
+    const made = [];
+    // One recording: a page opened at `start`, covered, captured while `act` runs; with `raw`,
+    // every frame the browser drew is kept in memory too.
+    const record = async (start, act, { cover: coverWith = { blur: ['.email', '.secret'], rects: [BOX] }, raw = false } = {}) => {
       const context = await browser.newContext({ viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 });
       const page = await context.newPage();
+      const run = { page, context, frames: [], drawn: [], report: null, thrown: null, marks: {} };
+      made.push(run);
       await page.goto(`${base}${start}`);
       const cover = await coverPage(page, coverWith);
-      const capture = await startCapture(page, { width: 1280, height: 800, personal: true, cover });
-      let thrown = null;
-      let frames = [];
-      let report = null;
-      let marks = {};
+      run.capture = await startCapture(page, { width: 1280, height: 800, personal: true, cover });
+      let session = null;
+      if (raw) {
+        session = await context.newCDPSession(page);
+        session.on('Page.screencastFrame', (e) => {
+          run.drawn.push({ data: Buffer.from(e.data, 'base64'), t: e.metadata.timestamp * 1000 });
+          session.send('Page.screencastFrameAck', { sessionId: e.sessionId }).catch(() => {});
+        });
+        await session.send('Page.startScreencast', { format: 'jpeg', quality: 92, maxWidth: 1280, maxHeight: 800 });
+      }
       try {
         await page.waitForTimeout(300);
-        marks = (await act(page)) || {};
-        frames = await Promise.race([capture.stop(), new Promise((_, fail) => setTimeout(() => fail(new Error('stop() hung')), 8000))]);
+        run.marks = (await act(page)) || {};
+        await session?.send('Page.stopScreencast');
+        run.frames = await Promise.race([run.capture.stop(), new Promise((_, fail) => setTimeout(() => fail(new Error('stop() hung')), 9000))]);
       } catch (err) {
-        thrown = err;
+        run.thrown = err;
       }
-      report = await Promise.race([capture.check(), new Promise((r) => setTimeout(() => r(null), 3000))]);
-      return { page, context, capture, cover, frames, report, thrown, marks };
+      run.report = await Promise.race([run.capture.check(), new Promise((r) => setTimeout(() => r(null), 3000))]);
+      return run;
     };
     const done = async (run) => {
       await run.context.close();
-      await run.capture.discard();
+      await run.capture?.discard();
     };
+    const said = (run) => JSON.stringify({ written: run.report?.written, lost: run.report?.lost, broken: [...new Set((run.report?.broken || []).flatMap((b) => b.reasons))], ok: run.report?.ok, thrown: run.thrown?.message });
+    const reasons = (run) => (run.report?.broken || []).flatMap((b) => b.reasons);
     try {
       {
         // One cover per page: a second call would be silently ignored by every new document
@@ -358,14 +509,25 @@ section('a personal page in Chrome: nothing is written until the page vouches th
         const page = await context.newPage();
         await page.goto(`${base}/a`);
         await coverPage(page, { blur: ['.email'] });
-        let said = '';
+        let refused = '';
         try {
           await coverPage(page, { rects: [BOX] });
         } catch (err) {
-          said = err.message;
+          refused = err.message;
         }
-        check('a second coverPage on the same page is refused, plainly: one cover, with everything the recording needs', /already covered/.test(said) && /one coverPage call/.test(said), said);
+        check('a second coverPage on the same page is refused, plainly: one cover, with everything the recording needs', /already covered/.test(refused) && /one coverPage call/.test(refused), refused);
         await context.close();
+      }
+      {
+        // A clean recording, no navigation: every frame the browser sends is written.
+        const run = await record('/a', (page) => page.waitForTimeout(1500));
+        const seen = await sharpest(run.frames, await where(run.page, ['.email', '#k0', '#plain']));
+        const ticks = run.frames.map((f) => readTick(f.file));
+        console.log(`  clean run: ${run.frames.length} written of ${Math.round(run.frames.length / (run.report?.written || 1))} drawn (${((run.report?.written || 0) * 100).toFixed(1)} %)`);
+        check('a clean recording writes 95 % or more of the frames the browser sends, so a clip does not stutter', run.frames.length > 30 && run.report?.written >= 0.95 && run.report?.ok === true, said(run));
+        check('  every written frame shows the tick of the epoch it was written for, and the counts only go up', ticks.every((n) => n > 0) && ticks.every((n, i) => i === 0 || n >= ticks[i - 1]), ticks.slice(0, 12).join(' '));
+        check('  the measure sees sharp words where nothing is covered, and the email and the key are soft', seen['#plain'] >= 120 && seen['.email'] < 60 && seen['#k0'] < 60, JSON.stringify(seen));
+        await done(run);
       }
       {
         // A clean recording across a navigation, with a dialog opening on the new page.
@@ -377,10 +539,16 @@ section('a personal page in Chrome: nothing is written until the page vouches th
         });
         const seen = await sharpest(run.frames, await where(run.page, ['.email', '#plain', '#k1', '.secret']));
         const afterDialog = run.frames.filter((f) => f.t > run.marks.opened).length;
-        check('a clean recording: frames written on the page navigated to, with its dialog open', run.frames.length > 3 && afterDialog > 0, `${run.frames.length} written, ${afterDialog} with the dialog open`);
+        // A frame drawn while a navigation is under way can be confirmed by no check after it (the
+        // old page runs nothing more the recorder sends): those, and only those, are not written.
+        const gaps = run.report?.gaps || [];
+        const losses = run.report?.losses || [];
+        const outside = losses.filter((l) => l.why !== 'unvouched' || !gaps.some((g) => l.t >= g.from - 30 && l.t <= (g.to ?? Infinity) + 120));
+        console.log(`  clean run across a navigation: ${((run.report?.written || 0) * 100).toFixed(1)} % written; the ${losses.length} not written were drawn during the navigation (${gaps.map((g) => `${Math.round(g.to - g.from)} ms`).join(', ')}; the test server waits 300 ms)`);
+        check('a clean recording across a navigation: frames written on the page navigated to, with its dialog open', run.frames.length > 3 && afterDialog > 0, `${run.frames.length} written, ${afterDialog} with the dialog open`);
         check('  the measure sees sharp words where nothing is covered', seen['#plain'] >= 120, `sharpest step ${seen['#plain']}`);
-        check('  in every written frame the email is blurred, the dialog\'s key under its box, the key named inside the dialog blurred', seen['.email'] < 60 && seen['#k1'] < 60 && seen['.secret'] < 60, JSON.stringify(seen));
-        check('  check() says it held, with nothing dropped for want of an answer', run.report?.ok === true && run.report.covered && run.report.broken.length === 0 && run.report.lost.overflow === 0 && run.report.lost.unconfirmed === 0 && run.report.navigations >= 1, JSON.stringify(run.report));
+        check("  in every written frame the email is blurred, the dialog's key under its box, the key named inside the dialog blurred", seen['.email'] < 60 && seen['#k1'] < 60 && seen['.secret'] < 60, JSON.stringify(seen));
+        check("  check() says it held, and every frame not written is the navigation's own: drawn while it was under way", run.report?.ok === true && run.report.covered && run.report.broken.length === 0 && run.report.navigations >= 1 && outside.length === 0, `${said(run)} · outside the navigation: ${JSON.stringify(outside.slice(0, 5))} · gaps ${JSON.stringify(gaps)}`);
         await done(run);
       }
       {
@@ -397,17 +565,48 @@ section('a personal page in Chrome: nothing is written until the page vouches th
         });
         const seen = await sharpest(run.frames, await where(run.page, ['#k0', '#plain']));
         check('a page that fades its popovers in: the boxes are whole at once, and every frame is written with the key under its box', run.frames.length > 10 && seen['#k0'] < 60 && run.marks.boxes?.every((o) => o === '1'), JSON.stringify({ frames: run.frames.length, ...seen, boxes: run.marks.boxes }));
-        check('  check() says the cover held throughout', run.report?.ok === true && run.report.broken.length === 0, JSON.stringify(run.report));
+        check('  check() says the cover held throughout', run.report?.ok === true && run.report.broken.length === 0, said(run));
+        await done(run);
+      }
+      // A page's rules for its popovers that would hide a box with every listed property still
+      // as it was: a mask, the old `clip`, and a property nobody listed (a mask's border image).
+      // The box's look is all pinned (`all: initial` first), so none of them reaches it.
+      for (const [name, rule] of [
+        ['mask-image', 'mask-image:linear-gradient(transparent,transparent)'],
+        ['clip', 'clip:rect(0,0,0,0)'],
+        ['-webkit-mask-box-image (a property nobody listed)', '-webkit-mask-box-image:linear-gradient(transparent,transparent)'],
+      ]) {
+        pages[`/rule-${name.split(' ')[0]}`] = body('', `<style>[popover]{${rule}!important}</style>`);
+        const run = await record(`/rule-${name.split(' ')[0]}`, async (page) => {
+          await page.waitForTimeout(700);
+          return { look: await page.evaluate(() => { const cs = getComputedStyle(document.querySelector('.clip-cover-box')); return [cs.maskImage, cs.clip, cs.webkitMaskBoxImageSource]; }) };
+        });
+        const seen = await sharpest(run.frames, await where(run.page, ['#k0', '#plain']));
+        check(`a page whose popovers get \`${name}\`: it does not reach the boxes, and no written frame shows the key sharp`, run.frames.length > 10 && seen['#k0'] < 60 && seen['#plain'] >= 120 && JSON.stringify(run.marks.look) === '["none","auto","none"]', JSON.stringify({ frames: run.frames.length, ...seen, look: run.marks.look }));
+        check('  check() says the cover held', run.report?.ok === true, said(run));
         await done(run);
       }
       {
-        // A popover the page hides from the events goes above the boxes, and the page navigates
-        // away 60 ms later: the break must still be told, not lost with the document.
+        // The page sets that unlisted property on a box itself: it is seen, from the box's whole
+        // computed style, and put right.
+        const run = await record('/a', async (page) => {
+          await page.evaluate(() => document.querySelector('.clip-cover-box').style.setProperty('-webkit-mask-box-image', 'linear-gradient(transparent,transparent)', 'important'));
+          await page.waitForTimeout(500);
+        });
+        const seen = await sharpest(run.frames, await where(run.page, ['#k0', '#plain']));
+        check('the page puts a property nobody listed on a box itself: no written frame shows the key sharp', run.frames.length > 0 && seen['#k0'] < 60, JSON.stringify({ frames: run.frames.length, ...seen }));
+        check('  check() says a box was changed, read from its whole computed style', run.report?.ok === false && reasons(run).includes('a box is hidden or changed by the page'), said(run));
+        await done(run);
+      }
+      {
+        // A popover the page hides from its own events still goes under the boxes: the cover
+        // hears them first, on the window.
         const run = await record('/b', async (page) => {
           await page.waitForSelector('#d[open]');
           await page.waitForTimeout(200);
           await page.evaluate(() => {
             window.addEventListener('beforetoggle', (event) => event.stopImmediatePropagation(), true);
+            window.addEventListener('toggle', (event) => event.stopImmediatePropagation(), true);
             const tip = document.createElement('div');
             tip.setAttribute('popover', 'manual');
             tip.id = 'hidden-tip';
@@ -416,16 +615,29 @@ section('a personal page in Chrome: nothing is written until the page vouches th
             // Inside the open modal dialog: outside it, the page is inert and could not show it.
             document.getElementById('d').append(tip);
             tip.showPopover();
-            setTimeout(() => {
-              location.href = '/a';
-            }, 60);
           });
-          await page.waitForURL('**/a');
           await page.waitForTimeout(500);
         });
         const seen = await sharpest(run.frames, { tip: { x: 40, y: 40, width: 170, height: 26 }, ...(await where(run.page, ['#plain'])) });
-        check('a popover hidden from the events, then a navigation: no written frame shows what it covered', run.frames.length > 0 && seen.tip < 60, JSON.stringify({ frames: run.frames.length, ...seen }));
-        check('  check() still says something went above the boxes, though the page that saw it is gone', run.report?.ok === false && run.report.broken.some((b) => b.reasons.includes('something went above the boxes')), JSON.stringify(run.report));
+        check('a popover the page hides from its own events still goes under the boxes: no written frame shows it', run.frames.length > 0 && seen.tip < 60, JSON.stringify({ frames: run.frames.length, ...seen }));
+        await done(run);
+      }
+      {
+        // A break, and the page navigates away 60 ms later: the break must still be told, not
+        // lost with the document.
+        const run = await record('/a', async (page) => {
+          await page.evaluate(() => {
+            document.adoptedStyleSheets = [];
+            setTimeout(() => {
+              location.href = '/b';
+            }, 60);
+          });
+          await page.waitForURL('**/b');
+          await page.waitForTimeout(500);
+        });
+        const seen = await sharpest(run.frames, await where(run.page, ['.email', '#plain']));
+        check('a break, then a navigation at once: no written frame shows the email sharp', run.frames.length > 0 && seen['.email'] < 60, JSON.stringify({ frames: run.frames.length, ...seen }));
+        check('  check() still says the sheet was dropped, though the page that saw it is gone', run.report?.ok === false && reasons(run).includes('the blur sheet was dropped'), said(run));
         await done(run);
       }
       {
@@ -437,7 +649,7 @@ section('a personal page in Chrome: nothing is written until the page vouches th
           await page.waitForTimeout(800);
         });
         check('a navigation whose new page never answers: stop() throws, plainly', /never answered for its cover/.test(run.thrown?.message || ''), run.thrown?.message || 'no throw');
-        check('  and check() says a navigation is still waiting', run.report?.ok === false && run.report.waiting === true, JSON.stringify(run.report));
+        check('  and check() says a navigation is still waiting', run.report?.ok === false && run.report.waiting === true, said(run));
         await done(run);
       }
       {
@@ -450,7 +662,7 @@ section('a personal page in Chrome: nothing is written until the page vouches th
         });
         const seen = await sharpest(run.frames, await where(run.page, ['.email', '#plain']));
         check('the page drops the blur sheet: no written frame shows the email sharp', run.frames.length > 0 && seen['.email'] < 60 && seen['#plain'] >= 120, JSON.stringify({ frames: run.frames.length, ...seen }));
-        check('  check() says the sheet was dropped, the cover was put back, and the frames since were not written', run.report?.ok === false && run.report.covered === true && run.report.broken.some((b) => b.reasons.includes('the blur sheet was dropped')) && run.report.lost.broken > 0, JSON.stringify(run.report));
+        check('  check() says the sheet was dropped, and the cover was put back', run.report?.ok === false && run.report.covered === true && reasons(run).includes('the blur sheet was dropped'), said(run));
         await done(run);
       }
       {
@@ -461,10 +673,149 @@ section('a personal page in Chrome: nothing is written until the page vouches th
         });
         const seen = await sharpest(run.frames, await where(run.page, ['#k0', '#plain']));
         check('the page hides a box: no written frame shows what is under it sharp', run.frames.length > 0 && seen['#k0'] < 60, JSON.stringify({ frames: run.frames.length, ...seen }));
-        check('  check() says a box was hidden, and nothing from then on was written', run.report?.ok === false && run.report.broken.some((b) => b.reasons.includes('a box is hidden or changed by the page')) && run.report.lost.broken > 0, JSON.stringify(run.report));
+        check('  check() says a box was hidden', run.report?.ok === false && reasons(run).includes('a box is hidden or changed by the page'), said(run));
+        await done(run);
+      }
+      // The sheet dropped, and then the update that carries the cover's repair held up: by the
+      // main thread (400 ms, then four 300 ms tasks), by a main thread held past the recorder's
+      // one-second wait for an answer (1500 ms), or by a page slow to raster. Each time the
+      // browser keeps drawing the email sharp, with fresh stamps, after the repair was made.
+      // The page clears every timer id first (some do), so the repair comes from an answer.
+      const holds = [
+        [
+          'sheet dropped, then a 400 ms block and four 300 ms tasks right after the repair',
+          '/a',
+          () => {
+            const block = (ms) => {
+              for (const end = Date.now() + ms; Date.now() < end; );
+            };
+            const channel = new MessageChannel();
+            let armed = false;
+            channel.port1.onmessage = () => {
+              if (armed && document.adoptedStyleSheets.length) {
+                block(400);
+                for (let i = 0; i < 4; i += 1) setTimeout(() => block(300), 0);
+                return;
+              }
+              channel.port2.postMessage(0);
+            };
+            requestAnimationFrame(() => {
+              document.adoptedStyleSheets = [];
+              armed = true;
+              channel.port2.postMessage(0);
+            });
+          },
+          2600,
+        ],
+        [
+          'sheet dropped, then a 1500 ms block (past the one-second wait for an answer) and holds after the repair',
+          '/a',
+          () => {
+            const block = (ms) => {
+              for (const end = Date.now() + ms; Date.now() < end; );
+            };
+            const channel = new MessageChannel();
+            let armed = false;
+            channel.port1.onmessage = () => {
+              if (armed && document.adoptedStyleSheets.length) {
+                block(300);
+                for (let i = 0; i < 3; i += 1) setTimeout(() => block(300), 0);
+                return;
+              }
+              channel.port2.postMessage(0);
+            };
+            requestAnimationFrame(() => {
+              document.adoptedStyleSheets = [];
+              requestAnimationFrame(() =>
+                setTimeout(() => {
+                  block(1500);
+                  armed = true;
+                  channel.port2.postMessage(0);
+                }, 0),
+              );
+            });
+          },
+          3800,
+        ],
+        [
+          "sheet dropped after the cover's own check of the frame, then 1500 ms held in the update with the repair",
+          '/a',
+          () => {
+            const block = (ms) => {
+              for (const end = Date.now() + ms; Date.now() < end; );
+            };
+            // A ResizeObserver callback runs after every requestAnimationFrame callback of the
+            // frame, the cover's check included, so the drop is drawn; this page's own rAF runs
+            // after the cover's, so it holds the very update that carries the repair.
+            const probe = document.createElement('div');
+            document.body.append(probe);
+            let dropped = false;
+            new ResizeObserver(() => {
+              if (dropped) return;
+              dropped = true;
+              document.adoptedStyleSheets = [];
+            }).observe(probe);
+            const loop = () => {
+              if (dropped && document.adoptedStyleSheets.length) {
+                block(1500);
+                for (let i = 0; i < 4; i += 1) setTimeout(() => block(300), 0);
+                return;
+              }
+              requestAnimationFrame(loop);
+            };
+            requestAnimationFrame(loop);
+            requestAnimationFrame(() => {
+              probe.style.width = '10px';
+            });
+          },
+          3800,
+        ],
+        [
+          'sheet dropped on a page slow to raster, redrawn at once after the repair',
+          '/heavy',
+          () => {
+            const channel = new MessageChannel();
+            let armed = false;
+            channel.port1.onmessage = () => {
+              if (armed && document.adoptedStyleSheets.length) {
+                document.querySelectorAll('#heavy span').forEach((span, i) => {
+                  span.textContent = `y${i}${Date.now() % 97}`;
+                });
+                return;
+              }
+              channel.port2.postMessage(0);
+            };
+            requestAnimationFrame(() => {
+              document.adoptedStyleSheets = [];
+              armed = true;
+              channel.port2.postMessage(0);
+            });
+          },
+          1500,
+        ],
+      ];
+      for (const [name, url, script, wait] of holds) {
+        const run = await record(
+          url,
+          async (page) => {
+            await page.evaluate(() => {
+              for (let i = 0; i < 100000; i += 1) clearInterval(i);
+            });
+            await page.evaluate(script);
+            await page.waitForTimeout(wait);
+          },
+          { raw: true },
+        );
+        const places = await where(run.page, ['.email', '#plain']);
+        const seen = await sharpest(run.frames, places);
+        const drawn = await sharpest(run.drawn, places);
+        const strong = name.includes("cover's own check");
+        check(`${name}: no written frame shows the email sharp`, run.frames.length > 0 && seen['.email'] < 60 && (!strong || drawn.sharp > 0), `${run.frames.length} written, the sharpest email step ${seen['.email']}; the browser drew ${drawn.sharp} of ${run.drawn.length} frames with it sharp`);
+        check('  check() says the sheet was dropped', run.report?.ok === false && reasons(run).includes('the blur sheet was dropped'), said(run));
         await done(run);
       }
     } finally {
+      for (const run of made) await Promise.allSettled([run.context.close(), run.capture?.discard()]);
       server.close();
       await browser.close();
     }

@@ -27,18 +27,23 @@
 //      the site opens later is put under the boxes as it opens, and the boxes' look is pinned
 //      on them, so the site's own styles (a popover fade-in) do not reach them.
 //   2. Only then `startCapture(page, { ..., personal: true, cover })`. It refuses to start
-//      without a cover, and then writes no frame until the page has vouched, after it, that
-//      the cover held at its moment, read from what the browser draws: the sheet adopted and
-//      intact, each named element blurred, each box open, on top, where it was put and not
-//      hidden by the page's styles. A frame the page cannot vouch for is dropped: from before
-//      the cover, from a navigation until the new document's cover answers, from any moment
-//      the cover broke and a moment after (it is put right at once, and the break is told to
-//      the recorder as it is found, so a page that navigates away cannot lose it).
+//      without a cover, and then writes no frame until a check the page made after it says
+//      the cover held while that frame's picture was made. Each frame says which picture it
+//      is: the cover draws a small number in the window's top-left corner (a strip of eight
+//      grey squares, 32×4 pixels of the window at 2×; keep the camera's box off it) and the
+//      recorder changes it every 100 ms. Before each change the page checks the cover, read
+//      from what the browser draws (computed style): the sheet adopted and intact, each named
+//      element blurred, each box open, on top, where it was put and looking exactly as it was
+//      put. So a frame is written only once the number it shows was closed as held; a frame
+//      showing a number in which the cover broke, no number, or the number of a page that went
+//      away before answering, is dropped. It does not matter how late the browser draws or
+//      stamps a frame (see "the cover's tick" below).
 //   3. `await capture.stop()` (it throws if a navigation's new page never answered), then,
 //      with the page still open, `const report = await capture.check()`: `report.ok` is
 //      false, and the recording is to be made again, if the cover is not whole now, broke at
 //      any moment (`report.broken` says when and how), a navigation is still waiting
-//      (`report.waiting`), or frames were dropped for want of an answer (`report.lost`).
+//      (`report.waiting`), or frames were dropped for want of an answer or a number
+//      (`report.lost`). `report.written` is the share of frames written.
 //   4. In a `finally`, on success and on a throw: close the context, then
 //      `capture.discard()` (which also stops a screencast a throw left running). A personal
 //      capture is never kept, even with `{ keep: true }` (CLIP_DEBUG).
@@ -46,8 +51,11 @@
 // from scrolling under it, or name the element instead); the blur by name does not reach
 // inside a shadow root, and a dialog or popover opened inside one is not seen opening, so
 // it can go above the boxes unnoticed: cover such a part with a rectangle and keep it from
-// opening anything while recording.
-/* global window, document, requestAnimationFrame, MutationObserver, CSSStyleSheet */
+// opening anything while recording. An iframe from another site is drawn on its own, apart
+// from the top page's number: a name blurred inside it is checked there and a break in it
+// fails the recording, but frames already written are not taken back, so cover such a part
+// with a rectangle (the boxes are the top page's, and are tied to its number).
+/* global window, document, MutationObserver, CSSStyleSheet */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -222,169 +230,204 @@ export function readTick(fileOrBuffer) {
 }
 
 // The cover, as a script run in a document, before the page's own scripts: a style sheet that
-// blurs the named elements wherever they are (a dialog included), and the rectangles as
-// blurred boxes in the top layer. Run as an init script it starts before the document has
-// even its <html> (measured: no documentElement yet), so the style is an adopted sheet, which
-// a document takes at once, and the boxes go into <html> the moment the parser makes it,
-// before anything is painted. A dialog or a popover shown later goes into the top layer above
-// the boxes, so the boxes are shown again as it opens (in a microtask, before the browser
-// paints).
+// blurs the named elements wherever they are (a dialog included), the rectangles as blurred
+// boxes in the top layer, and the tick above them. Run as an init script it starts before the
+// document has even its <html> (measured: no documentElement yet), so the style is an
+// adopted sheet, which a document takes at once, and the boxes go into <html> the moment the
+// parser makes it, before anything is painted. A dialog or a popover shown later goes into the
+// top layer above the boxes, so the boxes are shown again as it opens (in a microtask, before
+// the browser paints), told by events heard on the window, capturing, before any listener of
+// the page's own (this script runs first), so a page cannot keep them from it.
 //
-// It also watches itself: on every change to the page's attributes, on every popover and
-// dialog, and every 50 ms, it reads what the browser has worked out (computed style, not
-// attributes) to tell whether the cover still holds. Anything wrong breaks it until the next
-// vouch: it is put right where it can be, and the frames since the last vouch are never
-// written (startCapture). `vouch()` answers for the time since it was last asked.
-const COVER = ({ blur, rects, radius }) => {
+// Each box's look is pinned on the element itself: `all: initial !important` and then each
+// property it needs, so no rule of the page reaches any property of it (an inline !important
+// wins over every rule; a property nobody thought of, like a mask, is reset too). It also
+// watches itself: on each animation frame, every change to the document, every popover and
+// dialog, and every 50 ms, it reads what the browser has worked out (computed style) to tell
+// whether the cover holds: each box's whole computed style and place against those it had when
+// it was put, each named element's filter, the sheet, the top layer. Anything wrong breaks
+// the epoch (the count shown) it happens in, and is put right at once, so the next epoch,
+// whose number the browser draws with the repair, starts whole.
+//
+// `vouch({ epoch, greys, known })` closes the epoch shown with one more check, keeps its
+// verdict, shows the next one, and answers with every verdict the recorder has not had
+// (`known` is the last it has): an answer lost on its way is given again with the next one.
+// A page going away closes its epoch too and sends the verdicts through the binding.
+const COVER = ({ blur, rects, radius, zero }) => {
   const w = /** @type {any} */ (window);
   if (Object.getOwnPropertyDescriptor(w, '__clipCover')) return;
   // Taken before the page's own scripts run, so a page that replaces them changes nothing here.
   const now = Date.now.bind(Date);
-  // Each break is told to the recorder as it is found, through a binding coverPage set up, so
-  // it is known even if the document is gone before it is next asked to vouch.
-  const tell = typeof w.__clipCoverReport === 'function' ? w.__clipCoverReport : () => {};
   const computed = w.getComputedStyle.bind(w);
-  const css = blur.length ? `${blur.join(',')}{filter:blur(${radius}px)!important}` : '';
+  const frame = w.requestAnimationFrame.bind(w);
+  const later = w.setInterval.bind(w);
+  // Each break is told to the recorder as it is found, through a binding coverPage set up, so
+  // it is known even if the document is gone before it is next asked.
+  const binding = typeof w.__clipCoverReport === 'function' ? w.__clipCoverReport : null;
+  const send = (message) => {
+    try {
+      binding?.(message)?.catch?.(() => {});
+    } catch {
+      /* the binding is the recorder's; a page that broke it is still caught when next asked */
+    }
+  };
+  const top = w.top === w;
+  const doc = `${now().toString(36)}.${Math.random().toString(36).slice(2, 7)}`;
+  const want = `blur(${radius}px)`;
+  // Named elements, and a dialog or popover inside one, which leaves its filter behind.
+  const named = blur.length ? `${blur.join(',')},:is(${blur.join(',')}) :is(dialog,[popover])` : '';
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(
-    css +
-      '.clip-cover-box{position:fixed;inset:auto;margin:0;padding:0;border:0;pointer-events:none;overflow:hidden;' +
-      `backdrop-filter:blur(${radius}px);-webkit-backdrop-filter:blur(${radius}px);background:rgb(128 128 128 / .35)}`,
-  );
-  const rules = [...sheet.cssRules].map((r) => r.cssText).join('\n');
-  const intact = () => document.adoptedStyleSheets.includes(sheet) && [...sheet.cssRules].map((r) => r.cssText).join('\n') === rules;
+  if (named) sheet.replaceSync(`${named}{filter:${want}!important}`);
+  const text = () => [...sheet.cssRules].map((r) => r.cssText).join('\n');
+  const rules = text();
   const adopt = () => {
-    if ([...sheet.cssRules].map((r) => r.cssText).join('\n') !== rules) sheet.replaceSync(rules);
+    if (!named) return;
+    if (text() !== rules) sheet.replaceSync(rules);
     if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   };
   adopt();
-  const top = w.top === w;
   /** @type {HTMLElement[]} */
   const boxes = [];
+  /** @type {HTMLElement | null} */
+  let tick = null;
+  let greys = zero;
   let under = new Set();
   let ready = false;
-  const topLayer = () => [...document.querySelectorAll('dialog:modal, :popover-open, :fullscreen')].filter((el) => !boxes.includes(/** @type {any} */ (el)));
-  // A box's whole look, pinned on the element itself with !important: a page's rules reach it
-  // too (it is a popover, and a site may fade its popovers in from opacity 0, measured at
-  // 0.004 when the box opened), and an inline !important wins over every rule of theirs. With
-  // no transition or animation of its own, @starting-style and keyframes do nothing to it.
-  const pin = (div, box) => {
-    const look = {
-      position: 'fixed',
-      inset: 'auto',
-      left: `${box.x}px`,
-      top: `${box.y}px`,
-      width: `${box.width}px`,
-      height: `${box.height}px`,
-      margin: '0',
-      padding: '0',
-      border: '0',
-      'box-sizing': 'border-box',
-      overflow: 'hidden',
-      'pointer-events': 'none',
-      opacity: '1',
-      visibility: 'visible',
-      display: 'block',
-      transform: 'none',
-      translate: 'none',
-      scale: 'none',
-      rotate: 'none',
-      'clip-path': 'none',
-      filter: 'none',
-      'mix-blend-mode': 'normal',
-      transition: 'none',
-      animation: 'none',
-      'content-visibility': 'visible',
-      background: 'rgb(128 128 128 / .35)',
-      'backdrop-filter': `blur(${radius}px)`,
-      '-webkit-backdrop-filter': `blur(${radius}px)`,
-    };
+  // The watcher on the document; what the cover itself changes is taken off it, or a fault
+  // that cannot be put right would set it going again and again.
+  /** @type {MutationObserver | null} */
+  let watcher = null;
+  const ours = (el) => el === tick || boxes.includes(/** @type {any} */ (el));
+  const topLayer = () => [...document.querySelectorAll('dialog:modal, :popover-open, :fullscreen')].filter((el) => !ours(el));
+  const pin = (div, look) => {
+    div.style.cssText = '';
+    div.style.setProperty('all', 'initial', 'important');
     for (const [name, value] of Object.entries(look)) div.style.setProperty(name, value, 'important');
   };
-  const make = (box) => {
+  // `all` leaves out direction and unicode-bidi, and a page's color-scheme reaches the system
+  // colours of `initial`: pinned too, so the page's settings change nothing in a box.
+  const fixed = { position: 'fixed', display: 'block', 'pointer-events': 'none', direction: 'ltr', 'unicode-bidi': 'normal', 'color-scheme': 'light' };
+  const boxLook = (box) => ({ ...fixed, left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px`, 'background-color': 'rgb(128 128 128 / .35)', 'backdrop-filter': want });
+  // The tick: one square of 8×8 device pixels and seven more as its shadows, flat greys.
+  const tickLook = () => {
+    const side = 8 / (w.devicePixelRatio || 1);
+    const grey = (g) => `rgb(${g},${g},${g})`;
+    return { ...fixed, left: '0px', top: '0px', width: `${side}px`, height: `${side}px`, 'background-color': grey(greys[0]), 'box-shadow': greys.slice(1).map((g, i) => `${(i + 1) * side}px 0 0 0 ${grey(g)}`).join(',') };
+  };
+  // The class is only a name to find them by: their look is all inline.
+  const make = (look, name) => {
     const div = document.createElement('div');
-    div.className = 'clip-cover-box';
+    div.className = name;
     div.setAttribute('popover', 'manual');
-    pin(div, box);
+    pin(div, look);
     return div;
   };
+  // A box's whole computed style, but for what follows the window's size (the insets of its
+  // far sides) and the page's own custom properties, which are inherited and harmless.
+  const shape = (el) => {
+    const cs = computed(el);
+    let out = '';
+    for (let i = 0; i < cs.length; i += 1) {
+      const name = cs[i];
+      if (name.startsWith('--') || name === 'right' || name === 'bottom' || name.startsWith('inset-')) continue;
+      out += `${name}:${cs.getPropertyValue(name)};`;
+    }
+    return out;
+  };
+  const shapes = [];
   const raise = () => {
-    for (const div of boxes) {
+    for (const div of [...boxes, tick]) {
+      if (!div) continue;
       if (div.matches(':popover-open')) div.hidePopover();
       if (div.isConnected) div.showPopover();
     }
     under = new Set(topLayer());
   };
+  const filterAnimation = (a) => a.transitionProperty === 'filter' || (a.effect?.getKeyframes?.() || []).some((k) => 'filter' in k);
   // What is wrong with the cover now, if anything, read from what the browser draws.
   const faults = () => {
     const out = [];
-    if (!document.adoptedStyleSheets.includes(sheet)) out.push('the blur sheet was dropped');
-    else if (!intact()) out.push('the blur sheet was changed');
-    if (css && document.documentElement) {
-      for (const el of document.querySelectorAll(blur.join(','))) {
-        if (!/blur\(/.test(computed(el).filter)) {
-          out.push('an element named to blur is not blurred');
-          break;
-        }
-      }
+    if (named) {
+      if (!document.adoptedStyleSheets.includes(sheet)) out.push('the blur sheet was dropped');
+      else if (text() !== rules) out.push('the blur sheet was changed');
+      if (document.documentElement && [...document.querySelectorAll(named)].some((el) => !ours(el) && computed(el).filter !== want)) out.push('an element named to blur is not blurred');
     }
-    if (!top || !rects.length) return out;
+    if (!top) return out;
     rects.forEach((box, i) => {
       const div = boxes[i];
-      if (!div || !div.isConnected) return out.push('a box was removed');
+      if (!div?.isConnected) return out.push('a box was removed');
       if (!div.matches(':popover-open')) return out.push('a box was closed');
-      const cs = computed(div);
-      if (cs.opacity !== '1' || cs.visibility !== 'visible' || cs.display === 'none' || cs.transform !== 'none' || cs.clipPath !== 'none' || cs.filter !== 'none' || cs.translate !== 'none' || cs.scale !== 'none' || cs.rotate !== 'none' || !/blur\(/.test(cs.backdropFilter)) {
-        out.push('a box is hidden or changed by the page');
-      }
+      if (shape(div) !== shapes[i] || !div.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) out.push('a box is hidden or changed by the page');
+      if (div.getAnimations().length) out.push('a box is animated by the page');
       const r = div.getBoundingClientRect();
-      if (Math.abs(r.left - box.x) > 1 || Math.abs(r.top - box.y) > 1 || Math.abs(r.width - box.width) > 1 || Math.abs(r.height - box.height) > 1) out.push('a box was moved or resized');
+      if (Math.abs(r.left - box.x) > 0.5 || Math.abs(r.top - box.y) > 0.5 || Math.abs(r.width - box.width) > 0.5 || Math.abs(r.height - box.height) > 0.5) out.push('a box was moved or resized');
     });
+    if (!tick?.isConnected || !tick.matches(':popover-open')) out.push('the tick was removed or closed');
     if (!topLayer().every((el) => under.has(el))) out.push('something went above the boxes');
-    return out;
+    return [...new Set(out)];
   };
-  // Put back what can be put back: the sheet, each box, and the boxes on top.
+  // Put back what can be put back: the sheet, each named element's blur, each box and the
+  // tick, and them on top.
   const restore = () => {
     adopt();
-    if (css && document.documentElement) {
-      for (const el of document.querySelectorAll(blur.join(','))) {
-        if (!/blur\(/.test(computed(el).filter)) /** @type {HTMLElement} */ (el).style.setProperty('filter', `blur(${radius}px)`, 'important');
+    if (named && document.documentElement) {
+      for (const el of document.querySelectorAll(named)) {
+        if (ours(el) || computed(el).filter === want) continue;
+        for (const a of el.getAnimations()) if (filterAnimation(a)) a.cancel();
+        /** @type {HTMLElement} */ (el).style.setProperty('filter', want, 'important');
       }
     }
     if (!top || !document.documentElement) return;
     rects.forEach((box, i) => {
-      if (!boxes[i]) boxes[i] = make(box);
+      boxes[i] ||= make(boxLook(box), 'clip-cover-box');
       if (!boxes[i].isConnected) document.documentElement.append(boxes[i]);
-      pin(boxes[i], box);
+      for (const a of boxes[i].getAnimations()) a.cancel();
+      pin(boxes[i], boxLook(box));
     });
+    tick ||= make(tickLook(), 'clip-cover-tick');
+    if (!tick.isConnected) document.documentElement.append(tick);
+    for (const a of tick.getAnimations()) a.cancel();
+    pin(tick, tickLook());
     raise();
+    watcher?.takeRecords();
   };
-  let since = now();
+  // The epoch shown (0: none given yet), what broke in it, and the verdicts not yet had.
+  let epoch = 0;
+  let opened = now();
   let broke = null;
+  let clean = now();
+  const verdicts = [];
   const look = () => {
     if (!ready) return;
     const found = faults();
-    if (!found.length) return;
-    broke ||= { at: now(), reasons: new Set() };
-    for (const reason of found) broke.reasons.add(reason);
-    try {
-      tell({ at: now(), reasons: found });
-    } catch {
-      /* the binding is the recorder's; a page that broke it is still caught at the next vouch */
+    if (!found.length) {
+      clean = now();
+      return;
     }
+    const at = now();
+    const fresh = !broke || found.some((reason) => !broke.reasons.has(reason));
+    broke ||= { at, reasons: new Set() };
+    for (const reason of found) broke.reasons.add(reason);
+    if (fresh) send({ doc, top, epoch, at, since: clean, reasons: found });
     restore();
   };
-  // Whether the cover held from the last vouch until now. Not ready: no answer.
-  const vouch = () => {
-    if (!ready) return { ready: false };
+  // Close the epoch shown with one more check, and show `next` (with its greys).
+  const turn = (next, shades) => {
     look();
-    const from = since;
-    const to = now();
-    since = to;
-    if (!broke) return { ready: true, held: true, from, to };
-    const answer = { ready: true, held: false, from, to, at: broke.at, reasons: [...broke.reasons] };
+    if (epoch) verdicts.push(broke ? { epoch, held: false, from: opened, to: now(), at: broke.at, reasons: [...broke.reasons] } : { epoch, held: true, from: opened, to: now() });
+    if (verdicts.length > 64) verdicts.splice(0, verdicts.length - 64);
     broke = null;
-    return answer;
+    epoch = next;
+    greys = shades;
+    opened = now();
+    if (tick) pin(tick, tickLook());
+    watcher?.takeRecords();
+  };
+  const vouch = ({ epoch: next, greys: shades, known }) => {
+    if (!ready) return { ready: false, doc };
+    turn(next, shades);
+    for (let i = verdicts.length - 1; i >= 0; i -= 1) if (verdicts[i].epoch <= known) verdicts.splice(i, 1);
+    return { ready: true, doc, verdicts: verdicts.map((v) => ({ ...v })) };
   };
   Object.defineProperty(w, '__clipCover', { value: Object.freeze({ vouch, faults: () => (ready ? faults() : ['the cover is not in the page yet']) }), writable: false, configurable: false });
   let queued = false;
@@ -396,39 +439,65 @@ const COVER = ({ blur, rects, radius }) => {
       look();
     });
   };
+  const opening = (event) => {
+    if (!ready || /** @type {any} */ (event).newState !== 'open' || ours(event.target)) return;
+    queueMicrotask(() => {
+      raise();
+      look();
+    });
+  };
+  w.addEventListener('beforetoggle', opening, true);
+  w.addEventListener('toggle', opening, true);
+  w.addEventListener(
+    'fullscreenchange',
+    () => {
+      if (!ready) return;
+      raise();
+      look();
+    },
+    true,
+  );
+  // The page is about to go. Measured (Chrome 158): from the moment a navigation is under way
+  // the old page runs nothing the recorder sends (it is held, and run in the new page once it
+  // has come), and a binding called from pagehide never arrives; one called from beforeunload
+  // does. So the epoch shown is closed here, its verdicts go by the binding, and the tick goes
+  // to 0: what the page draws from now until the next page answers can be confirmed by no
+  // check after it, so it is never written (the navigation's own frames). pagehide does the
+  // same, for a navigation that had no beforeunload.
+  const going = () => {
+    if (!ready || !top) return;
+    turn(0, zero);
+    send({ doc, top, verdicts: verdicts.map((v) => ({ ...v })) });
+  };
+  w.addEventListener('beforeunload', going, true);
+  w.addEventListener('pagehide', going, true);
   const place = () => {
     const root = document.documentElement;
     if (top) {
       for (const box of rects) {
-        const div = make(box);
+        const div = make(boxLook(box), 'clip-cover-box');
         root.append(div);
-        div.showPopover?.();
         boxes.push(div);
       }
+      tick = make(tickLook(), 'clip-cover-tick');
+      root.append(tick);
+      for (const div of [...boxes, tick]) div.showPopover();
+      for (const div of boxes) shapes.push(shape(div));
       under = new Set(topLayer());
     }
     ready = true;
-    new MutationObserver((records) => {
-      if (records.some((r) => /** @type {Element} */ (r.target).localName === 'dialog' && /** @type {Element} */ (r.target).hasAttribute('open'))) raise();
+    watcher = new MutationObserver((records) => {
+      if (records.some((r) => r.type === 'attributes' && /** @type {Element} */ (r.target).localName === 'dialog' && /** @type {Element} */ (r.target).hasAttribute('open'))) raise();
       soon();
-    }).observe(root, { subtree: true, attributes: true, attributeFilter: ['open', 'style', 'class', 'popover', 'hidden'] });
-    new MutationObserver(soon).observe(root, { childList: true });
-    document.addEventListener(
-      'beforetoggle',
-      (event) => {
-        if (/** @type {any} */ (event).newState !== 'open' || boxes.includes(/** @type {any} */ (event.target))) return;
-        queueMicrotask(() => {
-          raise();
-          look();
-        });
-      },
-      true,
-    );
-    document.addEventListener('fullscreenchange', () => {
-      raise();
+    });
+    watcher.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    const each = () => {
       look();
-    }, true);
-    setInterval(look, 50);
+      frame(each);
+    };
+    frame(each);
+    later(look, 50);
+    send({ doc, top, hello: true });
   };
   if (document.documentElement) place();
   else {
@@ -451,15 +520,17 @@ export async function coverPage(page, { blur = [], rects = [], radius = 18 } = {
   if (!blur.length && !rects.length) throw new Error('Nothing to cover: name the elements to blur, or the rectangles.');
   if (covered.has(page)) throw new Error('This page is already covered: one cover per page, so pass every selector and rectangle the recording needs to one coverPage call.');
   covered.add(page);
-  const args = { blur, rects, radius };
+  const args = { blur, rects, radius, zero: tickGreys(0) };
   const reports = [];
+  const listeners = new Set();
   await page.exposeFunction('__clipCoverReport', (report) => {
     reports.push(report);
+    for (const fn of listeners) fn(report);
   });
   await page.addInitScript(COVER, args);
   await page.evaluate(COVER, args);
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  return { at: Date.now(), blur, rects, reports };
+  await page.evaluate(() => new Promise((done) => window.requestAnimationFrame(() => window.requestAnimationFrame(done))));
+  return { at: Date.now(), blur, rects, reports, listeners, counter: { given: 0 } };
 }
 
 // Start keeping every frame the page draws, as JPEG files with the time each was drawn.
@@ -470,13 +541,16 @@ export async function coverPage(page, { blur = [], rects = [], radius = 18 } = {
 // display scaling, a browser launched without CAPTURE_ARGS) sends nothing else.
 //
 // `personal: true` needs the `cover` coverPage returned (see the top of this file), and then
-// no frame reaches the disk until the page has vouched that the cover held at its moment:
-// frames wait in memory; every 100 ms the page is asked, and those the answer covers are
-// written, or, when it says the cover broke, dropped. A navigation's frames wait for the new
-// document's first answer; frames from before it are dropped, and so are those for
-// `settleMs` after a break. At most `holdFrames` wait (a frame is about half a megabyte):
-// past that the oldest is dropped, and counted.
-export async function startCapture(page, { width, height, quality = 92, personal = false, cover = null, dir = null, holdFrames = 240, settleMs = 150 }) {
+// no frame reaches the disk until the page has closed the epoch its tick shows as held:
+// frames wait in memory, the page is given a new epoch every 100 ms (and at once when a new
+// document's cover starts), and a frame is written when its epoch's verdict says the cover
+// held, or dropped when it says the cover broke, when a break in it was told through the
+// binding, when it shows no tick or a page's first tick (0), or when its page went away
+// before answering for it (a later epoch has been answered and it has not). The verdicts are
+// kept, so a frame that arrives after its epoch was answered is judged by that answer. At most
+// `holdFrames` wait (a frame is about half a megabyte): past that the oldest is dropped, and
+// counted. `askMs` is how often the page is given a new epoch.
+export async function startCapture(page, { width, height, quality = 92, personal = false, cover = null, dir = null, holdFrames = 240, askMs = 100 }) {
   if (personal && !(cover?.at > 0)) {
     throw new Error('This page shows personal data: cover it first (coverPage), then start the capture, so that no unblurred frame is ever written.');
   }
@@ -484,74 +558,140 @@ export async function startCapture(page, { width, height, quality = 92, personal
   const frames = [];
   const writes = [];
   const dropped = {};
-  const lost = { unvouched: 0, broken: 0, overflow: 0, unconfirmed: 0 };
-  const broken = [];
+  const lost = { unvouched: 0, broken: 0, overflow: 0, unconfirmed: 0, unmarked: 0 };
+  // Each frame not written, by its stamp and why (a number and a word: no picture is kept).
+  const losses = [];
+  const lose = (frame, why) => {
+    lost[why] += 1;
+    losses.push({ t: frame.t, why });
+  };
   let early = 0;
+  let seen = 0;
   const started = Date.now();
   let running = true;
+  let finished = false;
   const write = (frame) => {
     const file = path.join(folder, `${String(frames.length).padStart(6, '0')}.jpg`);
     frames.push({ file, t: frame.t });
     writes.push(fs.promises.writeFile(file, frame.data));
   };
-  // A personal page's navigations: from the moment one starts until the new document first
-  // vouches for its cover.
+  // The epochs: the last given (counted on the cover, so a second capture of the page goes on
+  // from the first one's count), which epoch each count was last given to, the verdicts, the
+  // highest epoch answered for, and those a break was told in before their answer.
+  const counter = cover?.counter || { given: 0 };
+  const first = counter.given;
+  const byCount = new Map();
+  const verdicts = new Map();
+  let answered = first;
+  const bad = new Set();
+  const broken = [];
+  const pending = [];
+  const settle = () => {
+    if (finished) return;
+    for (let i = 0; i < pending.length; ) {
+      const frame = pending[i];
+      const verdict = verdicts.get(frame.epoch);
+      if (bad.has(frame.epoch) || verdict?.held === false) lose(frame, 'broken');
+      else if (verdict) write(frame);
+      else if (frame.epoch <= answered) lose(frame, 'unvouched');
+      else {
+        i += 1;
+        continue;
+      }
+      pending.splice(i, 1);
+    }
+  };
+  const record = (list) => {
+    for (const v of list || []) {
+      if (!(v?.epoch > 0) || verdicts.has(v.epoch)) continue;
+      verdicts.set(v.epoch, v);
+      answered = Math.max(answered, v.epoch);
+      if (!v.held) broken.push({ from: v.from, to: v.to, at: v.at, reasons: v.reasons });
+    }
+  };
+  // A personal page's navigations, for the report: from the moment one starts until the
+  // current document answers an ask made after it landed.
   const gaps = [];
   let gap = null;
   const main = () => page.mainFrame();
+  const land = () => {
+    if (gap && !gap.landed) gap.landed = counter.given;
+  };
   const listeners = personal
     ? {
         request: (req) => {
-          if (req.isNavigationRequest() && req.frame() === main() && !gap) gaps.push((gap = { from: Date.now(), to: null, landed: false }));
-        },
-        requestfinished: (req) => {
-          if (gap && req.isNavigationRequest() && req.frame() === main()) gap.landed = true;
+          if (req.isNavigationRequest() && req.frame() === main() && !gap) gaps.push((gap = { from: Date.now(), to: null, landed: 0 }));
         },
         requestfailed: (req) => {
-          if (gap && req.isNavigationRequest() && req.frame() === main()) gap.landed = true;
+          if (req.isNavigationRequest() && req.frame() === main()) land();
         },
         framenavigated: (frame) => {
           if (frame !== main()) return;
-          if (!gap) gaps.push((gap = { from: Date.now(), to: null, landed: true }));
-          gap.landed = true;
+          if (!gap) gaps.push((gap = { from: Date.now(), to: null, landed: 0 }));
+          land();
         },
       }
     : {};
   for (const [name, fn] of Object.entries(listeners)) page.on(name, fn);
-  const pending = [];
-  // A frame is drawn from what the page had a little before the moment it carries: the
-  // frames just after a break was put right can still show it (measured: one frame with the
-  // email sharp, stamped after the answer that found the sheet dropped). So the frames for
-  // settleMs after a broken answer are dropped as well.
-  let brokeUntil = -Infinity;
-  const vouched = (answer) => {
-    if (!answer?.ready) return;
-    if (!answer.held) {
-      broken.push({ from: answer.from, to: answer.to, at: answer.at, reasons: answer.reasons });
-      brokeUntil = Math.max(brokeUntil, answer.to + settleMs);
-    }
-    while (pending.length && pending[0].t <= answer.to) {
-      const frame = pending.shift();
-      if (!answer.held || frame.t <= brokeUntil) lost.broken += 1;
-      else if (frame.t < answer.from) lost.unvouched += 1;
-      else write(frame);
-    }
-    if (answer.held && gap?.landed) {
-      gap.to = answer.from;
-      gap = null;
-    }
-  };
-  // The page's answer, or none: a page whose script never lets go never answers, and is not
-  // waited on for longer than a second.
-  const answer = (fn) => Promise.race([page.evaluate(fn).catch(() => null), new Promise((done) => setTimeout(() => done(null), 1000))]);
+  // The page's answer, or none after a second (a page whose script never lets go never
+  // answers): the ask is then free to go again, and an answer that comes later is still read.
+  const answer = (fn, arg) => Promise.race([page.evaluate(fn, arg).catch(() => null), new Promise((done) => setTimeout(() => done(null), 1000))]);
   let asking = null;
-  const ask = () =>
-    (asking ||= answer(() => /** @type {any} */ (window).__clipCover?.vouch() ?? { ready: false })
-      .then(vouched)
-      .finally(() => {
-        asking = null;
-      }));
-  const timer = personal ? setInterval(ask, 100) : null;
+  let again = false;
+  const ask = () => {
+    if (asking) {
+      again = true;
+      return asking;
+    }
+    const epoch = (counter.given += 1);
+    byCount.set(tickOf(epoch), epoch);
+    const reply = page
+      .evaluate((a) => /** @type {any} */ (window).__clipCover?.vouch(a) ?? { ready: false }, { epoch, greys: tickGreys(tickOf(epoch)), known: answered })
+      .then(
+        (a) => {
+          if (!a?.ready) return;
+          record(a.verdicts);
+          if (gap?.landed && epoch > gap.landed) {
+            gap.to = Date.now();
+            gap = null;
+          }
+          settle();
+        },
+        () => {},
+      );
+    asking = Promise.race([reply, new Promise((done) => setTimeout(done, 1000))]).finally(() => {
+      asking = null;
+      if (again && running) {
+        again = false;
+        ask();
+      }
+    });
+    return asking;
+  };
+  // What the page tells as it happens: a new document's cover (asked at once), a page going
+  // away (its last verdicts), a break (its epoch's frames are dropped now; one in an iframe
+  // or before an epoch was given drops every epoch not yet answered, and those whose time it
+  // falls in).
+  const told = (report) => {
+    if (finished || !report) return;
+    if (report.hello && report.top && running) ask();
+    record(report.verdicts);
+    if (report.reasons) {
+      if (report.top && report.epoch > 0) bad.add(report.epoch);
+      else {
+        for (let e = Math.max(answered, first) + 1; e <= counter.given; e += 1) bad.add(e);
+        for (const [e, v] of verdicts) if (v.to >= report.since) bad.add(e);
+      }
+    }
+    settle();
+  };
+  if (personal) {
+    cover.listeners?.add(told);
+    // The first epoch, drawn before the first frame is taken, so the recording starts with it.
+    await ask();
+    await answer(() => new Promise((done) => window.requestAnimationFrame(() => window.requestAnimationFrame(done))));
+  }
+  const timer = personal && Number.isFinite(askMs) ? setInterval(ask, askMs) : null;
   await page.screencast.start({
     size: { width, height },
     quality,
@@ -567,10 +707,15 @@ export async function startCapture(page, { width, height, quality = 92, personal
         return;
       }
       if (!personal) return write({ t: timestamp, data });
-      pending.push({ t: timestamp, data });
-      if (pending.length > holdFrames) {
-        pending.shift();
-        lost.overflow += 1;
+      if (finished) return;
+      seen += 1;
+      const count = readTick(data);
+      if (count === 0) lose({ t: timestamp }, 'unvouched');
+      else if (count === null || !byCount.has(count)) lose({ t: timestamp }, 'unmarked');
+      else {
+        pending.push({ t: timestamp, data, epoch: byCount.get(count) });
+        if (pending.length > holdFrames) lose(pending.shift(), 'overflow');
+        settle();
       }
     },
   });
@@ -578,6 +723,7 @@ export async function startCapture(page, { width, height, quality = 92, personal
     if (!running) return;
     running = false;
     clearInterval(timer);
+    cover?.listeners?.delete(told);
     for (const [name, fn] of Object.entries(listeners)) page.off(name, fn);
     await page.screencast.stop();
   };
@@ -588,18 +734,19 @@ export async function startCapture(page, { width, height, quality = 92, personal
     async stop() {
       await halt();
       if (personal) {
-        // One last answer for what is still waiting (a navigation just begun is given two
-        // seconds to land and answer), then nothing unanswered is kept.
+        // The last frames show the epoch still open: one more answer closes it. A navigation
+        // just begun is given two seconds to land and answer; then nothing unanswered is kept.
         await asking;
         await ask();
-        for (const until = Date.now() + 2000; gap && Date.now() < until; ) {
+        for (const until = Date.now() + 2000; (gap || pending.length) && Date.now() < until; ) {
           await new Promise((r) => setTimeout(r, 100));
           await ask();
         }
-        lost.unconfirmed += pending.length;
-        pending.length = 0;
+        finished = true;
+        for (const frame of pending.splice(0)) lose(frame, 'unconfirmed');
       }
       await Promise.all(writes);
+      frames.sort((a, b) => a.t - b.t);
       if (personal && gap) {
         throw new Error('A navigation was never answered for its cover: the new page did not vouch for it (it may be stuck, or out of reach of the cover), so every frame since the navigation began was dropped. The recording is to be made again.');
       }
@@ -607,26 +754,33 @@ export async function startCapture(page, { width, height, quality = 92, personal
       if (!frames.length && odd.length) {
         throw new Error(`Every frame was dropped: ${odd.map(([size, n]) => `${n} at ${size}`).join(', ')}, none at ${width}×${height}. The window is drawn at another scale: Windows display scaling, or a browser launched without CAPTURE_ARGS.`);
       }
+      if (personal && !frames.length && lost.unmarked) {
+        throw new Error(`No frame showed the cover's tick (${lost.unmarked} read without one): it is read from the top-left 64×8 pixels of each frame, so capture at the window's own device pixels (CAPTURE_ARGS, deviceScaleFactor CAPTURE_SCALE, width and height that times the viewport), and keep nothing of the page over that corner.`);
+      }
       return frames;
     },
     // What was written and what was not, and, for a personal page, whether the cover held:
     // run it after stop(), before the page is closed. `ok` is false if the cover is not whole
     // in the current document now, if it broke at any moment of the recording (`broken`
-    // says when and how; nothing from then was written), if a navigation is still waiting for
-    // its new page to answer (`waiting`), or if frames were dropped for want of an answer.
+    // says when and how; no frame of it was written), if a navigation is still waiting for
+    // its new page to answer (`waiting`), or if frames were dropped for want of an answer or
+    // of a tick. `written` is the share of the frames drawn that were written; `losses` gives
+    // each frame not written by its stamp and why, and `gaps` each navigation's window.
     async check() {
       const now = cover ? ((await answer(() => /** @type {any} */ (window).__clipCover?.faults() ?? ['no cover in this document'])) ?? ['the page did not answer']) : [];
       // The breaks the page told as it found them, with those its answers gave: one told by
       // a document that was gone before it could answer is here too.
-      const told = (cover?.reports || []).filter((r) => r.at >= started && !broken.some((b) => r.at >= b.from && r.at <= b.to));
-      const all = [...broken.map((b) => ({ ...b })), ...told.map((r) => ({ from: r.at, to: r.at, at: r.at, reasons: [...r.reasons] }))].sort((a, b) => a.at - b.at);
-      const ok = !personal || (now.length === 0 && all.length === 0 && !gap && lost.overflow === 0 && lost.unconfirmed === 0);
-      return { frames: frames.length, early, dropped: { ...dropped }, lost: { ...lost }, navigations: gaps.length, waiting: !!gap, covered: now.length === 0, faults: now, broken: all, ok };
+      const heard = (cover?.reports || []).filter((r) => r.reasons && r.at >= started && !broken.some((b) => r.at >= b.from && r.at <= b.to));
+      const all = [...broken.map((b) => ({ ...b })), ...heard.map((r) => ({ from: r.since ?? r.at, to: r.at, at: r.at, reasons: [...r.reasons] }))].sort((a, b) => a.at - b.at);
+      const ok = !personal || (now.length === 0 && all.length === 0 && !gap && lost.overflow === 0 && lost.unconfirmed === 0 && lost.unmarked === 0);
+      const written = personal ? (seen ? frames.length / seen : 0) : 1;
+      return { frames: frames.length, written: Number(written.toFixed(4)), early, dropped: { ...dropped }, lost: { ...lost }, losses: losses.map((l) => ({ ...l })), epochs: counter.given - first, navigations: gaps.length, gaps: gaps.map((g) => ({ from: g.from, to: g.to })), waiting: !!gap, covered: now.length === 0, faults: now, broken: all, ok };
     },
     // Stop the screencast if a throw left it running, and delete the frames. `keep` (for
     // CLIP_DEBUG) is refused for a personal capture.
     async discard({ keep = false } = {}) {
       await halt().catch(() => {});
+      finished = true;
       await Promise.allSettled(writes);
       if (keep && !personal) return false;
       fs.rmSync(folder, { recursive: true, force: true });
