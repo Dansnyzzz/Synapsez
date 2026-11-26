@@ -507,6 +507,31 @@ section('the deployed app answers');
   });
   check('and it still does not serve HTML with a token', !/<!doctype/i.test(missingAuthed.text));
 
+  /*
+   * The user docs (1.36.0, Task 6) are static files under public/docs/. The local server serves a
+   * folder's index.html for its address with a slash, and sends the address without one there
+   * first: express.static's own `index` and `redirect`, which app.js does not turn off. So no
+   * rewrite is needed here. On Vercel the CDN serves public/; nothing in the docs or the app
+   * links a bare folder (test/features.test.mjs holds every link to a file), so no page depends
+   * on how the CDN answers one, and vercel.json gains no rewrite for it.
+   */
+  const page = async (url) => {
+    const res = await fetch(`http://127.0.0.1:${PORT}${url}`, { redirect: 'manual' });
+    return { status: res.status, location: res.headers.get('location'), type: res.headers.get('content-type') || '', csp: res.headers.get('content-security-policy'), text: await res.text() };
+  };
+  const onDisk = (p) => (fs.existsSync(path.join(root, p)) ? read(p) : '(missing)');
+  const docsHome = await page('/docs/');
+  const keysHome = await page('/docs/keys/');
+  check('the local server answers /docs/ with the docs\' index.html', docsHome.status === 200 && /^text\/html/.test(docsHome.type) && docsHome.text === onDisk('public/docs/index.html'), `${docsHome.status} ${docsHome.type}`);
+  check('  and /docs/keys/ with the key pages\' index.html', keysHome.status === 200 && keysHome.text === onDisk('public/docs/keys/index.html'), `${keysHome.status}`);
+  const bare = await page('/docs');
+  check('  and sends /docs, without its slash, to /docs/', [301, 308].includes(bare.status) && bare.location === '/docs/', `${bare.status} ${bare.location}`);
+  check('  each page under the page policy the rest of the site has', !!docsHome.csp && docsHome.csp === csp, docsHome.csp || 'none');
+  const conf = json('vercel.json');
+  const staticRule = (conf.headers || []).find((h) => h.source === '/((?!api/).*)');
+  const reachesDocs = (conf.rewrites || []).filter((r) => new RegExp(`^${r.source.replace(/:[a-z]+/g, '[^/]+').replace(/\(\.\*\)/g, '(.*)')}$`).test('/docs/keys/openrouter.html'));
+  check('on Vercel no rewrite takes a docs address, and the CDN\'s header rule covers it', reachesDocs.length === 0 && !!staticRule && new RegExp(`^${staticRule.source}$`).test('/docs/keys/openrouter.html'), reachesDocs.map((r) => r.source).join(' '));
+
   server.close();
   await new Promise((r) => server.once('close', r));
 }

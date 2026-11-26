@@ -17,7 +17,8 @@
 //   5. the prompt's confidentiality section, in both;
 //   6. a result's own words say what to do, never how the machinery works;
 //   7. every sentence written in server/**, read statically, outside an explicit allow-list
-//      where each entry says why (fix round 1: a guard for the class, not its instances).
+//      where each entry says why (fix round 1: a guard for the class, not its instances);
+//   8. the user docs at /docs/, which people read: only the providers a person picks are named.
 //
 //   node test/confidential.test.mjs
 
@@ -875,6 +876,32 @@ section('7. every sentence written in server/**, outside the explicit allow-list
   }
   check('the scan reads the server', read > 150, `${read} files`);
   check('no sentence written in server/** names a service, outside the allow-lists', found.length === 0, found.slice(0, 6).join(' | '));
+}
+
+// The user docs at /docs/ (1.36.0, Task 6) are read by people deciding whether to use Ephapse.
+// They name the providers a person chooses a key from, on purpose: that is what the key pages
+// are for. They name no service behind a tool: not the search, the machine, the scraping or the
+// file store. Everything a reader can see is scanned: the words, the alt and aria-label text,
+// the title and description, and every address. The binding text naming each processor is the
+// privacy policy, which the docs link and do not repeat.
+section('8. the user docs name no service behind a tool, only the providers a person picks');
+{
+  const nodePath = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const { offeredKeyProviders, providerEntry } = await import('../server/providers/registry.js');
+  const dir = fileURLToPath(new URL('../public/docs/', import.meta.url));
+  const walk = (at) => (fs.existsSync(at) ? fs.readdirSync(at, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(nodePath.join(at, e.name)) : [nodePath.join(at, e.name)])) : []);
+  const pages = walk(dir).filter((f) => f.endsWith('.html'));
+  // The providers Settings offers a key for, by name and by their own sites.
+  const picked = new Set(offeredKeyProviders().flatMap((id) => [id, providerEntry(id)?.label?.toLowerCase()].filter(Boolean)));
+  const seen = (html) => [html.replace(/<[^>]+>/g, ' '), ...[...html.matchAll(/\s(?:alt|aria-label|title|content|href|src|poster)="([^"]*)"/g)].map((m) => m[1])].join(' \n ');
+  const named = pages.flatMap((file) => {
+    const text = seen(fs.readFileSync(file, 'utf8'));
+    return [...text.matchAll(VENDORS)].filter((m) => !picked.has(m[0].toLowerCase())).map((m) => `${nodePath.relative(dir, file)}: "${m[0]}" in …${text.slice(Math.max(0, m.index - 40), m.index + 30).replace(/\s+/g, ' ')}…`);
+  });
+  check('the scan reads every docs page', pages.length >= 18, `${pages.length} pages`);
+  check('no docs page names a service behind a tool', named.length === 0, named.slice(0, 4).join(' | '));
+  check('  and none says how the machinery works by a setting\'s name', pages.every((file) => !hits(seen(fs.readFileSync(file, 'utf8')), SETTING).length));
 }
 
 site.close();

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bot và tự động hoá · Bots and automations — Ephapse</title>
+  <meta name="description" content="Tự động hoá và bot trong Ephapse: chuỗi việc, việc chạy theo giờ, và một nhóm trợ lý với Chief. Automations and bots in Ephapse: workflows, scheduled tasks, and a team of assistants led by Chief." />
+  <link rel="canonical" href="https://www.ephapse.net/docs/features/bots.html" />
+  <link rel="icon" href="/logo.png" />
+  <link rel="stylesheet" href="/docs/docs.css" />
+  <!-- Ephapse's user docs (1.36.0): static, script-free, Vietnamese first and English after it
+       (#en), as privacy.html is. Every claim on it is pinned to the code in
+       test/features.test.mjs ("the user docs"); change the code and that test says which page. -->
+</head>
+<body>
+<main>
+  <div id="vi" lang="vi">
+    <header class="top">
+      <img class="mark" src="/logo.png" width="32" height="32" alt="Logo Ephapse" />
+      <a class="home" href="/docs/index.html">Tài liệu Ephapse</a>
+      <a class="switch" href="#en" hreflang="en" lang="en">English</a>
+    </header>
+    <p class="crumbs"><a href="/docs/index.html">Tài liệu</a></p>
+    <h1>Bot và tự động hoá</h1>
+    <video class="clip" controls muted loop playsinline preload="none" poster="/onboarding/vi/automations.jpg" width="1472" height="920" aria-label="Video minh hoạ: Bot và tự động hoá"><source src="/onboarding/vi/automations.mp4" type="video/mp4" /></video>
+    <h2 id="automations">Tự động hoá</h2>
+    <p>Trang Tự động hoá có hai thẻ, Chuỗi việc và Chạy theo giờ. Một chuỗi việc chạy nhiều bước theo thứ tự, và mỗi bước thấy được kết quả của bước trước. Một việc chạy theo giờ chạy theo lịch bạn chọn, hoặc chỉ khi bạn bấm Chạy ngay.</p>
+    <p>Mỗi lần chạy theo giờ có một cuộc trò chuyện riêng, để bạn đọc kết quả sau và làm tiếp từ đó.</p>
+    <p>Mục Tự động hoá trong menu hiện số việc cần bạn, việc bị lỗi và việc quá hạn (việc lỗi bạn đã tạm dừng thì không tính).</p>
+    <h2 id="bot">Bot</h2>
+    <p>Trang Bot là một nhóm trợ lý. Mỗi bot là một cuộc trò chuyện dài riêng, có vai trò, hướng dẫn và trí nhớ riêng. Chief, bot chính của bạn, có sẵn từ đầu.</p>
+    <p>Nhờ Chief tạo bot và nhóm chat cho bạn, hoặc tự bấm "Tạo bot hoặc nhóm chat".</p>
+    <p>Trong một nhóm chat, quản trị viên của nhóm trả lời trước; gõ @ và một tên để tự gọi một bot.</p>
+    <p>Mọi bot trả lời bằng model chọn ở thanh trên cùng.</p>
+    <nav class="pages" aria-label="Các trang tài liệu">
+      <h2>Các trang</h2>
+      <ul>
+        <li><a href="/docs/index.html">Bắt đầu nhanh với Ephapse</a></li>
+        <li><a href="/docs/keys/index.html">Lấy key miễn phí</a><ul><li><a href="/docs/keys/openrouter.html">OpenRouter</a></li><li><a href="/docs/keys/orcarouter.html">OrcaRouter</a></li><li><a href="/docs/keys/google.html">Google Gemini</a></li><li><a href="/docs/keys/runcrate.html">Runcrate</a></li><li><a href="/docs/keys/coarena.html">CoArena</a></li></ul></li>
+        <li><a href="/docs/features/chat.html">Trò chuyện và chọn model</a></li>
+        <li><a href="/docs/features/files.html">Tệp</a></li>
+        <li><a href="/docs/features/search.html">Tìm trên web</a></li>
+        <li><a href="/docs/features/computer.html">Máy tính đám mây</a></li>
+        <li><a href="/docs/features/documents.html">Tài liệu, bảng tính, trang chiếu và biểu đồ</a></li>
+        <li><a href="/docs/features/diagrams.html">Sơ đồ</a></li>
+        <li><a href="/docs/features/projects.html">Dự án</a></li>
+        <li><a href="/docs/features/bots.html" aria-current="page">Bot và tự động hoá</a></li>
+        <li><a href="/docs/plans.html">Dùng miễn phí và giới hạn</a></li>
+        <li><a href="/docs/privacy.html">Quyền riêng tư và dữ liệu</a></li>
+        <li><a href="/docs/faq.html">Câu hỏi thường gặp</a></li>
+      </ul>
+    </nav>
+    <p class="dim"><a href="/">Mở Ephapse</a> · <a href="/about.html#vi">Về Ephapse</a> · <a href="/privacy.html">Chính sách quyền riêng tư</a> · <a href="/terms.html">Điều khoản dịch vụ</a> · <a href="/usage-policy.html">Chính sách sử dụng</a></p>
+  </div>
+
+  <hr />
+
+  <div id="en" lang="en">
+    <header class="top">
+      <img class="mark" src="/logo.png" width="32" height="32" alt="Ephapse logo" />
+      <a class="home" href="/docs/index.html#en">Ephapse docs</a>
+      <a class="switch" href="#vi" hreflang="vi" lang="vi">Tiếng Việt</a>
+    </header>
+    <p class="crumbs"><a href="/docs/index.html#en">Docs</a></p>
+    <h1>Bots and automations</h1>
+    <video class="clip" controls muted loop playsinline preload="none" poster="/onboarding/en/automations.jpg" width="1472" height="920" aria-label="Illustration: Bots and automations"><source src="/onboarding/en/automations.mp4" type="video/mp4" /></video>
+    <h2 id="en-automations">Automations</h2>
+    <p>The Automations page has two tabs, Workflows and Scheduled. A workflow runs several steps in order, and each step sees what the one before it produced. A scheduled task runs on a clock you choose, or only when you press Run now.</p>
+    <p>Each scheduled run lands in a conversation of its own, so you can read the result later and carry on from it.</p>
+    <p>The Automations item in the menu shows a count of what needs you, what failed and what is overdue (a failed one you have paused is not counted).</p>
+    <h2 id="en-bot">Bot</h2>
+    <p>The Bot page is a team of assistants. Each bot is its own long conversation, with its own role, instructions and memory. Chief, your main bot, is there from the start.</p>
+    <p>Ask Chief to set up bots and group chats for you, or press "New bot or group chat" yourself.</p>
+    <p>In a group chat, its admin answers first; type @ and a name to call a bot yourself.</p>
+    <p>Every bot answers on the model chosen in the top bar.</p>
+    <nav class="pages" aria-label="Docs pages">
+      <h2>Pages</h2>
+      <ul>
+        <li><a href="/docs/index.html#en">Ephapse quick start</a></li>
+        <li><a href="/docs/keys/index.html#en">Getting free keys</a><ul><li><a href="/docs/keys/openrouter.html#en">OpenRouter</a></li><li><a href="/docs/keys/orcarouter.html#en">OrcaRouter</a></li><li><a href="/docs/keys/google.html#en">Google Gemini</a></li><li><a href="/docs/keys/runcrate.html#en">Runcrate</a></li><li><a href="/docs/keys/coarena.html#en">CoArena</a></li></ul></li>
+        <li><a href="/docs/features/chat.html#en">Chat and models</a></li>
+        <li><a href="/docs/features/files.html#en">Files</a></li>
+        <li><a href="/docs/features/search.html#en">Web search</a></li>
+        <li><a href="/docs/features/computer.html#en">The cloud computer</a></li>
+        <li><a href="/docs/features/documents.html#en">Documents, spreadsheets, slides and charts</a></li>
+        <li><a href="/docs/features/diagrams.html#en">Diagrams</a></li>
+        <li><a href="/docs/features/projects.html#en">Projects</a></li>
+        <li><a href="/docs/features/bots.html#en" aria-current="page">Bots and automations</a></li>
+        <li><a href="/docs/plans.html#en">Free use and its limits</a></li>
+        <li><a href="/docs/privacy.html#en">Privacy and your data</a></li>
+        <li><a href="/docs/faq.html#en">Frequently asked questions</a></li>
+      </ul>
+    </nav>
+    <p class="dim"><a href="/">Open Ephapse</a> · <a href="/about.html">About Ephapse</a> · <a href="/privacy.html#en">Privacy Policy</a> · <a href="/terms.html#en">Terms of Service</a> · <a href="/usage-policy.html#en">Usage Policy</a></p>
+  </div>
+</main>
+</body>
+</html>

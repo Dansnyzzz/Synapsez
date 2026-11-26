@@ -3852,5 +3852,374 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
   check('the README documents the R2 settings and links the guide, and no longer says files are 5MB each without R2', /\| `R2_ACCOUNT_ID` \+ `R2_ACCESS_KEY_ID` \+ `R2_SECRET_ACCESS_KEY` \+ `R2_BUCKET` \|/.test(readme) && /\| `R2_SIGN_LENGTH` \|/.test(readme) && readme.includes('[docs/r2.md](docs/r2.md)') && !/5MB each\./.test(readme));
 }
 
+/*
+ * The user docs (plan 2026-11-23-providers-clips-docs-guests, Task 6): static pages at /docs/,
+ * Vietnamese first and English after it (#en), for people deciding whether and how to use
+ * Ephapse. Held the way the old guide's facts were: what a page says of a limit or a feature is
+ * read here from the code that makes it true, in both languages; the key steps are the guide's
+ * own strings; and a key page shows a clip only while that provider's facts carry one, so the
+ * commit that records Runcrate's or CoArena's clip changes the facts and this says which page
+ * to give it to. Guests and paid plans are not described yet: they ship later, and a page must
+ * not promise what does not ship.
+ */
+section('the user docs at /docs/ say only what is true, in both languages (1.36.0)');
+{
+  const nodePath = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const has = (p) => fs.existsSync(new URL(p, root));
+  const { vi } = await import('../public/js/locales/vi.js');
+  const { en } = await import('../public/js/locales/en.js');
+  const DICT = { vi, en };
+  const fill = (s, vars = {}) => String(s).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+  const say = (lang, key, vars) => fill(DICT[lang][key] ?? `(no ${key})`, vars);
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const { GUIDES, NAMES, providerOrder } = await import('../public/js/onboarding-keys.js');
+  const { FACT_OF } = await import('../public/js/provider-facts.js');
+  const { offeredKeyProviders, providerEntry, mayBeChosenFor } = await import('../server/providers/registry.js');
+  const { keyProviderMeta } = await import('../server/providers/catalog.js');
+  const KEY_IDS = offeredKeyProviders();
+  const FEATURES = ['chat', 'files', 'search', 'computer', 'documents', 'diagrams', 'projects', 'bots'];
+  const PAGES = ['index', 'keys/index', ...KEY_IDS.map((id) => `keys/${id}`), ...FEATURES.map((f) => `features/${f}`), 'plans', 'privacy', 'faq'];
+
+  // What a reader reads: tags out, the entities the pages use turned back, spaces as one.
+  const words = (html) => html.replace(/<\/?(?:a|strong|em|code|span)\b[^>]*>/g, '').replace(/<[^>]+>/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ');
+  const flat = (s) => String(s).replace(/\s+/g, ' ').trim();
+  const page = (p) => (has(`public/docs/${p}.html`) ? read(`public/docs/${p}.html`) : '');
+  const halves = (html) => {
+    const at = { vi: html.indexOf('<div id="vi" lang="vi">'), en: html.indexOf('<div id="en" lang="en">') };
+    return at.vi > 0 && at.en > at.vi ? { vi: html.slice(at.vi, at.en), en: html.slice(at.en) } : { vi: '', en: '' };
+  };
+  const HALF = Object.fromEntries(PAGES.map((p) => [p, halves(page(p))]));
+  const W = (p, lang) => words(HALF[p][lang]);
+  // A sentence a page says in both halves: the Vietnamese in the Vietnamese, the English in the English.
+  const lacking = (p, phrases) => ['vi', 'en'].filter((lang) => !W(p, lang).includes(flat(phrases[lang]))).map((lang) => `${p} ${lang}: "${flat(phrases[lang]).slice(0, 70)}"`);
+  const says = (label, p, phrases, codeHolds, codeDetail = '') => {
+    const gone = lacking(p, phrases);
+    check(label, codeHolds && gone.length === 0, gone.join(' | ') || codeDetail);
+  };
+  const h1s = (p, lang) => [...HALF[p][lang].matchAll(/<h1>([\s\S]*?)<\/h1>/g)].map((m) => words(m[1]).trim());
+
+  // ── the pages: the set, and nothing beside it ──
+  const docsDir = fileURLToPath(new URL('public/docs/', root));
+  const walk = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(nodePath.join(dir, e.name)) : [nodePath.join(dir, e.name)])) : []);
+  const files = walk(docsDir).map((f) => nodePath.relative(docsDir, f).replace(/\\/g, '/'));
+  const htmlPages = files.filter((f) => f.endsWith('.html')).map((f) => f.slice(0, -5)).sort();
+  check('every docs page is there and no other: the quick start, a key page per provider Settings offers, one per feature, plans, privacy and the FAQ', JSON.stringify(htmlPages) === JSON.stringify([...PAGES].sort()), `${htmlPages.join(' ')} vs ${[...PAGES].sort().join(' ')}`);
+  check('  beside them only their stylesheet, which fetches nothing', JSON.stringify(files.filter((f) => !f.endsWith('.html'))) === '["docs.css"]' && !/@import|@font-face|url\(/i.test(has('public/docs/docs.css') ? read('public/docs/docs.css') : '@import'), files.join(' '));
+  check('  and no page or word for Kilo, which was dropped', !files.some((f) => /kilo/i.test(f)) && PAGES.every((p) => !/\bkilo\b/i.test(words(page(p)))));
+
+  // ── the frame of every page ──
+  const frame = PAGES.flatMap((p) => {
+    const html = page(p);
+    const wrong = [];
+    if (!html) return [`${p}: missing`];
+    if (!/^<!doctype html>\r?\n<html lang="vi">/.test(html)) wrong.push('not <html lang="vi">');
+    const [vh, eh] = [h1s(p, 'vi'), h1s(p, 'en')];
+    if (vh.length !== 1 || eh.length !== 1) wrong.push(`h1s ${vh.length}/${eh.length}`);
+    if (!html.includes(`<title>${vh[0]} · ${eh[0]} — Ephapse</title>`)) wrong.push('the title is not the two h1s');
+    if (!/<meta name="description" content="[^"]{80,}" \/>/.test(html)) wrong.push('description');
+    if (!html.includes(`<link rel="canonical" href="https://www.ephapse.net/docs/${p}.html" />`)) wrong.push('canonical');
+    if (!/<meta name="viewport" content="width=device-width, initial-scale=1" \/>/.test(html)) wrong.push('viewport');
+    const sheets = [...html.matchAll(/<link [^>]*rel="stylesheet"[^>]*>/g)].map((m) => m[0]);
+    if (sheets.length !== 1 || !sheets[0].includes('href="/docs/docs.css"') || /<style/i.test(html)) wrong.push('stylesheet');
+    if (!HALF[p].vi.includes('<a class="switch" href="#en" hreflang="en" lang="en">English</a>') || !HALF[p].en.includes('<a class="switch" href="#vi" hreflang="vi" lang="vi">Tiếng Việt</a>')) wrong.push('language switch');
+    if (!HALF[p].vi.includes('<a class="home" href="/docs/index.html">') || !HALF[p].en.includes('<a class="home" href="/docs/index.html#en">')) wrong.push('home link');
+    if (!/<nav class="pages" aria-label="[^"]+">/.test(HALF[p].vi) || !/<nav class="pages" aria-label="[^"]+">/.test(HALF[p].en)) wrong.push('pages nav');
+    return wrong.map((w) => `${p}: ${w}`);
+  });
+  check('every page: lang="vi", the Vietnamese half then the English, one h1 in each, a title of both, a description, its canonical address, the stylesheet, the docs home and the language switch', frame.length === 0, frame.slice(0, 6).join(' | '));
+  const unsafe = PAGES.filter((p) => /<script|\son[a-z]+\s*=|javascript:|\sstyle="/i.test(page(p)));
+  check('  no page runs a script, inline or in an attribute, or styles inline: nothing the page policy has to allow', unsafe.length === 0, unsafe.join(' '));
+  const outside = PAGES.flatMap((p) => [...page(p).matchAll(/<(?!a\s)[a-z]+\b[^>]*\s(?:src|href|poster)="([^"]+)"/g)].filter((m) => !/rel="canonical"/.test(m[0]) && (!m[1].startsWith('/') || m[1].startsWith('//'))).map((m) => `${p}: ${m[1]}`));
+  check('  and none loads anything from another address: every picture, clip and stylesheet is the site\'s own (media-src and img-src are \'self\')', outside.length === 0, outside.slice(0, 4).join(' | '));
+  const noAlt = PAGES.flatMap((p) => [...page(p).matchAll(/<img\b[^>]*>/g)].filter((m) => !/\salt="[^"]+"/.test(m[0])).map(() => p));
+  check('  every picture says what it is', noAlt.length === 0 && PAGES.every((p) => /<img\b/.test(page(p))), noAlt.join(' '));
+  const videos = PAGES.flatMap((p) => [...page(p).matchAll(/<video\b[^>]*>/g)].map((m) => [p, m[0]]));
+  const badVideo = videos.filter(([, tag]) => !/\scontrols\b/.test(tag) || !/\smuted\b/.test(tag) || !/\splaysinline\b/.test(tag) || !/\spreload="none"/.test(tag) || !/\sposter="\/onboarding\/[^"]+\.jpg"/.test(tag) || !/\saria-label="[^"]+"/.test(tag) || /autoplay/.test(tag) || !/\swidth="\d+" height="\d+"/.test(tag));
+  check('  every clip is muted, inline, its still frame first, named for a screen reader, and plays only when pressed (so it never moves for someone who asked for less motion)', videos.length > 0 && badVideo.length === 0, badVideo.map(([p]) => p).join(' '));
+  check('  with no caption under any clip', PAGES.every((p) => !/<figcaption|<video\b[^>]*>[\s\S]*?<\/video>\s*<p class="(?:dim|caption)"/.test(page(p))));
+
+  // ── the links: every one lands, and stays in the reader's language ──
+  const idsOf = (html) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
+  const broken = [];
+  const strayLang = [];
+  for (const p of PAGES) {
+    for (const lang of ['vi', 'en']) {
+      for (const m of HALF[p][lang].matchAll(/<a\s[^>]*href="([^"]+)"/g)) {
+        const target = m[1];
+        if (/^(https:\/\/|mailto:)/.test(target)) continue;
+        const [where, hash] = target.split('#');
+        if (!where) {
+          if (!idsOf(page(p)).has(hash)) broken.push(`${p}: ${target}`);
+          continue;
+        }
+        const file = fileURLToPath(new URL(`public${where === '/' ? '/index.html' : where}`, root));
+        if (!where.startsWith('/') || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+          broken.push(`${p}: ${target}`);
+          continue;
+        }
+        if (hash && !idsOf(fs.readFileSync(file, 'utf8')).has(hash)) broken.push(`${p}: ${target} (no such id)`);
+        if (where.startsWith('/docs/') && (lang === 'en' ? !/^en(-|$)/.test(hash || '') : /^en(-|$)/.test(hash || ''))) strayLang.push(`${p} ${lang}: ${target}`);
+      }
+    }
+  }
+  check('every link on every page lands on a file that is there, and every #part on an id it has (none leans on a folder being served as its index.html)', broken.length === 0, broken.slice(0, 6).join(' | '));
+  check('  and a link from the English half to another docs page lands on its English, from the Vietnamese half on its Vietnamese', strayLang.length === 0, strayLang.slice(0, 4).join(' | '));
+  check('  every page links Ephapse, the About page and the three policies from each half', PAGES.every((p) => ['vi', 'en'].every((lang) => ['href="/"', 'href="/about.html', 'href="/privacy.html', 'href="/terms.html', 'href="/usage-policy.html'].every((h) => HALF[p][lang].includes(h)))));
+  const outsideLinks = PAGES.flatMap((p) => [...page(p).matchAll(/<a\s[^>]*href="(https:\/\/[^"]+)"/g)].map((m) => m[1]));
+  check('  and links outside only to the providers\' own pages', outsideLinks.every((u) => KEY_IDS.some((id) => u === `https://${GUIDES[id].url}`)) && outsideLinks.length === 2 * KEY_IDS.length, [...new Set(outsideLinks)].join(' '));
+  check('  the pages listed at the end of each half are every page, the one open marked', PAGES.every((p) => ['vi', 'en'].every((lang) => {
+    const nav = /<nav class="pages"[\s\S]*?<\/nav>/.exec(HALF[p][lang])?.[0] || '';
+    const listed = [...nav.matchAll(/href="\/docs\/([^"#]+)\.html/g)].map((m) => m[1]);
+    return JSON.stringify([...listed].sort()) === JSON.stringify([...PAGES].sort()) && new RegExp(`href="/docs/${p}\\.html[^"]*" aria-current="page"`).test(nav);
+  })));
+
+  // ── getting free keys ──
+  const order = providerOrder(null);
+  const listed = ['vi', 'en'].map((lang) => [...HALF['keys/index'][lang].matchAll(/<li><a href="\/docs\/keys\/([a-z]+)\.html[^"]*">/g)].map((m) => m[1]));
+  check('the key index lists every provider Settings offers, in the order the guide offers them when nothing is suggested, each with its line from Settings', listed.every((ids) => JSON.stringify(ids.slice(0, KEY_IDS.length)) === JSON.stringify(order)) && JSON.stringify([...order].sort()) === JSON.stringify([...KEY_IDS].sort()) && KEY_IDS.every((id) => lacking('keys/index', { vi: say('vi', `providers.about.${id}`), en: say('en', `providers.about.${id}`) }).length === 0), listed.map((ids) => ids.join(',')).join(' / '));
+  says('  every one has free models, as the guide says of each', 'keys/index', { vi: 'Nhà cung cấp nào dưới đây cũng có model miễn phí', en: 'Every provider below has free models' }, KEY_IDS.every((id) => /free|miễn phí/i.test(say('en', `onb.keys.about.${id}`)) && /miễn phí/.test(say('vi', `onb.keys.about.${id}`))));
+  says('  one key an account is enough, in the guide\'s words', 'keys/index', { vi: say('vi', 'onb.keys.rule'), en: say('en', 'onb.keys.rule') }, true);
+  {
+    const settings = read('server/settings.js');
+    says(
+      '  keys are sealed on the server and only their last 4 characters shown, in the guide\'s words',
+      'keys/index',
+      { vi: say('vi', 'onb.2.safety'), en: say('en', 'onb.2.safety') },
+      /const hintFor = \(value\) => `…\$\{String\(value\)\.slice\(-4\)\}`;/.test(settings) && /cipher: encryptSecret\(value, providerKeyContext\(userId, provider\)\), hint: hintFor\(value\)/.test(settings),
+    );
+  }
+  const appJs = read('public/js/app.js');
+  for (const id of KEY_IDS) {
+    const p = `keys/${id}`;
+    const guide = GUIDES[id];
+    const name = NAMES[id];
+    check(`${id}: its page is the guide's "Get your ${name} key", with the line Settings shows for it`, ['vi', 'en'].every((lang) => h1s(p, lang)[0] === say(lang, 'onb.keys.get', { provider: name })) && lacking(p, { vi: say('vi', `providers.about.${id}`), en: say('en', `providers.about.${id}`) }).length === 0 && keyProviderMeta({})[id]?.label === name);
+    // The steps are the guide's own strings; the last is the docs' own, since the box to paste into is in Settings.
+    const stepsOk = ['vi', 'en'].every((lang) => {
+      const ol = /<ol class="steps">([\s\S]*?)<\/ol>/.exec(HALF[p][lang])?.[1] || '';
+      const items = [...ol.matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => flat(words(m[1])));
+      const want = guide.steps.filter((step) => step !== 'paste').map((step) => flat(say(lang, `onb.keys.step.${step}.${id}`)));
+      const last = lang === 'vi'
+        ? `Mở Ephapse, vào ${say(lang, 'settings.title')} → ${say(lang, 'settings.tab.providers')}, dán key vào ô ${name} rồi bấm ${say(lang, 'action.save')}, hoặc ${say(lang, 'keys.add')} nếu ô đã có key.`
+        : `Open Ephapse, go to ${say(lang, 'settings.title')} → ${say(lang, 'settings.tab.providers')}, paste the key into the ${name} box and press ${say(lang, 'action.save')}, or ${say(lang, 'keys.add')} when it already holds a key.`;
+      return JSON.stringify(items) === JSON.stringify([...want, last]) && !W(p, lang).includes(flat(say(lang, `onb.keys.step.paste.${id}`)));
+    });
+    check(`  its steps are the guide's, word for word, then where the key goes in Settings (the guide's "paste it into the box below" is not on a page with no box)`, guide.steps.join() === 'open,signin,create,copy,paste' && stepsOk && /keys\.length \? t\('keys\.add'\) : t\('action\.save'\)/.test(appJs) && /data-save-form=/.test(appJs));
+    // Step 1 says to press "Get your … key": the page has that link, and it opens the guide's page in a new tab.
+    const get = ['vi', 'en'].every((lang) => HALF[p][lang].includes(`<a class="get" href="https://${guide.url}" target="_blank" rel="noopener">${say(lang, 'onb.keys.get', { provider: name })} ↗</a>`) && say(lang, `onb.keys.step.open.${id}`).includes(`"${say(lang, 'onb.keys.get', { provider: name })}"`));
+    check(`  the link its first step names is on the page, opening ${guide.url} in a new tab, as the guide's does`, get && /href="https:\/\/\$\{guide\.url\}" target="_blank" rel="noopener" data-key-get/.test(read('public/js/onboarding-keys.js')));
+    // A clip only while the facts carry one: the guide player's sources, in its order, and its still.
+    const clips = ['vi', 'en'].map((lang) => [...HALF[p][lang].matchAll(/<video\b[^>]*>[\s\S]*?<\/video>/g)].map((m) => m[0]));
+    const clipOk = guide.clip
+      ? clips.every((list, i) => {
+          const lang = ['vi', 'en'][i];
+          return list.length === 1 && list[0].includes(`poster="/onboarding/${guide.clip}.jpg" width="${guide.width}" height="${guide.height}" aria-label="${say(lang, 'onb.keys.clipLabel', { provider: name })}"><source src="/onboarding/${guide.clip}.mp4" type="video/mp4" /><source src="/onboarding/${guide.clip}.webm" type="video/webm" /></video>`);
+        })
+      : clips.every((list) => list.length === 0);
+    check(`  ${guide.clip ? 'its clip, as the guide plays it: the MP4 first, then the WebM, its still frame, the guide\'s name for it' : 'no clip, as its facts carry none yet: the steps in words, and no broken video'}`, clipOk, clips.map((l) => l.length).join('/'));
+    // What to know before signing up there, in the words Settings and the model picker use.
+    const fact = FACT_OF.get(id);
+    const notes = [fact?.note, id === 'google' ? 'keys.googleBills' : null].filter(Boolean);
+    const noteGone = notes.flatMap((key) => lacking(p, { vi: `${cap(say('vi', key))}.`, en: `${cap(say('en', key))}.` }));
+    check(`  ${notes.length ? `and its note from Settings (${notes.join(', ')})` : 'and no note, as Settings shows none'}`, noteGone.length === 0, noteGone.join(' | '));
+  }
+  {
+    const openrouter = providerEntry('openrouter');
+    says(
+      'openrouter: its free limits are its own published figures, the minute\'s the one the provider table keeps',
+      'keys/openrouter',
+      {
+        vi: 'Giới hạn của OpenRouter cho model miễn phí, theo tài liệu của họ (đọc ngày 24/11/2026): 20 yêu cầu mỗi phút, và 50 yêu cầu mỗi ngày, hoặc 1.000 mỗi ngày khi tài khoản đã mua ít nhất 10 USD credit.',
+        en: "OpenRouter's limits for free models, from its own documentation (read 24 November 2026): 20 requests a minute, and 50 a day, or 1,000 a day once the account has bought at least 10 USD of credit.",
+      },
+      openrouter.limits.perMinute === 20 && openrouter.limits.kind === 'daily' && openrouter.limits.resetsAt === '00:00Z',
+    );
+    const coarena = providerEntry('coarena');
+    says(
+      'coarena: what it keeps, in the model picker\'s words, and that Ephapse never chooses it for anybody',
+      'keys/coarena',
+      { vi: `${say('vi', 'models.pickNote.coarena')} Ephapse không bao giờ tự chọn CoArena cho bạn: không cho Auto, không cho gợi ý, không cho model dự phòng.`, en: `${say('en', 'models.pickNote.coarena')} Ephapse never chooses CoArena for you: not for Auto, a suggestion or a fallback.` },
+      FACT_OF.get('coarena').pickNote === 'models.pickNote.coarena' && coarena.onlyWhenPicked === true && mayBeChosenFor('coarena/some-model') === false && coarena.policy.tier === 'may_train',
+    );
+    says('runcrate: past the week\'s free allowance it bills a card or credit, as Settings warns', 'keys/runcrate', { vi: `${cap(say('vi', 'keys.runcrateBills'))}.`, en: `${cap(say('en', 'keys.runcrateBills'))}.` }, providerEntry('runcrate').billsPastFree === true && providerEntry('runcrate').limits.kind === 'weekly');
+  }
+
+  // ── the features ──
+  const { TOOLS_BY_NAME: TOOLS } = await import('../server/tools/definitions.js');
+  const desc = (name) => String(TOOLS[name]?.description || '');
+  const indexHtml = read('public/index.html');
+  {
+    const policies = /const POLICIES = \[([^\]]+)\];/.exec(appJs)?.[1].match(/'([a-z]+)'/g)?.map((s) => s.slice(1, -1)) || [];
+    const listedModes = ['vi', 'en'].map((lang) => [...HALF['features/chat'][lang].matchAll(/<dt>([\s\S]*?)<\/dt><dd>([\s\S]*?)<\/dd>/g)].map((m) => [words(m[1]).trim(), flat(words(m[2]))]));
+    const wantModes = ['vi', 'en'].map((lang) => policies.map((id) => [say(lang, `policy.${id}.label`), flat(say(lang, `policy.${id}.hint`))]));
+    check('chat: the five modes, in the order the menu offers them, each with what the menu says it does', policies.length === 5 && JSON.stringify(listedModes) === JSON.stringify(wantModes), policies.join());
+    says('  set by the button beside Send, by Send\'s own label, Guarded by default', 'features/chat', { vi: `Nút cạnh nút ${say('vi', 'composer.send')} chọn chế độ: trợ lý tự làm gì, và hỏi bạn trước điều gì. Có 5 chế độ; mặc định là ${say('vi', 'policy.guarded.label')}.`, en: `The button beside ${say('en', 'composer.send')} sets the mode: what the assistant does on its own, and what it asks you first. There are 5 modes; ${say('en', 'policy.guarded.label')} is the default.` }, /toolPolicy: 'guarded'/.test(read('server/settings.js')) && indexHtml.indexOf('id="policy-chip"') > indexHtml.indexOf('id="dock"') && indexHtml.indexOf('id="send"') > indexHtml.indexOf('id="policy-chip"') && /id="send" type="submit" data-i18n-title="composer\.send"/.test(indexHtml));
+    const render = read('public/js/render.js');
+    says('  each step shows in the conversation', 'features/chat', { vi: 'Trợ lý làm từng bước, và mỗi bước (tìm kiếm, đọc tệp, chạy lệnh) hiện ra trong cuộc trò chuyện', en: 'The assistant works through it step by step, and each step (a search, a file read, a command run) shows in the conversation' }, ['web_search', 'read_file', 'run_command', 'sandbox_run'].every((tool) => new RegExp(`\\b${tool}: 'step\\.${tool}'`).test(render)));
+    const shared = read('server/providers/index.js');
+    says(
+      '  the model is chosen in the top bar; Auto picks a free one; Free costs nothing; a paid one goes on your own key, since the deployment\'s keys run free models only',
+      'features/chat',
+      { vi: `Model trả lời được chọn ở thanh trên cùng. ${say('vi', 'models.autoName')} chọn một model miễn phí cho bạn. Model có nhãn "${say('vi', 'models.free')}" không tốn tiền, và nhà cung cấp của nó giới hạn số yêu cầu; một model trả phí bạn tự chọn được tính vào key của chính bạn.`, en: `The model that answers is chosen in the top bar. ${say('en', 'models.autoName')} picks a free model for you. A model marked "${say('en', 'models.free')}" costs nothing, and its provider limits how many requests it answers; a paid model you pick yourself is billed to your own key.` },
+      /id="model-chip"/.test(indexHtml) && indexHtml.indexOf('id="model-chip"') < indexHtml.indexOf('id="dock"') && /free router/.test(say('en', 'models.autoName')) && /if \(shared && !freeModel && provider !== 'google' && freeTierOnly\(\)\) \{/.test(shared) && /the deployment key serves free models only/.test(shared),
+    );
+    const { CHAT_LIMIT, PIN_LIMIT, unlimited } = await import('../server/chatLimit.js');
+    const pg = read('server/store/pg.js');
+    const scheduler = read('server/scheduler.js');
+    says(
+      '  20 conversations kept outside projects and 20 in each, pins never deleted nor counted and at most 10, incognito not counted and gone a day after, administrators unlimited',
+      'features/chat',
+      {
+        vi: 'Ephapse giữ 20 cuộc trò chuyện dùng gần nhất ở ngoài dự án, và 20 cuộc trong mỗi dự án; cuộc cũ hơn bị xoá. Cuộc trò chuyện đã ghim không bao giờ bị xoá và không tính vào 20, và bạn ghim được tối đa 10. Cuộc trò chuyện ẩn danh không tính vào 20, và tự mất một ngày sau lần dùng cuối. Quản trị viên không bị giới hạn.',
+        en: 'Ephapse keeps your 20 most recently used conversations outside projects, and 20 in each project; older ones are deleted. A pinned conversation is never deleted and does not count towards the 20, and you can pin up to 10. Incognito conversations do not count either, and are gone a day after their last use. Administrators have no limit.',
+      },
+      CHAT_LIMIT === 20 && PIN_LIMIT === 10 && unlimited({ role: 'admin' }) && !unlimited({ role: 'user' }) && /PARTITION BY project_id ORDER BY updated_at DESC/.test(pg) && /AND NOT incognito AND NOT pinned\s*\) ranked/.test(pg) && /export const INCOGNITO_TTL_MS = 24 \* 3600_000;/.test(scheduler),
+    );
+  }
+  {
+    const attachments = read('server/attachments.js');
+    const pg = read('server/store/pg.js');
+    const privacy = words(read('public/privacy.html'));
+    const { freeStorageBytes } = await import('../server/storageQuota.js');
+    const quota = read('server/storageQuota.js');
+    says('files: up to 6 with a message, and what it reads: text and code, PDFs, Word, Excel, PowerPoint and pictures', 'features/files', { vi: 'tối đa 6 tệp một tin nhắn, và trợ lý đọc chúng: văn bản và mã, PDF, Word, Excel, PowerPoint, và ảnh.', en: 'up to 6 with one message, and the assistant reads them: text and code, PDFs, Word, Excel and PowerPoint files, and pictures.' }, /const MAX_PER_MESSAGE = 6;/.test(attachments) && /maxPerMessage: MAX_PER_MESSAGE/.test(attachments) && /look at a picture in it .*or read a Word, Excel or PowerPoint file/.test(desc('read_file')) && /PDFs, Word, Excel, PowerPoint, text and code work\./.test(read('server/projects.js')));
+    says('  25 MB a file, a bigger one straight to the cloud computer, as the privacy policy says too', 'features/files', { vi: 'Mỗi tệp tối đa 25 MB. Tệp lớn hơn đi thẳng tới máy tính đám mây của bạn.', en: 'Each file can be up to 25 MB. A bigger one goes straight to your cloud computer.' }, /const OBJECT_STORE_MAX_BYTES = 25 \* 1024 \* 1024;/.test(pg) && /return blobBackend\(\) === 'r2' \? OBJECT_STORE_MAX_BYTES : MAX_ATTACHMENT_BYTES;/.test(pg) && /up to 25 MB each/.test(privacy) && /only a file over 25 MB goes straight to/.test(privacy) && /export const MAX_DIRECT_BYTES/.test(attachments));
+    says(
+      '  0.5 GB of files free, earlier versions counted; full refuses a new file and deletes nothing; where to see it and where to delete',
+      'features/files',
+      { vi: `Bạn giữ được 0,5 GB tệp miễn phí, tính cả các bản trước của chúng. Đã đầy thì tệp mới bị từ chối, nhưng không tệp nào đã lưu bị xoá. Xem dung lượng đã dùng ở ${say('vi', 'settings.title')} → ${say('vi', 'settings.tab.usage')}, và xoá tệp không cần nữa ở ${say('vi', 'settings.title')} → ${say('vi', 'settings.tab.privacy')} → ${say('vi', 'data.title')}.`, en: `You keep up to 0.5 GB of files free, their earlier versions included. When it is full a new file is refused, but nothing already kept is deleted. ${say('en', 'settings.title')} → ${say('en', 'settings.tab.usage')} shows how much you use, and ${say('en', 'settings.title')} → ${say('en', 'settings.tab.privacy')} → ${say('en', 'data.title')} is where you delete files you no longer need.` },
+      freeStorageBytes({}) === 500_000_000 && (await import('../server/billing/plans.js')).PLANS.free.storageGb === 0.5 && /FROM attachment_versions WHERE user_id = \$1/.test(pg) && /nothing already stored is ever deleted/.test(quota) && /Delete files you no longer need in Settings → Privacy → Your data/.test(quota) && /usage\.share\.files/.test(read('public/js/usage-panel.js')),
+    );
+  }
+  {
+    const { SEARCH_LEVELS } = await import('../server/search.js');
+    const agent = read('server/agent.js');
+    says('search: when a question needs current facts or something it is unsure of, with the source after each sentence that rests on a page', 'features/search', { vi: 'Khi câu hỏi cần thông tin mới, hay điều trợ lý không chắc, nó tìm trên web và đọc các trang, rồi trả lời kèm nguồn: câu nào dựa trên một trang thì có nguồn ngay sau câu đó.', en: 'When a question needs current facts, or something the assistant is not sure of, it searches the web and reads the pages, then answers with its sources: a sentence that rests on a page has its source right after it.' }, /anything that changes over time or that you are not confident about/.test(desc('web_search')) && /\*\*Cite as you go\.\*\* End a sentence that rests on a page you searched or read/.test(agent));
+    says('  reads an address it is given, documents published on the web included', 'features/search', { vi: 'Nó cũng đọc được một địa chỉ bạn đưa, kể cả tệp PDF, Word, Excel và PowerPoint đăng trên web.', en: 'It also reads an address you give it, PDF, Word, Excel and PowerPoint files published on the web included.' }, /a link to a PDF, \.docx, \.xlsx or \.pptx is opened and read as text/.test(desc('web_fetch')));
+    says(
+      '  the depth follows the effort chosen: 5 results at Low, 12 at Max with 4 pages read whole',
+      'features/search',
+      { vi: `Độ sâu đi theo mức suy luận bạn chọn: ở mức ${say('vi', 'effort.low')}, một lần tìm lấy 5 kết quả; ở mức ${say('vi', 'effort.max')}, nó lấy 12 kết quả và đọc trọn 4 trang.`, en: `The depth follows the effort you choose: at ${say('en', 'effort.low')}, one search takes 5 results; at ${say('en', 'effort.max')}, it takes 12 and reads 4 pages in full.` },
+      SEARCH_LEVELS.low.count === 5 && SEARCH_LEVELS.low.read === 0 && SEARCH_LEVELS.max.count === 12 && SEARCH_LEVELS.max.read === 4 && /how deep a web search goes/.test(say('en', 'effort.noReasoning')) && /độ sâu tìm web/.test(say('vi', 'effort.noReasoning')),
+    );
+    says('  and researches a hard question from several angles, cross-checked, each conclusion with a confidence', 'features/search', { vi: 'tìm theo nhiều hướng, đối chiếu các nguồn, rồi ghi độ tin cậy cho từng kết luận.', en: 'it searches from several angles, cross-checks the sources, and labels each conclusion with how confident it is.' }, /search several angles, cross-check sources/.test(desc('deep_research')) && /each labelled with a confidence/.test(desc('deep_research')));
+  }
+  {
+    const e2b = read('server/e2b.js');
+    const sandbox = read('server/sandbox.js');
+    says('computer: a Linux machine of each account\'s own, running Python, Node, git and commands, installing more', 'features/computer', { vi: 'Mỗi tài khoản có một máy Linux riêng trên đám mây, cho những việc cần một máy tính thật. Chạy Python, Node, git và các lệnh; tự cài thêm phần mềm khi cần.', en: 'Every account has a Linux machine of its own in the cloud, for the work that needs a real computer. It runs Python, Node, git and commands, and installs more software when it needs to.' }, /this account's own Linux computer in the cloud/.test(desc('sandbox_run')) && /Python 3\.11/.test(desc('sandbox_run')) && /Node, git/.test(desc('sandbox_run')) && /root with as_root/.test(desc('sandbox_run')));
+    says('  that keeps its files and software between conversations: it is paused, not thrown away', 'features/computer', { vi: 'Giữ tệp và phần mềm đã cài giữa các cuộc trò chuyện.', en: 'It keeps its files and installed software between conversations.' }, /lifecycle: \{ onTimeout: 'pause'/.test(e2b));
+    says('  with a browser you watch live in the side panel, and can take over', 'features/computer', { vi: 'Có trình duyệt riêng: trợ lý mở trang, bấm và gõ, và bạn xem trực tiếp ở bảng bên cạnh, rồi tự điều khiển nếu muốn.', en: 'It has a browser of its own: the assistant opens pages, clicks and types, and you watch it live in the side panel, and can take over.' }, /shown to the user live in the screen panel — they can watch and take over/.test(desc('cloud_browser')));
+    says('  its time from the month\'s free share, and a daily limit an account, with no figure the deployment may change', 'features/computer', { vi: 'Thời gian máy tính vào phần miễn phí hằng tháng của bạn', en: 'Its time counts against your free share for the month' }, /e2bAccountAllowance/.test(e2b) && /hitRateLimit\(`cloud:acct:\$\{userId\}`, perAccount, DAY_MS\)/.test(sandbox) && /CLOUD_ACTIONS_PER_DAY/.test(sandbox) && !/\b(60|400)\b/.test(W('features/computer', 'en')));
+  }
+  {
+    const viewer = read('public/js/viewer.js');
+    says('documents: a real Word, Excel or PowerPoint file to preview and download, for a report, a quotation, a plan, a table or a deck', 'features/documents', { vi: 'Nhờ viết báo cáo, báo giá, kế hoạch, bảng số liệu hay bộ trang chiếu, trợ lý tạo một tệp Word, Excel hay PowerPoint thật để bạn xem trước và tải về ngay trong cuộc trò chuyện.', en: 'Ask for a report, a quotation, a plan, a table of figures or a deck, and the assistant writes a real Word, Excel or PowerPoint file for you to preview and download in the conversation.' }, /Write a real document the user can preview and download from the chat: Word \(docx\), Excel \(xlsx\), PowerPoint \(pptx\)/.test(desc('create_file')) && /a report, a quotation, a plan, a table of figures or a deck/.test(desc('create_file')));
+    says('  no PDF: the viewer\'s Print saves one', 'features/documents', { vi: `Nó không viết PDF. Muốn có PDF, mở tệp trong trình xem, bấm ${say('vi', 'viewer.print')} rồi lưu thành PDF.`, en: `It does not write PDFs. For a PDF, open the file in the viewer, press ${say('en', 'viewer.print')} and save it as a PDF.` }, /It does not write PDFs/.test(desc('create_file')) && /Print → Save as PDF/.test(desc('create_file')) && /label: t\('viewer\.print'\)/.test(viewer));
+    says('  changes a file it made or one sent, keeping the copy each change replaced, to read or put back', 'features/documents', { vi: 'Nó sửa được tệp nó đã tạo, hoặc tệp bạn gửi, và giữ lại bản trước của mỗi lần sửa để xem lại hay khôi phục.', en: 'It can change a file it made, or one you sent, and keeps the copy each change replaced, to read again or put back.' }, /Change a file: one you made, or one the user attached/.test(desc('update_file')) && /Every update_file keeps the copy it replaced/.test(desc('file_versions')) && /how to put it back/.test(desc('file_versions')));
+    const kinds = TOOLS.chart?.parameters?.properties?.type?.enum || [];
+    says('  and charts to scale, with axes, legend and labels, of the kinds the chart tool draws', 'features/documents', { vi: 'Đưa số liệu, trợ lý vẽ biểu đồ đúng tỉ lệ, có trục, chú giải và nhãn giá trị: cột, đường, tròn, chồng hay phân tán.', en: 'Give it numbers and the assistant draws a chart to scale, with axes, a legend and the values labelled: bars, lines, a pie, stacked bars or a scatter.' }, /properly to scale, with axes, a legend and the values labelled/.test(desc('chart')) && ['bar', 'line', 'pie', 'stacked', 'scatter'].every((k) => kinds.includes(k)), kinds.join());
+  }
+  {
+    const cloud = read('server/tools/cloud.js');
+    says('diagrams: the model names boxes and arrows, Ephapse lays them out, every arrow on a box\'s edge and through none', 'features/diagrams', { vi: 'Nó chỉ nói có những hộp và mũi tên nào; Ephapse tự xếp chỗ, nên mũi tên nào cũng bắt đầu và kết thúc ở cạnh một hộp, và không chạy xuyên qua hộp nào.', en: 'It says only which boxes and arrows there are; Ephapse lays them out, so every arrow starts and ends on the edge of a box and runs through none.' }, /a flow, an architecture, a pipeline, an org chart/.test(desc('show_widget')) && /Ephapse lays them out so every arrow connects/.test(desc('show_widget')) && /an arrow starts\s*\*?\s*and ends on a box's edge by construction and never runs through a box/.test(read('server/diagram/layout.js').replace(/\n \*/g, ' ')));
+    says('  checked before it is shown: a turn\'s first flawed drawing is held and drawn again once, and the next is shown', 'features/diagrams', { vi: 'Bản vẽ được kiểm tra trước khi bạn thấy. Bản vẽ đầu tiên có lỗi trong một lượt không được hiện ra: trợ lý được báo lỗi và vẽ lại một lần, và bản vẽ lại được hiện ra.', en: "A drawing is checked before you see it. A turn's first drawing that has problems is not shown: the assistant is told what is wrong and draws it again once, and the new one is shown." }, /if \(tries === 1\) \{[\s\S]{0,200}Did not show "\$\{caption\}" yet: a check of the drawing found these problems/.test(cloud) && /if \(tries > 1\) \{[\s\S]{0,600}Do not draw it again/.test(cloud));
+    says('  and a clean one is kept as a file of the conversation', 'features/diagrams', { vi: 'Bản vẽ không có lỗi được giữ thành một tệp của cuộc trò chuyện, để mở, sao chép hay tải về.', en: 'A drawing with no problems is kept as a file of the conversation, to open, copy or download.' }, /if \(!check\.issues\.length\) \{\s*const kept = svg && userId \? await keepDrawing/.test(cloud) && /kept as a file of the conversation too, in its panel, to open, copy or\s*\/\/ download/.test(cloud));
+  }
+  {
+    const projects = read('server/projects.js');
+    says('projects: a name, instructions every conversation in it gets, sources, and conversations of its own', 'features/projects', { vi: 'có tên, hướng dẫn được giữ cho mọi cuộc trò chuyện trong dự án, nguồn tài liệu bạn thêm vào, và các cuộc trò chuyện riêng của nó.', en: 'it has a name, instructions that hold for every conversation in it, the sources you add, and conversations of its own.' }, /if \(project\.instructions\?\.trim\(\)\) \{\s*lines\.push\('', '## How this project works', project\.instructions\.trim\(\)\);/.test(projects) && /PARTITION BY project_id/.test(read('server/store/pg.js')));
+    says('  sources are files uploaded or text pasted, of the kinds it can read', 'features/projects', { vi: 'Nguồn là tệp bạn tải lên hoặc văn bản bạn dán vào: PDF, Word, Excel, PowerPoint, văn bản và mã.', en: 'A source is a file you upload or text you paste: PDFs, Word, Excel and PowerPoint files, text and code.' }, /PDFs, Word, Excel, PowerPoint, text and code work\./.test(projects) && !!say('en', 'proj.uploadFromDevice') && !!say('en', 'proj.addTextContent'));
+    says(
+      '  answering from its sources names the file and says when they do not answer; or sources first, with what came from outside said',
+      'features/projects',
+      { vi: 'Khi dự án trả lời từ nguồn, mỗi ý trợ lý nêu phải lấy từ nguồn và ghi tên tệp, để bạn kiểm tra; khi nguồn không trả lời được câu hỏi, nó nói thẳng như vậy thay vì đoán. Bạn cũng có thể để dự án dùng nguồn trước và thêm hiểu biết chung, khi đó trợ lý nói rõ phần nào ở ngoài nguồn.', en: 'When a project answers from its sources, every claim the assistant makes must come from them and name the file, so you can check it; when the sources do not answer the question, it says so rather than guess. You can also have a project use its sources first and draw on general knowledge as well; then the assistant says which parts came from outside the sources.' },
+      /Every factual claim must come from the text below, and must name the file it came from/.test(projects) && /When the sources do not answer the question, say exactly that and stop/.test(projects) && /Use these sources first and name the file when a claim comes from one\. You may draw on general knowledge as well — say plainly which parts came from outside the sources\./.test(projects) && !!say('en', 'proj.answersFrom') && !!say('en', 'proj.answersFirstFrom'),
+    );
+    says('  and past what a turn can carry, the passages that match the question', 'features/projects', { vi: 'Khi nguồn nhiều hơn những gì một lượt gửi được, mỗi lượt chỉ nhận những đoạn khớp với câu hỏi.', en: 'When the sources hold more than one turn can carry, each turn is sent the passages that match its question.' }, /past the budget,\s*\* a turn is sent the passages that match its question rather than everything/.test(projects));
+  }
+  {
+    // The old guide's step 6 pins, held to the same code, for the page that now says it.
+    const automations = read('public/js/automations.js');
+    const scheduler = read('server/scheduler.js');
+    const teamSource = read('server/bots/team.js');
+    const promptSource = read('server/bots/prompt.js');
+    const { taskState } = await import('../public/js/automation-status.js');
+    const now = Date.parse('2026-11-16T09:00:00Z');
+    const base = { enabled: true, cron: '08:00', next_run_at: '2026-11-17T01:00:00Z' };
+    const counted = taskState({ ...base, run_state: 'needs_attention' }, now).attention && taskState({ ...base, last_status: 'error: no' }, now).attention && !taskState({ ...base, enabled: false, last_status: 'error: no' }, now).attention && taskState({ ...base, next_run_at: '2026-11-16T08:00:00Z' }, now).attention;
+    const L = (lang, key) => say(lang, key);
+    says('bots: Automations has the two tabs by their own labels; a workflow runs in order, each step seeing the last; a scheduled task runs on a clock or on Run now', 'features/bots', { vi: `Trang ${L('vi', 'nav.automations')} có hai thẻ, ${L('vi', 'nav.workflows')} và ${L('vi', 'nav.scheduled')}. Một chuỗi việc chạy nhiều bước theo thứ tự, và mỗi bước thấy được kết quả của bước trước. Một việc chạy theo giờ chạy theo lịch bạn chọn, hoặc chỉ khi bạn bấm ${L('vi', 'pages.tasks.runNow')}.`, en: `The ${L('en', 'nav.automations')} page has two tabs, ${L('en', 'nav.workflows')} and ${L('en', 'nav.scheduled')}. A workflow runs several steps in order, and each step sees what the one before it produced. A scheduled task runs on a clock you choose, or only when you press ${L('en', 'pages.tasks.runNow')}.` }, /AUTO_TABS = \/\*\* @type \{const\} \*\/ \(\['workflows', 'scheduled'\]\)/.test(automations) && /sees what the last one produced/.test(L('en', 'wf.lede')) && /FREQUENCIES = \['manual'/.test(scheduler));
+    says('  each scheduled run in a conversation of its own', 'features/bots', { vi: 'Mỗi lần chạy theo giờ có một cuộc trò chuyện riêng', en: 'Each scheduled run lands in a conversation of its own' }, /conversation of its own/.test(scheduler));
+    says('  the count on the Automations item: what needs you, what failed (unless paused), what is overdue', 'features/bots', { vi: `Mục ${L('vi', 'nav.automations')} trong menu hiện số việc cần bạn, việc bị lỗi và việc quá hạn (việc lỗi bạn đã tạm dừng thì không tính).`, en: `The ${L('en', 'nav.automations')} item in the menu shows a count of what needs you, what failed and what is overdue (a failed one you have paused is not counted).` }, counted && /id="auto-badge"/.test(indexHtml));
+    says('  Bot: each bot its own long conversation with a role, instructions and memory; Chief there from the start', 'features/bots', { vi: 'Mỗi bot là một cuộc trò chuyện dài riêng, có vai trò, hướng dẫn và trí nhớ riêng. Chief, bot chính của bạn, có sẵn từ đầu.', en: 'Each bot is its own long conversation, with its own role, instructions and memory. Chief, your main bot, is there from the start.' }, /export async function ensureChief/.test(teamSource) && /await ensureChief\(req\.user\.id/.test(read('server/routes/bots.js')) && /its own long-lived conversation/.test(promptSource) && /Your role:/.test(promptSource) && /Instructions the user wrote for you/.test(promptSource) && /Your memory, /.test(promptSource));
+    says('  Chief sets bots and groups up, or the page\'s own button does', 'features/bots', { vi: `Nhờ Chief tạo bot và nhóm chat cho bạn, hoặc tự bấm "${L('vi', 'bots.new')}".`, en: `Ask Chief to set up bots and group chats for you, or press "${L('en', 'bots.new')}" yourself.` }, /create_bot/.test(promptSource) && /create_group/.test(promptSource) && /data-act="new"/.test(read('public/js/bots.js')));
+    says('  in a group its admin answers first, and @ calls a bot', 'features/bots', { vi: 'Trong một nhóm chat, quản trị viên của nhóm trả lời trước; gõ @ và một tên để tự gọi một bot.', en: 'In a group chat, its admin answers first; type @ and a name to call a bot yourself.' }, /admin/i.test(L('en', 'bots.emptyGroup')) && L('en', 'bots.emptyGroup').includes('@'));
+    says('  every bot answers on the model chosen in the top bar', 'features/bots', { vi: 'Mọi bot trả lời bằng model chọn ở thanh trên cùng.', en: 'Every bot answers on the model chosen in the top bar.' }, /Every bot answers on the model the user picked in the app\\'s top bar/.test(promptSource));
+  }
+
+  // ── what is free, and nothing about prices or paid plans ──
+  {
+    const shares = read('server/freeShares.js');
+    const search = read('server/search.js');
+    const { searchChain } = await import('../server/search.js');
+    const usagePanel = read('public/js/usage-panel.js');
+    says('plans: the share is worked out at the start of each UTC month from what there is and who uses it; a newcomer gets the days left', 'plans', { vi: 'Phần tìm kiếm và thời gian máy của mỗi tài khoản được tính vào đầu mỗi tháng (theo giờ UTC), từ lượng Ephapse có miễn phí và số người dùng. Ai bắt đầu dùng giữa tháng thì nhận phần cho những ngày còn lại.', en: "Each account's share of searches and of machine time is worked out at the start of each month (in UTC), from what Ephapse has free and how many people use it. Someone who starts in the middle of a month gets the share for the days that are left." }, /on the first call of a UTC month the share is worked out from what the keys can really do and how many people use them/.test(shares.replace(/\r?\n\s*\*\s?/g, ' ')) && /const prorated = \(full, day, days, floor\)/.test(shares) && /export const machineBucket/.test(shares));
+    says('  Settings → Usage shows it, under its own title, with the day it starts again', 'plans', { vi: `${say('vi', 'settings.title')} → ${say('vi', 'settings.tab.usage')} cho thấy bạn đã dùng bao nhiêu trong "${say('vi', 'usage.share.title')}", và ngày phần mới bắt đầu.`, en: `${say('en', 'settings.title')} → ${say('en', 'settings.tab.usage')} shows what you have used, under "${say('en', 'usage.share.title')}", and the day the next share starts.` }, /<h4>\$\{escapeHtml\(t\('usage\.share\.title'\)\)\}<\/h4>/.test(usagePanel) && /t\('usage\.share\.starts', \{ date \}\)/.test(usagePanel));
+    says('  past the search share, searches still run on the free sources only', 'plans', { vi: 'Khi đã dùng hết phần tìm kiếm của tháng, việc tìm vẫn chạy, nhưng chỉ bằng các nguồn tìm kiếm miễn phí, cho tới khi phần mới bắt đầu.', en: "Once the month's search share is used, searches still run, on free search sources only, until the next share starts." }, /if \(!ask\.mayMeter\) throw standAside/.test(search) && searchChain().includes('duckduckgo'), searchChain().join());
+    {
+      const { CHAT_LIMIT, PIN_LIMIT } = await import('../server/chatLimit.js');
+      const { freeStorageBytes } = await import('../server/storageQuota.js');
+      const counts = CHAT_LIMIT === 20 && PIN_LIMIT === 10 && freeStorageBytes({}) === 500_000_000 && /const OBJECT_STORE_MAX_BYTES = 25 \* 1024 \* 1024;/.test(read('server/store/pg.js')) && /const MAX_PER_MESSAGE = 6;/.test(read('server/attachments.js'));
+      const gone = [
+        ...lacking('plans', { vi: 'Cuộc trò chuyện: 20 cuộc dùng gần nhất ở ngoài dự án và 20 trong mỗi dự án, cộng tối đa 10 cuộc đã ghim', en: 'Conversations: the 20 most recently used outside projects and 20 in each project, plus up to 10 pinned' }),
+        ...lacking('plans', { vi: 'Tệp: 0,5 GB, mỗi tệp tối đa 25 MB, tối đa 6 tệp một tin nhắn', en: 'Files: 0.5 GB, up to 25 MB each, up to 6 with one message' }),
+      ];
+      check('  the counts it gives are the code\'s: 20 outside projects and 20 in each, 10 pins, 0.5 GB, 25 MB a file, 6 with a message', counts && gone.length === 0, gone.join(' | '));
+    }
+    says('  free models within their provider\'s limits; a paid one billed by its provider to the account\'s own key', 'plans', { vi: 'Model miễn phí của các nhà cung cấp bạn thêm key, trong giới hạn của nhà cung cấp đó. Một model trả phí bạn tự chọn được nhà cung cấp tính vào key của chính bạn.', en: "Free models of the providers you add a key for, within that provider's limits. A paid model you pick yourself is billed by its provider to your own key." }, /if \(shared && !freeModel && provider !== 'google' && freeTierOnly\(\)\) \{/.test(read('server/providers/index.js')));
+    says('  a share of searches and of machine time each month, and a daily limit on the cloud computer\'s actions', 'plans', { vi: 'Tìm trên web: một phần số lần tìm kiếm mỗi tháng. Máy tính đám mây: một phần thời gian máy mỗi tháng, và giới hạn số thao tác mỗi ngày.', en: 'Web search: a share of searches each month. The cloud computer: a share of machine time each month, and a daily limit on its actions.' }, /export const searchBucket/.test(shares) && /export const machineBucket/.test(shares) && /hitRateLimit\(`cloud:acct:\$\{userId\}`, perAccount, DAY_MS\)/.test(read('server/sandbox.js')));
+    // BILLING_MODE is `preview` unless set, so paid plans are for administrators only: a public page names none, nor a price.
+    const { billingMode } = await import('../server/billing/mode.js');
+    const { PAID_PLANS } = await import('../server/billing/plans.js');
+    const priced = ['plans', 'faq'].filter((p) => /\d[\d.,]*\s?(?:đ|₫|VND|USD)\b|\$\s?\d|\b(?:per|a|mỗi) (?:month|tháng)\b.*\b(?:USD|đ)\b/i.test(W(p, 'vi') + W(p, 'en')) || PAID_PLANS.some((id) => new RegExp(`\\b${cap(id)}\\b`).test(W(p, 'vi') + W(p, 'en'))) || /billing|thanh toán|nạp tiền|top-?up|pay-as-you-go/i.test(W(p, 'vi') + W(p, 'en')));
+    check('  and no price, no paid plan, nothing about billing on the plans page or the FAQ, while billing is not on for everyone by default', billingMode({}) === 'preview' && priced.length === 0, priced.join(' '));
+    check('  nor anything about trying Ephapse without an account, which ships later', PAGES.every((p) => !/guest|khách|without an account|không cần tài khoản/i.test(W(p, 'vi') + W(p, 'en'))));
+  }
+
+  // ── privacy, the FAQ and the quick start ──
+  {
+    const privacyText = words(read('public/privacy.html'));
+    const about = read('public/about.html');
+    says('privacy: a summary, pointing to the policy for the binding text', 'privacy', { vi: 'Trang này chỉ tóm tắt. Văn bản ràng buộc là Chính sách quyền riêng tư.', en: 'This page is only a summary. The binding text is the Privacy Policy.' }, HALF.privacy.vi.includes('<a href="/privacy.html">') && HALF.privacy.en.includes('<a href="/privacy.html#en">'));
+    says('  keys, in the guide\'s words', 'privacy', { vi: say('vi', 'onb.2.safety'), en: say('en', 'onb.2.safety') }, true);
+    says('  messages and their files go to the provider of the model that answers, as the policy says', 'privacy', { vi: 'Tin nhắn của bạn, và nội dung các tệp liên quan, được gửi tới nhà cung cấp của model trả lời', en: 'Your messages, and the content of the files involved, go to the provider of the model that answers' }, /receives your messages and the content of the files involved/.test(privacyText));
+    says('  CoArena, in the model picker\'s words, and only when picked', 'privacy', { vi: `${say('vi', 'models.pickNote.coarena')} Ephapse không bao giờ tự chọn CoArena cho bạn: chỉ model bạn tự chọn mới được gửi tới đó.`, en: `${say('en', 'models.pickNote.coarena')} Ephapse never chooses CoArena for you: only a model you pick yourself is sent there.` }, providerEntry('coarena').onlyWhenPicked === true);
+    says('  Google user data only to providers that do not train on it, linking the About page\'s section', 'privacy', { vi: 'một cuộc trò chuyện có dữ liệu từ Google chỉ được gửi tới nhà cung cấp không dùng nó để huấn luyện', en: 'a conversation that holds Google user data goes only to providers that do not train on it' }, ['orcarouter', 'runcrate', 'coarena'].every((id) => providerEntry(id).mayReceiveGoogleData === false) && /A conversation that holds Google user data is sent only to providers that do not train on it/.test(words(about)) && HALF.privacy.vi.includes('href="/about.html#vi-google"') && HALF.privacy.en.includes('href="/about.html#google-user-data"'));
+    says('  incognito gone a day after its last use', 'privacy', { vi: 'Một cuộc trò chuyện ẩn danh tự mất một ngày sau lần dùng cuối.', en: 'An incognito conversation is gone a day after its last use.' }, /export const INCOGNITO_TTL_MS = 24 \* 3600_000;/.test(read('server/scheduler.js')) && /store\.sweepIncognito\(INCOGNITO_TTL_MS\)/.test(read('server/scheduler.js')));
+    const panel = /<section class="panel" data-panel="privacy"[\s\S]*?<\/section>/.exec(indexHtml)?.[0] || '';
+    says('  Your data is in Settings → Privacy: export everything as one file, and each file to open, download or delete', 'privacy', { vi: `Ở ${say('vi', 'settings.title')} → ${say('vi', 'settings.tab.privacy')} → ${say('vi', 'data.title')}, bạn bấm "${say('vi', 'data.export')}" để tải toàn bộ dữ liệu của tài khoản thành một tệp, và mở danh sách tệp của bạn để xem, tải về hay xoá từng tệp.`, en: `In ${say('en', 'settings.title')} → ${say('en', 'settings.tab.privacy')} → ${say('en', 'data.title')}, press "${say('en', 'data.export')}" to download everything the account holds as one file, and open the list of your files to see, download or delete each one.` }, /data-i18n="data\.title"/.test(panel) && /data-i18n="data\.export"/.test(panel) && /href="\/api\/account\/export" download/.test(panel) && ['data.open', 'data.download', 'data.delete'].every((key) => read('public/js/your-data.js').includes(`t('${key}')`)));
+  }
+  {
+    const keysSource = read('public/js/onboarding-keys.js');
+    says('faq: what is free is what the plans page lists, and it links that page for the limits', 'faq', { vi: 'Mọi tài khoản đều có những thứ này miễn phí: model miễn phí, cuộc trò chuyện, tệp, tìm kiếm và thời gian trên máy tính đám mây, trong các giới hạn ở trang Dùng miễn phí và giới hạn.', en: 'Every account gets these at no cost: free models, conversations, files, searches and time on the cloud computer, within the limits on Free use and its limits.' }, HALF.faq.vi.includes('<a href="/docs/plans.html">') && HALF.faq.en.includes('<a href="/docs/plans.html#en">'));
+    says('faq: the provider suggested first is the one the best free model runs on, the administrators\' choice', 'faq', { vi: 'nhà cung cấp được gợi ý đầu tiên là nơi model miễn phí tốt nhất lúc này chạy; gợi ý do quản trị viên chọn và có thể đổi.', en: "the provider suggested first is the one the best free model runs on right now; the suggestion is the administrators' and can change." }, providerOrder({ free: { id: 'google/gemini-x' } })[0] === 'google' && /read from the\s*\* administrators' suggestion each time the step is drawn/.test(keysSource) && /best free model/.test(say('en', 'onb.keys.suggested')));
+    says('  a free model stops when its provider\'s limit is reached; Usage shows the use by provider', 'faq', { vi: `Nhà cung cấp giới hạn số yêu cầu model miễn phí trả lời, và một tin nhắn có thể tốn nhiều yêu cầu. ${say('vi', 'settings.title')} → ${say('vi', 'settings.tab.usage')} cho thấy mức dùng theo từng nhà cung cấp.`, en: `Its provider limits how many requests its free models answer, and one message can take several requests. ${say('en', 'settings.title')} → ${say('en', 'settings.tab.usage')} shows your use by provider.` }, KEY_IDS.filter((id) => id !== 'google').every((id) => providerEntry(id).limits?.kind) && /'usage\.byProvider'/.test(read('public/js/usage-panel.js')));
+    says('  in a browser on a phone, a tablet or a computer', 'faq', { vi: 'Ephapse chạy trong trình duyệt, trên điện thoại, máy tính bảng hay máy tính.', en: 'Ephapse runs in a browser, on a phone, a tablet or a computer.' }, /<meta\s+name="viewport"\s+content="width=device-width/.test(indexHtml));
+    const langBoot = read('public/js/lang-boot.js');
+    says('  Vietnamese and English, opening in the browser\'s language, the choice following the account', 'faq', { vi: `Tiếng Việt và tiếng Anh. Ephapse mở bằng ngôn ngữ của trình duyệt; đổi ở mục ${say('vi', 'settings.language.label')} trong ${say('vi', 'settings.title')}, và lựa chọn đi theo tài khoản sang mọi thiết bị.`, en: `Vietnamese and English. Ephapse opens in your browser's language; change it under ${say('en', 'settings.language.label')} in ${say('en', 'settings.title')}, and the choice follows your account onto every device.` }, /const SUPPORTED = \{ en: true, vi: true \};/.test(langBoot) && /navigator\.languages/.test(langBoot) && /follows your account onto every device/.test(say('en', 'settings.language.hint')));
+  }
+  {
+    says('quick start: what Ephapse does, every part of it a feature page holds to the code, in both languages', 'index', { vi: 'tìm trên web, làm việc với tệp của bạn, chạy mã trên một máy tính đám mây riêng, tạo tài liệu Word, bảng tính Excel, trang chiếu PowerPoint và sơ đồ. Dùng được trên điện thoại hay máy tính, bằng tiếng Việt hay tiếng Anh.', en: 'it searches the web, works with your files, runs code on a cloud computer of its own, and makes Word documents, Excel spreadsheets, PowerPoint slides and diagrams. It works on a phone or a computer, in Vietnamese or English.' }, !!TOOLS.web_search && !!TOOLS.sandbox_run && !!TOOLS.create_file && !!TOOLS.show_widget);
+    says('  three steps: sign in, a free key in Settings → Providers, then ask', 'index', { vi: `Thêm key miễn phí của một nhà cung cấp ở ${say('vi', 'settings.title')} → ${say('vi', 'settings.tab.providers')}.`, en: `Add a free key from a provider in ${say('en', 'settings.title')} → ${say('en', 'settings.tab.providers')}.` }, true);
+    // Each feature named on the quick start is the page it links to, by that page's own heading.
+    const named = ['vi', 'en'].every((lang) => [...HALF.index[lang].matchAll(/<li><a href="\/docs\/(features\/[a-z]+)\.html[^"]*">([^<]+)<\/a>:/g)].map((m) => [m[1], m[2]]).every(([p, text], i, all) => all.length === FEATURES.length && h1s(p, lang)[0] === text));
+    check('  each feature it lists links its page, by that page\'s own heading', named);
+  }
+}
+
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);
 process.exit(failures === 0 ? 0 : 1);
