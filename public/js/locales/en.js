@@ -1970,7 +1970,7 @@ export const en = {
   'route.tier.by_endpoint': "Depends on who serves this model: some keep what they are sent or train on it. Strict rules those out.",
   'route.tier.may_train': "On a free key, people at this provider may read this and it may be used to improve products.",
   'route.tier.unknown': "What this provider keeps could not be confirmed. Treat it as kept.",
-  'route.tier.gateway': "This gateway does not train on it itself, and keeps what was sent only if request logging is on for the key's workspace; it keeps each request's details (time, model, tokens, status, IP) for 13 months. The model's own provider handles it under that provider's terms, and the terms of the gateway's free models are not stated. Treat it as kept.",
+  'route.tier.gateway': "This gateway does not train on it itself. It keeps what was sent only if the key's workspace turns on a capture, such as request logging, and a picture or video it made until it is collected; it keeps each request's details (time, model, tokens, status, IP, a short error) for 13 months. The model's own provider handles it under that provider's terms, and the terms of the gateway's free models are not stated. Treat it as kept.",
   'route.tier.stealth': "An unannounced model: nothing says what it keeps. Treat it as kept, and send it nothing private.",
   'route.kind.EMAIL': "email",
   'route.kind.PHONE': "phone number",

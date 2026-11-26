@@ -1955,7 +1955,7 @@ export const vi = {
   'route.tier.by_endpoint': "Tuỳ đơn vị phục vụ model này: một số lưu hoặc dùng để huấn luyện. Mức Nghiêm ngặt loại các đơn vị đó.",
   'route.tier.may_train': "Với khoá miễn phí, nhân viên nhà cung cấp này có thể đọc và dữ liệu có thể được dùng để cải thiện sản phẩm.",
   'route.tier.unknown': "Không xác nhận được nhà cung cấp này lưu gì. Hãy coi như có lưu.",
-  'route.tier.gateway': "Bản thân cổng này không dùng nội dung để huấn luyện, và chỉ lưu những gì đã gửi khi workspace của key bật ghi nhật ký yêu cầu; thông tin của mỗi yêu cầu (thời gian, model, số token, trạng thái, IP) được giữ 13 tháng. Nhà cung cấp của model xử lý theo điều khoản riêng của họ, và điều khoản cho các model miễn phí của cổng này không được nêu. Hãy coi như có lưu.",
+  'route.tier.gateway': "Bản thân cổng này không dùng nội dung để huấn luyện. Cổng chỉ lưu những gì đã gửi khi workspace của key bật một chế độ ghi lại, như ghi nhật ký yêu cầu, và giữ ảnh hay video nó tạo cho đến khi được lấy về; thông tin của mỗi yêu cầu (thời gian, model, số token, trạng thái, IP, một đoạn lỗi ngắn) được giữ 13 tháng. Nhà cung cấp của model xử lý theo điều khoản riêng của họ, và điều khoản cho các model miễn phí của cổng này không được nêu. Hãy coi như có lưu.",
   'route.tier.stealth': "Model giấu tên: không có gì cho biết nó lưu những gì. Hãy coi như có lưu, và đừng gửi thông tin riêng tư.",
   'route.kind.EMAIL': "email",
   'route.kind.PHONE': "số điện thoại",
