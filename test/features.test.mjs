@@ -4027,6 +4027,20 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     check(`  ${notes.length ? `and its note from Settings (${notes.join(', ')})` : 'and no note, as Settings shows none'}`, noteGone.length === 0, noteGone.join(' | '));
   }
   {
+    // Settings → Providers: "How?" beside "Get a key →" opens the provider's page here, in the app's language.
+    const guided = Object.keys(GUIDES).sort();
+    const foot = /<p class="pcard__foot">[\s\S]*?<\/p>/.exec(appJs)?.[0] || '';
+    check(
+      'Settings → Providers: "How?" beside each provider with a key guide opens its docs page in a new tab, the English half for an English account',
+      /import \{ GUIDES \} from '\.\/onboarding-keys\.js';/.test(appJs) &&
+        /const howTo = Object\.hasOwn\(GUIDES, key\)\s*\? ` · <a href="\/docs\/keys\/\$\{escapeHtml\(key\)\}\.html\$\{currentLanguage\(\) === 'en' \? '#en' : ''\}" target="_blank" rel="noopener" aria-label="\$\{escapeHtml\(t\('keys\.howAria', \{ provider: meta\.label \}\)\)\}">\$\{escapeHtml\(t\('keys\.how'\)\)\}<\/a>`/.test(appJs) &&
+        /\{escapeHtml\(t\('keys\.getOne'\)\)\}<\/a>\$\{howTo\}/.test(foot),
+      foot.slice(0, 160),
+    );
+    check('  and every provider with a key guide is one Settings offers, with its page there: none links nowhere, and Anthropic\'s or OpenAI\'s held key shows no "How?"', JSON.stringify(guided) === JSON.stringify([...KEY_IDS].sort()) && guided.every((id) => has(`public/docs/keys/${id}.html`)) && !Object.hasOwn(GUIDES, 'anthropic') && !Object.hasOwn(GUIDES, 'openai'), guided.join());
+    check('  its words in both languages, naming the provider for a screen reader', ['vi', 'en'].every((lang) => !!DICT[lang]['keys.how'] && /\{provider\}/.test(DICT[lang]['keys.howAria'] || '')));
+  }
+  {
     const openrouter = providerEntry('openrouter');
     says(
       'openrouter: its free limits are its own published figures, the minute\'s the one the provider table keeps',

@@ -2832,6 +2832,8 @@ export const vi = {
   'keys.sharedFallback': 'Đang dùng tạm {envVar} của bản triển khai này, nên chi phí tính cho người đã cài đặt nó — và giới hạn token hằng tháng của bạn được áp dụng. Lưu key của riêng bạn bên dưới để bỏ cả hai.',
   'keys.add': 'Thêm',
   'keys.getOne': 'Lấy key →',
+  'keys.how': 'Cách lấy?',
+  'keys.howAria': 'Cách lấy key {provider}, từng bước (mở ở tab mới)',
   'role.admin': 'quản trị viên',
   'role.member': 'thành viên',
   'skills.used': 'đã dùng {n} lần',

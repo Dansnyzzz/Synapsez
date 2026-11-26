@@ -2849,6 +2849,8 @@ export const en = {
   'keys.sharedFallback': "Falling back to this deployment's {envVar}, so the usage is billed to whoever set it up — and your monthly token limit applies. Save your own key below to remove both.",
   'keys.add': 'Add',
   'keys.getOne': 'Get a key →',
+  'keys.how': 'How?',
+  'keys.howAria': 'How to get your {provider} key, step by step (opens in a new tab)',
   'role.admin': 'admin',
   'role.member': 'member',
   'skills.used': 'used {n}×',

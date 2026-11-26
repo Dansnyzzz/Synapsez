@@ -34,6 +34,7 @@ import { createBotPage, readBotsHash } from './bots.js';
 import { createProjectPage } from './project-page.js';
 import { t, applyI18n, adoptLanguage, setLanguage, currentLanguage, LANGUAGES, localeTag } from './i18n.js';
 import { createOnboarding } from './onboarding.js';
+import { GUIDES } from './onboarding-keys.js';
 import { hintText } from './key-hint.js';
 import { uncheckedNote } from './key-saved.js';
 import { humanSize, localMoment, localTimes, turnCost } from './format.js';
@@ -6492,6 +6493,10 @@ function fillSettings() {
         // A Google key of their own: with billing on, its project pays for grounding past Google's monthly allowance (Task 2c).
         const own = FACT_OF.get(key)?.note ?? (status.own && key === 'google' ? 'keys.googleBills' : null);
         const note = own ? t(own) : keys.length > 1 ? t('keys.triedInOrder') : keys.length ? t('keys.addFallback') : '';
+        // A provider with a key guide has a docs page of the same steps (public/docs/keys/), in the reader's language.
+        const howTo = Object.hasOwn(GUIDES, key)
+          ? ` · <a href="/docs/keys/${escapeHtml(key)}.html${currentLanguage() === 'en' ? '#en' : ''}" target="_blank" rel="noopener" aria-label="${escapeHtml(t('keys.howAria', { provider: meta.label }))}">${escapeHtml(t('keys.how'))}</a>`
+          : '';
         return `
         <section class="pcard pcard--${standing}" id="pcard-${escapeHtml(key)}" aria-labelledby="pcard-${escapeHtml(key)}-name">
           <header class="pcard__head">
@@ -6509,7 +6514,7 @@ function fillSettings() {
             <button class="btn btn--primary pcard__save" data-save-key="${escapeHtml(key)}" type="submit">${escapeHtml(keys.length ? t('keys.add') : t('action.save'))}</button>
           </form>
           <p class="pcard__foot">
-            <a href="${escapeHtml(meta.console)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('keys.getOne'))}</a>${note ? ` · ${escapeHtml(note)}` : ''}
+            <a href="${escapeHtml(meta.console)}" target="_blank" rel="noopener noreferrer">${escapeHtml(t('keys.getOne'))}</a>${howTo}${note ? ` · ${escapeHtml(note)}` : ''}
           </p>
         </section>`;
       })
