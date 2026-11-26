@@ -445,7 +445,10 @@ const ORCAROUTER = {
   // No per-request switch keeps what it is sent out of training.
   mayReceiveGoogleData: false,
   offeredInSettings: true,
-  policy: { tier: 'unknown', source: 'https://www.orcarouter.ai/privacy', quote: null, checked: '2026-11-06' },
+  // Its docs, read 2026-11-24 (Task 2c): it never trains on prompts or answers, keeps their words only if request logging is on for
+  // the workspace, and keeps each request's details 13 months; the model's provider handles it under its own terms, which it keeps no
+  // table of; and nothing states the free models' terms. Both halves are said (route.tier.gateway), never "does not train" alone.
+  policy: { tier: 'gateway', source: 'https://docs.orcarouter.ai/privacy/training-policies', quote: 'OrcaRouter never trains on your prompts or responses', checked: '2026-11-24' },
   // Without the cost header `usage.cost_usd` is stripped, and every turn was priced from
   // our own table (docs: operations/per-request-cost). Its peak-hour rates are not in it.
   headers: () => ({ ...attribution(), 'X-OrcaRouter-Include-Cost': 'true' }),

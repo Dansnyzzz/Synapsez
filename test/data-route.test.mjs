@@ -479,7 +479,7 @@ section('the overview has what it says');
   for (const kind of Object.keys(MEASURED.kinds)) {
     check(`${kind} has a name in both languages`, en.includes(`'route.kind.${kind}'`) && vi.includes(`'route.kind.${kind}'`));
   }
-  for (const tier of ['zero_retention', 'no_training', 'by_endpoint', 'may_train', 'unknown', 'stealth']) {
+  for (const tier of ['zero_retention', 'no_training', 'by_endpoint', 'gateway', 'may_train', 'unknown', 'stealth']) {
     check(`the ${tier} promise is said in both languages`, en.includes(`'route.tier.${tier}'`) && vi.includes(`'route.tier.${tier}'`));
   }
   const page = fs.readFileSync(new URL('../public/js/cloak.js', import.meta.url), 'utf8');

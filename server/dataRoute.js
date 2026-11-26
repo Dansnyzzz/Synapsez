@@ -24,6 +24,8 @@ const FIRST_PARTY_CHECKED = '2026-11-06';
  *   zero_retention  asked per request for endpoints that keep nothing and train on nothing
  *   no_training     not trained on; kept for a limited time to catch abuse
  *   by_endpoint     depends on who serves that model; a router chooses among them
+ *   gateway         the router itself trains on nothing and keeps the words only if its logging is on; the model's own
+ *                   provider has terms of its own, unread here
  *   may_train       may be read by people and used to improve products
  *   unknown         nothing could be read; treated as kept and used
  *   stealth         an unannounced model; treated as kept and used
@@ -65,7 +67,8 @@ export const STEALTH_POLICY = Object.freeze({
   checked: FIRST_PARTY_CHECKED,
 });
 
-const WARNS = new Set(['may_train', 'unknown', 'stealth']);
+// A gateway's promise is its own: the model's provider behind it may keep what it is sent.
+const WARNS = new Set(['may_train', 'unknown', 'stealth', 'gateway']);
 
 /** A model a router serves under no name: `stealth/…`, or OpenRouter's own `…-alpha`, `…-beta`. */
 const STEALTH_ID = /(?:^|\/)stealth\/|(?:^|\/)openrouter\/[a-z0-9.-]+-(?:alpha|beta)(?::free)?$/i;

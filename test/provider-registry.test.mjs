@@ -80,7 +80,7 @@ section('the table: the two routers, then Runcrate and CoArena (Task 2)');
     check(`${id}:   its list says how it reads (models.shape) and whether it takes tools`, ['openrouter', 'openai', 'features', 'capabilities'].includes(e?.models?.shape) && typeof e?.models?.tools === 'boolean', JSON.stringify(e?.models));
     check(`${id}:   its policy row carries the day it was read`, /^\d{4}-\d{2}-\d{2}$/.test(e?.policy?.checked || ''), e?.policy?.checked);
   }
-  check('the routers\' policy rows were read 2026-11-06, the two added 2026-11-23', or().policy?.checked === '2026-11-06' && orca().policy?.checked === '2026-11-06' && ['runcrate', 'coarena'].every((id) => entry(id)?.policy?.checked === '2026-11-23'));
+  check('the policy rows were read: OpenRouter\'s 2026-11-06, OrcaRouter\'s again 2026-11-24 (Task 2c), the two added 2026-11-23', or().policy?.checked === '2026-11-06' && orca().policy?.checked === '2026-11-24' && ['runcrate', 'coarena'].every((id) => entry(id)?.policy?.checked === '2026-11-23'));
 }
 
 section('OpenRouter, as the code had it');
@@ -141,7 +141,21 @@ section('OrcaRouter, as the code had it');
   check('it is offered in Settings', e.offeredInSettings === true);
   check('its free limits: per day, from 00:00 UTC', same(e.limits, { kind: 'daily', resetsAt: '00:00Z' }), JSON.stringify(e.limits));
   check('its guide', same(e.guide, { clip: 'keys/orcarouter', page: 'www.orcarouter.ai/console', steps: ['open', 'signin', 'create', 'copy', 'paste'] }), JSON.stringify(e.guide));
-  check('its policy row: nothing could be read', e.policy?.tier === 'unknown' && e.policy?.source === 'https://www.orcarouter.ai/privacy' && e.policy?.quote === null);
+  // DOCS (Task 2c): orca_privacy_training-policies.md, https://docs.orcarouter.ai/privacy/training-policies, "OrcaRouter never trains
+  // on your prompts or responses" — and in the same breath, that a provider's training is that provider's policy; and
+  // orca_operations_data-handling.md, https://docs.orcarouter.ai/operations/data-handling: content kept only with request logging on,
+  // request metadata 13 months. Nothing states the free models' terms.
+  check('its policy row: a gateway that does not train itself, from its own page', e.policy?.tier === 'gateway' && e.policy?.source === 'https://docs.orcarouter.ai/privacy/training-policies' && e.policy?.quote === 'OrcaRouter never trains on your prompts or responses');
+  {
+    const { vi } = await import('../public/js/locales/vi.js');
+    const { en } = await import('../public/js/locales/en.js');
+    const said = { en: en['route.tier.gateway'] || '', vi: vi['route.tier.gateway'] || '' };
+    const { routeFor } = await import('../server/dataRoute.js');
+    check('  its note says both halves: it does not train itself, and the model\'s provider has its own terms', /does not train on it itself/.test(said.en) && /model's own provider handles it under that provider's terms/.test(said.en) && /không dùng nội dung để huấn luyện/.test(said.vi) && /Nhà cung cấp của model xử lý theo điều khoản riêng/.test(said.vi), JSON.stringify(said));
+    check('    and what it keeps: words only with request logging on, each request\'s details 13 months; and that the free models\' terms are not stated', /only if request logging is on/.test(said.en) && /13 months/.test(said.en) && /free models are not stated/.test(said.en) && /bật ghi nhật ký yêu cầu/.test(said.vi) && /13 tháng/.test(said.vi) && /model miễn phí của cổng này không được nêu/.test(said.vi));
+    check('    never "does not train" on its own: it ends by saying to treat it as kept, and is drawn as a warning', /Treat it as kept\.$/.test(said.en) && /Hãy coi như có lưu\.$/.test(said.vi) && routeFor({ entry: { provider: 'orcarouter', model: 'a/b' } }).tier === 'gateway' && routeFor({ entry: { provider: 'orcarouter', model: 'a/b' } }).warn === true);
+  }
+  check('  and Google data still goes nowhere near it', e.mayReceiveGoogleData === false);
   check('it is asked to say what a call cost, on every request', e.headers?.()['X-OrcaRouter-Include-Cost'] === 'true' && e.headers?.()['X-Title'] === 'Ephapse');
   check('the prompt cache is marked on content blocks (Task 2c), no data policy, nothing replayed', e.markCache === 'blocks' && e.dataPolicy === false && e.replaysReasoning === false);
   check('its dial is `reasoning_effort`, and DeepSeek and GLM are a switch', e.effortParam === 'reasoning_effort' && ['deepseek/deepseek-v4.1-flash-free', 'z-ai/glm-5.3-flash-free', 'thudm/glm-4'].every((m) => e.thinkingSwitch?.test(m)) && !e.thinkingSwitch?.test('openai/gpt-5.6-terra'));
@@ -292,7 +306,7 @@ section('what each module reads from the table is what it said before');
   check('Strict is a data policy on OpenRouter, and nothing anywhere else', same(wire.privacyParams({ router: 'openrouter', privacy: 'strict' }), { provider: { data_collection: 'deny', zdr: true } }) && same(wire.privacyParams({ router: 'orcarouter', privacy: 'strict' }), {}) && same(wire.privacyParams({ router: 'openrouter', privacy: 'standard' }), {}));
 
   const { tierFor, PROVIDER_POLICIES } = await import('../server/dataRoute.js');
-  check('what a route promises: zero retention only as Strict on OpenRouter', tierFor({ provider: 'openrouter', model: 'a/b' }, 'strict') === 'zero_retention' && tierFor({ provider: 'orcarouter', model: 'a/b' }, 'strict') === 'unknown' && tierFor({ provider: 'openrouter', model: 'a/b' }) === 'by_endpoint');
+  check('what a route promises: zero retention only as Strict on OpenRouter', tierFor({ provider: 'openrouter', model: 'a/b' }, 'strict') === 'zero_retention' && tierFor({ provider: 'orcarouter', model: 'a/b' }, 'strict') === 'gateway' && tierFor({ provider: 'openrouter', model: 'a/b' }) === 'by_endpoint');
   check('  the policy table keeps its order, the table\'s rows from their entries', Object.keys(PROVIDER_POLICIES).join() === 'anthropic,openai,google,openrouter,orcarouter,runcrate,coarena' && ids().length > 0 && ids().every((id) => same(PROVIDER_POLICIES[id], entry(id).policy)), Object.keys(PROVIDER_POLICIES).join());
   check('  each row its own day read, the table\'s the oldest of them', Object.values(PROVIDER_POLICIES).every((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.checked)) && (await import('../server/dataRoute.js')).POLICIES_CHECKED === '2026-11-06' && PROVIDER_POLICIES.coarena.checked === '2026-11-23', JSON.stringify(Object.values(PROVIDER_POLICIES).map((row) => row.checked)));
 
