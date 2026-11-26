@@ -2508,11 +2508,37 @@ section('Gemini: each setting asks the levels it may, a refused one is not asked
 
     seen.clear();
     const note = g.noteThinking ?? (() => {});
-    for (let i = 0; i <= (g.SEEN_MAX ?? 0) + 5; i += 1) note(`gemini-bound-${i}`, 'level:HIGH', true);
+    for (let i = 0; i <= (g.SEEN_MAX ?? 0) + 5; i += 1) note(`gemini-bound-${i}`, 'level:HIGH', []);
     check('what is remembered is bounded, the oldest forgotten first', g.SEEN_MAX > 0 && seen.size === g.SEEN_MAX && !seen.has('gemini-bound-0') && seen.has(`gemini-bound-${g.SEEN_MAX + 5}`), String(seen.size));
-    note('gemini-old-news', 'level:XHIGH', false, Date.now() - 25 * 3_600_000);
+    const HOUR = 3_600_000;
+    note('gemini-old-news', 'level:HIGH', ['level:XHIGH'], Date.now() - 25 * HOUR);
     const fresh = await ask('gemini-old-news', 'xhigh', ok);
-    check('  and a day old, forgotten: an alias moves', fresh.forms.join() === 'XHIGH', fresh.forms.join());
+    check('  and a refusal a day old, forgotten: an alias moves', fresh.forms.join() === 'XHIGH', fresh.forms.join());
+    // Review I-1: being used does not keep a refusal, nor what was taken, past a day from when it was first seen.
+    // Through the wire, on a clock moved back: XHIGH refused 25 hours ago, and HIGH used every few hours since.
+    const realNow = Date.now;
+    const at = (hoursAgo) => (Date.now = () => realNow() - hoursAgo * HOUR);
+    try {
+      at(25);
+      await ask('gemini-used-since', 'xhigh', { refuse: { status: 400, body: NOT_THIS_LEVEL } }, ok);
+      for (const back of [19, 13, 7, 1]) {
+        at(back);
+        await ask('gemini-used-since', 'xhigh', ok);
+      }
+    } finally {
+      Date.now = realNow;
+    }
+    const usedSince = await ask('gemini-used-since', 'xhigh', ok);
+    check('  refused 25 h ago and used every few hours since: forgotten all the same, so XHIGH is asked again', usedSince.forms.join() === 'XHIGH', usedSince.forms.join());
+    note('gemini-floor-old', 'budget:16384', ['level:HIGH'], Date.now() - 25 * HOUR);
+    for (const back of [12, 2]) note('gemini-floor-old', 'budget:16384', [], Date.now() - back * HOUR);
+    const { thinkingFor } = await import('../server/providers/google.js');
+    check('  and the form a model took, a day after it was first taken, no longer keeps its levels from being asked', (thinkingFor?.('gemini-floor-old', 'high') || []).map((a) => a.thinkingLevel ?? a.thinkingBudget ?? 'none').join() === 'HIGH,16384,-1,none');
+    // A request that every form was refused teaches nothing: the next one asks them all again, from the top.
+    const ALL = Array.from({ length: 6 }, () => ({ refuse: { status: 400, body: NO_LEVELS } }));
+    const allRefused = await ask('gemini-lab-all-refused', 'max', ...ALL);
+    const afterAll = await ask('gemini-lab-all-refused', 'max', ok);
+    check('every form refused once: said as not taken, and nothing remembered — the next request starts at MAX again', allRefused.forms.join() === 'MAX,XHIGH,HIGH,budget 24576,budget -1,none' && !!allRefused.error && afterAll.forms.join() === 'MAX' && afterAll.text === 'Hello there.', `${allRefused.forms.join()} | ${afterAll.forms.join()}`);
   } finally {
     restore();
     seen.clear();

@@ -59,7 +59,9 @@ export function thinkingAttempts(effort) {
 // What each model took and refused of those forms, for the life of the instance (addendum H), so a turn starts where the model
 // last settled rather than spending a refused request to get there: on the free tier that is one of twenty a day. By model, as
 // `acceptedEffort` is in openaiCompatible.js: a form is the model's to take or refuse, whatever key asks. Bounded, the oldest
-// forgotten first, and a day old forgotten too: an alias such as `-latest` moves.
+// forgotten first. Each refusal, and the form taken, keeps the moment it was first seen, and is forgotten a day after that however
+// often the model is used since: an alias such as `-latest` moves (review I-1). A request where every form was refused teaches
+// nothing: a refusal is kept only once a later form of the same request was taken.
 const thinkingSeen = new Map();
 const SEEN_MAX = 200;
 const SEEN_MS = 24 * 3_600_000;
@@ -70,26 +72,32 @@ const rankOf = (form) => KIND_RANK[form.split(':')[0]];
 
 function seenOf(model, now = Date.now()) {
   const seen = thinkingSeen.get(model);
-  if (seen && now - seen.at > SEEN_MS) thinkingSeen.delete(model);
-  return thinkingSeen.get(model) ?? null;
+  if (!seen) return null;
+  for (const [form, at] of seen.refused) if (now - at > SEEN_MS) seen.refused.delete(form);
+  if (seen.took && now - seen.took.at > SEEN_MS) seen.took = null;
+  if (!seen.took && !seen.refused.size) {
+    thinkingSeen.delete(model);
+    return null;
+  }
+  return seen;
 }
 
-function noteThinking(model, form, took, now = Date.now()) {
-  const seen = seenOf(model, now) ?? { took: null, refused: new Set(), at: now };
-  if (took) seen.took = form;
-  else seen.refused.add(form);
-  seen.at = now;
+// What one request learned: the form the model took, and the ones it refused before it. Neither moment is moved by a later use.
+function noteThinking(model, took, refused = [], now = Date.now()) {
+  const seen = seenOf(model, now) ?? { took: null, refused: new Map() };
+  for (const form of refused) if (!seen.refused.has(form)) seen.refused.set(form, now);
+  if (seen.took?.form !== took) seen.took = { form: took, at: now };
   thinkingSeen.delete(model);
   thinkingSeen.set(model, seen);
   while (thinkingSeen.size > SEEN_MAX) thinkingSeen.delete(thinkingSeen.keys().next().value);
 }
 
 // The forms to try for this model now: none it refused, and no earlier kind than the one it took.
-export function thinkingFor(model, effort) {
+export function thinkingFor(model, effort, now = Date.now()) {
   const all = thinkingAttempts(effort);
-  const seen = seenOf(String(model));
+  const seen = seenOf(String(model), now);
   if (!seen) return all;
-  const floor = seen.took ? rankOf(seen.took) : 0;
+  const floor = seen.took ? rankOf(seen.took.form) : 0;
   const left = all.filter((attempt) => !seen.refused.has(formOf(attempt)) && rankOf(formOf(attempt)) >= floor);
   return left.length ? left : [{}];
 }
@@ -244,17 +252,19 @@ export async function* streamGoogle({
   const contents = toContents(messages);
   const attempts = entry?.effort === false ? [{}] : thinkingFor(model, effort);
   let stream;
+  // The forms this request has had refused so far: kept only if a later one is taken.
+  const refusedHere = [];
   for (const [i, attempt] of attempts.entries()) {
     config.thinkingConfig = { includeThoughts: true, ...attempt };
     try {
       stream = await ai.models.generateContentStream({ model, contents, config });
-      if (entry?.effort !== false) noteThinking(String(model), formOf(attempt), true);
+      if (entry?.effort !== false) noteThinking(String(model), formOf(attempt), refusedHere);
       break;
     } catch (err) {
       // Only a refusal of the thinking setting moves to the next form; anything
       // else — a bad key, a quota, a busy model — is the real answer and goes straight back.
       if (!refusedThinking(err)) throw err;
-      noteThinking(String(model), formOf(attempt), false);
+      refusedHere.push(formOf(attempt));
       if (i === attempts.length - 1) throw err;
     }
   }
