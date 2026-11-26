@@ -1,0 +1,468 @@
+// The key clips' recorder (scripts/record-keys.mjs, 1.36.0 Task 4), run against a page of its own:
+// a keys page with a made-up email, name, picture and key on it, served by the browser's own
+// routing (no port, no network, no sign-in), and driven through the recorder's real steps.
+//
+//   node test/record-keys.test.mjs
+//
+// The recording needs Chrome, a full ffmpeg (FFMPEG, as the recorder finds it) and the OCR
+// engine Windows has; with one missing, that part says it was skipped and why, and the rest
+// still runs. The check() failure needs Chrome only.
+/* global OffscreenCanvas, createImageBitmap */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const R = await import('../scripts/record-keys.mjs');
+const { CAPTURE_ARGS, mp4Facts, jpegSize, readTick, findFfmpeg, ffmpegCan, pacedSegments, fastSeconds } = await import('../scripts/clip-pacing.mjs');
+const { PROVIDER_FACTS } = await import('../public/js/provider-facts.js');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+let failures = 0;
+const check = (label, pass, detail = '') => {
+  console.log(`  ${pass ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗ FAIL\x1b[0m'}  ${label}${detail ? ` — ${detail}` : ''}`);
+  if (!pass) failures += 1;
+};
+const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
+const temps = () => new Set(fs.readdirSync(os.tmpdir()).filter((n) => /^clip-(frames|ocr)-/.test(n)));
+const tempsBefore = temps();
+
+section('which providers: the five, and nothing else');
+{
+  check('the five of the plan, Kilo left out', JSON.stringify(R.PROVIDER_IDS) === JSON.stringify(['openrouter', 'orcarouter', 'google', 'runcrate', 'coarena']), R.PROVIDER_IDS.join(' '));
+  check('no option: all five; --provider=<id> one of them, in any case', JSON.stringify(R.providersFrom([])) === JSON.stringify(R.PROVIDER_IDS) && JSON.stringify(R.providersFrom(['--provider=google'])) === '["google"]' && JSON.stringify(R.providersFrom(['--provider=CoArena'])) === '["coarena"]');
+  const refused = (argv) => {
+    try {
+      R.providersFrom(argv);
+      return '';
+    } catch (err) {
+      return err.message;
+    }
+  };
+  check('anything else is refused plainly, naming the five', /^No provider called kilo\. The providers are: openrouter, orcarouter, google, runcrate, coarena\.$/.test(refused(['--provider=kilo'])) && /No provider called/.test(refused(['--provider='])) && /Unknown option --fast/.test(refused(['--fast'])), refused(['--provider=kilo']));
+  const run = spawnSync(process.execPath, [path.join(root, 'scripts', 'record-keys.mjs'), '--provider=kilo'], { cwd: root, encoding: 'utf8', timeout: 60000 });
+  check('  and from the command line it says so and stops, before anything opens', run.status === 1 && /No provider called kilo/.test(run.stderr) && !run.stdout.trim(), `exit ${run.status}: ${run.stderr.trim()}`);
+
+  // The keys page of each, as the guide names it (provider-facts.js, and GUIDES for Google).
+  const guide = Object.fromEntries(PROVIDER_FACTS.map((f) => [f.id, f.guide.page]));
+  guide.google = /google: \{ id: 'google', url: '([^']+)'/.exec(fs.readFileSync(path.join(root, 'public/js/onboarding-keys.js'), 'utf8'))?.[1];
+  const pages = R.PROVIDER_IDS.map((id) => [id, R.PROVIDERS[id].keysPage.replace(/^https:\/\//, ''), guide[id]]);
+  check("each records the keys page the guide sends a person to", pages.every(([, page, want]) => page === want), JSON.stringify(pages));
+  check('each blurs at least everything the shared list names', R.PROVIDER_IDS.every((id) => R.BASE_BLUR.every((s) => R.PROVIDERS[id].blur.includes(s))));
+  check('  its boxes inside the window, and every step named and of a known kind', R.PROVIDER_IDS.every((id) => (R.PROVIDERS[id].rects || []).every((r) => r.x >= 0 && r.y >= 0 && r.x + r.width <= R.SIZE.width && r.y + r.height <= R.SIZE.height) && R.PROVIDERS[id].steps.every((s) => ['press', 'type', 'hand'].includes(s.do) && (s.do === 'hand' ? typeof s.say === 'function' : s.name && s.find.length))));
+  check('  each makes one key, and shows the press that copies it, its poster there', R.PROVIDER_IDS.every((id) => R.PROVIDERS[id].steps.filter((s) => s.creates).length === 1 && R.PROVIDERS[id].steps.at(-1).name === 'Copy' && R.PROVIDERS[id].steps.at(-1).poster));
+  check('the window is the step clips\' 1024×640 and the box 736×460 (a 1472×920 clip)', R.SIZE.width === 1024 && R.SIZE.height === 640 && R.BOX.width === 736 && R.BOX.height === 460);
+
+  // CoArena: nothing that asks for more is pressed, and the request for higher limits is stopped.
+  const co = R.PROVIDERS.coarena;
+  const said = [];
+  const route = (method) => {
+    const done = { aborted: null, fell: false };
+    return { done, request: () => ({ method: () => method }), abort: async (why) => (done.aborted = why), fallback: async () => (done.fell = true) };
+  };
+  const post = route('POST');
+  const get = route('GET');
+  await co.guard.handler((line) => said.push(line))(post);
+  await co.guard.handler((line) => said.push(line))(get);
+  check('CoArena: a POST to /limits/requests is stopped before it leaves; anything else goes on', co.guard.url.test('https://coarena.ai/api/v1/limits/requests') && co.guard.url.test('https://coarena.ai/api/v1/limits/requests?x=1') && !co.guard.url.test('https://coarena.ai/api/v1/limits') && post.done.aborted && !post.done.fell && get.done.fell && !get.done.aborted && said.length === 1, JSON.stringify({ post: post.done, get: get.done, said }));
+  check('  and no step presses a button that names limits or an upgrade', co.never.test('Request higher limits') && co.never.test('Upgrade') && co.never.test('Yêu cầu tăng hạn mức') && !co.never.test('Create key'));
+
+  // It only drives pages: no clipboard, no key field's text, no cookies or storage, no calls.
+  const source = fs.readFileSync(path.join(root, 'scripts/record-keys.mjs'), 'utf8');
+  const reads = source.match(/navigator\.clipboard|clipboard-read|\.(textContent|innerText|innerHTML|outerHTML|inputValue|allTextContents|allInnerTexts|textContents)\b|\.cookies\(|storageState|localStorage|sessionStorage|indexedDB|\bfetch\(|https?\.request|\.value\b/g) || [];
+  check('the recorder reads no clipboard, no text of a field, no cookie or storage, and calls nothing', reads.length === 0, reads.join(' '));
+  check('  the key is named ephapse-guide-<date>, the date the day on this machine', R.keyName('2026-11-27') === 'ephapse-guide-2026-11-27' && R.today(new Date(2026, 0, 5)) === '2026-01-05');
+  check('  .recordings/ is kept out of git', /^\.recordings\/$/m.test(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')));
+}
+
+section('what may not be read in a kept frame');
+{
+  const date = '2026-11-27';
+  const name = R.keyName(date);
+  const kinds = (text, extra = {}) => R.findPersonal(text, { date, name, ...extra }).sort().join(' | ');
+  // What Windows OCR made of Chrome's text, measured 2026-11-26 (see the recorder).
+  const keys = ['sk-or-vl -3f9a0c2d7e', 'rc live K3YOabcdEFGH', 'AlzaSyD3xampleKey00', 'Sk-orca-AbCd1234', 'coa_Zx81 QwErTy', 'AQ.Ab8RN6exampleKey', 'sk-ant-api03-xyzw', 'sk-or-v1-9b2c,.e41d', 'rc_live_K3Y0'];
+  check('a key start with four of its characters after it, as OCR reads it', keys.every((k) => kinds(k) === 'a key prefix'), keys.filter((k) => kinds(k) !== 'a key prefix').join(' · '));
+  const words = ['Create key', 'API keys', 'CoArena', 'risk-free', 'desk-top', 'sk-or', 'Ask-me', 'coa', 'AIza', 'Copy', 'by @lan', '2026', 'Nov 2', 'guide'];
+  check('  and none in a page\'s own words', words.every((w) => kinds(w) === ''), words.filter((w) => kinds(w)).map((w) => `${w}: ${kinds(w)}`).join(' · '));
+  const mails = ['Ian.nguyen@example.com', 'owner+test@mailexample.org', 'lan @ example.com', 'x.y@host'];
+  check('an email, as OCR reads it', mails.every((m) => kinds(m) === 'an email'), mails.map((m) => `${m}: ${kinds(m)}`).join(' · '));
+  check("the owner's own words, without accents, case or spacing, and only whole", kinds('Signed in as NGUYEN  THI LAN', { forbid: ['Nguyễn Thị Lan'] }) === 'a forbidden word' && kinds('Pricing plans', { forbid: ['Lan'] }) === '' && kinds('Lan', { forbid: ['lan'] }) === 'a forbidden word');
+  check("the key's name and the day, in the forms a page writes them", kinds('ephapse-guide-2026-11-27') === "the key's name | the recording's date" && kinds('ephapse guide') === "the key's name" && ['2026-11-27', '27/11/2026', '11/27/2026', 'Nov 27, 2026', 'Created 27 Nov', '27 thg 11, 2026'].every((d) => kinds(d) === "the recording's date") && kinds('Nov 28, 2026') === '' && kinds('2026-11-2') === '');
+  const said = R.sayFindings([{ at: 2.43, kind: 'an email' }, { at: 2.5, kind: 'an email' }, { at: 3, kind: 'an email' }, { at: null, kind: 'a key prefix' }, { at: 1, kind: 'a key prefix' }]);
+  check('what was found is said by kind and time, nothing of what was read', said === 'an email at 2.4 s (and 2 frames more), a key prefix at 1.0 s and in the poster', said);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'record-keys-test-'));
+  try {
+    const file = path.join(dir, 'forbid.txt');
+    fs.writeFileSync(file, '# my name\nNguyễn Thị Lan\r\n\n  lan.example  \nx\n');
+    check('.recordings/forbid.txt: a word or phrase a line, notes and blank lines left out; none is fine', JSON.stringify(R.readForbid(file)) === '["Nguyễn Thị Lan","lan.example"]' && JSON.stringify(R.readForbid(path.join(dir, 'none.txt'))) === '[]', JSON.stringify(R.readForbid(file)));
+    let thrown = '';
+    try {
+      R.readBack(path.join(dir, 'missing.mp4'), path.join(dir, 'missing.jpg'), { ffmpeg: process.execPath });
+    } catch (err) {
+      thrown = err.message;
+    }
+    check('a clip that cannot be read back throws, and leaves no folder of its frames', /could not decode/.test(thrown) && [...temps()].every((n) => tempsBefore.has(n)), thrown);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+section('in Chrome: what the selectors blur, and a recording of a keys page of its own');
+let chromium = null;
+try {
+  ({ chromium } = await import('playwright-core'));
+} catch {
+  /* no Playwright */
+}
+let browser = null;
+for (const options of [{ channel: 'chrome' }, { channel: 'msedge' }, {}]) {
+  try {
+    browser = await chromium?.launch({ ...options, headless: true, args: CAPTURE_ARGS });
+    if (browser) break;
+  } catch {
+    /* the next one */
+  }
+}
+if (!browser) console.log('  skipped: no Chrome, Edge or bundled Chromium to drive — this part needs a browser.');
+else {
+  console.log(`  (${browser.version()})`);
+  const reader = await browser.newPage();
+  try {
+    {
+      // Every provider's list is valid CSS (one bad selector would drop the whole sheet), also
+      // as the cover joins it; it blurs what may show a key, an email, a name or a picture, and
+      // leaves the presses and the step's words.
+      await reader.setContent(`<!doctype html><body>
+        <header><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="logo"><button id="acct" aria-label="Account menu" aria-haspopup="menu"><img id="face" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""></button><span id="uname" class="UserName">Lan</span></header>
+        <h1 id="h1">API keys</h1><button id="create">Create key</button><a id="nav" href="#">API Keys</a>
+        <table><tr><td id="td">my key</td></tr></table><div id="mono" class="font-mono">sk-x</div><p id="mail" class="user-email">x@y.z</p><p id="words">Keys for your projects</p>
+        <dialog open><h2 id="dt">Your new key</h2><label id="dl" for="i">Name</label><input id="i"><p id="dp">sk-x</p>
+          <div id="line"><span id="ds">sk-x</span><button id="copy">Copy</button></div><div id="pick" role="combobox">project-1234</div></dialog></body>`);
+      const lists = Object.fromEntries(R.PROVIDER_IDS.map((id) => [id, R.PROVIDERS[id].blur]));
+      const bad = await reader.evaluate((all) => Object.entries(all).filter(([, list]) => {
+        try {
+          document.querySelectorAll(list.join(','));
+          document.querySelectorAll(`:is(${list.join(',')}) :is(dialog,[popover])`);
+          return false;
+        } catch {
+          return true;
+        }
+      }).map(([id]) => id), lists);
+      check("every provider's list is valid CSS, alone and as the cover joins it", bad.length === 0, bad.join(' '));
+      const named = await reader.evaluate((list) => Object.fromEntries([...document.querySelectorAll('[id]')].map((el) => [el.id, el.matches(list.join(','))])), R.BASE_BLUR);
+      const blurred = ['face', 'acct', 'uname', 'td', 'mono', 'mail', 'i', 'dp', 'ds', 'pick'];
+      const kept = ['h1', 'create', 'nav', 'words', 'dt', 'dl', 'copy', 'line'];
+      check('blurred: a picture, the account menu, a name, a key list, code, an email, a field, the dialog\'s words and its picker', blurred.every((id) => named[id]), blurred.filter((id) => !named[id]).join(' '));
+      check('  kept: the page\'s words, the buttons pressed, a link, the dialog\'s title and labels', kept.every((id) => !named[id]), kept.filter((id) => named[id]).join(' '));
+    }
+
+    // ── the keys page of its own ─────────────────────────────────────
+    const FIX = 'https://keys.fixture.invalid';
+    const WIN = { width: 736, height: 460 };
+    // Over the key that has no handle (a box, as for a site's own frame): x 450-730, y 62-96.
+    const RECT = { x: 450, y: 62, width: 280, height: 34 };
+    const FACE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36"><circle cx="18" cy="18" r="17" fill="#e8b48a"/><circle cx="12" cy="15" r="3"/><circle cx="24" cy="15" r="3"/><path d="M10 25q8 7 16 0" stroke="#000" stroke-width="2" fill="none"/></svg>')}`;
+    const date = R.today();
+    const name = R.keyName(date);
+    // Laid out so the pointer's travels (to Create key, to the name, to Create, and Copy in
+    // Create's place) never cross what is measured, and the 4× mark (bottom left) never covers it.
+    const html = (s) => {
+      if (!s.signedIn) return '<!doctype html><title>Sign in</title><body><h1>Sign in</h1><button>Sign in</button></body>';
+      const rows = s.keys.map((k) => `<tr><td style="padding:2px 8px">${k.name}</td><td style="padding:2px 8px">rc_live_…${k.key.slice(-4)}</td><td>${s.noDelete ? '' : `<button data-delete="${k.name}">Delete</button>`}</td></tr>`).join('');
+      return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture keys</title></head>
+<body style="margin:0;background:#fff;color:#111;font:16px Arial,sans-serif">
+<header style="position:fixed;left:0;top:0;width:736px;height:56px;background:#1d2433"></header>
+<img class="face" alt="" src="${FACE}" style="position:fixed;left:684px;top:10px;width:36px;height:36px">
+<span class="who" style="position:fixed;left:540px;top:18px;color:#fff;font:bold 18px Arial">Lan Nguyen</span>
+<p class="user-email" style="position:absolute;left:20px;top:66px;margin:0;font:bold 18px Arial">lan.nguyen@example.com</p>
+<div id="under" style="position:absolute;left:470px;top:70px;font:bold 18px Arial">rc_live_UNDERBOX9</div>
+<h1 style="position:absolute;left:20px;top:100px;margin:0;font-size:22px">API keys</h1>
+<p id="plain" style="position:absolute;left:300px;top:104px;margin:0;font:bold 18px Arial">Keys for your projects</p>
+<button id="create" style="position:absolute;left:20px;top:146px;font:16px Arial;padding:6px 12px">Create key</button>
+<table style="position:absolute;left:400px;top:372px;border-collapse:collapse;font:bold 15px Arial">${rows}</table>
+${s.leak ? `<div id="leak" style="position:absolute;left:20px;top:330px;width:360px;font:bold 17px Arial;line-height:22px">sk-or-v1-LEAKED0000 leak.person@example.com Lan Nguyen ${name}</div>` : ''}
+<dialog id="d" style="position:fixed;inset:auto;left:150px;top:120px;margin:0;width:420px;height:160px;padding:0;border:1px solid #888;background:#fff;font:16px Arial">
+  <div id="form"><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Create a key</h2><label for="kn" style="position:absolute;left:14px;top:52px">Name</label><input id="kn" value="Default key" style="position:absolute;left:70px;top:48px;width:220px;font:16px Arial"><button id="ok" style="position:absolute;left:14px;top:100px;width:70px;font:16px Arial">Create</button></div>
+  <div id="made" hidden><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Your new key</h2><code id="key" style="position:absolute;left:14px;top:50px;font:bold 18px monospace"></code><button id="copy" style="position:absolute;left:14px;top:100px;width:70px;font:16px Arial">Copy</button></div>
+</dialog>
+<dialog id="c"><p>Delete this key?</p><button id="yes">Delete</button> <button id="no">Cancel</button></dialog>
+<script>
+const $ = (id) => document.getElementById(id);
+$('create').onclick = () => $('d').showModal();
+$('ok').onclick = async () => {
+  const res = await fetch('/api/keys', { method: 'POST', body: $('kn').value });
+  const { key } = await res.json();
+  $('key').textContent = key;
+  $('form').hidden = true;
+  $('made').hidden = false;
+  window.__keyShownAt = Date.now();
+};
+$('copy').onclick = () => {
+  navigator.clipboard?.writeText($('key').textContent).catch(() => {});
+  ${s.breakOnCopy ? 'document.adoptedStyleSheets = [];' : ''}
+};
+let doomed = null;
+for (const b of document.querySelectorAll('[data-delete]')) b.onclick = () => { doomed = b.dataset.delete; $('c').showModal(); };
+$('yes').onclick = async () => { await fetch('/api/keys/' + encodeURIComponent(doomed), { method: 'DELETE' }); location.reload(); };
+$('no').onclick = () => $('c').close();
+</script></body></html>`;
+    };
+    // A context of its own for each run, its every request answered here or refused.
+    const site = async (over) => {
+      const state = { signedIn: true, keys: [{ name: 'my-old-key', key: 'rc_live_0ld0ld0ld0ld0ld0ld0ld0ld0ld0ld0l' }], made: [], blocked: [], ...over };
+      const context = await browser.newContext({ viewport: WIN, deviceScaleFactor: 2 });
+      await context.route('**/*', async (route) => {
+        const req = route.request();
+        const url = new URL(req.url());
+        if (url.origin !== FIX) {
+          state.blocked.push(url.origin);
+          return route.abort();
+        }
+        if (url.pathname === '/keys') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: html(state) });
+        if (url.pathname === '/api/keys' && req.method() === 'POST') {
+          const key = `rc_live_${crypto.randomBytes(16).toString('hex')}`;
+          state.keys.push({ name: req.postData() || '', key });
+          state.made.push(key);
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ key }) });
+        }
+        if (url.pathname.startsWith('/api/keys/') && req.method() === 'DELETE') {
+          const gone = decodeURIComponent(url.pathname.slice('/api/keys/'.length));
+          state.keys = state.keys.filter((k) => k.name !== gone);
+          return route.fulfill({ status: 204, body: '' });
+        }
+        return route.fulfill({ status: 404, body: 'not here' });
+      });
+      return { state, context };
+    };
+    const provider = (over = {}) => ({ id: 'fixture', label: 'Fixture', keysPage: `${FIX}/keys`, ready: [(scope) => scope.getByRole('button', { name: /^create key$/i })], readyName: 'Create key', blur: [...R.BASE_BLUR, '.who'], rects: [RECT], steps: R.keySteps(), ...over });
+    // What the owner would be asked and told, kept to look through.
+    const talk = () => {
+      const t = { asked: [], said: [] };
+      t.say = (line) => t.said.push(line);
+      return t;
+    };
+    const secretsIn = (t, state) => [...t.asked, ...t.said].filter((line) => [...state.made, 'lan.nguyen', 'Lan Nguyen', 'UNDERBOX', 'LEAKED', 'leak.person'].some((s) => line.includes(s)));
+    // The sharpest step between two neighbouring pixels in each place (device pixels), over
+    // pictures: 60 or more is sharp text, a blurred element stays well under.
+    const sharpest = async (files, places) => {
+      const out = Object.fromEntries(Object.keys(places).map((k) => [k, 0]));
+      for (let i = 0; i < files.length; i += 16) {
+        const each = await reader.evaluate(
+          async ({ images, places: where }) => {
+            const res = [];
+            for (const b64 of images) {
+              const bitmap = await createImageBitmap(await (await fetch(`data:image/jpeg;base64,${b64}`)).blob());
+              const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+              const g = canvas.getContext('2d');
+              g.drawImage(bitmap, 0, 0);
+              const one = {};
+              for (const [k, r] of Object.entries(where)) {
+                const { data } = g.getImageData(r.x, r.y, r.width, r.height);
+                const lum = (n) => data[n] * 0.3 + data[n + 1] * 0.59 + data[n + 2] * 0.11;
+                let max = 0;
+                for (let row = 0; row < r.height; row += 1) for (let col = 1; col < r.width; col += 1) max = Math.max(max, Math.abs(lum((row * r.width + col) * 4) - lum((row * r.width + col - 1) * 4)));
+                one[k] = Math.round(max);
+              }
+              res.push(one);
+            }
+            return res;
+          },
+          { images: files.slice(i, i + 16).map((f) => fs.readFileSync(f).toString('base64')), places },
+        );
+        for (const one of each) for (const [k, v] of Object.entries(one)) out[k] = Math.max(out[k], v);
+      }
+      return out;
+    };
+    const device = (r) => ({ x: Math.round(r.x * 2), y: Math.round(r.y * 2), width: Math.round(r.width * 2), height: Math.round(r.height * 2) });
+    const worst = (named) => Object.entries(named).filter(([k]) => k !== '#plain').reduce((m, [, v]) => Math.max(m, v), 0);
+
+    const ffmpeg = (() => {
+      try {
+        return findFfmpeg();
+      } catch {
+        return null;
+      }
+    })();
+    const can = ffmpeg ? ffmpegCan(ffmpeg) : null;
+    const ocr = R.ocrEngine();
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'record-keys-test-'));
+    try {
+      if (!can?.h264 || !can?.drawtext) console.log(`  skipped the recordings: ${ffmpeg ? `${ffmpeg} cannot make H.264 with the 4× mark` : 'no ffmpeg'} — set FFMPEG to a full ffmpeg build to run them.`);
+      else if (!ocr.ok) console.log(`  skipped the recordings: no OCR to check them with (${ocr.why}).`);
+      else {
+        {
+          const { context } = await site({});
+          check(`the OCR check reads a made-up key and email off a page Chrome drew (Windows OCR: ${ocr.languages.join(', ')})`, await R.ocrWorks(context));
+          await context.close();
+        }
+
+        // ── a clean recording: signed in by hand, every step by itself ──
+        const out = path.join(scratch, 'out');
+        const { state, context } = await site({ signedIn: false });
+        const t = talk();
+        const seen = {};
+        const result = await R.recordProvider(context, provider(), {
+          out,
+          ffmpeg,
+          date,
+          say: t.say,
+          size: WIN,
+          box: WIN,
+          readyMs: 2500,
+          findMs: 4000,
+          ask: async (question) => {
+            t.asked.push(question);
+            if (/^Sign in to Fixture/.test(question)) state.signedIn = true;
+            return '';
+          },
+          inspect: async ({ frames, report, page, rec }) => {
+            seen.dir = path.dirname(frames[0]?.file || '');
+            seen.ok = report.ok;
+            seen.count = frames.length;
+            seen.ticks = frames.map((f) => readTick(f.file));
+            seen.raw = (rec.end - rec.t0) / 1000;
+            seen.fast = fastSeconds(pacedSegments(rec.events));
+            const shownAt = await page.evaluate(() => window.__keyShownAt);
+            // Every element the provider's list names, where it is at the end (in the dialog,
+            // the new key), and the key under the box: soft in every frame written.
+            const places = await page.evaluate((list) => [...document.querySelectorAll(list.join(','))].filter((el) => el.checkVisibility() && el.getBoundingClientRect().width > 2).map((el) => {
+              const r = el.getBoundingClientRect();
+              return { what: el.id || el.className || el.localName, dialog: !!el.closest('dialog'), r: { x: r.x, y: r.y, width: Math.min(r.width, innerWidth - r.x), height: Math.min(r.height, innerHeight - r.y) } };
+            }), provider().blur);
+            const box = await page.evaluate(() => ['under', 'plain'].map((id) => document.getElementById(id).getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })));
+            seen.places = places.map((p) => p.what);
+            const page0 = Object.fromEntries(places.filter((p) => !p.dialog).map((p, i) => [`${p.what}#${i}`, device(p.r)]));
+            page0['#under'] = device(box[0]);
+            page0['#plain'] = device(box[1]);
+            const inDialog = Object.fromEntries(places.filter((p) => p.dialog).map((p, i) => [`${p.what}#${i}`, device(p.r)]));
+            seen.regions = { page: page0, dialog: inDialog };
+            seen.rawPage = await sharpest(frames.map((f) => f.file), page0);
+            seen.rawDialog = await sharpest(frames.filter((f) => f.t > shownAt + 150).map((f) => f.file), inDialog);
+            seen.afterKey = frames.filter((f) => f.t > shownAt + 150).length;
+          },
+        });
+        await context.close();
+        const files = fs.existsSync(out) ? fs.readdirSync(out).sort() : [];
+        console.log(`  clean run: ${seen.count} frames written, ${seen.raw?.toFixed(1)} s recorded → ${result.seconds} s, ${seen.fast?.toFixed(1)} s at 4×; ${result.why || 'kept'}`);
+        check('signed out: it asks the owner to sign in, in those words, and waits; nothing else is asked', t.asked.length === 1 && t.asked[0] === 'Sign in to Fixture in this window, then press Enter here (or type skip and press Enter to leave Fixture out).', JSON.stringify(t.asked));
+        check('a clean recording is kept: the clip and its poster, and clips.json', result.kept === true && JSON.stringify(files) === '["clips.json","fixture.jpg","fixture.mp4"]', `${result.why || ''} ${files.join(' ')}`);
+        check('every frame written carries the tick, and check() said the cover held', seen.ok === true && seen.count > 20 && seen.ticks.every((n) => n > 0), `${seen.count} frames`);
+        check(`the blur covers every element the list names, in every frame written (${seen.places?.length} of them: ${[...new Set(seen.places || [])].join(', ')})`, Object.keys(seen.regions?.page || {}).length >= 6 && worst(seen.rawPage || {}) < 60 && seen.rawPage['#plain'] >= 120, JSON.stringify(seen.rawPage));
+        check("  and the new key in the dialog, in every frame after it shows", seen.afterKey > 5 && Object.keys(seen.regions.dialog).length >= 1 && worst(seen.rawDialog) < 60, `${seen.afterKey} frames: ${JSON.stringify(seen.rawDialog)}`);
+        check('the frames were in a folder of their own, deleted once the clip was made', !!seen.dir && !fs.existsSync(seen.dir), seen.dir);
+        if (result.kept) {
+          const mp4 = path.join(out, 'fixture.mp4');
+          const jpg = path.join(out, 'fixture.jpg');
+          const facts = mp4Facts(mp4);
+          const log = JSON.parse(fs.readFileSync(path.join(out, 'clips.json'), 'utf8'));
+          check('it is a paced MP4: H.264, yuv420p, +faststart, 1472×920, shorter than it was recorded', facts.codec === 'avc1' && facts.chroma === '4:2:0' && facts.bitDepth === 8 && facts.faststart && facts.width === 1472 && facts.height === 920 && facts.duration < seen.raw - 0.3 && seen.fast > 0, `${facts.codec} ${facts.chroma} ${facts.width}×${facts.height}, ${facts.duration.toFixed(2)} s of ${seen.raw.toFixed(2)}, ${seen.fast.toFixed(2)} s at 4×, ${Math.round(facts.bitrate / 1000)} kb/s`);
+          check('  its poster the clip\'s size', JSON.stringify(jpegSize(fs.readFileSync(jpg))) === '{"width":1472,"height":920}');
+          check('clips.json: { id, recordedAt, seconds, width, height }, of this file', JSON.stringify(Object.keys(log.clips.fixture)) === '["id","recordedAt","seconds","width","height"]' && log.clips.fixture.id === 'fixture' && log.clips.fixture.recordedAt === date && Math.abs(log.clips.fixture.seconds - facts.duration) < 0.02 && log.clips.fixture.width === 1472 && log.clips.fixture.height === 920, JSON.stringify(log));
+          // The MP4's own creation time (mvhd, version 0: seconds since 1904).
+          const buf = fs.readFileSync(mp4);
+          const at = buf.indexOf('mvhd');
+          const made = buf[at + 4] === 0 ? buf.readUInt32BE(at + 8) : Number(buf.readBigUInt64BE(at + 8));
+          check('  the day is in the MP4\'s own metadata', made - 2082844800 === Date.parse(`${date}T00:00:00Z`) / 1000, `${new Date((made - 2082844800) * 1000).toISOString()}`);
+          // Read back from what was kept: every frame of the clip, and the poster.
+          const dec = path.join(scratch, 'decoded');
+          fs.mkdirSync(dec);
+          spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', mp4, '-fps_mode', 'passthrough', '-q:v', '2', path.join(dec, 'o%05d.jpg')]);
+          const decoded = fs.readdirSync(dec).sort().map((f) => path.join(dec, f));
+          const kept = await sharpest(decoded, seen.regions.page);
+          const keptPoster = await sharpest([jpg], { ...seen.regions.page, ...seen.regions.dialog });
+          check(`in every frame of the clip (${decoded.length}) and the poster, the named elements are soft and the page's words sharp`, decoded.length > 30 && worst(kept) < 60 && kept['#plain'] >= 100 && worst(keptPoster) < 60, `${JSON.stringify(kept)} · poster ${JSON.stringify(keptPoster)}`);
+          // The tick's corner, against the bar's own colour beside it (x 100-300, the same rows).
+          const greys = (file, x) => [...spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', file, '-frames:v', '1', '-vf', `crop=64:16:${x}:0`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1 << 20 }).stdout];
+          const off = (file) => {
+            const bar = greys(file, 200);
+            const level = bar.reduce((a, b) => a + b, 0) / bar.length;
+            return Math.max(...greys(file, 0).map((v) => Math.abs(v - level)));
+          };
+          check("the whole-window shot takes in the tick's corner, and neither the clip nor the poster shows it", off(mp4) <= 12 && off(jpg) <= 12 && off(decoded.at(-1)) <= 12, `clip ${off(mp4)}, poster ${off(jpg)}, last frame ${off(decoded.at(-1))}`);
+        }
+        check('the key it made was deleted, by its name, and the other key left alone', state.made.length === 1 && !state.keys.some((k) => k.name === name) && state.keys.some((k) => k.name === 'my-old-key') && result.key === 'deleted' && t.said.some((l) => l.includes(`the key named ${name} was deleted`)), JSON.stringify({ keys: state.keys.map((k) => k.name), key: result.key, said: t.said }));
+        check('no request left for anywhere but the page, and nothing personal was printed', state.blocked.length === 0 && secretsIn(t, state).length === 0, JSON.stringify({ blocked: state.blocked, printed: secretsIn(t, state).length }));
+
+        // ── a page that shows a key, an email and a name unblurred ──
+        // Its first step is not found by itself: the owner presses it in the window.
+        const out2 = path.join(scratch, 'out2');
+        const leak = await site({ leak: true });
+        const t2 = talk();
+        const steps = [{ do: 'press', name: 'Make a key', find: [(scope) => scope.getByRole('button', { name: /^make a key$/i })], opens: 'dialog' }, ...R.keySteps().slice(1)];
+        const result2 = await R.recordProvider(leak.context, provider({ steps }), {
+          out: out2,
+          ffmpeg,
+          date,
+          say: t2.say,
+          size: WIN,
+          box: WIN,
+          readyMs: 2500,
+          findMs: 2500,
+          forbid: ['Nguyễn Lan', 'Lan Nguyen'],
+          ask: async (question) => {
+            t2.asked.push(question);
+            if (/^Could not find "Make a key"/.test(question)) await leak.context.pages().at(-1).click('#create');
+            return '';
+          },
+        });
+        await leak.context.close();
+        const kinds = new Set(result2.findings.map((f) => f.kind));
+        console.log(`  leaking run: ${result2.why}`);
+        check('a step not found by itself is asked of the owner, in those words, and the recording carries on with them', t2.asked.length === 1 && t2.asked[0] === 'Could not find "Make a key" on Fixture\'s page by itself. Do it in the window: press "Make a key", then come back here and press Enter (or type skip and press Enter to leave Fixture out).' && leak.state.made.length === 1, JSON.stringify(t2.asked));
+        check('a sharp key, an email and a forbidden word in the clip: it fails, saying the kinds and when', result2.kept === false && ['an email', 'a key prefix', 'a forbidden word', "the key's name", "the recording's date"].every((k) => kinds.has(k)) && /^the clip is not kept: the check of every frame found .*an email at \d+\.\d s/.test(result2.why), result2.why);
+        check('  nothing is kept: no clip, no poster, no clips.json', !fs.existsSync(out2) || fs.readdirSync(out2).length === 0, fs.existsSync(out2) ? fs.readdirSync(out2).join(' ') : 'no folder');
+        check('  what it found holds a time and a kind only, and nothing it read was printed', result2.findings.every((f) => JSON.stringify(Object.keys(f)) === '["at","kind"]') && secretsIn(t2, leak.state).length === 0, JSON.stringify(secretsIn(t2, leak.state)));
+        check('  and its key was deleted all the same', !leak.state.keys.some((k) => k.name === name) && result2.key === 'deleted');
+      }
+
+      // ── the cover broken: check() fails, nothing is encoded or kept ──
+      // A last good clip sits in the folder already; the page drops the blur sheet at the Copy
+      // press, after the key is made, and gives no way to delete a key.
+      const out3 = path.join(scratch, 'out3');
+      fs.mkdirSync(out3);
+      for (const [file, body] of [['fixture.mp4', 'the last good clip'], ['fixture.jpg', 'its poster'], ['clips.json', '{"clips":{}}\n']]) fs.writeFileSync(path.join(out3, file), body);
+      const before = fs.readdirSync(out3).map((f) => `${f}:${fs.readFileSync(path.join(out3, f), 'utf8')}`).join('|');
+      const broken = await site({ breakOnCopy: true, noDelete: true });
+      const t3 = talk();
+      const seen3 = {};
+      const result3 = await R.recordProvider(broken.context, provider(), {
+        out: out3,
+        ffmpeg: ffmpeg || process.execPath,
+        date,
+        say: t3.say,
+        size: WIN,
+        box: WIN,
+        readyMs: 2500,
+        findMs: 4000,
+        ask: async (question) => {
+          t3.asked.push(question);
+          return 'skip';
+        },
+        inspect: async ({ frames }) => {
+          seen3.dir = path.dirname(frames[0]?.file || '');
+        },
+      });
+      await broken.context.close();
+      const after = fs.readdirSync(out3).map((f) => `${f}:${fs.readFileSync(path.join(out3, f), 'utf8')}`).join('|');
+      console.log(`  broken run: ${result3.why}`);
+      check("the page drops the blur sheet: check() fails, and the recording is not kept, saying what broke", result3.kept === false && /^the recording is not kept: .*the blur sheet was dropped/.test(result3.why || ''), result3.why);
+      check('  nothing was encoded, and the last good clip, its poster and clips.json are as they were', after === before, after);
+      check('  its frames were deleted', !!seen3.dir && !fs.existsSync(seen3.dir), seen3.dir);
+      check('  a key the page gives no way to delete is named for the owner to delete by hand', result3.key === 'by hand' && t3.said.includes(`  Delete the key named ${name} on Fixture by hand.`) && broken.state.keys.some((k) => k.name === name), JSON.stringify(t3.said));
+      check('  and nothing personal was printed', secretsIn(t3, broken.state).length === 0 && t3.asked.length === 0);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+const left = [...temps()].filter((n) => !tempsBefore.has(n));
+check('no folder of frames, and none of OCR, was left behind', left.length === 0, left.join(' '));
+
+console.log(failures === 0 ? '\n\x1b[32mThe key clips are recorded, checked and kept as they should be.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);
+process.exit(failures === 0 ? 0 : 1);

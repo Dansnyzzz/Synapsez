@@ -1,0 +1,943 @@
+#!/usr/bin/env node
+// Record the key guide's clips on the providers' own pages (1.36.0, Task 4): short, sharp,
+// paced MP4s of the real OpenRouter, OrcaRouter, Google AI Studio, Runcrate and CoArena key
+// pages, the key made and copied, with everything personal blurred.
+//
+//   npm run keys:record                          every provider, in turn
+//   npm run keys:record -- --provider=google     one: openrouter, orcarouter, google, runcrate, coarena
+//
+// FFMPEG must name a full ffmpeg build (libx264, drawtext; scripts/clip-pacing.mjs). It runs on
+// Windows, whose own OCR engine reads every kept frame back (scripts/ocr-frames.ps1).
+//
+// The owner runs it, signed in to their real accounts, so the pages show their email, name,
+// picture and keys, and none of that may reach a kept file:
+//   - Chrome opens headed, with a profile of its own (.recordings/chrome-profile/, ignored by
+//     git), drawing at 2×. A provider not signed in is left at its sign-in page and the
+//     recorder waits while the owner signs in by hand. It never types a password or a code,
+//     never reads the profile, its cookies or its storage, and calls no provider itself: it
+//     only drives the pages. A site that will not sign in inside a window run by a script is
+//     said to be so, and left out; the window is not disguised.
+//   - Each page is covered before a frame of it is taken (clip-pacing.mjs: one coverPage with
+//     every selector and rectangle, then a personal startCapture): whatever may show a key, an
+//     email, a name or a picture is blurred by name (BASE_BLUR and the provider's own), a fixed
+//     box where a site gives no handle, and no frame reaches the disk until the page has said
+//     its cover held while it was drawn. The frames wait in a temporary folder that is deleted
+//     at the end, on a throw too. A recording whose check() fails is not encoded.
+//   - The clip and its poster are then read back, every frame, by OCR. An email, a key's start
+//     with four more of its characters, the key's name, the day's date or a word of the
+//     owner's own (.recordings/forbid.txt, one a line, optional, never printed) anywhere in
+//     them, and nothing is kept. What it read is never printed: only the provider, the
+//     frame's time and the kind of match.
+//   - The key the run makes is named ephapse-guide-<date> and deleted once its provider is
+//     recorded, where the site lets it; else the run says which to delete by hand. Its value
+//     is never read: no clipboard, no text of the key's field. On CoArena a request for higher
+//     limits is never sent from this window, whatever is pressed.
+//
+// Out: public/onboarding/keys/<id>.mp4 and .jpg, written only once a clip has passed every
+// check (a clip that fails leaves the last good one in place), and public/onboarding/keys/
+// clips.json ({ id, recordedAt, seconds, width, height }). The date is there and in the
+// MP4's own metadata, never on screen.
+/* global window, document, MutationObserver */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import readline from 'node:readline';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { CAPTURE_ARGS, CAPTURE_SCALE, coverPage, startCapture, writeConcat, posterFrom, pacedSegments, encodePaced, findFfmpeg, ffmpegCan, mp4Facts } from './clip-pacing.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, '..');
+export const OUT = path.join(root, 'public', 'onboarding', 'keys');
+export const PROFILE = path.join(root, '.recordings', 'chrome-profile');
+export const FORBID = path.join(root, '.recordings', 'forbid.txt');
+// The window (CSS pixels, 16:10) and the box a clip shows of it, as the step clips have them.
+// The window is what fits a 1280×800 screen at 200 % with Chrome's own bars above it
+// (measured 2026-11-26 on the owner's machine: 1280×720 did not fit), so every part of the
+// page can be reached by hand; the clip is the box at 2×, 1472×920.
+export const SIZE = { width: 1024, height: 640 };
+export const BOX = { width: 736, height: 460 };
+
+// ── what is blurred ──────────────────────────────────────────────────
+//
+// Written for pages this was never run against (they need the owner's sign-in), so broad and
+// safe rather than exact: anything that may hold a key, an email, a name or a picture, on
+// every provider's page. Kept clear: the buttons pressed, a dialog's title and labels, and the
+// page's own words. What a selector misses, the OCR check after it catches, and the owner
+// looks at every clip.
+const KEEP = 'button:not([role=combobox]), [role=button], [role=tab], h1, h2, h3, h4, h5, h6, [role=heading], label, legend';
+const DIALOGS = 'dialog, [role=dialog], [role=alertdialog]';
+export const BASE_BLUR = [
+  // Fields and code, where a key is typed or shown.
+  'input', 'textarea', 'select', '[contenteditable]:not([contenteditable="false"])', '[role=textbox]', '[role=combobox]',
+  'code', 'pre', 'kbd', 'samp', '[class*="mono" i]', '[style*="monospace" i]',
+  // A list of keys: each key's name, its start and end, when it was made.
+  'td', '[role=cell]', '[role=gridcell]',
+  // The inside of every dialog (a new key is shown in one), but its title, labels and buttons.
+  `:is(${DIALOGS}) :not(${KEEP}, :is(${KEEP}) *, :has(${KEEP}))`,
+  // Menus, lists, tips and notices, which may show a key or the account.
+  '[role=menu]', '[role=listbox]', '[role=tooltip]', '[role=status]', '[role=alert]',
+  // Pictures: an account's photo is one, and a frame of another site is drawn as one.
+  'img', 'picture', 'svg image', 'video', 'canvas', '[style*="background-image" i]', 'iframe',
+  // Who is signed in.
+  '[class*="avatar" i]', '[data-testid*="avatar" i]', '[aria-label*="avatar" i]',
+  'a[href^="mailto:" i]', '[class*="email" i]', '[class*="e-mail" i]', '[data-testid*="email" i]',
+  '[aria-label*="account" i]', '[aria-label*="profile" i]', '[aria-label*="user" i]', '[aria-haspopup="menu"]', '[aria-haspopup="true"]',
+  ...['user', 'profile', 'account'].map((word) => `[class*="${word}" i]:not(button, a, [role=button], :has(button, a, input, [role=button]))`),
+];
+
+// ── finding what to press ────────────────────────────────────────────
+//
+// Each step names what it presses by its role and its words, in English and in Vietnamese
+// (Google's and OrcaRouter's pages follow the account's language). A step goes on by itself
+// only when exactly one thing on screen matches; otherwise, or when nothing does, the owner is
+// asked to do it in the window, and the recording carries on with them.
+const CREATE_KEY = /^\s*[+＋]?\s*(create|new|add|generate)( a)?( new)?( (api|secret))? key\s*$|^\s*[+＋]?\s*tạo (khóa|khoá|key)( api| mới)?\s*$/i;
+const CONFIRM = /^\s*(create|generate|save|tạo|lưu)( (api |secret )?key| khóa| khoá)?\s*$/i;
+const COPY = /^\s*(copy|sao chép)( (api |secret )?key| khóa| khoá| to clipboard)?\s*$/i;
+const NAME = /name|tên|label|nhãn/i;
+const KEYS = /^\s*(keys|khóa|khoá)\s*$/i;
+const API_KEYS = /^\s*(api keys?|khóa api|khoá api)\s*$/i;
+const ACCEPT = /^\s*(i )?(accept|agree)\b|^\s*(đồng ý|chấp nhận)/i;
+const DELETE = /^\s*(delete|remove|revoke|xóa|xoá|thu hồi)\b/i;
+const MORE = /more|actions|options|menu|⋯|…|\.\.\.|thêm|tùy chọn|tuỳ chọn/i;
+const YES = /^\s*(delete|remove|revoke|confirm|yes|xóa|xoá|thu hồi|xác nhận|đồng ý)\b/i;
+const role = (kind) => (name) => (scope) => scope.getByRole(kind, name ? { name } : {});
+const button = role('button');
+const link = role('link');
+const tab = role('tab');
+const textbox = role('textbox');
+const dialogs = (page) => page.locator('dialog[open], [role=dialog], [role=alertdialog]').filter({ visible: true }).last();
+const inDialog = (find) => (page) => find(dialogs(page));
+const ROWS = 'tr, [role=row], li, [role=listitem]';
+
+// CoArena's POST /api/v1/limits/requests asks it for higher limits (the plan, Task 2b): never
+// sent from this window, whatever is pressed. Nothing else is touched.
+export function stopLimitRequests(say) {
+  return async (route) => {
+    if (route.request().method() === 'POST') {
+      say('  CoArena: a request for higher limits was stopped before it left this window.');
+      return route.abort('blockedbyclient');
+    }
+    return route.fallback();
+  };
+}
+
+// The five, each with its keys page (as provider-facts.js and the guide's GUIDES name them), how
+// to tell it is signed in, what more to blur, and the steps. The steps follow the guide's own
+// words (onb.keys.step.*) and the providers' docs; the buttons' words and the pages' markup
+// are unconfirmed until the owner's run, which is why a step not found is asked of the owner.
+export const keySteps = ({ before = [], options = null } = {}) => [
+  ...before,
+  { do: 'press', name: 'Create key', find: [button(CREATE_KEY)], opens: 'dialog' },
+  { do: 'type', name: "the key's name", find: [inDialog(textbox(NAME)), inDialog(textbox())] },
+  ...(options ? [options] : []),
+  { do: 'press', name: 'Create', find: [inDialog(button(CONFIRM))], creates: true, opens: button(COPY) },
+  { do: 'press', name: 'Copy', find: [inDialog(button(COPY)), button(COPY)], poster: true, after: 1400 },
+];
+export const PROVIDERS = {
+  openrouter: {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    keysPage: 'https://openrouter.ai/settings/keys',
+    ready: [button(CREATE_KEY)],
+    readyName: 'Create key',
+    // Its account button is believed to be Clerk's (unconfirmed): its class names too.
+    blur: [...BASE_BLUR, '[class*="cl-userButton" i]', '[class*="cl-avatar" i]'],
+    rects: [],
+    steps: keySteps({
+      // Required, and a choice the owner makes (onb.keys.step.create.openrouter).
+      options: { do: 'hand', say: () => 'In the window, set Expiration to "No expiration" and Credit limit to a limit (or "No limit"), then come back here and press Enter' },
+    }),
+  },
+  orcarouter: {
+    id: 'orcarouter',
+    label: 'OrcaRouter',
+    keysPage: 'https://www.orcarouter.ai/console',
+    ready: [link(API_KEYS), tab(API_KEYS), button(API_KEYS)],
+    readyName: 'API Keys',
+    blur: BASE_BLUR,
+    rects: [],
+    list: [[link(API_KEYS), tab(API_KEYS), button(API_KEYS)]],
+    steps: keySteps({ before: [{ do: 'press', name: 'API Keys', find: [link(API_KEYS), tab(API_KEYS), button(API_KEYS)] }] }),
+    hint: 'If OrcaRouter opened an upgrade window instead of a new key, its free plan is at its key limit: delete a key you no longer use there, then run this again for OrcaRouter alone.',
+  },
+  google: {
+    id: 'google',
+    label: 'Google AI Studio',
+    keysPage: 'https://aistudio.google.com/apikey',
+    ready: [button(CREATE_KEY)],
+    readyName: 'Create API key',
+    blur: [...BASE_BLUR, 'a[href*="accounts.google.com" i]'],
+    // The account's picture and name sit at the bar's right, which Google may draw in a frame
+    // of its own, out of reach by name: a box over it. The bar does not scroll with the page.
+    rects: [{ x: SIZE.width - 136, y: 0, width: 136, height: 64 }],
+    steps: keySteps(),
+  },
+  runcrate: {
+    id: 'runcrate',
+    label: 'Runcrate',
+    keysPage: 'https://runcrate.ai/dashboard',
+    ready: [link(KEYS), button(KEYS)],
+    readyName: 'Keys',
+    blur: BASE_BLUR,
+    rects: [],
+    list: [[link(KEYS), button(KEYS)], [tab(API_KEYS), link(API_KEYS), button(API_KEYS)]],
+    // Dashboard → Keys → API Keys → Create API Key (onb.keys.step.create.runcrate).
+    steps: keySteps({
+      before: [
+        { do: 'press', name: 'Keys', find: [link(KEYS), button(KEYS)] },
+        { do: 'press', name: 'API Keys', find: [tab(API_KEYS), link(API_KEYS), button(API_KEYS)], optional: true },
+      ],
+    }),
+  },
+  coarena: {
+    id: 'coarena',
+    label: 'CoArena',
+    keysPage: 'https://coarena.ai/account/api',
+    ready: [button(CREATE_KEY), button(ACCEPT)],
+    readyName: 'Create key',
+    blur: BASE_BLUR,
+    rects: [],
+    // Nothing that asks for more is pressed by the recorder, and the request is stopped (above).
+    never: /limit|hạn mức|upgrade|nâng cấp/i,
+    guard: { url: /\/limits\/requests(?:[/?#]|$)/, handler: stopLimitRequests },
+    steps: keySteps({
+      // Terms are the owner's to accept, never the recorder's (onb.keys.step.create.coarena).
+      before: [{ do: 'hand', when: [button(ACCEPT)], say: () => 'CoArena asks to accept its API terms. Read them in the window and, if you agree, accept them yourself; then come back here and press Enter' }],
+    }),
+  },
+};
+export const PROVIDER_IDS = Object.keys(PROVIDERS);
+
+// Which providers to record, from the command line: all five, or `--provider=<id>`. Anything
+// else is refused plainly, before anything opens.
+export function providersFrom(argv) {
+  const named = argv.filter((a) => a.startsWith('--provider=')).map((a) => a.slice('--provider='.length).trim().toLowerCase());
+  const other = argv.filter((a) => a.startsWith('--') && !a.startsWith('--provider='));
+  if (other.length) throw new Error(`Unknown option ${other[0]}. Use --provider=<id>, one of: ${PROVIDER_IDS.join(', ')}.`);
+  for (const id of named) {
+    if (!Object.hasOwn(PROVIDERS, id)) throw new Error(`No provider called ${id || '(nothing)'}. The providers are: ${PROVIDER_IDS.join(', ')}.`);
+  }
+  return named.length ? [...new Set(named)] : PROVIDER_IDS;
+}
+
+// The day, on this machine's clock: in the key's name, in clips.json and in the MP4's metadata.
+export const today = (now = new Date()) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+export const keyName = (date) => `ephapse-guide-${date}`;
+
+// ── what may not be read in a kept frame ─────────────────────────────
+//
+// Matched against what OCR read, which mistakes a few characters (measured 2026-11-26 with
+// Windows OCR on Chrome's text at the clips' sizes: `_` read as a space, `v1` as `vl`, `AIza`
+// as `Alza`, a capital `Sk-` at the start of a line). The key starts are the plan's: sk- (and
+// so sk-or-, sk-orca-, sk-ant-), rc_live_, coa_, AIza; and AQ., Google's newer keys
+// (onb.keys.step.copy.google). Each with four or more of a key's characters after it.
+const DASH = '\\s?[-\u2010-\u2015\u2212]\\s?';
+const KEY_STARTS = [
+  new RegExp(`(?<![A-Za-z0-9])sk${DASH}[A-Za-z0-9_-]{4,}`, 'i'),
+  /(?<![A-Za-z0-9])rc[\s_]?live[\s_]?[A-Za-z0-9]{4,}/i,
+  /(?<![A-Za-z0-9])coa(?:_|\s)[A-Za-z0-9]{4,}/,
+  /(?<![A-Za-z0-9])A[Il1|]za[A-Za-z0-9_-]{4,}/,
+  /(?<![A-Za-z0-9])AQ\s?[.,]\s?[A-Za-z0-9_-]{4,}/,
+];
+const EMAILS = [/[\p{L}\p{N}._%+-]{2,}@[\p{L}\p{N}-]{2,}/u, /[\p{L}\p{N}._%+-]+\s?@\s?[\p{L}\p{N}-]+(?:\s?[.,]\s?[\p{L}\p{N}-]+)+/u];
+// Words compared without accents, case or extra spaces: OCR in English reads "Nguyễn" as "Nguyen".
+const plain = (text) => String(text).normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const wordIn = (phrase) => new RegExp(`(?<![\\p{L}\\p{N}])${plain(phrase).split(' ').map(escape).join('\\s*')}(?![\\p{L}\\p{N}])`, 'u');
+// The day in the forms a page writes it, in English and in Vietnamese.
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function dateForms(date) {
+  const [y, m, d] = date.split('-').map(Number);
+  const mon = MONTHS[m - 1];
+  const two = (n) => String(n).padStart(2, '0');
+  const sep = '\\s?[-/.]\\s?';
+  return [
+    new RegExp(`(?<!\\d)${y}${sep}0?${m}${sep}0?${d}(?!\\d)`),
+    new RegExp(`(?<!\\d)0?${d}${sep}0?${m}${sep}(${y}|${two(y % 100)})(?!\\d)`),
+    new RegExp(`(?<!\\d)0?${m}${sep}0?${d}${sep}(${y}|${two(y % 100)})(?!\\d)`),
+    new RegExp(`\\b${mon}[a-z]*\\.?\\s0?${d}(?!\\d)`, 'i'),
+    new RegExp(`(?<!\\d)0?${d}\\s${mon}[a-z]*\\b`, 'i'),
+    new RegExp(`(?<!\\d)0?${d}\\s(thg|thang|tháng)\\s0?${m}(?!\\d)`, 'i'),
+  ];
+}
+
+// The kinds of thing found in what OCR read, never the words themselves.
+export function findPersonal(text, { forbid = [], date = null, name = null } = {}) {
+  const found = new Set();
+  const flat = plain(text);
+  if (EMAILS.some((re) => re.test(text))) found.add('an email');
+  if (KEY_STARTS.some((re) => re.test(text))) found.add('a key prefix');
+  if (forbid.some((word) => wordIn(word).test(flat))) found.add('a forbidden word');
+  if (name && wordIn(name.split('-').slice(0, 2).join(' ')).test(flat.replace(/[-_]/g, ' '))) found.add("the key's name");
+  if (date && dateForms(date).some((re) => re.test(flat))) found.add("the recording's date");
+  return [...found];
+}
+
+// The owner's own words, one a line (a line starting with # is a note). Read only here, and
+// never printed.
+export function readForbid(file = FORBID) {
+  if (!fs.existsSync(file)) return [];
+  return fs
+    .readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#') && plain(line).length >= 2);
+}
+
+// ── OCR, from Windows ────────────────────────────────────────────────
+const OCR_SCRIPT = path.join(here, 'ocr-frames.ps1');
+const powershell = (args) =>
+  spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', OCR_SCRIPT, ...args], { encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 28, timeout: 20 * 60_000 });
+
+// Whether this machine can read a picture's words: Windows, with an OCR language installed.
+export function ocrEngine() {
+  if (process.platform !== 'win32') return { ok: false, why: 'the OCR check uses the engine Windows has, and this is not Windows' };
+  const run = powershell(['-Probe']);
+  if (run.status !== 0) return { ok: false, why: String(run.stderr || run.error?.message || `exit ${run.status}`).trim().split(/\r?\n/)[0] };
+  return { ok: true, languages: run.stdout.trim().split(/\s+/).filter(Boolean) };
+}
+
+// The words in each picture of a folder, by file name: in memory only, never printed.
+export function readPictures(folder) {
+  const run = powershell(['-Folder', folder]);
+  if (run.status !== 0) throw new Error(`The OCR check could not read the frames (Windows OCR: ${String(run.stderr || run.error?.message || `exit ${run.status}`).trim().slice(-300)}).`);
+  const words = new Map();
+  for (const line of run.stdout.split(/\r?\n/)) {
+    const tab = line.indexOf('\t');
+    if (tab > 0) words.set(line.slice(0, tab), Buffer.from(line.slice(tab + 1), 'base64').toString('utf8'));
+  }
+  return words;
+}
+
+// Every frame of a clip and its poster, read back. The frames are decoded into a temporary
+// folder (deleted at the end, on a throw too) and frames alike to the byte are read once.
+// Returns where something was found and of which kind, never what.
+export function readBack(mp4, jpg, { ffmpeg, forbid = [], date = null, name = null }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-ocr-'));
+  try {
+    const decode = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', mp4, '-fps_mode', 'passthrough', path.join(dir, 'f%06d.png')], { encoding: 'utf8' });
+    if (decode.status !== 0) throw new Error(`ffmpeg could not decode the clip to read it back: ${String(decode.stderr).slice(-300)}`);
+    fs.copyFileSync(jpg, path.join(dir, 'poster.jpg'));
+    const facts = mp4Facts(mp4);
+    const fps = facts.duration ? facts.frames / facts.duration : 30;
+    const names = fs.readdirSync(dir).sort();
+    const sameAs = new Map();
+    const seen = new Map();
+    for (const file of names) {
+      const hash = crypto.createHash('sha1').update(fs.readFileSync(path.join(dir, file))).digest('hex');
+      if (seen.has(hash)) {
+        sameAs.set(file, seen.get(hash));
+        fs.rmSync(path.join(dir, file));
+      } else seen.set(hash, file);
+    }
+    const words = readPictures(dir);
+    if (words.size !== seen.size) throw new Error(`The OCR check read ${words.size} of ${seen.size} pictures: the clip is not kept unread.`);
+    const findings = [];
+    for (const file of names) {
+      const kinds = findPersonal(words.get(sameAs.get(file) || file) || '', { forbid, date, name });
+      const frame = /^f(\d+)\.png$/.exec(file);
+      for (const kind of kinds) findings.push({ at: frame ? Number(((Number(frame[1]) - 1) / fps).toFixed(2)) : null, kind });
+    }
+    return { pictures: names.length, read: seen.size, findings };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// What the OCR check found, said without what it read: "an email at 2.4 s (and 11 frames
+// more), a key prefix in the poster".
+export function sayFindings(findings) {
+  const byKind = new Map();
+  for (const f of findings) byKind.set(f.kind, [...(byKind.get(f.kind) || []), f.at]);
+  return [...byKind]
+    .map(([kind, ats]) => {
+      const frames = ats.filter((t) => t != null);
+      const where = [frames.length ? `at ${frames[0].toFixed(1)} s${frames.length > 1 ? ` (and ${frames.length - 1} frame${frames.length > 2 ? 's' : ''} more)` : ''}` : '', ats.includes(null) ? 'in the poster' : ''].filter(Boolean).join(' and ');
+      return `${kind} ${where}`;
+    })
+    .join(', ');
+}
+
+// A picture with a made-up key and email on it, drawn by Chrome as a page draws them: the OCR
+// check must find both, or it would pass every clip unread.
+export async function ocrWorks(context) {
+  const page = await context.newPage();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-ocr-'));
+  try {
+    await page.setContent('<!doctype html><body style="margin:40px;background:#fff;color:#222;font:14px Arial,sans-serif"><p>Key: sk-or-v1-0123abcd4567</p><p>Signed in as test.person@example.com</p></body>');
+    await page.screenshot({ path: path.join(dir, 'probe.png') });
+    const kinds = findPersonal(readPictures(dir).get('probe.png') || '');
+    return kinds.includes('an email') && kinds.includes('a key prefix');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    await page.close().catch(() => {});
+  }
+}
+
+// ── in the page: a pointer, and what the owner presses ───────────────
+//
+// The screencast draws no pointer of the system's, so the page carries one that follows the
+// mouse (the recorder's moves and the owner's alike) and pulses at a press. It is a popover,
+// so it shows above a dialog the site opens; the cover's boxes are raised above it again, as
+// they are above anything that opens. A press tells the recorder where it was (the box of
+// what was pressed, nothing of its words), so the camera can follow the owner's hand.
+const HAND = () => {
+  const w = /** @type {any} */ (window);
+  if (w.top !== w || Object.getOwnPropertyDescriptor(w, '__keysHand')) return;
+  Object.defineProperty(w, '__keysHand', { value: true });
+  const tell = (box) => {
+    try {
+      w.__keysPress?.(box)?.catch?.(() => {});
+    } catch {
+      /* the recorder is gone */
+    }
+  };
+  const NS = 'http://www.w3.org/2000/svg';
+  const pin = (el, look) => {
+    el.style.setProperty('all', 'initial', 'important');
+    for (const [name, value] of Object.entries(look)) el.style.setProperty(name, value, 'important');
+  };
+  let pointer = null;
+  let at = null;
+  // Smoothed between moves, but put in its first place at once: eased from nowhere, it would
+  // fly in from the window's corner across the page.
+  let smooth = false;
+  const look = () => ({ position: 'fixed', display: 'block', left: '0px', top: '0px', width: '26px', height: '26px', margin: '0px', padding: '0px', border: '0px', background: 'none', overflow: 'visible', 'pointer-events': 'none', opacity: at ? '1' : '0', transform: at ? `translate(${at[0] - 2}px, ${at[1] - 2}px)` : 'none', transition: smooth ? 'transform 50ms linear' : 'none', filter: 'drop-shadow(0 1px 2px rgba(0,0,0,.55))' });
+  const place = () => {
+    if (pointer || !document.documentElement) return;
+    pointer = document.createElement('div');
+    pointer.id = 'keys-pointer';
+    pointer.setAttribute('popover', 'manual');
+    const svg = document.createElementNS(NS, 'svg');
+    for (const [k, v] of Object.entries({ width: '22', height: '26', viewBox: '0 0 22 26', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+    const arrow = document.createElementNS(NS, 'path');
+    for (const [k, v] of Object.entries({ d: 'M2 2l17 12.5-7.6 1.3 4.4 8.2-3.4 1.7-4.4-8.3L2 22z', fill: '#fff', stroke: '#111', 'stroke-width': '1.6', 'stroke-linejoin': 'round' })) arrow.setAttribute(k, v);
+    svg.append(arrow);
+    pointer.append(svg);
+    pin(pointer, look());
+    document.documentElement.append(pointer);
+    pointer.showPopover();
+  };
+  const ours = (el) => el === pointer || el?.classList?.contains?.('clip-cover-box') || el?.classList?.contains?.('clip-cover-tick');
+  let raising = false;
+  const raise = () => {
+    if (raising || !pointer?.isConnected) return;
+    raising = true;
+    queueMicrotask(() => {
+      raising = false;
+      try {
+        if (pointer.matches(':popover-open')) pointer.hidePopover();
+        pointer.showPopover();
+      } catch {
+        /* a page that will not let it show: it is only the pointer */
+      }
+    });
+  };
+  w.addEventListener('toggle', (event) => {
+    if (event.newState === 'open' && !ours(event.target)) raise();
+  }, true);
+  w.addEventListener('pointermove', (event) => {
+    place();
+    smooth = !!at;
+    at = [event.clientX, event.clientY];
+    if (pointer) pin(pointer, look());
+  }, true);
+  w.addEventListener('pointerdown', (event) => {
+    const target = event.target instanceof w.Element ? event.target.closest('button, a, input, select, textarea, label, [role=button], [role=menuitem], [role=tab], [role=option], [role=checkbox], [role=switch]') || event.target : null;
+    const r = target?.getBoundingClientRect?.();
+    if (r) tell({ x: r.x, y: r.y, width: r.width, height: r.height });
+    if (!pointer) return;
+    const ring = document.createElement('div');
+    pin(ring, { position: 'absolute', display: 'block', left: '-13px', top: '-13px', width: '30px', height: '30px', 'border-radius': '50%', background: 'rgba(124,92,255,.45)', 'pointer-events': 'none' });
+    pointer.append(ring);
+    ring.animate([{ transform: 'scale(.4)', opacity: 1 }, { transform: 'scale(1.6)', opacity: 0 }], { duration: 500, easing: 'ease-out' }).finished.then(() => ring.remove(), () => ring.remove());
+  }, true);
+  const start = () => {
+    place();
+    new MutationObserver((records) => {
+      if (records.some((r) => r.target instanceof w.Element && r.target.localName === 'dialog' && r.target.hasAttribute('open'))) raise();
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['open'] });
+  };
+  if (document.documentElement) start();
+  else document.addEventListener('DOMContentLoaded', start, { once: true });
+};
+
+// ── the camera and the moments ───────────────────────────────────────
+//
+// As the step clips have it (record-onboarding.mjs): key moments play at 1× with their beats,
+// the rest at 4×; the camera's boxes are CSS pixels of the window, each the box at 2× in the
+// clip, or a wider one (or the whole window) when what it is about is bigger.
+function recorder(size, box) {
+  const mid = { width: Math.round((box.width + size.width) / 32) * 16, height: Math.round(((box.width + size.width) / 32) * 10) };
+  const tiers = [box, mid, size].filter((t, i, all) => t.width <= size.width && t.height <= size.height && all.findIndex((o) => o.width === t.width) === i);
+  const rec = {
+    t0: 0,
+    end: 0,
+    started: false,
+    events: [],
+    shots: [],
+    box: { x: 0, y: 0, ...size },
+    poster: null,
+    now: () => Date.now() - rec.t0,
+    mark(kind, extra = {}) {
+      if (rec.started) rec.events.push({ t: rec.now(), kind, ...extra });
+    },
+    begin() {
+      rec.t0 = Date.now();
+      rec.started = true;
+      rec.events.push({ t: 0, kind: 'key', before: 0, after: 900 });
+      rec.shots.push({ t: 0, rect: { x: 0, y: 0, ...size } });
+    },
+    // A box around `target` (a box in CSS pixels), kept in the window; `fit` takes the smallest
+    // tier that holds it whole.
+    zoom(target, { fit = false, margin = 16 } = {}) {
+      if (!target) return;
+      const pick = fit ? tiers.find((t) => t.width >= target.width + 2 * margin && t.height >= target.height + 2 * margin) || size : box;
+      const clamp = (n, hi) => Math.max(0, Math.min(hi, Math.round(n)));
+      const rect = { x: clamp(target.x + target.width / 2 - pick.width / 2, size.width - pick.width), y: clamp(target.y + target.height / 2 - pick.height / 2, size.height - pick.height), ...pick };
+      rec.shots.push({ t: rec.started ? rec.now() : 0, rect });
+      rec.box = rect;
+    },
+    still() {
+      rec.poster = { t: Date.now(), box: rec.box };
+    },
+    finish() {
+      rec.events.push({ t: rec.now(), kind: 'idle' });
+      rec.end = Date.now();
+      rec.poster ||= { t: Date.now(), box: rec.box };
+    },
+  };
+  return rec;
+}
+
+// ── the steps ────────────────────────────────────────────────────────
+
+// What the owner chose to leave out, by typing "skip".
+class Skip extends Error {}
+const skipped = (answer) => /^\s*skip\s*$/i.test(answer || '');
+
+// The one thing on screen a step means, or null when there is none, or more than one
+// (`any`: the first of several, for telling whether a page is there at all).
+async function resolve(page, step, { ms = 8000, any = false } = {}) {
+  const until = Date.now() + ms;
+  for (;;) {
+    for (const find of step.find) {
+      let target = find(page).filter({ visible: true });
+      if (step.never) target = target.filter({ hasNotText: step.never });
+      const count = await target.count().catch(() => 0);
+      if (count === 1 || (any && count > 1)) return any ? target.first() : target;
+    }
+    if (Date.now() >= until) return null;
+    await page.waitForTimeout(250);
+  }
+}
+const middle = (b) => ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
+
+// The pointer travels to a point, as a hand does: dull, so it goes by at 4×.
+async function glide(walk, to) {
+  const from = walk.mouse || { x: walk.size.width * 0.62, y: walk.size.height * 0.55 };
+  walk.rec.mark('move');
+  const steps = 22;
+  for (let i = 1; i <= steps; i += 1) {
+    const k = i / steps;
+    const eased = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+    await walk.page.mouse.move(from.x + (to.x - from.x) * eased, from.y + (to.y - from.y) * eased);
+    await walk.page.waitForTimeout(30);
+  }
+  walk.mouse = to;
+}
+
+// Asked of the owner while the recording runs: what they press in the window meanwhile is a
+// key moment, and the camera follows it.
+async function byHand(walk, question) {
+  walk.rec.mark('idle');
+  walk.listening = true;
+  const answer = await walk.ask(`${question} (or type skip and press Enter to leave ${walk.provider.label} out).`);
+  walk.listening = false;
+  if (skipped(answer)) throw new Skip(`${walk.provider.label}: left out, as you asked.${walk.provider.hint ? ` ${walk.provider.hint}` : ''}`);
+  walk.rec.mark('key', { before: 200, after: 500 });
+  const open = await dialogs(walk.page).boundingBox().catch(() => null);
+  if (open) walk.rec.zoom(open, { fit: true });
+}
+
+// What a press opens: a dialog, or the thing it makes appear. The camera goes to it.
+async function landed(walk, step) {
+  if (!step.opens) return walk.page.waitForTimeout(600);
+  const shown = step.opens === 'dialog' ? dialogs(walk.page) : step.opens(walk.page).filter({ visible: true }).first();
+  const ok = await shown.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false);
+  if (!ok) return walk.page.waitForTimeout(600);
+  await walk.page.waitForTimeout(300);
+  const around = (await dialogs(walk.page).boundingBox().catch(() => null)) || (await shown.boundingBox().catch(() => null));
+  if (around) walk.rec.zoom(around, { fit: true });
+  walk.rec.mark('key', { before: 200, after: 900 });
+  return walk.page.waitForTimeout(900);
+}
+
+const STEPS = {
+  async press(walk, step) {
+    const target = await resolve(walk.page, { ...step, never: walk.provider.never }, { ms: step.optional ? Math.min(3000, walk.findMs) : walk.findMs });
+    if (!target) {
+      if (step.optional) return;
+      if (step.creates) walk.made = true;
+      await byHand(walk, `Could not find "${step.name}" on ${walk.provider.label}'s page by itself. Do it in the window: press "${step.name}", then come back here and press Enter`);
+    } else {
+      const box = await target.boundingBox();
+      if (!box) throw new Error(`${walk.provider.label}: "${step.name}" has no place on screen.`);
+      walk.rec.zoom(box);
+      await glide(walk, middle(box));
+      walk.rec.mark('key', { before: 350, after: step.after ?? 600 });
+      // Counted as made from the press on: if it throws after, the key may be there all the same.
+      if (step.creates) walk.made = true;
+      await target.click();
+    }
+    await landed(walk, step);
+    if (step.poster) {
+      await walk.page.waitForTimeout(500);
+      walk.rec.still();
+      await walk.page.waitForTimeout(step.after ?? 600);
+    }
+  },
+  async type(walk, step) {
+    const target = await resolve(walk.page, step, { ms: walk.findMs });
+    if (!target) {
+      return byHand(walk, `Could not find the box for the key's name on ${walk.provider.label}'s page. In the window, type ${walk.name} into it (or leave it, if there is none), then come back here and press Enter`);
+    }
+    const box = await target.boundingBox();
+    if (box) await glide(walk, { x: box.x + Math.min(box.width / 2, 40), y: box.y + box.height / 2 });
+    await target.click();
+    // A name the site filled in is replaced; the box is blurred, so none of it shows.
+    await target.fill('');
+    walk.rec.mark('type');
+    await walk.page.keyboard.type(walk.name, { delay: 45 });
+    await walk.page.waitForTimeout(300);
+  },
+  async hand(walk, step) {
+    if (step.when && !(await resolve(walk.page, { find: step.when }, { ms: 3000 }))) return;
+    await byHand(walk, step.say(walk));
+  },
+};
+
+// ── the key, deleted ─────────────────────────────────────────────────
+//
+// After the recording, with nothing captured: the keys page again, the one row whose name is
+// exactly the key's, its own delete button (or the one Delete in its own menu), and the one
+// confirming button. Anything not exactly so, and the key is left for the owner: a wrong row
+// would be one of their real keys. Its name is all it is found by; its value is never read.
+async function deleteKey(walk) {
+  const { page, provider, name } = walk;
+  const accept = (dialog) => dialog.accept().catch(() => {});
+  page.on('dialog', accept);
+  try {
+    for (let round = 0; round < 3; round += 1) {
+      await open(page, provider.keysPage);
+      for (const finds of provider.list || []) {
+        const nav = await resolve(page, { find: finds }, { ms: 4000 });
+        if (nav) {
+          await nav.click();
+          await page.waitForTimeout(1500);
+        }
+      }
+      const named = page.getByText(name, { exact: true }).filter({ visible: true });
+      await named.first().waitFor({ timeout: 6000 }).catch(() => {});
+      if ((await named.count()) === 0) return round > 0 ? 'deleted' : 'missing';
+      const holds = page.locator(ROWS).filter({ has: page.getByText(name, { exact: true }) });
+      const rows = holds.filter({ hasNot: page.locator(ROWS).filter({ has: page.getByText(name, { exact: true }) }) }).filter({ visible: true });
+      if ((await rows.count()) !== 1) return 'unsure';
+      const row = rows.first();
+      const direct = row.getByRole('button', { name: DELETE }).filter({ visible: true });
+      if ((await direct.count()) === 1) await direct.click();
+      else {
+        const menu = row.locator('button[aria-haspopup], [role=button][aria-haspopup]').or(row.getByRole('button', { name: MORE })).filter({ visible: true });
+        if ((await menu.count()) !== 1) return 'unsure';
+        await menu.click();
+        const item = page.getByRole('menuitem', { name: DELETE }).filter({ visible: true });
+        await item.first().waitFor({ timeout: 3000 }).catch(() => {});
+        if ((await item.count()) !== 1) return 'unsure';
+        await item.click();
+      }
+      const ask = dialogs(page);
+      if (await ask.waitFor({ state: 'visible', timeout: 3000 }).then(() => true, () => false)) {
+        // One that asks for something to be typed is the owner's to answer.
+        if ((await ask.getByRole('textbox').filter({ visible: true }).count()) > 0) return 'unsure';
+        const yes = ask.getByRole('button', { name: YES }).filter({ visible: true });
+        if ((await yes.count()) !== 1) return 'unsure';
+        await yes.click();
+      }
+      await page.waitForTimeout(1500);
+    }
+    return 'unsure';
+  } catch {
+    return 'unsure';
+  } finally {
+    page.off('dialog', accept);
+  }
+}
+
+async function open(page, url) {
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForLoadState('load', { timeout: 20000 }).catch(() => {});
+  await page.waitForTimeout(1200);
+}
+
+// Signed in when the keys page shows what it shows only to someone signed in; else the owner
+// signs in by hand in the window, and says when.
+async function signedIn(walk) {
+  const { page, provider } = walk;
+  await open(page, provider.keysPage);
+  if (await resolve(page, { find: provider.ready }, { ms: walk.readyMs, any: true })) return true;
+  let answer = await walk.ask(`Sign in to ${provider.label} in this window, then press Enter here (or type skip and press Enter to leave ${provider.label} out).`);
+  if (skipped(answer)) return false;
+  await open(page, provider.keysPage);
+  if (await resolve(page, { find: provider.ready }, { ms: walk.readyMs, any: true })) return true;
+  answer = await walk.ask(`${provider.label}'s keys page does not show "${provider.readyName}" yet. If you are signed in and its keys page is open in the window, press Enter to record it as it is (or type skip and press Enter to leave ${provider.label} out).`);
+  return !skipped(answer);
+}
+
+// clips.json: what each kept clip came to, and the day it was recorded.
+export function logClip(file, entry) {
+  const log = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { clips: {} };
+  log.clips = Object.fromEntries(Object.entries({ ...log.clips, [entry.id]: entry }).sort(([a], [b]) => a.localeCompare(b)));
+  fs.writeFileSync(file, `${JSON.stringify(log, null, 2)}\n`);
+}
+
+// What check() said broke, in its own plain words (nothing of the page's content).
+function whatBroke(report) {
+  const out = [...new Set((report.broken || []).flatMap((b) => b.reasons || []))];
+  if (report.faults?.length) out.push(...report.faults.map((f) => `now: ${f}`));
+  if (report.waiting) out.push('a navigation never answered for its cover');
+  const lost = Object.entries(report.lost || {}).filter(([why, n]) => n && why !== 'unvouched' && why !== 'broken');
+  if (lost.length) out.push(`frames dropped for want of an answer or a tick (${lost.map(([why, n]) => `${n} ${why}`).join(', ')})`);
+  return out.join('; ') || 'the cover did not hold';
+}
+
+// Every capture folder and temporary folder in use, for Ctrl+C.
+const live = { dirs: new Set(), keys: new Map() };
+const firstLine = (err) => String(err?.message || err).split('\n')[0].trim();
+
+// Record one provider, in a tab of its own in `context`, and keep its clip only if every check
+// passed. `ask` puts a question to the owner and resolves to their answer; `say` prints a line.
+// `size` and `box` are the window and the clip's box (CSS pixels); `readyMs` is how long a
+// keys page has to show it is signed in, `findMs` how long a step looks for what it presses;
+// `inspect`, for the tests, is handed the frames as written, before they are encoded and
+// deleted.
+export async function recordProvider(context, provider, { out = OUT, ffmpeg = findFfmpeg(), date = today(), ask, say = console.log, forbid = [], size = SIZE, box = BOX, readyMs = 15000, findMs = 8000, inspect = null } = {}) {
+  const name = keyName(date);
+  const result = { id: provider.id, kept: false, why: null, findings: [], key: 'none', seconds: 0 };
+  const page = await context.newPage();
+  const walk = { page, provider, name, ask, say, size, rec: recorder(size, box), readyMs, findMs, mouse: null, made: false, listening: false };
+  let capture = null;
+  try {
+    if (provider.guard) await page.route(provider.guard.url, provider.guard.handler(say));
+    if (!(await signedIn(walk))) {
+      result.why = `left out. If it would not let you sign in inside this window, that is the site refusing a browser run by a script; the window is not disguised, so ${provider.label} cannot be recorded here.`;
+      return result;
+    }
+    // From the page, so taken as numbers only: a page could send anything.
+    await page.exposeFunction('__keysPress', (where) => {
+      const box = where && { x: Number(where.x), y: Number(where.y), width: Number(where.width), height: Number(where.height) };
+      if (!walk.listening || !box || !Object.values(box).every(Number.isFinite)) return;
+      walk.rec.zoom(box);
+      walk.rec.mark('key', { before: 300, after: 600 });
+    });
+    await page.addInitScript(HAND);
+    await page.evaluate(HAND);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const drawn = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight, scale: window.devicePixelRatio }));
+    if (drawn.width !== size.width || drawn.height !== size.height || drawn.scale !== CAPTURE_SCALE) {
+      throw new Error(`the window draws ${drawn.width}×${drawn.height} at ${drawn.scale}×, not ${size.width}×${size.height} at ${CAPTURE_SCALE}×, so its frames would not be the size they are read at. If the page is zoomed, press Ctrl+0 in the window and run it again.`);
+    }
+    // One cover, with everything the recording needs, before the capture starts.
+    const cover = await coverPage(page, { blur: provider.blur, rects: provider.rects || [] });
+    capture = await startCapture(page, { width: size.width * CAPTURE_SCALE, height: size.height * CAPTURE_SCALE, quality: 92, personal: true, cover });
+    live.dirs.add(capture.dir);
+    walk.rec.begin();
+    await page.waitForTimeout(900);
+    try {
+      for (const step of provider.steps) {
+        await STEPS[step.do](walk, step);
+        if (walk.made) live.keys.set(provider.id, `Delete the key named ${name} on ${provider.label} by hand.`);
+      }
+    } catch (err) {
+      if (!(err instanceof Skip)) throw err;
+      result.why = err.message.replace(`${provider.label}: `, '');
+    }
+    walk.rec.finish();
+    let frames = [];
+    let stopped = null;
+    try {
+      frames = await capture.stop();
+    } catch (err) {
+      stopped = err.message;
+    }
+    const report = await capture.check();
+    if (inspect) await inspect({ frames, report, page, rec: walk.rec });
+    if (walk.made) {
+      const gone = await deleteKey(walk);
+      result.key = gone === 'deleted' ? 'deleted' : 'by hand';
+      if (gone === 'deleted') {
+        live.keys.delete(provider.id);
+        say(`  ${provider.label}: the key named ${name} was deleted.`);
+      } else say(`  Delete the key named ${name} on ${provider.label} by hand.`);
+    }
+    if (result.why) return result;
+    if (stopped || !report.ok) {
+      result.why = `the recording is not kept: ${stopped || whatBroke(report)}.`;
+      return result;
+    }
+    await page.close().catch(() => {});
+    // Made in the capture's own folder, which is deleted with the frames; copied out only once
+    // it passed. A clip that fails leaves nothing, and the last good clip where it was.
+    const rec = walk.rec;
+    const list = writeConcat(frames, rec.t0, rec.end, path.join(capture.dir, 'frames.ffconcat'));
+    const segments = pacedSegments(rec.events);
+    const scaled = (b) => ({ x: b.x * CAPTURE_SCALE, y: b.y * CAPTURE_SCALE, width: b.width * CAPTURE_SCALE, height: b.height * CAPTURE_SCALE });
+    const outSize = { width: box.width * CAPTURE_SCALE, height: box.height * CAPTURE_SCALE };
+    const paced = path.join(capture.dir, 'paced.mp4');
+    const clip = path.join(capture.dir, `${provider.id}.mp4`);
+    const still = path.join(capture.dir, `${provider.id}.jpg`);
+    posterFrom(frames, rec.poster.t, scaled(rec.poster.box), still, { ffmpeg, size: outSize, personal: true });
+    await encodePaced(list, segments, paced, { crf: 20, badge: true, crop: rec.shots.map(({ t, rect }) => ({ t, ...scaled(rect) })), size: outSize, ffmpeg, personal: true });
+    // The day in the file's own metadata, never on screen.
+    const stamp = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', paced, '-map', '0', '-c', 'copy', '-metadata', `creation_time=${date}T00:00:00Z`, '-movflags', '+faststart', clip], { encoding: 'utf8' });
+    if (stamp.status !== 0) throw new Error(`ffmpeg could not date the clip: ${String(stamp.stderr).slice(-300)}`);
+    const checked = readBack(clip, still, { ffmpeg, forbid, date, name });
+    if (checked.findings.length) {
+      result.findings = checked.findings;
+      result.why = `the clip is not kept: the check of every frame found ${sayFindings(checked.findings)}.`;
+      return result;
+    }
+    const facts = mp4Facts(clip);
+    fs.mkdirSync(out, { recursive: true });
+    fs.copyFileSync(clip, path.join(out, `${provider.id}.mp4`));
+    fs.copyFileSync(still, path.join(out, `${provider.id}.jpg`));
+    result.seconds = Number(facts.duration.toFixed(2));
+    logClip(path.join(out, 'clips.json'), { id: provider.id, recordedAt: date, seconds: result.seconds, width: facts.width, height: facts.height });
+    result.kept = true;
+    return result;
+  } catch (err) {
+    // Only the first line: a browser error's call log can quote the page's own markup.
+    result.why = `the recording is not kept: ${firstLine(err)}`;
+    if (walk.made && result.key === 'none') {
+      if (capture) await capture.discard().catch(() => {});
+      const gone = await deleteKey(walk).catch(() => 'unsure');
+      result.key = gone === 'deleted' ? 'deleted' : 'by hand';
+      if (gone === 'deleted') {
+        live.keys.delete(provider.id);
+        say(`  ${provider.label}: the key named ${name} was deleted.`);
+      } else say(`  Delete the key named ${name} on ${provider.label} by hand.`);
+    }
+    return result;
+  } finally {
+    await page.close().catch(() => {});
+    if (capture) {
+      await capture.discard().catch(() => {});
+      live.dirs.delete(capture.dir);
+    }
+  }
+}
+
+// ── the run ──────────────────────────────────────────────────────────
+
+// Questions to the owner, in this terminal. Ctrl+C at a question stops the run as it does
+// anywhere else; a closed input answers "skip".
+function terminal() {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  let closed = false;
+  rl.on('close', () => {
+    closed = true;
+  });
+  rl.on('SIGINT', () => process.emit('SIGINT'));
+  return {
+    ask: (question) => (closed ? Promise.resolve('skip') : new Promise((resolve) => {
+      rl.once('close', () => resolve('skip'));
+      rl.question(`\n${question}\n> `, resolve);
+    })),
+    close: () => rl.close(),
+  };
+}
+
+async function main() {
+  let ids;
+  try {
+    ids = providersFrom(process.argv.slice(2));
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  }
+  const ffmpeg = findFfmpeg();
+  const can = ffmpegCan(ffmpeg);
+  if (!can.h264 || !can.filters || !can.drawtext) {
+    console.error(`This ffmpeg (${ffmpeg}) cannot make the clips (${JSON.stringify(can)}). Set FFMPEG to a full ffmpeg build, one with libx264 and drawtext.`);
+    process.exit(1);
+  }
+  const ocr = ocrEngine();
+  if (!ocr.ok) {
+    console.error(`No clip can be checked, so none is recorded: ${ocr.why}.`);
+    process.exit(1);
+  }
+  const forbid = readForbid();
+  const date = today();
+  const labels = ids.map((id) => PROVIDERS[id].label);
+  console.log(`Recording the key clips for ${labels.join(', ')}.`);
+  console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). When asked, sign in there by hand: nothing is typed for you but each new key's name, ${keyName(date)}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press puts the new key on your clipboard, as it would by hand; the key is deleted at the end.`);
+  console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')})${forbid.length ? `, with ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}.`);
+
+  fs.mkdirSync(PROFILE, { recursive: true });
+  const { chromium } = await import('playwright-core');
+  let context = null;
+  let failed = '';
+  for (const channel of ['chrome', 'msedge', undefined]) {
+    try {
+      context = await chromium.launchPersistentContext(PROFILE, { channel, headless: false, args: [...CAPTURE_ARGS, '--window-position=0,0'], viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, handleSIGINT: false, handleSIGTERM: false });
+      break;
+    } catch (err) {
+      failed = firstLine(err);
+    }
+  }
+  if (!context) {
+    console.error(`Chrome would not open with the recording's profile: ${failed}. If a window from an earlier run is still open, close it and run this again.`);
+    process.exit(1);
+  }
+  const prompt = terminal();
+  // Ctrl+C: the frames deleted now, the keys made so far named, then out.
+  process.on('SIGINT', () => {
+    for (const dir of live.dirs) fs.rmSync(dir, { recursive: true, force: true });
+    console.log('\nStopped. No frame was kept.');
+    for (const line of live.keys.values()) console.log(line);
+    process.exit(130);
+  });
+  const results = [];
+  try {
+    if (!(await ocrWorks(context))) {
+      console.error('The OCR check could not read a test picture of a made-up key and email, so it would pass a clip unread: nothing is recorded.');
+      process.exitCode = 1;
+      return;
+    }
+    for (const id of ids) {
+      const provider = PROVIDERS[id];
+      console.log(`\n── ${provider.label} ──`);
+      const result = await recordProvider(context, provider, { ffmpeg, date, forbid, ask: prompt.ask });
+      results.push(result);
+      console.log(result.kept ? `  ${provider.label}: kept, ${result.seconds.toFixed(1)} s (public/onboarding/keys/${id}.mp4).` : `  ${provider.label}: ${result.why}`);
+    }
+  } finally {
+    prompt.close();
+    await context.close().catch(() => {});
+  }
+  const kept = results.filter((r) => r.kept);
+  const left = results.filter((r) => !r.kept);
+  console.log(`\nKept: ${kept.map((r) => `${PROVIDERS[r.id].label} (${r.seconds.toFixed(1)} s)`).join(', ') || 'none'}.`);
+  if (left.length) console.log(`Not kept: ${left.map((r) => PROVIDERS[r.id].label).join(', ')}.`);
+  for (const r of results.filter((x) => x.key === 'by hand')) console.log(`Delete the key named ${keyName(date)} on ${PROVIDERS[r.id].label} by hand.`);
+  if (kept.length) console.log('Look at each kept clip before it is committed.');
+  process.exitCode = left.length ? 1 : 0;
+}
+
+// Run as a script, not imported (the test imports it). Windows paths compared without case:
+// a shell may name the drive d: or D:.
+const self = fileURLToPath(import.meta.url);
+const same = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+if (process.argv[1] && same(path.resolve(process.argv[1]), self)) await main();
