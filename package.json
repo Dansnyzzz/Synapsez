@@ -18,6 +18,7 @@
     "db:copy": "node scripts/copy-database.js",
     "onboarding:record": "node scripts/record-onboarding.mjs",
     "keys:record": "node scripts/record-keys.mjs",
+    "keys:signin": "node scripts/keys-signin.mjs",
     "scenes:gifs": "node scripts/scene-gifs.mjs --width 400 --fps 10 --seconds 3",
     "domain:check": "node scripts/domain-check.mjs",
     "scenes:stills": "node scripts/scene-stills.mjs",

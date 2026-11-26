@@ -729,7 +729,7 @@ async function signedIn(walk) {
   const { page, provider } = walk;
   await open(page, provider.keysPage);
   if (await resolve(page, { find: provider.ready }, { ms: walk.readyMs, any: true })) return true;
-  let answer = await walk.ask(`Sign in to ${provider.label} in this window, then press Enter here (or type skip and press Enter to leave ${provider.label} out).`);
+  let answer = await walk.ask(`Sign in to ${provider.label} in this window, then press Enter here (or type skip and press Enter to leave ${provider.label} out; if the site will not let you sign in here, sign in first with npm run keys:signin, then run this again).`);
   if (skipped(answer)) return false;
   await open(page, provider.keysPage);
   if (await resolve(page, { find: provider.ready }, { ms: walk.readyMs, any: true })) return true;
@@ -773,7 +773,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
   try {
     if (provider.guard) await page.route(provider.guard.url, provider.guard.handler(say));
     if (!(await signedIn(walk))) {
-      result.why = `left out. If it would not let you sign in inside this window, that is the site refusing a browser run by a script; the window is not disguised, so ${provider.label} cannot be recorded here.`;
+      result.why = `left out. If it would not let you sign in inside this window, that is the site refusing a browser run by a script (the window is not disguised): sign in with npm run keys:signin, in an ordinary Chrome window, then run this again.`;
       return result;
     }
     // From the page, so taken as numbers only: a page could send anything.
@@ -870,6 +870,49 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
 
 // ── the run ──────────────────────────────────────────────────────────
 
+// Whether a Chrome has the profile open now, from Chrome's own lock and nothing else of the
+// profile's: on Windows its `lockfile` cannot be opened for writing while a Chrome holds it
+// (measured 2026-11-27: EBUSY; the file is gone once Chrome closes, and a second Chrome on the
+// profile exits at once with code 21); elsewhere `SingletonLock` names the host and process.
+export function profileInUse(dir = PROFILE) {
+  if (process.platform === 'win32') {
+    const lock = path.join(dir, 'lockfile');
+    if (!fs.existsSync(lock)) return false;
+    try {
+      fs.closeSync(fs.openSync(lock, 'r+'));
+      return false;
+    } catch (err) {
+      return ['EBUSY', 'EPERM', 'EACCES'].includes(err.code);
+    }
+  }
+  try {
+    const [host, pid] = fs.readlinkSync(path.join(dir, 'SingletonLock')).split(/-(?=d+$)/);
+    if (host !== os.hostname()) return true;
+    process.kill(Number(pid), 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+}
+export const IN_USE = "The recording's Chrome profile (.recordings/chrome-profile/) is open in another Chrome window: an npm run keys:signin window, or an earlier recording's. Close that window, then run this again.";
+
+// The recording's own Chrome, headed, on its profile, at 2×: said plainly, before anything
+// opens, when another Chrome has the profile.
+export async function launchRecording({ profile = PROFILE } = {}) {
+  if (profileInUse(profile)) throw new Error(IN_USE);
+  fs.mkdirSync(profile, { recursive: true });
+  const { chromium } = await import('playwright-core');
+  let failed = '';
+  for (const channel of ['chrome', 'msedge', undefined]) {
+    try {
+      return await chromium.launchPersistentContext(profile, { channel, headless: false, args: [...CAPTURE_ARGS, '--window-position=0,0'], viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, handleSIGINT: false, handleSIGTERM: false });
+    } catch (err) {
+      failed = firstLine(err);
+    }
+  }
+  throw new Error(profileInUse(profile) ? IN_USE : `Chrome would not open with the recording's profile: ${failed}.`);
+}
+
 // Questions to the owner, in this terminal. Ctrl+C at a question stops the run as it does
 // anywhere else; a closed input answers "skip".
 function terminal() {
@@ -911,23 +954,15 @@ async function main() {
   const date = today();
   const labels = ids.map((id) => PROVIDERS[id].label);
   console.log(`Recording the key clips for ${labels.join(', ')}.`);
-  console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). When asked, sign in there by hand: nothing is typed for you but each new key's name, ${keyName(date)}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press puts the new key on your clipboard, as it would by hand; the key is deleted at the end.`);
+  console.log(`Sign in first with npm run keys:signin, if you have not: it opens an ordinary Chrome on the recording's profile, where Google lets you sign in; the recording's own window is one a script runs, and Google refuses it.`);
+  console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName(date)}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press puts the new key on your clipboard, as it would by hand; the key is deleted at the end.`);
   console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')})${forbid.length ? `, with ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}.`);
 
-  fs.mkdirSync(PROFILE, { recursive: true });
-  const { chromium } = await import('playwright-core');
   let context = null;
-  let failed = '';
-  for (const channel of ['chrome', 'msedge', undefined]) {
-    try {
-      context = await chromium.launchPersistentContext(PROFILE, { channel, headless: false, args: [...CAPTURE_ARGS, '--window-position=0,0'], viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, handleSIGINT: false, handleSIGTERM: false });
-      break;
-    } catch (err) {
-      failed = firstLine(err);
-    }
-  }
-  if (!context) {
-    console.error(`Chrome would not open with the recording's profile: ${failed}. If a window from an earlier run is still open, close it and run this again.`);
+  try {
+    context = await launchRecording();
+  } catch (err) {
+    console.error(err.message);
     process.exit(1);
   }
   const prompt = terminal();

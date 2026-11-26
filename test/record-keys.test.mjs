@@ -345,6 +345,77 @@ $('no').onclick = () => $('c').close();
       }
     }
 
+    {
+      // Signing in happens in an ordinary Chrome (npm run keys:signin): Google refuses a window a
+      // script runs (owner, 2026-11-27). It is started as a plain process on the recorder's
+      // profile, with nothing that drives it; and a profile that another Chrome has open is said
+      // so plainly, by keys:signin and by the recorder, before either opens it. Only throwaway
+      // profiles here: never the owner's.
+      const S = await import('../scripts/keys-signin.mjs').catch(() => null);
+      const urls = R.PROVIDER_IDS.map((id) => R.PROVIDERS[id].keysPage);
+      const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'record-keys-profile-'));
+      try {
+        const args = S?.signinArgs?.(profile) || [];
+        check('keys:signin starts Chrome on the profile with the five keys pages, and nothing that drives it', args[0] === `--user-data-dir=${profile}` && urls.every((u) => args.includes(u)) && !args.some((a) => /remote-debugging|automation|headless|devtools|disable-blink-features|test-type|remote-allow|user-agent/i.test(a)), args.join(' '));
+        check('  as a process of its own: it is handed no pipe, so nothing is read from it or sent to it', S?.SPAWN_OPTIONS?.stdio === 'ignore' && !('env' in (S?.SPAWN_OPTIONS || {})), JSON.stringify(S?.SPAWN_OPTIONS));
+        const lock = () => (typeof R.profileInUse === 'function' ? R.profileInUse(profile) : null);
+        const free = lock();
+        let holder = null;
+        for (const options of [{ channel: 'chrome' }, { channel: 'msedge' }, {}]) {
+          holder = await chromium.launchPersistentContext(profile, { ...options, headless: true }).catch(() => null);
+          if (holder) break;
+        }
+        const said = [];
+        let spawned = 0;
+        let signin = null;
+        let recorder = '';
+        let held = null;
+        try {
+          held = lock();
+          signin = await S?.signIn?.({ profile, chrome: 'not-started', say: (line) => said.push(line), spawnChrome: () => {
+            spawned += 1;
+            throw new Error('started');
+          } });
+          try {
+            await R.launchRecording?.({ profile });
+          } catch (err) {
+            recorder = err.message;
+          }
+        } finally {
+          await holder?.close();
+        }
+        check("the profile's lock: free, held while a Chrome has the profile open, free again after", free === false && held === true && lock() === false, JSON.stringify({ free, held, after: lock() }));
+        check('keys:signin says plainly that the profile is open in another Chrome, and starts nothing', signin?.ok === false && spawned === 0 && said.some((l) => /open in another Chrome window/.test(l)), JSON.stringify({ signin, spawned, said }));
+        check('  and so does the recorder, before it opens anything', /open in another Chrome window/.test(recorder), recorder);
+        // On a free profile: started once, waited for, and the next step said; one that closes at
+        // once (another Chrome had it after all, code 21) is said too.
+        const run = async (code, ms) => {
+          const lines = [];
+          const calls = [];
+          const done = await S?.signIn?.({ profile, chrome: 'chrome.exe', say: (line) => lines.push(line), quickMs: 50, spawnChrome: (file, list, options) => {
+            calls.push({ file, list, options });
+            const handlers = {};
+            const child = { on: (event, fn) => ((handlers[event] = fn), child) };
+            setTimeout(() => handlers.exit?.(code), ms);
+            return child;
+          } });
+          return { done, lines, calls };
+        };
+        const closed = await run(0, 200);
+        const quick = await run(21, 5);
+        check('keys:signin waits for the window to close, then says keys:record can run', closed.done?.ok === true && closed.calls.length === 1 && closed.calls[0].file === 'chrome.exe' && JSON.stringify(closed.calls[0].list) === JSON.stringify(args) && closed.calls[0].options === S.SPAWN_OPTIONS && closed.lines.some((l) => /npm run keys:record/.test(l)), JSON.stringify(closed.lines));
+        check('  and says so when Chrome closes at once instead', quick.done?.ok === false && quick.lines.some((l) => /closed at once/.test(l)), JSON.stringify(quick.lines));
+      } finally {
+        fs.rmSync(profile, { recursive: true, force: true });
+      }
+      // The recorder's own sign-in prompt and its "left out" both point to keys:signin.
+      const { context } = await site({ signedIn: false });
+      const asked = [];
+      const left = await R.recordProvider(context, provider(), { out: path.join(os.tmpdir(), 'record-keys-never'), ffmpeg: process.execPath, date, say: () => {}, size: WIN, box: WIN, readyMs: 2500, findMs: 2500, ask: async (q) => (asked.push(q), 'skip') });
+      await context.close();
+      check('a provider left out at sign-in says to sign in with npm run keys:signin, and so does the prompt', left.kept === false && /npm run keys:signin/.test(left.why || '') && /npm run keys:signin/.test(asked[0] || ''), `${asked[0]} · ${left.why}`);
+    }
+
     const ffmpeg = (() => {
       try {
         return findFfmpeg();
@@ -413,7 +484,7 @@ $('no').onclick = () => $('c').close();
         await context.close();
         const files = fs.existsSync(out) ? fs.readdirSync(out).sort() : [];
         console.log(`  clean run: ${seen.count} frames written, ${seen.raw?.toFixed(1)} s recorded → ${result.seconds} s, ${seen.fast?.toFixed(1)} s at 4×; ${result.why || 'kept'}`);
-        check('signed out: it asks the owner to sign in, in those words, and waits; nothing else is asked', t.asked.length === 1 && t.asked[0] === 'Sign in to Fixture in this window, then press Enter here (or type skip and press Enter to leave Fixture out).', JSON.stringify(t.asked));
+        check('signed out: it asks the owner to sign in, in those words, and waits; nothing else is asked', t.asked.length === 1 && t.asked[0] === 'Sign in to Fixture in this window, then press Enter here (or type skip and press Enter to leave Fixture out; if the site will not let you sign in here, sign in first with npm run keys:signin, then run this again).', JSON.stringify(t.asked));
         check('a clean recording is kept: the clip and its poster, and clips.json', result.kept === true && JSON.stringify(files) === '["clips.json","fixture.jpg","fixture.mp4"]', `${result.why || ''} ${files.join(' ')}`);
         check('every frame written carries the tick, and check() said the cover held', seen.ok === true && seen.count > 20 && seen.ticks.every((n) => n > 0), `${seen.count} frames`);
         check(`the blur covers every element the list names, in every frame written (${seen.places?.length} of them: ${[...new Set(seen.places || [])].join(', ')})`, Object.keys(seen.regions?.page || {}).length >= 6 && worst(seen.rawPage || {}) < 60 && seen.rawPage['#plain'] >= 120, JSON.stringify(seen.rawPage));
