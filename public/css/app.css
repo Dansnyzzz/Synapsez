@@ -4736,12 +4736,16 @@ details.block > summary > .mark--pending { margin: 0 3.5px; }
 .onb__full:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 /* Wide enough for both, a step's clip sits beside its words, as large as it can be while
    the head, the step names and the buttons still fit on a short laptop screen (1280×720),
-   so the words are never pushed out of sight under it. */
+   so the words are never pushed out of sight under it. The sheet is widened only for a step
+   with a clip: steps 2 and 3 keep their 860 px, and their lines a length that reads.
+   The 202 px is everything in the sheet's 88dvh that is not the clip, measured at 1280×720:
+   its border 2, top padding 20, title row 26 + 12, step names 40 + 14, the clip's own
+   bottom margin 14, and the row of buttons 74. */
 @media (min-width: 1000px) {
-  .sheet--onb { width: min(1120px, 100%); }
+  .sheet--onb.has-clip { width: min(1120px, 100%); }
   .onb.has-clip {
     display: grid;
-    grid-template-columns: minmax(0, min(var(--onb-clip-max), calc((88dvh - 196px) * 1.6))) minmax(300px, 1fr);
+    grid-template-columns: minmax(0, min(var(--onb-clip-max), calc((88dvh - 202px) * 1.6))) minmax(300px, 1fr);
     grid-template-areas: 'head head' 'steps steps' 'media body' 'foot foot';
     column-gap: 22px;
     align-content: start;

@@ -422,6 +422,33 @@ section('the guide\'s clips: sharp MP4s, bigger, beside the words, full size on 
   await page.click('.gallery__close');
   await page.waitForTimeout(250);
   check('  a press on the clip itself opens it as well, and Close closes it', await page.evaluate(() => !document.querySelector('.gallery')?.isConnected && /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).open));
+  // Without popovers (Safari before 17) it is a plain child of the guide, over the guide's own box, and it works.
+  const bare = await page.evaluate(async () => {
+    const proto = HTMLElement.prototype;
+    const saved = Object.getOwnPropertyDescriptor(proto, 'showPopover');
+    delete (/** @type {any} */ (proto)).showPopover;
+    try {
+      /** @type {HTMLElement} */ (document.querySelector('#onb-media .onb__full')).click();
+      await new Promise((r) => setTimeout(r, 300));
+      const root = document.querySelector('.gallery');
+      const v = root.querySelector('.gallery__video');
+      const r = v.getBoundingClientRect();
+      return { inGuide: root.parentElement?.id === 'onboarding', popover: root.hasAttribute('popover'), reachable: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === v, width: Math.round(r.width) };
+    } finally {
+      Object.defineProperty(proto, 'showPopover', saved);
+    }
+  });
+  check('  a browser without popovers has it inside the guide, over the guide\'s box, and it works', bare.inGuide && !bare.popover && bare.reachable && bare.width > 200, JSON.stringify(bare));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  // The sheet is widened only for a step with a clip: steps 2 and 3 keep lines that read.
+  await page.click('#onb-steps [data-step="3"]');
+  await page.waitForTimeout(200);
+  const narrow = await page.evaluate(() => Math.round(document.getElementById('onboarding').getBoundingClientRect().width));
+  await page.click('#onb-steps [data-step="1"]');
+  await page.waitForTimeout(200);
+  const wide = await page.evaluate(() => Math.round(document.getElementById('onboarding').getBoundingClientRect().width));
+  check('  the sheet is wide for a step with a clip, and 860 px for one without', narrow === 860 && wide > 1000, `${narrow} / ${wide}`);
   await shot('guide-clip-1280x900');
 
   // A short laptop screen: the clip and the step's words both in view, the buttons too.

@@ -562,11 +562,15 @@ export function openGallery(items, index = 0, returnTo = null, onClose = null) {
   box.returnTo = returnTo;
   box.onClose = onClose;
   box.index = -1;
-  // Opened from a modal dialog (the guide), it goes inside that dialog, as a popover: the
-  // top layer puts it over the dialog, and inside it, it is not made inert by it.
-  const host = [...document.querySelectorAll('dialog[open]')].filter((d) => d.matches(':modal')).pop();
+  // Opened from inside a modal dialog (the guide), it goes inside that dialog: the one the
+  // button pressed is in, which is the topmost (the others are inert and cannot be pressed),
+  // or else the one holding the focus. As a popover it is in the top layer, over the dialog,
+  // and inside it is not made inert by it. A browser without popovers (Safari before 17)
+  // has it as a plain child instead, over the dialog's own box.
+  const inside = (node) => node?.closest?.('dialog[open]') || null;
+  const host = [inside(returnTo), inside(document.activeElement)].find((d) => d?.matches(':modal')) || null;
   (host || document.body).append(box.root);
-  if (host) {
+  if (host && 'showPopover' in box.root) {
     box.root.popover = 'manual';
     box.root.showPopover();
   } else box.root.removeAttribute('popover');

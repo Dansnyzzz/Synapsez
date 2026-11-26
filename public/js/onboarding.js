@@ -171,9 +171,11 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     paintPlay();
   }
 
-  // A step with a clip sets it beside the words where the sheet is wide enough (app.css).
+  // A step with a clip sets it beside the words where the sheet is wide enough, and only
+  // then is the sheet widened for it (app.css).
   function paintLayout() {
     dialog.querySelector('.onb')?.classList.toggle('has-clip', !media.hidden);
+    dialog.classList.toggle('has-clip', !media.hidden);
   }
 
   // The clip at full size, with its controls; this one waits, and carries on after.
