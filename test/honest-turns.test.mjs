@@ -2375,6 +2375,12 @@ section('Gemini: each setting asks the levels it may, a refused one is not asked
     check('  nor one out of its day (429, LIVE): one request, MAX, and said as the day', daily.forms.join() === 'MAX' && daily.error?.code === 'rate_limited', `${daily.forms.join()} ${daily.error?.code}`);
     const afterBusy = await ask('gemini-3.7-flash', 'max', ok);
     check('  and neither is remembered as a refusal', afterBusy.forms.join() === 'MAX', afterBusy.forms.join());
+    // By its status first, whatever its words: a busy or spent model that happened to mention thinking is still busy or spent.
+    const { refusedThinking } = await import('../server/providers/google.js');
+    const as = (status, body) => Object.assign(new Error(JSON.stringify(body)), status ? { status } : {});
+    const wordy = (code, status) => ({ error: { code, status, message: NOT_THIS_LEVEL.error.message } });
+    check('  a 503 or a 429 never moves the form, even in a thinking level\'s words', refusedThinking?.(as(503, wordy(503, 'UNAVAILABLE'))) === false && refusedThinking?.(as(429, wordy(429, 'RESOURCE_EXHAUSTED'))) === false);
+    check('  while both refusals in H do, with or without a status on the error', [NOT_THIS_LEVEL, NOT_A_LEVEL].every((body) => refusedThinking?.(as(400, body)) === true && refusedThinking?.(as(0, body)) === true) && refusedThinking?.(as(0, wordy(503, 'UNAVAILABLE'))) === false);
     const other = await ask('gemini-lab-other', 'max', { refuse: { status: 400, body: OTHER_400 } });
     check('a 400 about something else moves nothing: one request, said as not taken', other.forms.join() === 'MAX' && other.error?.code === 'not_taken', `${other.forms.join()} ${other.error?.code}`);
 
