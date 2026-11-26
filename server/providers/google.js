@@ -86,7 +86,10 @@ function seenOf(model, now = Date.now()) {
 function noteThinking(model, took, refused = [], now = Date.now()) {
   const seen = seenOf(model, now) ?? { took: null, refused: new Map() };
   for (const form of refused) if (!seen.refused.has(form)) seen.refused.set(form, now);
-  if (seen.took?.form !== took) seen.took = { form: took, at: now };
+  // The moment is the kind's (a level, a budget, none): a model asked at high and medium in turn takes two budgets, and its floor
+  // still goes a day after it was first set (review N-2).
+  if (!seen.took || rankOf(seen.took.form) !== rankOf(took)) seen.took = { form: took, at: now };
+  else seen.took.form = took;
   thinkingSeen.delete(model);
   thinkingSeen.set(model, seen);
   while (thinkingSeen.size > SEEN_MAX) thinkingSeen.delete(thinkingSeen.keys().next().value);

@@ -2562,6 +2562,10 @@ section('Gemini: each setting asks the levels it may, a refused one is not asked
     for (const back of [12, 2]) note('gemini-floor-old', 'budget:16384', [], Date.now() - back * HOUR);
     const { thinkingFor } = await import('../server/providers/google.js');
     check('  and the form a model took, a day after it was first taken, no longer keeps its levels from being asked', (thinkingFor?.('gemini-floor-old', 'high') || []).map((a) => a.thinkingLevel ?? a.thinkingBudget ?? 'none').join() === 'HIGH,16384,-1,none');
+    // Review N-2: asked at high and medium in turn, a budget-only model takes two budgets, and its floor still goes a day after it was set.
+    note('gemini-floor-alternate', 'budget:16384', ['level:HIGH', 'level:MEDIUM'], Date.now() - 25 * HOUR);
+    for (const [back, form] of [[19, 'budget:8192'], [13, 'budget:16384'], [7, 'budget:8192'], [1, 'budget:16384']]) note('gemini-floor-alternate', form, [], Date.now() - back * HOUR);
+    check('  nor when the efforts alternate within the kind it took: a day after the budget was first taken, its levels are asked again', (thinkingFor?.('gemini-floor-alternate', 'high') || []).map((a) => a.thinkingLevel ?? a.thinkingBudget ?? 'none').join() === 'HIGH,16384,-1,none');
     // A request that every form was refused teaches nothing: the next one asks them all again, from the top.
     const ALL = Array.from({ length: 6 }, () => ({ refuse: { status: 400, body: NO_LEVELS } }));
     const allRefused = await ask('gemini-lab-all-refused', 'max', ...ALL);
