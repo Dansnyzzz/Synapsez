@@ -263,6 +263,9 @@ export function reasoningParams({ router, model, entry, effort }) {
  * @type {Map<string, string | null>}
  */
 const acceptedEffort = new Map();
+// The models that refused a request with cache markers on its blocks and took it without them (review I-2): not marked again in this
+// instance's life, as `acceptedEffort` is kept. By provider address and model; bounded.
+const blocksRefused = new Set();
 // The level a request carries, or null; and its place on the dial, none below every rung.
 const effortOf = (params) => params.reasoning?.effort ?? params.reasoning_effort ?? (params.reasoning?.enabled === false || params.thinking?.type === 'disabled' ? 'low' : null);
 const rungOf = (level) => (level == null ? -1 : EFFORTS.indexOf(level));
@@ -469,8 +472,10 @@ function markBlocks(params, id, key) {
     const content = marked(list[0].content);
     if (content) list[0] = { ...list[0], content };
   }
-  // An assistant turn that only called tools has no words to mark: the one before it is marked instead.
+  // Only a person's turn, or an assistant's with words: a tool's result is not a block its page says is passed on, and from the third
+  // step of a tool loop that is what lies before the newest (review I-2). An assistant turn that only called tools has no words.
   for (let at = list.length - 2; at >= first; at -= 1) {
+    if (list[at].role === 'tool') continue;
     const content = marked(list[at].content);
     if (!content) continue;
     list[at] = { ...list[at], content };
@@ -562,8 +567,15 @@ export async function* streamOpenAICompatible({
     }));
   }
   Object.assign(params, reasoningParams({ router, model, entry, effort }));
-  // `markCache`: how its router is asked to cache (registry.js), OpenRouter's whole-request marker or OrcaRouter's blocks.
-  if (markCache) markPromptCache(params, model, { how: markCache === 'blocks' ? 'blocks' : 'root', key: typeof session === 'string' ? session : null });
+  const where = `${baseURL || router || 'openai'}|${model}`;
+  // `markCache`: how its router is asked to cache (registry.js), OpenRouter's whole-request marker or OrcaRouter's blocks. Blocks are
+  // not marked for a model that refused them before (`blocksRefused`); the request as it was before marking is kept, to send again
+  // without them should they be refused now.
+  const blocks = markCache === 'blocks' && !blocksRefused.has(where);
+  const plain = [...params.messages];
+  if (markCache === 'root' || blocks) markPromptCache(params, model, { how: blocks ? 'blocks' : 'root', key: typeof session === 'string' ? session : null });
+  const marked = blocks && ('prompt_cache_key' in params || params.messages.some((message, i) => message !== plain[i]));
+  let unmarked = false;
   Object.assign(params, privacyParams({ router, privacy }));
   // Where its router takes the conversation (registry.js `session`): a field of the body, or a header of this request alone.
   const told = typeof session === 'string' && session ? providerEntry(router)?.session : null;
@@ -571,7 +583,6 @@ export async function* streamOpenAICompatible({
   const sending = { signal, ...(told?.header ? { headers: { [told.header]: session.slice(0, 256) } } : {}) };
 
   // Start where this model last settled, rather than be refused on the way down again (PERF-025).
-  const where = `${baseURL || router || 'openai'}|${model}`;
   const settled = acceptedEffort.get(where);
   if (settled !== undefined) while (effortOf(params) !== settled && rungOf(effortOf(params)) > rungOf(settled) && stepDown(params));
   const asked = effortOf(params);
@@ -587,10 +598,22 @@ export async function* streamOpenAICompatible({
     } catch (err) {
       // A level this model does not take: try one lower rather than fail.
       if (attempt < 3 && refusedEffort(err) && stepDown(params)) continue;
+      // Refused as asked, with cache markers in it: once more without them (review I-2). Remembered below if that answers; if it is
+      // refused too, the markers were not the cause, and its refusal is the one said.
+      if (marked && !unmarked && Number(err?.status) === 400) {
+        unmarked = true;
+        params.messages = plain;
+        delete (/** @type {any} */ (params)).prompt_cache_key;
+        continue;
+      }
       throw err;
     }
   }
   if (effortOf(params) !== asked) acceptedEffort.set(where, effortOf(params));
+  if (unmarked) {
+    blocksRefused.add(where);
+    while (blocksRefused.size > 200) blocksRefused.delete(blocksRefused.values().next().value);
+  }
 
   /** index -> { id, name, args } — tool call arguments arrive as JSON fragments. */
   const pending = new Map();
@@ -739,4 +762,4 @@ export async function* streamOpenAICompatible({
 }
 
 /** Exposed so the suite can assert what the OpenAI wire format is handed. */
-export const __testing = { toMessages, readUsage, textCallFilter, parseTextCalls, mergeDetails, acceptedEffort };
+export const __testing = { toMessages, readUsage, textCallFilter, parseTextCalls, mergeDetails, acceptedEffort, blocksRefused };

@@ -347,11 +347,14 @@ section('what each router is actually sent');
   // One turn through the real dispatcher: a Claude model (the one family the cache marker is
   // for), Strict asked for, and a tool step behind it carrying OpenRouter's structured reasoning.
   // `conversation`: the chat the turn is part of (agent.js); `user`, `free` and `model`: whose keys, and what is asked of them.
-  const sentTo = async (provider, { conversation = undefined, user = uid, free = false, model = 'anthropic/claude-wire-test', messages = null } = {}) => {
+  // `answer`: a request's body to a refusal of it, or nothing for the usual reply.
+  const sentTo = async (provider, { conversation = undefined, user = uid, free = false, model = 'anthropic/claude-wire-test', messages = null, answer = null } = {}) => {
     const caught = [];
     const real = globalThis.fetch;
     globalThis.fetch = async (url, init = {}) => {
       caught.push({ url: String(url), headers: new Headers(init.headers), body: JSON.parse(String(init.body || '{}')) });
+      const refused = answer?.(caught.at(-1).body);
+      if (refused) return refused;
       return new Response(chunk({ role: 'assistant', content: 'Hi' }) + chunk({}, 'stop') + 'data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
     };
     let done = null;
@@ -488,6 +491,45 @@ section('what each router is actually sent');
       const [r] = (await sentTo(id, { conversation: CHAT, messages: stored })).caught;
       check(`  ${id}: neither, on a Claude model`, !!r && !JSON.stringify(r.body).includes('cache_control') && r.body.prompt_cache_key === undefined);
     }
+  }
+  {
+    // Review I-2: from the third step of a tool loop, what lies before the newest is a tool's result or an assistant turn with no
+    // words. Neither is marked: OrcaRouter's page speaks of content blocks, not of tool results.
+    const call = (i) => ({ id: `call_${i}`, name: 'web_fetch', input: { url: `https://a.example/${i}` } });
+    const loop = (steps, said = '') => [
+      { role: 'user', text: 'Read the pages.' },
+      ...Array.from({ length: steps }, (_, i) => [
+        { role: 'assistant', text: i === 0 ? said : '', toolCalls: [call(i)] },
+        { role: 'tool', results: [{ toolCallId: `call_${i}`, content: `Page ${i} says hello.` }] },
+      ]).flat(),
+    ];
+    const marksOf = (r) => (r?.body?.messages || []).map((m) => (Array.isArray(m.content) && m.content.some((part) => part.cache_control) ? m.role : null)).filter(Boolean);
+    const toolsMarked = (r) => (r?.body?.messages || []).some((m) => m.role === 'tool' && (Array.isArray(m.content) || JSON.stringify(m).includes('cache_control')));
+    const [two] = (await sentTo('orcarouter', { conversation: CHAT, messages: loop(2), model: 'anthropic/claude-wire-loop' })).caught;
+    check('two tool steps through OrcaRouter: the system prompt and the question are marked, no tool result', same(marksOf(two), ['system', 'user']) && !toolsMarked(two), JSON.stringify(marksOf(two)));
+    const [three] = (await sentTo('orcarouter', { conversation: CHAT, messages: loop(3, 'Reading them now.'), model: 'anthropic/claude-wire-loop' })).caught;
+    check('  three, the first with words: the assistant turn with words is marked, no tool result and no wordless turn', same(marksOf(three), ['system', 'assistant']) && !toolsMarked(three) && three.body.messages.find((m) => m.role === 'assistant' && Array.isArray(m.content))?.content.at(-1).text === 'Reading them now.', JSON.stringify(marksOf(three)));
+
+    // A request with markers refused as asked is asked once more without them, and a model that then answers is not marked again.
+    const refusal = () => new Response(JSON.stringify({ error: { message: 'Invalid request.', code: '' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+    const refuseMarked = (body) => (JSON.stringify(body).includes('cache_control') || 'prompt_cache_key' in body ? refusal() : null);
+    const stored = loop(2);
+    const before = JSON.stringify(stored);
+    const first = await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-nomarks', answer: refuseMarked });
+    check('markers refused: asked once more without them, and the turn finishes', first.caught.length === 2 && marksOf(first.caught[0]).length > 0 && !JSON.stringify(first.caught[1]?.body ?? 'cache_control').includes('cache_control') && !!first.done, JSON.stringify(first.caught.map((c) => c.error || marksOf(c))));
+    check('  the conversation as stored is the same after both', JSON.stringify(stored) === before);
+    const again = await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-nomarks', answer: refuseMarked });
+    check('  and that model is not marked again: one request, as it took it', again.caught.length === 1 && !JSON.stringify(again.caught[0]?.body ?? 'cache_control').includes('cache_control') && !!again.done, String(again.caught.length));
+    const [other] = (await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-other' })).caught;
+    check('  while another model still is', marksOf(other).length > 0);
+    const gpt = await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'openai/gpt-wire-nokey', answer: refuseMarked });
+    check('  the same for an OpenAI model\'s prompt_cache_key', gpt.caught.length === 2 && gpt.caught[0]?.body?.prompt_cache_key === CHAT && !('prompt_cache_key' in (gpt.caught[1]?.body ?? { prompt_cache_key: 1 })) && !!gpt.done);
+    const never = await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-never', answer: refusal });
+    check('a request refused with markers and without: two requests, the second unmarked, and the refusal is said', never.caught.filter((c) => c.url).length === 2 && !JSON.stringify(never.caught[1]?.body ?? 'cache_control').includes('cache_control') && !never.done && never.caught.some((c) => /did not take this request/.test(c.error || '')), JSON.stringify(never.caught.map((c) => c.error || marksOf(c))));
+    const [marksInnocent] = (await sentTo('orcarouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-never' })).caught;
+    check('  and the markers are not blamed: that model is still marked next time', marksOf(marksInnocent).length > 0);
+    const plainRouter = await sentTo('openrouter', { conversation: CHAT, messages: stored, model: 'anthropic/claude-wire-or', answer: refusal });
+    check('  OpenRouter\'s own marker is not taken off: one request, refused', plainRouter.caught.filter((c) => c.url).length === 1, String(plainRouter.caught.length));
   }
   check('only a chat id is ever sent as it is: anything else, an address or no id at all, is nothing', sessionFor(CHAT, false) === CHAT && sessionFor('someone@example.com', false) === null && sessionFor(null, false) === null && sessionFor('', true) === null && sessionFor('x'.repeat(129), false) === null);
 }

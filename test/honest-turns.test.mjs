@@ -2428,8 +2428,16 @@ section('OrcaRouter: a picture Claude or Grok will not take by this route is sai
     for (const model of ['anthropic/claude-wire-test', 'grok/grok-wire-test']) {
       const { run, sent } = await ask(fake, 'orcarouter', model, picture);
       check(`${model} through OrcaRouter, a picture refused: it may not read attached pictures by this route, and what to do`, run.error?.code === 'not_taken' && /may not read attached pictures through OrcaRouter\. Pick another model, or reach it through another provider\./.test(run.error.message) && plainly(run.error.message, refused.refuse.body), run.error?.message);
-      check('  the picture went as it always has, inline, once', sent.length === 1 && sent[0].includes('data:image/png;base64,iVBORw0KGgo='), String(sent.length));
+      // Claude's request carries cache markers through OrcaRouter, and is asked once more without them before its refusal is said
+      // (review I-2): the sentence is the unmarked request's. Grok's carries none.
+      const claude = model.startsWith('anthropic/');
+      check(`  the picture went as it always has, inline${claude ? ', and was asked once more without cache markers' : ', once'}`, sent.length === (claude ? 2 : 1) && sent.every((body) => body.includes('data:image/png;base64,iVBORw0KGgo=')) && !sent.at(-1).includes('cache_control') && (!claude || sent[0].includes('cache_control')), String(sent.length));
     }
+    // Refused only while it carried markers: the unmarked request answers, and nobody is told the picture was the trouble.
+    fake.seen.length = 0;
+    fake.queue(refused, { text: 'A small picture.' });
+    const marksOnly = await call({ userId: user.id, entry: { ...paidEntry('orcarouter', 'anthropic/claude-wire-marks-only'), label: 'claude-wire-marks-only' }, messages: picture });
+    check('a picture to Claude refused only with cache markers: answered without them, and no word of the picture', marksOnly.text === 'A small picture.' && !marksOnly.error && fake.chats().length === 2, `${marksOnly.error?.message} ${fake.chats().length}`);
     const gpt = await ask(fake, 'orcarouter', 'openai/gpt-wire-test', picture);
     check('an OpenAI model through OrcaRouter, which takes inline pictures: the sentence for any request not taken', gpt.run.error?.code === 'not_taken' && !/attached pictures/.test(gpt.run.error.message), gpt.run.error?.message);
     const words = await ask(fake, 'orcarouter', 'anthropic/claude-wire-test', [{ role: 'user', text: 'Say hello.' }]);
