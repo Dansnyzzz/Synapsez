@@ -145,7 +145,7 @@ section('OrcaRouter, as the code had it');
   // on your prompts or responses" — and in the same breath, that a provider's training is that provider's policy; and
   // orca_operations_data-handling.md, https://docs.orcarouter.ai/operations/data-handling: content kept only with request logging on,
   // request metadata 13 months. Nothing states the free models' terms.
-  check('its policy row: a gateway that does not train itself, from its own page', e.policy?.tier === 'gateway' && e.policy?.source === 'https://docs.orcarouter.ai/privacy/training-policies' && e.policy?.quote === 'OrcaRouter never trains on your prompts or responses');
+  check('its policy row: a gateway that does not train itself, from its own page', e.policy?.tier === 'gateway' && e.policy?.source === 'https://docs.orcarouter.ai/privacy/training-policies' && e.policy?.quote === 'never trains on your prompts or responses');
   {
     const { vi } = await import('../public/js/locales/vi.js');
     const { en } = await import('../public/js/locales/en.js');
