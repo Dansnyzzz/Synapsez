@@ -155,7 +155,9 @@ export function readOpenRouterCredits(body) {
   const used = num(data?.total_usage);
   if (bought == null || used == null) return null;
   const left = Math.round((bought - used) * 1e6) / 1e6;
-  return { bought, used, left, warn: left < 0 ? 'negative' : left < OPENROUTER_LOW_BALANCE_USD ? 'low' : null };
+  // An account that never bought credit and has spent none is where the free models live: nothing to warn of (review, item 1).
+  const idle = bought === 0 && left === 0;
+  return { bought, used, left, warn: left < 0 ? 'negative' : left < OPENROUTER_LOW_BALANCE_USD && !idle ? 'low' : null };
 }
 
 // Asked of the deployment's own key alone, for the administrators (`deploymentFigures`): a person's key is never asked, and the

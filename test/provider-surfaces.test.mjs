@@ -384,6 +384,8 @@ section('the administrators\' view: OpenRouter\'s balance on the deployment\'s k
   const seen = readOpenRouterCredits?.({ data: { total_credits: 0, total_usage: 0.18 } });
   check('what was seen live reads as a balance below nothing, and says so', same(seen, { bought: 0, used: 0.18, left: -0.18, warn: 'negative' }), JSON.stringify(seen));
   check('  the same unwrapped; low below the line, nothing to say above it, and nothing made up of an answer that states neither', same(readOpenRouterCredits?.({ total_credits: 0, total_usage: 0.18 }), seen) && readOpenRouterCredits?.({ data: { total_credits: 10, total_usage: 10 - OPENROUTER_LOW_BALANCE_USD / 2 } })?.warn === 'low' && readOpenRouterCredits?.({ data: { total_credits: 25, total_usage: 3 } })?.warn === null && readOpenRouterCredits?.({ data: { total_credits: 'lots' } }) === null && readOpenRouterCredits?.(null) === null);
+  // Review item 1: an account that never bought credit and has spent none is where free use lives, and spends nothing.
+  check('  nothing bought and nothing left: no warning, while a little used of nothing bought is below nothing', readOpenRouterCredits?.({ data: { total_credits: 0, total_usage: 0 } })?.warn === null && readOpenRouterCredits?.({ data: { total_credits: 0, total_usage: 0.01 } })?.warn === 'negative');
 
   const DEPLOY = { OPENROUTER_API_KEY: `sk-or-v1-${'c5'.repeat(32)}` };
   asked.length = 0;
@@ -408,14 +410,14 @@ section('the administrators\' view: OpenRouter\'s balance on the deployment\'s k
   const drawn = (credits) => free.providersHtml?.([{ ...row, figures: { ...row.figures, credits } }], false) || '';
   say('en');
   const negative = drawn(seen);
-  check('drawn: what is left, bought and used, and that below nothing even its free models may not answer', /Credit left/.test(negative) && /-\$0\.18/.test(negative) && /Credit used, in total/.test(negative) && /OpenRouter: the balance on this account is below nothing \(-\$0\.18\), so even its free models may not answer\. Add credit there\./.test(negative), negative.match(/freepool__error[^<]*<|Credit[^<]*/g)?.join(' | '));
+  check('drawn: what is left, bought and used, and that below nothing requests may fail, free models included (as the docs say it)', /Credit left/.test(negative) && /-\$0\.18/.test(negative) && /Credit used, in total/.test(negative) && /OpenRouter: the balance on this account is below nothing \(-\$0\.18\), so requests may fail, free models included\. Add credit there\./.test(negative) && !/stop answering|will not answer|may not answer/.test(negative), negative.match(/freepool__error[^<]*<|Credit[^<]*/g)?.join(' | '));
   const low = drawn(readOpenRouterCredits?.({ data: { total_credits: 5, total_usage: 4.6 } }));
-  check('  low: said before it goes below nothing', /the balance on this account is \$0\.40\. Below nothing, even its free models stop answering: add credit there before it runs out\./.test(low), low.match(/freepool__error[^<]*/g)?.join(' | '));
+  check('  low: said before it goes below nothing', /the balance on this account is \$0\.40\. Below nothing, requests may fail, free models included: add credit there before it runs out\./.test(low), low.match(/freepool__error[^<]*/g)?.join(' | '));
   const fine = drawn(readOpenRouterCredits?.({ data: { total_credits: 25, total_usage: 3 } }));
   check('  with room, the figure and no warning', /\$22\.00/.test(fine) && !/freepool__error/.test(fine));
   say('vi');
   const inVi = drawn(seen);
-  check('  in Vietnamese too', /Credit còn lại/.test(inVi) && /đã dưới 0/.test(inVi) && /cả các model miễn phí cũng có thể không trả lời/.test(inVi), inVi.match(/freepool__error[^<]*/g)?.join(' | '));
+  check('  in Vietnamese too', /Credit còn lại/.test(inVi) && /đã dưới 0/.test(inVi) && /yêu cầu có thể bị lỗi, kể cả với model miễn phí/.test(inVi), inVi.match(/freepool__error[^<]*/g)?.join(' | '));
   say('en');
 }
 
