@@ -4,43 +4,50 @@
 //   npm run onboarding:record                           every scene, vi and en
 //   npm run onboarding:record -- --scene=search --lang=vi
 //
-// FFMPEG must name a full ffmpeg build (one with libx264 and drawtext): Playwright's own
-// only makes VP8 (scripts/clip-pacing.mjs). CLIP_DEBUG=1 prints each scene's moments, its
-// camera and its paced segments, and keeps its frames.
+// The ffmpeg used is FFMPEG if set, else one on the PATH; it must be a full build (one with
+// libx264 and drawtext): Playwright's own only makes VP8 (scripts/clip-pacing.mjs). The 4×
+// mark's font is found where Windows, macOS and Linux keep a bold one, or FFMPEG_FONT names
+// it. CLIP_DEBUG=1 prints each scene's moments, its camera and its paced segments, and keeps
+// its frames.
 //
 // A clip is the real interface, never a drawing of it. The app runs here on a throwaway
 // in-process database with one demo account, and headless Chrome plays each scene.
 // Settings are operated for real: the mode menu opened, Automations and the Bot page
-// visited. The conversations are drawn by the app's own renderer (`render.js`) from
-// sample turns, so no model is called, nothing is spent, and a scene records the same
-// every time. Their document is made by the real `create_file`; their chart and shop
-// pages are generated pictures, since there is no cloud computer on the machine doing
-// the recording.
+// visited, the question typed into the box. The conversations are drawn by the app's own
+// renderer (`render.js`) from sample turns, so no model is called, nothing is spent, and a
+// scene records the same every time. Their document is made by the real `create_file`;
+// their chart and shop pages are generated pictures, since there is no cloud computer on
+// the machine doing the recording.
 //
 // Sharp: Chrome draws at 2× (`--force-device-scale-factor=2`; measured, see
-// clip-pacing.mjs) and every frame is kept as drawn. Readable: each scene names the box
-// it is about, and the clip is that box (720×450 of a 1024×640 window, so 1440×900
-// pixels), after a moment of the whole window to say where we are. Paced: each scene
-// logs its key moments, which play at 1× with a beat either side, and everything between
-// plays at 4× with a small "4×" mark in the corner. No caption, no date.
+// clip-pacing.mjs) and every frame is kept as drawn. Readable: each scene names the box it
+// is about, and the clip is that box (736×460 of a 1024×640 window, the middle column's
+// width, so 1472×920 pixels; a wider 880×550 or the whole window when what it is about is
+// bigger, so nothing is cut), after a moment of the whole window to say where we are.
+// Paced: each scene logs its key moments, which play at 1× with the beat each needs, and
+// its dull parts (the question typed, a search or a cell running, words streaming, the
+// pointer travelling) play at 4× with a small "4×" mark in the bottom left corner, each
+// for long enough to read. What each clip came to is written to public/onboarding/clips.json.
+// No caption, and no date: no sample turn is given a time, a task's next run is hidden, and
+// the words on screen are watched for a date while each scene plays (watchDates).
 //
 // Headless Chrome draws no pointer, so the scenes carry one of their own: it moves to
-// what is about to be pressed and pulses as it is pressed. Each clip's still frame is a
-// 2× screenshot of its box at the scene's best moment.
+// what is about to be pressed and pulses as it is pressed. Each clip's still frame is cut
+// from the captured frames, its box at the scene's best moment, at 2×.
 //
 // Out: public/onboarding/{vi,en}/<scene>.mp4 and .jpg, the scenes named for what they
-// show (SCENES below).
+// show (SCENES below), and public/onboarding/clips.json.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAPTURE_ARGS, CAPTURE_SCALE, startCapture, writeConcat, posterFrom, pacedSegments, encodePaced, findFfmpeg, ffmpegCan } from './clip-pacing.mjs';
+import { CAPTURE_ARGS, CAPTURE_SCALE, startCapture, writeConcat, posterFrom, pacedSegments, encodePaced, findFfmpeg, ffmpegCan, fastSeconds, fastStretches } from './clip-pacing.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = path.join(root, 'public', 'onboarding');
 // The window the scenes play in, and the box each clip shows of it (CSS pixels, 16:10).
 const SIZE = { width: 1024, height: 640 };
-const BOX = { width: 720, height: 450 };
+const BOX = { width: 736, height: 460 };
 
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
 const onlyLang = arg('lang') || null;
@@ -278,11 +285,13 @@ async function upload(name, mime, data) {
 // ── the pointer ──────────────────────────────────────────────────────
 const POINTER = `
 #rec-cursor{position:fixed;inset:auto;left:0;top:0;width:26px;height:26px;margin:0;padding:0;border:0;background:none;overflow:visible;
-  pointer-events:none;transform:translate(880px,260px);transition:transform .7s cubic-bezier(.3,.7,.2,1)}
+  pointer-events:none;transform:translate(880px,260px);transition:transform .9s cubic-bezier(.3,.7,.2,1)}
 #rec-cursor svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.55))}
 #rec-cursor.is-down::after{content:'';position:absolute;left:-15px;top:-15px;width:30px;height:30px;border-radius:50%;
   background:rgba(124,92,255,.45);animation:rec-pulse .5s ease-out forwards}
-@keyframes rec-pulse{from{transform:scale(.4);opacity:1}to{transform:scale(1.6);opacity:0}}`;
+@keyframes rec-pulse{from{transform:scale(.4);opacity:1}to{transform:scale(1.6);opacity:0}}
+/* A task's next run is a date (the day after the recording): never in a clip. */
+.autopill--next{display:none!important}`;
 const ARROW =
   '<svg width="22" height="26" viewBox="0 0 22 26"><path d="M2 2l17 12.5-7.6 1.3 4.4 8.2-3.4 1.7-4.4-8.3L2 22z" fill="#fff" stroke="#111" stroke-width="1.6" stroke-linejoin="round"/></svg>';
 
@@ -306,9 +315,73 @@ const raise = (page) =>
     c?.showPopover();
   });
 
+// ── no date in a clip ────────────────────────────────────────────────
+// A clip must not say when it was recorded: no sample turn is given a time, and a task's
+// next run is hidden (POINTER above). This watch reads the words on screen in the clip's
+// box four times a second while a scene plays, and the recording stops if a date or a time
+// shows: a weekday with a date after it, a month with its day, a date in figures, a clock
+// time with AM/PM, or one in 24 hours within ten minutes of now. Words that only name a
+// day or a month ("every Monday morning", "best in November", "weekdays at 08:00") are
+// what the page or the sample says, not when it was recorded, and do not match.
+const DATE_WORDS = [
+  /\b(Mon|Tues?|Wed(nes)?|Thu(rs)?|Fri|Sat(ur)?|Sun)(day)?,? (\d|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/,
+  /\b(Thứ (Hai|Ba|Tư|Năm|Sáu|Bảy|[2-7])|Chủ nhật|Th [2-7]|CN),? \d/,
+  /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d{1,2}\b|\b\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/,
+  /\b\d{1,2} thg \d{1,2}\b|\bngày \d{1,2}\b/,
+  /\b\d{1,2}\/\d{1,2}\/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/,
+  /\b\d{1,2}:\d{2}\s?(AM|PM|SA|CH)\b/i,
+];
+const nearNow = () => {
+  const times = [];
+  for (let m = -10; m <= 10; m += 1) {
+    const at = new Date(Date.now() + m * 60_000);
+    times.push(`${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`);
+  }
+  return times;
+};
+function watchDates(page, rec) {
+  const seen = [];
+  const look = async () => {
+    const box = rec.box;
+    const words = await page
+      .evaluate((b) => {
+        const out = [];
+        const walker = document.createTreeWalker(document.body, 4 /* text nodes */);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const text = node.textContent.trim();
+          const holder = node.parentElement;
+          if (!text || !holder || holder.closest('script, style, #rec-cursor')) continue;
+          if (!holder.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const r = range.getBoundingClientRect();
+          if (r.width && r.right > b.x && r.left < b.x + b.width && r.bottom > b.y && r.top < b.y + b.height) out.push(text);
+        }
+        return out.join('\n');
+      }, box)
+      .catch(() => '');
+    const clock = nearNow();
+    for (const line of words.split('\n')) {
+      if (DATE_WORDS.some((re) => re.test(line)) || clock.some((time) => line.includes(time))) seen.push(line.slice(0, 120));
+    }
+  };
+  const timer = setInterval(look, 250);
+  return {
+    look,
+    async stop() {
+      clearInterval(timer);
+      await look();
+      return [...new Set(seen)];
+    },
+  };
+}
+
 // ── what a scene logs: its moments and its camera ───────────────────
-// `key` moments play at 1× (clip-pacing.mjs); the camera's boxes are CSS pixels of the
-// window, and the clip is the box at 2×.
+// `key` moments play at 1× (clip-pacing.mjs) with the beats a scene gives them; the
+// camera's boxes are CSS pixels of the window, and the clip is the box at 2×.
+// A box holds the whole of what it is about: `fit` picks the smallest of BOX, a wider
+// 880×550 and the whole window that contains the target with a margin.
+const TIERS = [BOX, { width: 880, height: 550 }, SIZE];
 function recorder(page) {
   const rec = {
     t0: 0,
@@ -325,26 +398,29 @@ function recorder(page) {
     begin() {
       rec.t0 = Date.now();
       rec.started = true;
-      rec.events.push({ t: 0, kind: 'key' });
+      rec.events.push({ t: 0, kind: 'key', before: 0, after: 700 });
       rec.shots.push({ t: 0, rect: { x: 0, y: 0, ...SIZE } });
     },
-    // The box the clip is about from now: around an element (or a rectangle), kept inside
-    // the window, its top, bottom or left edge `margin` in when aligned to one. A box of
-    // the same size is eased to; the whole window is cut to.
-    async zoom(target, { align = 'center', alignX = 'center', margin = 12, size = BOX } = {}) {
+    // The box the clip is about from now: around an element, a rectangle, or the
+    // conversation ('thread'), kept inside the window, its top, bottom or left edge `margin`
+    // in when aligned to one. A box of the same size is eased to, unless `cut`; another
+    // size is cut to.
+    async zoom(target, { align = 'center', alignX = 'center', margin = 12, fit = false, cut = false } = {}) {
       let rect = { x: 0, y: 0, ...SIZE };
+      if (target === 'thread') return rec.zoom(await thread(page), { align: 'bottom', margin: 0, cut });
       if (target !== 'whole') {
         const b = typeof target === 'string' ? await page.locator(target).first().boundingBox() : target;
         if (!b) throw new Error(`nothing to zoom to: ${target}`);
+        const size = fit ? TIERS.find((t) => t.width >= b.width + 2 * margin && t.height >= b.height + 2 * margin) || SIZE : BOX;
         const y = align === 'bottom' ? b.y + b.height + margin - size.height : align === 'top' ? b.y - margin : b.y + b.height / 2 - size.height / 2;
         const x = alignX === 'left' ? b.x - margin : b.x + b.width / 2 - size.width / 2;
         const clamp = (n, hi) => Math.max(0, Math.min(hi, Math.round(n)));
         rect = { x: clamp(x, SIZE.width - size.width), y: clamp(y, SIZE.height - size.height), ...size };
       }
-      rec.shots.push({ t: rec.started ? rec.now() : 0, rect });
+      rec.shots.push({ t: rec.started ? rec.now() : 0, rect, cut });
       rec.box = rect;
     },
-    // The poster: the box as it is now, taken from the frames once they are kept.
+    // The poster: the box as it is now, cut from the captured frames once they are kept.
     still() {
       rec.poster = { t: Date.now(), box: rec.box };
     },
@@ -356,7 +432,18 @@ function recorder(page) {
   return rec;
 }
 
-async function pointAt(page, rec, selector, { wait = 750 } = {}) {
+// Where a conversation is read: from under the top bar to the top of the box at the
+// bottom, across the middle column. Its last lines are what the thread scrolls to.
+const thread = (page) =>
+  page.evaluate(() => {
+    const main = document.getElementById('main').getBoundingClientRect();
+    const top = document.getElementById('thread').getBoundingClientRect().y;
+    const bottom = document.getElementById('dock').getBoundingClientRect().y;
+    return { x: main.x, y: top, width: main.width, height: bottom - top };
+  });
+
+// The pointer travelling is dull: it plays at 4× unless it is the beat before a press.
+async function pointAt(page, rec, selector, { wait = 1000 } = {}) {
   const target = page.locator(selector).first();
   await target.scrollIntoViewIfNeeded().catch(() => {});
   const box = await target.boundingBox();
@@ -370,20 +457,11 @@ async function pointAt(page, rec, selector, { wait = 750 } = {}) {
   );
   await page.waitForTimeout(wait);
 }
-// Where a conversation is read: from under the top bar to the top of the box at the
-// bottom, across the middle column. Its last lines are what the thread scrolls to.
-const thread = (page) =>
-  page.evaluate(() => {
-    const main = document.getElementById('main').getBoundingClientRect();
-    const top = document.getElementById('thread').getBoundingClientRect().y;
-    const bottom = document.getElementById('dock').getBoundingClientRect().y;
-    return { x: main.x, y: top, width: main.width, height: bottom - top };
-  });
-
 // A press is a key moment: the pointer's arrival, the pulse and what it opens play at 1×.
-async function press(page, rec, selector, { click = true } = {}) {
+// `key: false` for a press on the way to what matters, which goes by at the dull speed.
+async function press(page, rec, selector, { click = true, key = true, before = 350, after = 600 } = {}) {
   await pointAt(page, rec, selector);
-  rec.mark('key');
+  if (key) rec.mark('key', { before, after });
   await page.evaluate(() => {
     const c = document.getElementById('rec-cursor');
     c.classList.remove('is-down');
@@ -393,10 +471,17 @@ async function press(page, rec, selector, { click = true } = {}) {
   await page.waitForTimeout(160);
   if (click) await page.locator(selector).first().click();
 }
+// Typing the question into the box, as a person does: dull, so it goes by at 4×.
+async function typeAsk(page, rec, text) {
+  await page.locator('#input').click();
+  rec.mark('type');
+  await page.keyboard.type(text, { delay: 38 });
+}
 
 // ── conversations drawn by the app's own renderer ───────────────────
 // Put the stage helpers in the page: hide the empty home, hand back the renderer.
-// `__mark` (exposed by the recorder) logs a moment from inside the page.
+// `__mark` and `__zoom` (exposed by the recorder) log a moment and move the camera from
+// inside the page, at the moment the page has drawn what they are about.
 const STAGE = () => {
   const w = /** @type {any} */ (window);
   w.__stage = async () => {
@@ -409,6 +494,16 @@ const STAGE = () => {
     }).observe(document.getElementById('messages'), { childList: true, subtree: true, characterData: true });
     return import('/js/render.js');
   };
+  // What was typed in the box goes into the conversation, as sending it does.
+  w.__send = (r) => {
+    const input = /** @type {HTMLTextAreaElement} */ (document.getElementById('input'));
+    const ask = input.value;
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    // No time: a sample turn never says when it was recorded.
+    document.getElementById('messages').append(r.userMessage(ask, [], null, null));
+    return ask;
+  };
   // A new block of the reply: one per model step.
   w.__block = (render) => {
     const turn = render.assistantMessage();
@@ -416,9 +511,19 @@ const STAGE = () => {
     return turn;
   };
   w.__sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // A picture that has just arrived grows the transcript after its node was added: once
+  // it has loaded, the transcript follows it down, as it does live.
+  w.__settle = async () => {
+    await w.__sleep(300);
+    const thread = document.getElementById('thread');
+    thread.scrollTop = thread.scrollHeight;
+  };
+  // Words arrive a few at a time, but bold words and links whole, so a half-written
+  // "**" or "[example.org](" never shows.
   w.__stream = async (turn, text, every = 40) => {
-    for (const word of text.split(/(?<= )/)) {
-      turn.appendText(word);
+    const pieces = text.match(/\*\*[^*]+\*\*\S*\s*|\(\[[^\]]*\]\([^)]*\)\)\S*\s*|\[[^\]]*\]\([^)]*\)\S*\s*|\S+\s*|\s+/g) || [];
+    for (const piece of pieces) {
+      turn.appendText(piece);
       await w.__sleep(every);
     }
   };
@@ -426,54 +531,52 @@ const STAGE = () => {
 
 // ── the scenes ───────────────────────────────────────────────────────
 // Named for what they show; `step` is the old guide's step each one illustrates.
-// What comes before `rec.begin()` is set-up and is cut from the clip.
+// What comes before `rec.begin()` is set-up and is cut from the clip. The dull parts (the
+// question typed, a search or a cell running, words streaming, the pointer travelling)
+// are long enough to play at 4× for a second or so; what matters (a press, a result, the
+// page arrived at) is a key moment with a beat to read it.
 const SCENES = {
-  // A web search with its sources, an answer that cites them, and a Word report made by create_file.
+  // A question typed and sent, a web search with its sources, an answer that cites them,
+  // and a Word report made by create_file.
   search: {
     step: 1,
     async play({ page, lang, rec, assets }) {
       await page.evaluate(STAGE);
       rec.begin();
       await page.waitForTimeout(700);
-      await rec.zoom(await thread(page));
+      await rec.zoom('#dock', { align: 'bottom' });
+      await typeAsk(page, rec, COPY[lang].ask1);
+      await press(page, rec, '#send', { click: false });
       await page.evaluate(
-        async ({ ask, results, answer, made }) => {
+        async ({ results, answer, made }) => {
           const w = /** @type {any} */ (window);
           const r = await w.__stage();
-          const messages = document.getElementById('messages');
-          messages.append(r.userMessage(ask, [], null, new Date()));
-          await w.__mark('key', { ms: 900 });
-          await w.__sleep(1000);
+          const ask = w.__send(r);
+          await w.__zoom('thread', { cut: true });
+          await w.__sleep(500);
           // A block per model step, as a live turn draws them.
           const search = w.__block(r).startTool({ id: 's1', name: 'web_search', input: { query: ask } });
           await w.__mark('load');
-          await w.__sleep(1500);
-          search.complete({ content: results, ms: 1400 });
-          await w.__mark('key');
-          await w.__sleep(500);
+          await w.__sleep(3600);
+          search.complete({ content: results, ms: 3400 });
+          await w.__mark('key', { before: 200, after: 1400 });
+          await w.__sleep(1400);
           // A live turn folds the search once the answer starts.
           /** @type {HTMLDetailsElement} */ (document.querySelector('#messages .block.web')).open = false;
           const turn = w.__block(r);
           await w.__mark('type');
-          await w.__stream(turn, answer);
+          await w.__stream(turn, answer, 110);
           const file = turn.startTool({ id: 'f1', name: 'create_file', input: { name: made.file.name, format: 'docx', content: '…' } });
-          await w.__mark('load');
-          await w.__sleep(900);
-          file.complete({ content: made.content, ms: 900, file: made.file });
-          turn.finish(new Date());
-          await w.__mark('key', { ms: 700 });
+          await w.__sleep(1500);
+          file.complete({ content: made.content, ms: 1400, file: made.file });
+          turn.finish();
+          await w.__mark('key', { before: 200, after: 1600 });
         },
-        { ask: COPY[lang].ask1, results: searchResult(COPY[lang].results1), answer: COPY[lang].answer1, made: assets.doc },
+        { results: searchResult(COPY[lang].results1), answer: COPY[lang].answer1, made: assets.doc },
       );
       await page.waitForTimeout(1300);
-      // The search folds itself when it is done; opened, it lists what was found.
-      await rec.zoom('#messages .block.web');
-      await press(page, rec, '#messages .block.web > summary');
-      await page.waitForTimeout(500);
-      rec.mark('key', { ms: 1000 });
-      await page.waitForTimeout(900);
       rec.still();
-      await page.waitForTimeout(900);
+      await page.waitForTimeout(300);
     },
   },
 
@@ -484,95 +587,117 @@ const SCENES = {
       await page.evaluate(STAGE);
       rec.begin();
       await page.waitForTimeout(700);
-      await rec.zoom(await thread(page));
+      await rec.zoom('#dock', { align: 'bottom' });
       const words = COPY[lang];
+      await typeAsk(page, rec, words.ask4);
+      await press(page, rec, '#send', { click: false });
       await page.evaluate(
-        async ({ ask, title, python, result, between, after, chart, shots }) => {
+        async ({ title, python, result, between, after, chart, shots }) => {
           const w = /** @type {any} */ (window);
           const r = await w.__stage();
-          const messages = document.getElementById('messages');
-          messages.append(r.userMessage(ask, [], null, new Date()));
-          await w.__mark('key', { ms: 900 });
-          await w.__sleep(1000);
+          w.__send(r);
+          await w.__zoom('thread', { cut: true });
+          await w.__sleep(500);
           // A block per model step, as a live turn draws them: the cell, then a
           // sentence and the first browser step, the next step, the last words.
           const run = w.__block(r).startTool({ id: 'p1', name: 'sandbox_run', input: { title, python } });
           await w.__mark('load');
-          await w.__sleep(2600);
-          run.complete({ content: result, ms: 2400, file: chart });
-          await w.__mark('key', { ms: 900 });
-          await w.__sleep(1200);
+          await w.__sleep(4200);
+          run.complete({ content: result, ms: 4000, file: chart });
+          await w.__settle();
+          await w.__mark('key', { before: 500, after: 1100 });
+          await w.__sleep(1100);
           const said = w.__block(r);
           await w.__mark('type');
-          await w.__stream(said, between, 35);
-          const steps = [
-            [said, { action: 'open', url: 'https://shop.example.com/?q=tai-nghe' }, shots[0]],
-            [w.__block(r), { action: 'click', ref: 12 }, shots[1]],
-          ];
-          for (const [i, [turn, input, shot]] of steps.entries()) {
-            const step = turn.startTool({ id: `b${i}`, name: 'cloud_browser', input });
-            await w.__mark('load');
-            await w.__sleep(1200);
-            step.complete({ content: 'ok', ms: 1100, shot: { id: shot } });
-            await w.__mark('key', { ms: 300 });
-            await w.__sleep(700);
-          }
+          await w.__stream(said, between, 100);
+          const open = said.startTool({ id: 'b0', name: 'cloud_browser', input: { action: 'open', url: 'https://shop.example.com/?q=tai-nghe' } });
+          await w.__sleep(1800);
+          open.complete({ content: 'ok', ms: 1700, shot: { id: shots[0] } });
+          await w.__sleep(400);
+          const click = w.__block(r).startTool({ id: 'b1', name: 'cloud_browser', input: { action: 'click', ref: 12 } });
+          await w.__sleep(1800);
+          click.complete({ content: 'ok', ms: 1700, shot: { id: shots[1] } });
+          await w.__settle();
+          await w.__mark('key', { before: 500, after: 1100 });
+          await w.__sleep(1100);
           const last = w.__block(r);
-          await w.__mark('type');
-          await w.__stream(last, after, 35);
-          last.finish(new Date());
-          await w.__mark('key', { ms: 900 });
+          await w.__stream(last, after, 100);
+          last.finish();
+          await w.__mark('key', { before: 200, after: 1200 });
         },
-        { ask: words.ask4, title: words.title4, python: words.python4, result: pythonResult(words.printed4, assets.chart), between: words.between4, after: words.after4, chart: assets.chart, shots: assets.shots },
+        { title: words.title4, python: words.python4, result: pythonResult(words.printed4, assets.chart), between: words.between4, after: words.after4, chart: assets.chart, shots: assets.shots },
       );
-      await page.waitForTimeout(800);
+      await page.waitForTimeout(1300);
       rec.still();
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(300);
     },
   },
 
-  // The mode button beside Send, and its five levels.
+  // The mode button beside Send and its menu: the five levels swept past, the default
+  // pointed at. The guide's words read each level out; the clip shows where they are.
   autonomy: {
     step: 5,
     async play({ page, rec }) {
       rec.begin();
       await page.waitForTimeout(700);
       await rec.zoom('#policy-chip', { align: 'bottom' });
-      await press(page, rec, '#policy-chip');
-      await page.waitForTimeout(500);
-      // The levels from the top, the default first; the effort row under them matters less.
-      await rec.zoom('#policy-menu', { align: 'top' });
+      await press(page, rec, '#policy-chip', { after: 1600 });
+      await page.waitForTimeout(250);
+      // The menu's title and all five levels with what each does (the effort row under them
+      // is another control, and would make the box the whole window).
+      const levels = await page.evaluate(() => {
+        const menu = document.getElementById('policy-menu').getBoundingClientRect();
+        const last = [...document.querySelectorAll('#policy-menu .menu__item')].at(-1).getBoundingClientRect();
+        return { x: menu.x, y: menu.y, width: menu.width, height: last.bottom - menu.y };
+      });
+      await rec.zoom(levels, { fit: true });
+      await page.waitForTimeout(1100);
       const count = await page.locator('#policy-menu .menu__item').count();
-      rec.mark('key', { ms: count * 750 + 600 });
-      for (let i = 0; i < count; i += 1) await pointAt(page, rec, `#policy-menu .menu__item >> nth=${i}`, { wait: 750 });
-      await pointAt(page, rec, '#policy-menu .menu__item >> nth=0', { wait: 600 });
+      for (let i = 1; i < count; i += 1) await pointAt(page, rec, `#policy-menu .menu__item >> nth=${i}`, { wait: 900 });
+      await pointAt(page, rec, '#policy-menu .menu__item >> nth=0', { wait: 0 });
+      await page.waitForTimeout(900);
+      rec.mark('key', { before: 300, after: 1800 });
+      await page.waitForTimeout(1000);
       rec.still();
-      await page.waitForTimeout(700);
+      await page.waitForTimeout(800);
     },
   },
 
-  // Automations, with one scheduled task on its clock; then the Bot page, where Chief is waiting.
+  // Automations, with one scheduled task on its clock; then the Bot page, where Chief is
+  // waiting to set up a team.
   automations: {
     step: 6,
     async play({ page, rec }) {
       rec.begin();
       await page.waitForTimeout(700);
-      await rec.zoom('#open-automations', { align: 'top' });
-      await press(page, rec, '#open-automations');
-      await page.waitForTimeout(900);
-      await rec.zoom('[data-auto-tab="scheduled"]', { align: 'top' });
-      await press(page, rec, '[data-auto-tab="scheduled"]');
-      await page.waitForTimeout(700);
-      rec.mark('key', { ms: 1000 });
-      await page.waitForTimeout(700);
+      await rec.zoom('#open-automations', { align: 'top', margin: 160 });
+      await press(page, rec, '#open-automations', { after: 700 });
+      await page.waitForTimeout(1200);
+      // The page across the whole of the middle column, so no row is cut at its edge.
+      await rec.zoom({ ...(await page.locator('#main').boundingBox()), height: BOX.height }, { align: 'top', margin: 0 });
+      await press(page, rec, '[data-auto-tab="scheduled"]', { key: false });
+      await page.waitForTimeout(1200);
+      await rec.zoom({ ...(await page.locator('#main').boundingBox()), height: BOX.height }, { align: 'top', margin: 0 });
+      rec.mark('key', { before: 200, after: 1900 });
+      await page.waitForTimeout(1000);
       rec.still();
-      await page.waitForTimeout(600);
-      await rec.zoom('#open-bots', { align: 'top' });
-      await press(page, rec, '#open-bots');
-      await page.waitForTimeout(1500);
-      await rec.zoom('#main');
-      rec.mark('key', { ms: 1200 });
-      await page.waitForTimeout(1500);
+      await page.waitForTimeout(900);
+      await rec.zoom('#open-bots', { align: 'top', margin: 160 });
+      await press(page, rec, '#open-bots', { key: false });
+      await page.waitForTimeout(1800);
+      // The team's set-up whole, its buttons with it: scrolled to them, as a person would,
+      // and the box around what shows of it (Chief's card beside it).
+      await page.evaluate(() => {
+        const wrap = document.querySelector('.botfirst-wrap');
+        const buttons = [...(wrap?.querySelectorAll('button') || [])].at(-1);
+        if (!wrap || !buttons) return;
+        // Only as far as the buttons need, so as little of its title goes as can be.
+        const need = buttons.getBoundingClientRect().bottom + 12 - wrap.getBoundingClientRect().bottom;
+        if (need > 0) wrap.scrollTop += need;
+      });
+      await rec.zoom('.botfirst-wrap', { fit: true });
+      rec.mark('key', { before: 200, after: 2000 });
+      await page.waitForTimeout(2000);
     },
   },
 
@@ -589,50 +714,49 @@ const SCENES = {
       await page.evaluate(() => {
         /** @type {HTMLVideoElement} */ (document.getElementById('onb-video')).pause();
         document.getElementById('onb-media').hidden = true;
+        // And the guide laid out as for a step with no clip (onboarding.js paintLayout).
+        document.getElementById('onboarding').classList.remove('has-clip');
+        document.querySelector('#onboarding .onb').classList.remove('has-clip');
       });
       await page.waitForTimeout(300);
       await raise(page);
       rec.begin();
       await page.waitForTimeout(700);
-      // The step's title and the first suggestions: the ones pointed at and pressed.
-      await rec.zoom('#onb-body .onb__title', { align: 'top', alignX: 'left' });
-      await pointAt(page, rec, '#onb-body .onb__try >> nth=1', { wait: 600 });
-      await press(page, rec, '#onb-body .onb__try >> nth=0');
+      // The step's title and every suggestion, none cut at the edge.
+      await rec.zoom('#onb-body .onb__tries', { fit: true });
+      await pointAt(page, rec, '#onb-body .onb__try >> nth=1', { wait: 900 });
+      await press(page, rec, '#onb-body .onb__try >> nth=0', { after: 400 });
       await page.waitForTimeout(500);
       await rec.zoom('#dock', { align: 'bottom' });
-      rec.mark('key', { ms: 900 });
-      await page.waitForTimeout(900);
+      rec.mark('key', { before: 0, after: 1100 });
+      await page.waitForTimeout(1100);
       await press(page, rec, '#send', { click: false });
-      await rec.zoom(await thread(page));
       await page.evaluate(
         async ({ results, answer }) => {
           const w = /** @type {any} */ (window);
           const r = await w.__stage();
-          const input = /** @type {HTMLTextAreaElement} */ (document.getElementById('input'));
           // Exactly what the suggestion put in the box, as sending it would.
-          const ask = input.value;
-          input.value = '';
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          const messages = document.getElementById('messages');
-          messages.append(r.userMessage(ask, [], null, new Date()));
-          await w.__sleep(600);
+          const ask = w.__send(r);
+          await w.__zoom('thread', { cut: true });
+          await w.__sleep(500);
           const search = w.__block(r).startTool({ id: 's6', name: 'web_search', input: { query: ask } });
           await w.__mark('load');
-          await w.__sleep(1400);
-          search.complete({ content: results, ms: 1300 });
-          await w.__mark('key');
-          await w.__sleep(400);
+          await w.__sleep(3600);
+          search.complete({ content: results, ms: 3400 });
+          await w.__mark('key', { before: 200, after: 1200 });
+          await w.__sleep(1200);
+          /** @type {HTMLDetailsElement} */ (document.querySelector('#messages .block.web')).open = false;
           const turn = w.__block(r);
           await w.__mark('type');
-          await w.__stream(turn, answer, 22);
-          turn.finish(new Date());
-          await w.__mark('key', { ms: 900 });
+          await w.__stream(turn, answer, 70);
+          turn.finish();
+          await w.__mark('key', { before: 200, after: 1400 });
         },
         { results: searchResult(COPY[lang].results6), answer: COPY[lang].answer6 },
       );
-      await page.waitForTimeout(700);
+      await page.waitForTimeout(1300);
       rec.still();
-      await page.waitForTimeout(900);
+      await page.waitForTimeout(500);
     },
   },
 };
@@ -642,6 +766,17 @@ const onlyScene = arg('scene') || (arg('step') ? BY_STEP[Number(arg('step'))] : 
 if (onlyScene && !SCENES[onlyScene]) throw new Error(`No scene called ${onlyScene}. The scenes: ${Object.keys(SCENES).join(', ')}.`);
 
 // ── recording ────────────────────────────────────────────────────────
+// What each clip came to, kept beside the clips (and pinned by test/features): its
+// recording's length, its paced length, its seconds at 4×, its sped-up stretches, and the
+// day it was recorded. The date is kept here, never on screen.
+const LOG = path.join(OUT, 'clips.json');
+function logClip(name, entry) {
+  const log = fs.existsSync(LOG) ? JSON.parse(fs.readFileSync(LOG, 'utf8')) : { clips: {} };
+  log.clips[name] = entry;
+  log.clips = Object.fromEntries(Object.entries(log.clips).sort(([a], [b]) => a.localeCompare(b)));
+  fs.writeFileSync(LOG, `${JSON.stringify(log, null, 2)}\n`);
+}
+
 async function record(lang, name, assets) {
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, colorScheme: 'dark' });
   await context.addCookies(cookies.map((c) => ({ ...c, url: base })));
@@ -652,28 +787,38 @@ async function record(lang, name, assets) {
   fs.mkdirSync(dir, { recursive: true });
   const rec = recorder(page);
   await page.exposeFunction('__mark', (kind, extra) => rec.mark(kind, extra || {}));
+  await page.exposeFunction('__zoom', (target, options) => rec.zoom(target, options || {}));
   await page.goto(`${base}/`, { waitUntil: 'load' });
   await page.waitForSelector('#model-chip', { state: 'visible' });
   await page.waitForTimeout(1000);
   await addPointer(page);
   const capture = await startCapture(page, { width: SIZE.width * CAPTURE_SCALE, height: SIZE.height * CAPTURE_SCALE, quality: 92 });
+  const dates = watchDates(page, rec);
   try {
     await SCENES[name].play({ page, lang, rec, assets });
     rec.finish();
+    const shown = await dates.stop();
+    if (shown.length) throw new Error(`${lang}/${name}: a date or a time showed in the clip: ${shown.join(' | ')}`);
     const frames = await capture.stop();
     await context.close();
     const list = writeConcat(frames, rec.t0, rec.end, path.join(capture.dir, 'frames.ffconcat'));
     const segments = pacedSegments(rec.events);
     if (process.env.CLIP_DEBUG) console.log(JSON.stringify({ events: rec.events, shots: rec.shots, segments }));
     const scaled = (box) => ({ x: box.x * CAPTURE_SCALE, y: box.y * CAPTURE_SCALE, width: box.width * CAPTURE_SCALE, height: box.height * CAPTURE_SCALE });
-    const crop = rec.shots.map(({ t, rect }) => ({ t, ...scaled(rect) }));
+    const crop = rec.shots.map(({ t, rect, cut }) => ({ t, ...scaled(rect), cut }));
     const out = path.join(dir, `${name}.mp4`);
     posterFrom(frames, rec.poster.t, scaled(rec.poster.box), path.join(dir, `${name}.jpg`), { ffmpeg: FFMPEG });
     const facts = await encodePaced(list, segments, out, { crf: 20, badge: true, crop, size: { width: BOX.width * CAPTURE_SCALE, height: BOX.height * CAPTURE_SCALE }, ffmpeg: FFMPEG });
-    console.log(`  ${lang}/${name}.mp4  ${(facts.bytes / 1024 / 1024).toFixed(2)} MB  ${facts.duration.toFixed(1)} s (from ${(rec.end - rec.t0) / 1000} s)  ${facts.width}×${facts.height}  ${Math.round(facts.bitrate / 1000)} kb/s  ${frames.length} frames drawn`);
+    const raw = (rec.end - rec.t0) / 1000;
+    const stretches = fastStretches(segments).map(([a, b]) => Number((b - a).toFixed(2)));
+    logClip(`${lang}/${name}`, { raw: Number(raw.toFixed(2)), paced: Number(facts.duration.toFixed(2)), fast: Number(fastSeconds(segments).toFixed(2)), stretches, bytes: facts.bytes, recorded: new Date().toISOString().slice(0, 10) });
+    console.log(`  ${lang}/${name}.mp4  ${(facts.bytes / 1048576).toFixed(2)} MB  ${raw.toFixed(1)} s recorded → ${facts.duration.toFixed(1)} s (${Math.round((100 * facts.duration) / raw)} %), ${fastSeconds(segments).toFixed(1)} s at 4× in ${stretches.join(' + ') || 'no'} s stretches  ${facts.width}×${facts.height}  ${Math.round(facts.bitrate / 1000)} kb/s`);
   } finally {
-    if (process.env.CLIP_DEBUG) console.log(`  frames kept in ${capture.dir}`);
-    else fs.rmSync(capture.dir, { recursive: true, force: true });
+    // On a throw too: the screencast stopped, the window closed, the frames deleted.
+    await dates.stop().catch(() => {});
+    await capture.stop().catch(() => {});
+    await context.close().catch(() => {});
+    if (!(await capture.discard({ keep: !!process.env.CLIP_DEBUG }))) console.log(`  frames kept in ${capture.dir}`);
   }
 }
 

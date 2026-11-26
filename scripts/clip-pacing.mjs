@@ -437,8 +437,8 @@ const even = (n) => Math.max(2, Math.round(n / 2) * 2);
 
 // The camera: `crop` is one box `{ x, y, width, height }` in the recording's pixels, or a
 // list of them with the time each is reached, `{ t, x, y, width, height }` (recording ms).
-// Boxes of one size in a row are one shot the camera eases across; a box of another size
-// starts a new shot, cut to. Every shot is scaled to `size` (by default the first box's).
+// Boxes of one size in a row are one shot the camera eases across; a box of another size,
+// or one marked `cut: true`, starts a new shot, cut to. Every shot is scaled to `size` (by default the first box's).
 function cameraFilters(crop, segments, size, input) {
   if (!crop) return { chains: [], out: input, size };
   const all = (Array.isArray(crop) ? crop : [{ t: segments[0].from, ...crop }]).map((s) => ({ ...s, at: toOutputMs(segments, s.t ?? segments[0].from) / 1000 }));
@@ -450,7 +450,7 @@ function cameraFilters(crop, segments, size, input) {
   const groups = [];
   for (const s of shots) {
     const last = groups.at(-1);
-    if (last && last.width === s.width && last.height === s.height) last.stops.push(s);
+    if (last && last.width === s.width && last.height === s.height && !s.cut) last.stops.push(s);
     else groups.push({ width: s.width, height: s.height, stops: [s] });
   }
   const outSize = size || { width: even(groups[0].width), height: even(groups[0].height) };
