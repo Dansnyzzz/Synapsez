@@ -70,7 +70,7 @@ section('which providers: the five, and nothing else');
   // forms are its keys page.
   check("  OpenRouter's keys page in both its forms: the guide's, and where it takes a signed-in owner", R.PROVIDERS.openrouter.keysPage === 'https://openrouter.ai/settings/keys' && JSON.stringify(R.PROVIDERS.openrouter.alsoAt) === '["https://openrouter.ai/workspaces/default/keys"]', JSON.stringify(R.PROVIDERS.openrouter.alsoAt));
   check('each blurs the shared list and nothing more, and has no box: only what shows an API key (owner, 2026-11-27)', R.PROVIDER_IDS.every((id) => JSON.stringify(R.PROVIDERS[id].blur) === JSON.stringify(R.BASE_BLUR) && (R.PROVIDERS[id].rects || []).length === 0), R.PROVIDER_IDS.filter((id) => JSON.stringify(R.PROVIDERS[id].blur) !== JSON.stringify(R.BASE_BLUR) || (R.PROVIDERS[id].rects || []).length).join(' '));
-  check('  its boxes inside the window, and every step named and of a known kind', R.PROVIDER_IDS.every((id) => (R.PROVIDERS[id].rects || []).every((r) => r.x >= 0 && r.y >= 0 && r.x + r.width <= R.SIZE.width && r.y + r.height <= R.SIZE.height) && R.PROVIDERS[id].steps.every((s) => ['press', 'type', 'hand'].includes(s.do) && (s.do === 'hand' ? typeof s.say === 'function' : s.name && s.find.length))));
+  check('  its boxes inside the window, and every step named and of a known kind', R.PROVIDER_IDS.every((id) => (R.PROVIDERS[id].rects || []).every((r) => r.x >= 0 && r.y >= 0 && r.x + r.width <= R.SIZE.width && r.y + r.height <= R.SIZE.height) && R.PROVIDERS[id].steps.every((s) => ['press', 'type', 'hand', 'set'].includes(s.do) && (s.do === 'hand' ? typeof s.say === 'function' : s.do === 'set' ? s.fields.length > 0 && s.fallback?.do === 'hand' : s.name && s.find.length))));
   check('  each makes one key, and shows the press that copies it, its poster there', R.PROVIDER_IDS.every((id) => R.PROVIDERS[id].steps.filter((s) => s.creates).length === 1 && R.PROVIDERS[id].steps.at(-1).name === 'Copy' && R.PROVIDERS[id].steps.at(-1).poster));
   check('the window is the step clips\' 1024×640 and the box 736×460 (a 1472×920 clip)', R.SIZE.width === 1024 && R.SIZE.height === 640 && R.BOX.width === 736 && R.BOX.height === 460);
 
@@ -272,6 +272,29 @@ else {
       check('blurred: what shows an API key (a masked hint in code or a code font, a read-only key box, a box or element holding a key)', blurred.every((id) => named[id]), blurred.filter((id) => !named[id]).join(' '));
       check('  sharp: the email, the name, the pictures, the account menu, a key\'s name, menus, and every control of the form', kept.every((id) => !named[id]), kept.filter((id) => named[id]).join(' '));
 
+      {
+        // OpenRouter's required fields, found by their visible labels and set by the recorder:
+        // "No expiration" if offered, else the longest; the least credit limit the box takes.
+        const fieldsOf = R.PROVIDERS.openrouter.steps.find((step) => step.do === 'set')?.fields || [];
+        const set = async (html, field) => {
+          await reader.setContent(`<!doctype html><body><dialog open style="width:400px">${html}</dialog></body>`);
+          const walk = { page: reader, rec: { mark() {}, zoom() {} }, size: { width: 800, height: 600 }, mouse: null, findMs: 1500 };
+          return typeof R.setField === 'function' ? R.setField(walk, field) : false;
+        };
+        const [expiry, credit] = [fieldsOf[0], fieldsOf[1]];
+        const menu = await set(`<label id="el">Expiration *</label><button role="combobox" aria-labelledby="el" id="cb">Choose…</button>
+          <div role="listbox" id="lb" hidden><div role="option">1 day</div><div role="option">30 days</div><div role="option">90 days</div></div>
+          <script>cb.onclick = () => (lb.hidden = false); for (const o of lb.children) o.onclick = () => { cb.dataset.chosen = o.textContent; lb.hidden = true; };</script>`, expiry);
+        const menuChose = await reader.evaluate(() => document.getElementById('cb').dataset.chosen);
+        const select = await set('<label for="x">Expiration</label><select id="x"><option value="">Choose…</option><option value="7">7 days</option><option value="0">Never</option><option value="30">30 days</option></select>', expiry);
+        const selectChose = await reader.evaluate(() => document.getElementById('x').value);
+        const least = await set('<label for="l">Credit limit *</label><input id="l" type="number" min="5">', credit);
+        const leastSet = await reader.evaluate(() => document.getElementById('l').value);
+        const beside = await set('<span>Credit limit *</span> <input id="b" type="number">', credit);
+        const besideSet = await reader.evaluate(() => document.getElementById('b').value);
+        check("OpenRouter's required fields are found by their labels and set: the longest expiry when there is no \"no expiration\", \"Never\" when there is, the least limit the box takes", fieldsOf.length === 2 && menu && menuChose === '90 days' && select && selectChose === '0' && least && leastSet === '5' && beside && besideSet === '1', JSON.stringify({ menu, menuChose, select, selectChose, least, leastSet, beside, besideSet }));
+      }
+
       // A page signed in whose create button reads otherwise than expected is found by its role
       // and its words before the owner is asked (the owner's screenshot, 2026-11-27: OpenRouter's
       // keys page has a "+ New key" button and a left menu with "Keys"). Its shapes: words with
@@ -341,7 +364,7 @@ else {
 <div id="under" style="position:absolute;left:470px;top:70px;font:bold 18px Arial">rc_live_UNDERBOX9</div>
 <h1 style="position:absolute;left:20px;top:100px;margin:0;font-size:22px">API keys</h1>
 <p id="plain" style="position:absolute;left:300px;top:104px;margin:0;font:bold 18px Arial">Keys for your projects</p>
-<button id="create" style="position:absolute;left:20px;top:146px;font:16px Arial;padding:6px 12px">Create key</button>
+<button id="create" style="position:absolute;left:20px;top:146px;font:16px Arial;padding:6px 12px">+ New key</button>
 <table id="rows" style="position:absolute;left:420px;top:140px;border-collapse:collapse;font:bold 15px Arial"></table>
 ${s.leak ? `<div id="leak" style="position:absolute;left:420px;top:290px;width:300px;font:bold 17px Arial;line-height:22px">sk-or-v1-LEAKED0000 leak.person@example.com Lan Nguyen</div>` : ''}
 <dialog id="d" style="position:fixed;inset:auto;left:20px;top:120px;margin:0;width:380px;height:280px;padding:0;border:1px solid #888;background:#fff;font:15px Arial">
@@ -358,6 +381,11 @@ ${s.leak ? `<div id="leak" style="position:absolute;left:420px;top:290px;width:3
 <script>
 const $ = (id) => document.getElementById(id);
 $('create').onclick = () => $('d').showModal();
+// Expiration and Credit limit required, as OpenRouter's are: Create waits for both.
+const ready = () => { $('ok').disabled = ${!!s.requireForm} && !($('exp').value && Number($('limit').value) >= 1); };
+$('exp').onchange = ready;
+$('limit').oninput = ready;
+ready();
 $('ok').onclick = async () => {
   const res = await fetch('/api/keys', { method: 'POST', body: JSON.stringify({ name: $('kn').value, expiration: $('exp').value, limit: $('limit').value, reset: $('reset').value }) });
   const { key } = await res.json();
@@ -447,7 +475,7 @@ $('no').onclick = () => $('c').close();
       });
       return { state, context };
     };
-    const provider = (over = {}) => ({ id: 'fixture', label: 'Fixture', keysPage: `${FIX}/keys`, ready: [(scope) => scope.getByRole('button', { name: /^create key$/i })], readyName: 'Create key', blur: R.BASE_BLUR, rects: [RECT], steps: R.keySteps(), ...over });
+    const provider = (over = {}) => ({ id: 'fixture', label: 'Fixture', keysPage: `${FIX}/keys`, ready: R.PROVIDERS.openrouter.ready, readyName: 'New key', blur: R.BASE_BLUR, rects: [RECT], steps: R.keySteps(), ...over });
     // What the owner would be asked and told, kept to look through.
     const talk = () => {
       const t = { asked: [], said: [] };
@@ -641,7 +669,7 @@ $('no').onclick = () => $('c').close();
 
         // ── a clean recording: signed in by hand, every step by itself ──
         const out = path.join(scratch, 'out');
-        const { state, context } = await site({ signedIn: false, createDelay: 3500 });
+        const { state, context } = await site({ signedIn: false, createDelay: 3500, requireForm: true });
         // What the clipboard holds before: the Copy press must not change it.
         await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: FIX });
         const pad = await context.newPage();
@@ -650,7 +678,7 @@ $('no').onclick = () => $('c').close();
         await pad.close();
         const t = talk();
         const seen = {};
-        const result = await R.recordProvider(context, provider(), {
+        const result = await R.recordProvider(context, provider({ steps: R.PROVIDERS.openrouter.steps }), {
           out,
           ffmpeg,
           date,
@@ -701,6 +729,7 @@ $('no').onclick = () => $('c').close();
         const files = fs.existsSync(out) ? fs.readdirSync(out).sort() : [];
         check('the Copy press is answered as done, both ways a site copies, and the clipboard keeps what it held', seen.copied === 'ok true' && clipboard === 'sentinel-before', `the page saw "${seen.copied}"; the clipboard ${clipboard === 'sentinel-before' ? 'kept what it held' : state.made.includes(clipboard) ? 'held the new key' : 'held something else'}`);
         console.log(`  clean run: ${seen.count} frames written, ${seen.raw?.toFixed(1)} s recorded → ${result.seconds} s, ${seen.fast?.toFixed(1)} s at 4×; ${result.why || 'kept'}`);
+        check("OpenRouter's form is filled by the recorder, no prompt: no expiration, the least credit limit, Reset as it was, the key's name", state.form?.name === 'ephapse-guide' && state.form?.expiration === 'never' && state.form?.limit === '1' && state.form?.reset === 'never', JSON.stringify(state.form));
         check('signed out: it asks the owner to sign in, in those words, and waits; nothing else is asked', t.asked.length === 1 && t.asked[0] === 'Sign in to Fixture in this window, then press Enter here (or type skip and press Enter to leave Fixture out; if the site will not let you sign in here, sign in first with npm run keys:signin, then run this again).', JSON.stringify(t.asked));
         check('a clean recording is kept: the clip and its poster, and clips.json', result.kept === true && JSON.stringify(files) === '["clips.json","fixture.jpg","fixture.mp4"]', `${result.why || ''} ${files.join(' ')}`);
         check('every frame written carries the tick, and check() said the cover held', seen.ok === true && seen.count > 20 && seen.ticks.every((n) => n > 0), `${seen.count} frames`);

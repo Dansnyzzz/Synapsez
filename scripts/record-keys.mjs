@@ -107,6 +107,11 @@ const NAME = /name|tên|label|nhãn/i;
 const KEYS = /^\s*(keys|khóa|khoá)\s*$/i;
 const API_KEYS = /^\s*(api keys?|khóa api|khoá api)\s*$/i;
 const ACCEPT = /^\s*(i )?(accept|agree)\b|^\s*(đồng ý|chấp nhận)/i;
+// OpenRouter's create form (the owner's screenshot, 2026-11-27): "Name *", "Expiration *", "Key
+// limit", "Credit limit *", "Reset". The labels as a person reads them, a "*" or not.
+const EXPIRATION = /^\s*(expiration|expires|expiry|hết hạn|thời hạn)\s*\*?\s*$/i;
+const CREDIT_LIMIT = /^\s*(credit limit|spending limit|giới hạn tín dụng|hạn mức)\s*\*?\s*$/i;
+const NO_EXPIRY = /no expiration|never|không (bao giờ )?hết hạn/i;
 const DELETE = /^\s*(delete|remove|revoke|xóa|xoá|thu hồi)\b/i;
 const MORE = /more|actions|options|menu|⋯|…|\.\.\.|thêm|tùy chọn|tuỳ chọn/i;
 const YES = /^\s*(delete|remove|revoke|confirm|yes|xóa|xoá|thu hồi|xác nhận|đồng ý)\b/i;
@@ -120,6 +125,14 @@ const textbox = role('textbox');
 const dialogs = (page) => page.locator('dialog[open], [role=dialog], [role=alertdialog]').filter({ visible: true }).last();
 const inDialog = (find) => (page) => find(dialogs(page));
 const ROWS = 'tr, [role=row], li, [role=listitem]';
+// A form's control, found by its visible label: tied to it (for, aria-labelledby), named by it,
+// or written just before it with no tie at all.
+const labelled = (label) => [
+  inDialog((scope) => scope.getByLabel(label)),
+  inDialog((scope) => scope.getByRole('combobox', { name: label })),
+  inDialog((scope) => scope.getByRole('spinbutton', { name: label })),
+  inDialog((scope) => scope.getByText(label).locator('xpath=following::*[self::select or self::input or self::textarea or self::button or @role="combobox"][1]')),
+];
 
 // CoArena's POST /api/v1/limits/requests asks it for higher limits (the plan, Task 2b): stopped
 // before it leaves, from any tab of the window (guardContext). Nothing else is touched.
@@ -161,8 +174,18 @@ export const PROVIDERS = {
     blur: BASE_BLUR,
     rects: [],
     steps: keySteps({
-      // Required, and a choice the owner makes (onb.keys.step.create.openrouter).
-      options: { do: 'hand', say: () => 'In the window, set Expiration to "No expiration" and Credit limit to a limit (or "No limit"), then come back here and press Enter' },
+      // Required (onb.keys.step.create.openrouter), and set by the recorder: no expiration, or the
+      // longest; the least credit limit the form takes; Reset as it is. The key is deleted at the
+      // end of the run anyway. A field it cannot find is asked of the owner.
+      options: {
+        do: 'set',
+        name: 'Expiration and Credit limit',
+        fields: [
+          { label: EXPIRATION, choose: NO_EXPIRY },
+          { label: CREDIT_LIMIT, fill: 'least' },
+        ],
+        fallback: { do: 'hand', say: () => 'In the window, set Expiration to "No expiration" and Credit limit to a limit (or "No limit"), then come back here and press Enter' },
+      },
     }),
   },
   orcarouter: {
@@ -615,6 +638,16 @@ async function byHand(walk, question) {
   if (open) walk.rec.zoom(open, { fit: true });
 }
 
+// Whether a control can be pressed, within three seconds (a form enables its button as it is
+// filled in).
+async function enabledSoon(target) {
+  for (const until = Date.now() + 3000; ; ) {
+    if (await target.isEnabled().catch(() => false)) return true;
+    if (Date.now() >= until) return false;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 // What a press opens: a dialog, or the thing it makes appear. The camera goes to it.
 async function landed(walk, step) {
   if (!step.opens) return walk.page.waitForTimeout(600);
@@ -626,6 +659,48 @@ async function landed(walk, step) {
   if (around) walk.rec.zoom(around, { fit: true });
   walk.rec.mark('key', { before: 200, after: 900 });
   return walk.page.waitForTimeout(900);
+}
+
+// One of a form's fields, set as a person would: a choice (a select, or a menu that opens) takes
+// the option `choose` names, else the last, the longest; a number box takes the least it allows
+// (its min, or 1). False when the field cannot be found, or its menu shows nothing to choose.
+// Nothing of the page's words is read: an option is matched in the page, and taken by its place.
+export async function setField(walk, field) {
+  const { page } = walk;
+  const target = await resolve(page, { find: labelled(field.label) }, { ms: Math.min(4000, walk.findMs ?? 4000) });
+  if (!target) return false;
+  const box = await target.boundingBox();
+  if (box) await glide(walk, middle(box));
+  walk.rec.mark('key', { before: 250, after: 450 });
+  const kind = await target.evaluate((el) => (el.localName === 'select' ? 'select' : ['input', 'textarea'].includes(el.localName) ? 'box' : 'menu'));
+  if (field.fill) {
+    if (kind !== 'box') return false;
+    const min = Number(await target.getAttribute('min'));
+    await target.click();
+    await target.fill(min > 0 ? String(min) : '1');
+    return true;
+  }
+  if (kind === 'select') {
+    const options = target.locator('option');
+    const count = await options.count();
+    if (!count) return false;
+    let index = count - 1;
+    for (let i = 0; i < count; i += 1) {
+      if ((await options.nth(i).filter({ hasText: field.choose }).count()) > 0) {
+        index = i;
+        break;
+      }
+    }
+    await target.selectOption({ index });
+    return true;
+  }
+  if (kind !== 'menu') return false;
+  await target.click();
+  const options = page.getByRole('option').filter({ visible: true });
+  if (!(await options.first().waitFor({ timeout: 3000 }).then(() => true, () => false))) return false;
+  const wanted = options.filter({ hasText: field.choose });
+  await ((await wanted.count()) > 0 ? wanted.first() : options.last()).click();
+  return true;
 }
 
 // The key is made from the Create press on: named for Ctrl+C at once, before the wait for what
@@ -642,6 +717,10 @@ const STEPS = {
       if (step.optional) return;
       if (step.creates) made(walk);
       await byHand(walk, `Could not find "${step.name}" on ${walk.provider.label}'s page by itself. Do it in the window: press "${step.name}", then come back here and press Enter`);
+    } else if (!(await enabledSoon(target))) {
+      // A form that still wants something: the owner sees it, and sets it.
+      if (step.creates) made(walk);
+      await byHand(walk, `"${step.name}" on ${walk.provider.label}'s page cannot be pressed yet: the form wants something more. Set it in the window and press "${step.name}" yourself, then come back here and press Enter`);
     } else {
       const box = await target.boundingBox();
       if (!box) throw new Error(`${walk.provider.label}: "${step.name}" has no place on screen.`);
@@ -672,6 +751,11 @@ const STEPS = {
     walk.rec.mark('type');
     await walk.page.keyboard.type(walk.name, { delay: 45 });
     await walk.page.waitForTimeout(300);
+  },
+  async set(walk, step) {
+    let all = true;
+    for (const field of step.fields) if (!(await setField(walk, field))) all = false;
+    if (!all && step.fallback) await STEPS.hand(walk, step.fallback);
   },
   async hand(walk, step) {
     if (step.when && !(await resolve(walk.page, { find: step.when }, { ms: 3000 }))) return;
