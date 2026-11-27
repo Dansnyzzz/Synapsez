@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Record the key guide's clips on the providers' own pages (1.36.0, Task 4): short, sharp,
 // paced MP4s of the real OpenRouter, OrcaRouter, Google AI Studio, Runcrate and CoArena key
-// pages, the key made and copied, with everything personal blurred.
+// pages, the key made and copied, with the API key blurred.
 //
 //   npm run keys:record                          every provider, in turn
 //   npm run keys:record -- --provider=google     one: openrouter, orcarouter, google, runcrate, coarena
@@ -9,8 +9,9 @@
 // FFMPEG must name a full ffmpeg build (libx264, drawtext; scripts/clip-pacing.mjs). It runs on
 // Windows, whose own OCR engine reads every kept frame back (scripts/ocr-frames.ps1).
 //
-// The owner runs it, signed in to their real accounts, so the pages show their email, name,
-// picture and keys, and none of that may reach a kept file:
+// The owner runs it, signed in to their real accounts, so the pages show their keys, and no key
+// may reach a kept file. Only the key: the owner ruled on 2026-11-27 ("tôi chỉ cần che api key
+// thôi được rồi - các providers đều vậy") that their email, name and picture may show.
 //   - Chrome opens headed, with a profile of its own (.recordings/chrome-profile/, ignored by
 //     git), drawing at 2×. A provider not signed in is left at its sign-in page and the
 //     recorder waits while the owner signs in by hand. It never types a password or a code,
@@ -18,10 +19,10 @@
 //     only drives the pages. A site that will not sign in inside a window run by a script is
 //     said to be so, and left out; the window is not disguised.
 //   - Each page is covered before a frame of it is taken (clip-pacing.mjs: one coverPage with
-//     every selector and rectangle, then a personal startCapture): whatever may show a key, an
-//     email, a name or a picture is blurred by name (BASE_BLUR and the provider's own), a fixed
-//     box where a site gives no handle, and no frame reaches the disk until the page has said
-//     its cover held while it was drawn. The frames wait in a temporary folder that is deleted
+//     every selector and rectangle, then a personal startCapture): what shows an API key is
+//     blurred by name (BASE_BLUR: the new key wherever it is shown, the keys list's masked
+//     hints), a fixed box where a site gives no handle, and no frame reaches the disk until the
+//     page has said its cover held while it was drawn. The frames wait in a temporary folder that is deleted
 //     at the end, on a throw too. A recording whose check() fails is not encoded.
 //   - The clip and its poster are then read back, every frame, by OCR. An API key's start with
 //     four more of its characters (sk-, rc_live_, coa_, AIza, AQ.), or a word of the owner's own
@@ -66,30 +67,26 @@ export const BOX = { width: 736, height: 460 };
 
 // ── what is blurred ──────────────────────────────────────────────────
 //
-// Written for pages this was never run against (they need the owner's sign-in), so broad and
-// safe rather than exact: anything that may hold a key, an email, a name or a picture, on
-// every provider's page. Kept clear: the buttons pressed, a dialog's title and labels, and the
-// page's own words. What a selector misses, the OCR check after it catches, and the owner
-// looks at every clip.
-const KEEP = 'button:not([role=combobox]), [role=button], [role=tab], h1, h2, h3, h4, h5, h6, [role=heading], label, legend';
-const DIALOGS = 'dialog, [role=dialog], [role=alertdialog]';
+// What shows an API key, and nothing else (the owner, 2026-11-27: "tôi chỉ cần che api key thôi
+// được rồi - các providers đều vậy", only the API key, on every provider): the new key wherever
+// it is shown, and the keys list's masked hints (sk-or-v1-abc…123). The owner's email, name and
+// picture, the account menu, menus, a key's name and every control of the create form stay
+// sharp. A page names no key as one, so a key is found by how it is shown: in a read-only box,
+// in a box, tip or label that starts as a key does, in code or a code font, or in an element
+// named for one. What this misses, the OCR check after it catches, and the clip is not kept.
+const KEY_TEXT = ['sk-', 'rc_live_', 'coa_', 'AIza', 'AQ.'];
+// An element named for a key, but not a whole section that holds the controls too.
+const LEAF = ':not(:has(button, a, input, select, textarea, [role=button]))';
 export const BASE_BLUR = [
-  // Fields and code, where a key is typed or shown.
-  'input', 'textarea', 'select', '[contenteditable]:not([contenteditable="false"])', '[role=textbox]', '[role=combobox]',
-  'code', 'pre', 'kbd', 'samp', '[class*="mono" i]', '[style*="monospace" i]',
-  // A list of keys: each key's name, its start and end, when it was made.
-  'td', '[role=cell]', '[role=gridcell]',
-  // The inside of every dialog (a new key is shown in one), but its title, labels and buttons.
-  `:is(${DIALOGS}) :not(${KEEP}, :is(${KEEP}) *, :has(${KEEP}))`,
-  // Menus, lists, tips and notices, which may show a key or the account.
-  '[role=menu]', '[role=listbox]', '[role=tooltip]', '[role=status]', '[role=alert]',
-  // Pictures: an account's photo is one, and a frame of another site is drawn as one.
-  'img', 'picture', 'svg image', 'video', 'canvas', '[style*="background-image" i]', 'iframe',
-  // Who is signed in.
-  '[class*="avatar" i]', '[data-testid*="avatar" i]', '[aria-label*="avatar" i]',
-  'a[href^="mailto:" i]', '[class*="email" i]', '[class*="e-mail" i]', '[data-testid*="email" i]',
-  '[aria-label*="account" i]', '[aria-label*="profile" i]', '[aria-label*="user" i]', '[aria-haspopup="menu"]', '[aria-haspopup="true"]',
-  ...['user', 'profile', 'account'].map((word) => `[class*="${word}" i]:not(button, a, [role=button], :has(button, a, input, [role=button]))`),
+  // The new key, in the box that shows it.
+  'input[readonly]', 'textarea[readonly]',
+  ...KEY_TEXT.map((start) => `input[value^="${start}"]`),
+  // Code and a code font, as a key and a list's masked hint are written.
+  'code', 'pre', 'samp', '[class*="mono" i]', '[style*="monospace" i]',
+  // Named for what it holds.
+  ...['api-key', 'apikey', 'api_key', 'secret'].map((word) => `[class*="${word}" i]${LEAF}`),
+  // A key's start in a tip or a label of its own.
+  ...KEY_TEXT.flatMap((start) => [`[title^="${start}"]`, `[aria-label^="${start}"]`]),
 ];
 
 // ── finding what to press ────────────────────────────────────────────
@@ -150,8 +147,7 @@ export const PROVIDERS = {
     keysPage: 'https://openrouter.ai/settings/keys',
     ready: [button(CREATE_KEY)],
     readyName: 'Create key',
-    // Its account button is believed to be Clerk's (unconfirmed): its class names too.
-    blur: [...BASE_BLUR, '[class*="cl-userButton" i]', '[class*="cl-avatar" i]'],
+    blur: BASE_BLUR,
     rects: [],
     steps: keySteps({
       // Required, and a choice the owner makes (onb.keys.step.create.openrouter).
@@ -176,10 +172,8 @@ export const PROVIDERS = {
     keysPage: 'https://aistudio.google.com/apikey',
     ready: [button(CREATE_KEY)],
     readyName: 'Create API key',
-    blur: [...BASE_BLUR, 'a[href*="accounts.google.com" i]'],
-    // The account's picture and name sit at the bar's right, which Google may draw in a frame
-    // of its own, out of reach by name: a box over it. The bar does not scroll with the page.
-    rects: [{ x: SIZE.width - 136, y: 0, width: 136, height: 64 }],
+    blur: BASE_BLUR,
+    rects: [],
     steps: keySteps(),
   },
   runcrate: {
@@ -1037,6 +1031,7 @@ async function main() {
   const labels = ids.map((id) => PROVIDERS[id].label);
   console.log(`Recording the key clips for ${labels.join(', ')}.`);
   console.log(`Sign in first with npm run keys:signin, if you have not: it opens an ordinary Chrome on the recording's profile, where Google lets you sign in; the recording's own window is one a script runs, and Google refuses it.`);
+  console.log('Only what shows an API key is blurred (your ruling of 2026-11-27): the new key, and the keys list\'s masked hints. Your email, name and picture stay as they are.');
   console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName(date)}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
   console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
 

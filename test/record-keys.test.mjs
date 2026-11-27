@@ -65,7 +65,7 @@ section('which providers: the five, and nothing else');
   guide.google = /google: \{ id: 'google', url: '([^']+)'/.exec(fs.readFileSync(path.join(root, 'public/js/onboarding-keys.js'), 'utf8'))?.[1];
   const pages = R.PROVIDER_IDS.map((id) => [id, R.PROVIDERS[id].keysPage.replace(/^https:\/\//, ''), guide[id]]);
   check("each records the keys page the guide sends a person to", pages.every(([, page, want]) => page === want), JSON.stringify(pages));
-  check('each blurs at least everything the shared list names', R.PROVIDER_IDS.every((id) => R.BASE_BLUR.every((s) => R.PROVIDERS[id].blur.includes(s))));
+  check('each blurs the shared list and nothing more, and has no box: only what shows an API key (owner, 2026-11-27)', R.PROVIDER_IDS.every((id) => JSON.stringify(R.PROVIDERS[id].blur) === JSON.stringify(R.BASE_BLUR) && (R.PROVIDERS[id].rects || []).length === 0), R.PROVIDER_IDS.filter((id) => JSON.stringify(R.PROVIDERS[id].blur) !== JSON.stringify(R.BASE_BLUR) || (R.PROVIDERS[id].rects || []).length).join(' '));
   check('  its boxes inside the window, and every step named and of a known kind', R.PROVIDER_IDS.every((id) => (R.PROVIDERS[id].rects || []).every((r) => r.x >= 0 && r.y >= 0 && r.x + r.width <= R.SIZE.width && r.y + r.height <= R.SIZE.height) && R.PROVIDERS[id].steps.every((s) => ['press', 'type', 'hand'].includes(s.do) && (s.do === 'hand' ? typeof s.say === 'function' : s.name && s.find.length))));
   check('  each makes one key, and shows the press that copies it, its poster there', R.PROVIDER_IDS.every((id) => R.PROVIDERS[id].steps.filter((s) => s.creates).length === 1 && R.PROVIDERS[id].steps.at(-1).name === 'Copy' && R.PROVIDERS[id].steps.at(-1).poster));
   check('the window is the step clips\' 1024×640 and the box 736×460 (a 1472×920 clip)', R.SIZE.width === 1024 && R.SIZE.height === 640 && R.BOX.width === 736 && R.BOX.height === 460);
@@ -238,14 +238,19 @@ else {
   try {
     {
       // Every provider's list is valid CSS (one bad selector would drop the whole sheet), also
-      // as the cover joins it; it blurs what may show a key, an email, a name or a picture, and
-      // leaves the presses and the step's words.
+      // as the cover joins it. It blurs what shows an API key (a new key, a list's masked hint),
+      // and nothing else: the owner's email, name and picture, the account menu, menus, a key's
+      // name and every control of the create form stay sharp (owner, 2026-11-27).
       await reader.setContent(`<!doctype html><body>
-        <header><img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="logo"><button id="acct" aria-label="Account menu" aria-haspopup="menu"><img id="face" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""></button><span id="uname" class="UserName">Lan</span></header>
-        <h1 id="h1">API keys</h1><button id="create">Create key</button><a id="nav" href="#">API Keys</a>
-        <table><tr><td id="td">my key</td></tr></table><div id="mono" class="font-mono">sk-x</div><p id="mail" class="user-email">x@y.z</p><p id="words">Keys for your projects</p>
-        <dialog open><h2 id="dt">Your new key</h2><label id="dl" for="i">Name</label><input id="i"><p id="dp">sk-x</p>
-          <div id="line"><span id="ds">sk-x</span><button id="copy">Copy</button></div><div id="pick" role="combobox">project-1234</div></dialog></body>`);
+        <header><img id="logo" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="logo"><button id="acct" aria-label="Account menu" aria-haspopup="menu"><img id="face" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""></button><span id="uname" class="UserName">Lan</span></header>
+        <h1 id="h1">API keys</h1><button id="create">+ New key</button><a id="nav" href="#">Keys</a>
+        <table><tr><td id="kname">my key</td><td id="khint"><code id="hintcode">sk-or-v1-abc…123</code></td></tr></table>
+        <div id="mono" class="font-mono">sk-or-v1-abc…123</div><p id="mail" class="user-email">x@y.z</p><p id="words">Keys for your projects</p>
+        <div role="menu" id="menu"><div role="menuitem" id="mi">Settings</div></div>
+        <dialog open><h2 id="dt">Your new key</h2><label id="dl" for="i">Name</label><input id="i">
+          <label id="expl" for="exp">Expiration</label><select id="exp"><option>No expiration</option></select><input id="limit" type="number" min="1">
+          <input id="shown" readonly value="key"><input id="valued" value="sk-or-v1-0123"><code id="dk">sk-or-v1-0123</code>
+          <div id="line"><span id="ds" class="api-key-value">sk-x</span><button id="copy">Copy</button></div><div id="pick" role="combobox">project-1234</div></dialog></body>`);
       const lists = Object.fromEntries(R.PROVIDER_IDS.map((id) => [id, R.PROVIDERS[id].blur]));
       const bad = await reader.evaluate((all) => Object.entries(all).filter(([, list]) => {
         try {
@@ -258,10 +263,10 @@ else {
       }).map(([id]) => id), lists);
       check("every provider's list is valid CSS, alone and as the cover joins it", bad.length === 0, bad.join(' '));
       const named = await reader.evaluate((list) => Object.fromEntries([...document.querySelectorAll('[id]')].map((el) => [el.id, el.matches(list.join(','))])), R.BASE_BLUR);
-      const blurred = ['face', 'acct', 'uname', 'td', 'mono', 'mail', 'i', 'dp', 'ds', 'pick'];
-      const kept = ['h1', 'create', 'nav', 'words', 'dt', 'dl', 'copy', 'line'];
-      check('blurred: a picture, the account menu, a name, a key list, code, an email, a field, the dialog\'s words and its picker', blurred.every((id) => named[id]), blurred.filter((id) => !named[id]).join(' '));
-      check('  kept: the page\'s words, the buttons pressed, a link, the dialog\'s title and labels', kept.every((id) => !named[id]), kept.filter((id) => named[id]).join(' '));
+      const blurred = ['hintcode', 'mono', 'shown', 'valued', 'dk', 'ds'];
+      const kept = ['logo', 'face', 'acct', 'uname', 'h1', 'create', 'nav', 'kname', 'khint', 'mail', 'words', 'menu', 'mi', 'dt', 'dl', 'i', 'expl', 'exp', 'limit', 'copy', 'line', 'pick'];
+      check('blurred: what shows an API key (a masked hint in code or a code font, a read-only key box, a box or element holding a key)', blurred.every((id) => named[id]), blurred.filter((id) => !named[id]).join(' '));
+      check('  sharp: the email, the name, the pictures, the account menu, a key\'s name, menus, and every control of the form', kept.every((id) => !named[id]), kept.filter((id) => named[id]).join(' '));
 
       // On a real account a loose match does harm: a cookie banner's "Accept" is not a page
       // signed in, and a box in a dialog is typed into only when it says it is for the name.
@@ -294,8 +299,9 @@ else {
     const FACE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36"><circle cx="18" cy="18" r="17" fill="#e8b48a"/><circle cx="12" cy="15" r="3"/><circle cx="24" cy="15" r="3"/><path d="M10 25q8 7 16 0" stroke="#000" stroke-width="2" fill="none"/></svg>')}`;
     const date = R.today();
     const name = R.keyName(date);
-    // Laid out so the pointer's travels (to Create key, to the name, to Create, and Copy in
-    // Create's place) never cross what is measured, and the 4× mark (bottom left) never covers it.
+    // Laid out so the pointer's travels (to the create button, through the form on the left, to
+    // Create, and Copy in Create's place) never cross what is measured, and the 4× mark (bottom
+    // left) never covers it. The form is OpenRouter's (the owner's screenshot, 2026-11-27).
     const html = (s) => {
       // After a delete, a page that fails to show its list (an error, a sign-in) when asked to.
       if (s.listFailsAfterDelete && s.deletes > 0) return '<!doctype html><title>Error</title><body><h1>Something went wrong</h1></body>';
@@ -310,18 +316,24 @@ else {
 <h1 style="position:absolute;left:20px;top:100px;margin:0;font-size:22px">API keys</h1>
 <p id="plain" style="position:absolute;left:300px;top:104px;margin:0;font:bold 18px Arial">Keys for your projects</p>
 <button id="create" style="position:absolute;left:20px;top:146px;font:16px Arial;padding:6px 12px">Create key</button>
-<table id="rows" style="position:absolute;left:400px;top:372px;border-collapse:collapse;font:bold 15px Arial"></table>
-${s.leak ? `<div id="leak" style="position:absolute;left:20px;top:330px;width:360px;font:bold 17px Arial;line-height:22px">sk-or-v1-LEAKED0000 leak.person@example.com Lan Nguyen ${name}</div>` : ''}
-<dialog id="d" style="position:fixed;inset:auto;left:150px;top:120px;margin:0;width:420px;height:160px;padding:0;border:1px solid #888;background:#fff;font:16px Arial">
-  <div id="form"><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Create a key</h2><label for="kn" style="position:absolute;left:14px;top:52px">Name</label><input id="kn" value="Default key" style="position:absolute;left:70px;top:48px;width:220px;font:16px Arial"><button id="ok" style="position:absolute;left:14px;top:100px;width:70px;font:16px Arial">Create</button></div>
-  <div id="made" hidden><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Your new key</h2><code id="key" style="position:absolute;left:14px;top:50px;font:bold 18px monospace"></code><button id="copy" style="position:absolute;left:14px;top:100px;width:70px;font:16px Arial">Copy</button></div>
+<table id="rows" style="position:absolute;left:420px;top:140px;border-collapse:collapse;font:bold 15px Arial"></table>
+${s.leak ? `<div id="leak" style="position:absolute;left:420px;top:290px;width:300px;font:bold 17px Arial;line-height:22px">sk-or-v1-LEAKED0000 leak.person@example.com Lan Nguyen</div>` : ''}
+<dialog id="d" style="position:fixed;inset:auto;left:20px;top:120px;margin:0;width:380px;height:280px;padding:0;border:1px solid #888;background:#fff;font:15px Arial">
+  <div id="form"><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Create API key</h2>
+    <label for="kn" style="position:absolute;left:14px;top:48px">Name *</label><input id="kn" value="Default key" style="position:absolute;left:120px;top:44px;width:200px;font:15px Arial">
+    <label for="exp" style="position:absolute;left:14px;top:84px">Expiration *</label><select id="exp" style="position:absolute;left:120px;top:80px;font:15px Arial"><option value="">Choose…</option><option value="1d">1 day</option><option value="30d">30 days</option><option value="never">No expiration</option></select>
+    <p style="position:absolute;left:14px;top:118px;margin:0;font-weight:bold">Key limit</p>
+    <label for="limit" style="position:absolute;left:14px;top:150px">Credit limit *</label><input id="limit" type="number" min="1" style="position:absolute;left:120px;top:146px;width:80px;font:15px Arial">
+    <label for="reset" style="position:absolute;left:14px;top:186px">Reset</label><select id="reset" style="position:absolute;left:120px;top:182px;font:15px Arial"><option value="never">Never</option><option value="daily">Daily</option><option value="monthly">Monthly</option></select>
+    <button id="ok" style="position:absolute;left:14px;top:230px;width:70px;font:15px Arial">Create</button></div>
+  <div id="made" hidden><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Your new key</h2><code id="key" style="position:absolute;left:14px;top:50px;font:bold 13px monospace"></code><button id="copy" style="position:absolute;left:14px;top:230px;width:70px;font:15px Arial">Copy</button></div>
 </dialog>
 <dialog id="c"><p>Delete this key?</p><button id="yes">Delete</button> <button id="no">Cancel</button></dialog>
 <script>
 const $ = (id) => document.getElementById(id);
 $('create').onclick = () => $('d').showModal();
 $('ok').onclick = async () => {
-  const res = await fetch('/api/keys', { method: 'POST', body: $('kn').value });
+  const res = await fetch('/api/keys', { method: 'POST', body: JSON.stringify({ name: $('kn').value, expiration: $('exp').value, limit: $('limit').value, reset: $('reset').value }) });
   const { key } = await res.json();
   $('key').textContent = key;
   $('form').hidden = true;
@@ -343,12 +355,16 @@ let doomed = null;
 (async () => {
   for (const k of await (await fetch('/api/list')).json()) {
     const tr = document.createElement('tr');
-    for (const text of [k.name, 'rc_live_…' + k.tail]) {
-      const td = document.createElement('td');
-      td.style.padding = '2px 8px';
-      td.textContent = text;
-      tr.append(td);
-    }
+    const named = document.createElement('td');
+    named.style.padding = '2px 8px';
+    named.textContent = k.name;
+    // Each key's masked hint, in code, as a keys list writes it.
+    const hint = document.createElement('td');
+    hint.style.padding = '2px 8px';
+    const code = document.createElement('code');
+    code.textContent = 'rc_live_…' + k.tail;
+    hint.append(code);
+    tr.append(named, hint);
     const cell = document.createElement('td');
     if (!${s.noDelete}) {
       const b = document.createElement('button');
@@ -384,7 +400,9 @@ $('no').onclick = () => $('c').close();
         }
         if (url.pathname === '/api/keys' && req.method() === 'POST') {
           const key = `rc_live_${crypto.randomBytes(16).toString('hex')}`;
-          state.keys.push({ name: req.postData() || '', key });
+          const form = JSON.parse(req.postData() || '{}');
+          state.form = form;
+          state.keys.push({ name: form.name || '', key });
           // What a Ctrl+C now would name for the owner to delete: the key, already.
           state.pendingAtCreate = R.pendingKeys ? R.pendingKeys() : null;
           state.made.push(key);
@@ -401,7 +419,7 @@ $('no').onclick = () => $('c').close();
       });
       return { state, context };
     };
-    const provider = (over = {}) => ({ id: 'fixture', label: 'Fixture', keysPage: `${FIX}/keys`, ready: [(scope) => scope.getByRole('button', { name: /^create key$/i })], readyName: 'Create key', blur: [...R.BASE_BLUR, '.who'], rects: [RECT], steps: R.keySteps(), ...over });
+    const provider = (over = {}) => ({ id: 'fixture', label: 'Fixture', keysPage: `${FIX}/keys`, ready: [(scope) => scope.getByRole('button', { name: /^create key$/i })], readyName: 'Create key', blur: R.BASE_BLUR, rects: [RECT], steps: R.keySteps(), ...over });
     // What the owner would be asked and told, kept to look through.
     const talk = () => {
       const t = { asked: [], said: [] };
@@ -620,6 +638,9 @@ $('no').onclick = () => $('c').close();
               return { what: el.id || el.className || el.localName, dialog: !!el.closest('dialog'), r: { x: r.x, y: r.y, width: Math.min(r.width, innerWidth - r.x), height: Math.min(r.height, innerHeight - r.y) } };
             }), provider().blur);
             const box = await page.evaluate(() => ['under', 'plain'].map((id) => document.getElementById(id).getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })));
+            const own = await page.evaluate(() => ['.user-email', '.who'].map((sel) => document.querySelector(sel).getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })));
+            seen.own = { email: device(own[0]), name: device(own[1]) };
+            seen.rawOwn = await sharpest(frames.map((f) => f.file), seen.own);
             seen.places = places.map((p) => p.what);
             const page0 = Object.fromEntries(places.filter((p) => !p.dialog).map((p, i) => [`${p.what}#${i}`, device(p.r)]));
             page0['#under'] = device(box[0]);
@@ -642,7 +663,8 @@ $('no').onclick = () => $('c').close();
         check('signed out: it asks the owner to sign in, in those words, and waits; nothing else is asked', t.asked.length === 1 && t.asked[0] === 'Sign in to Fixture in this window, then press Enter here (or type skip and press Enter to leave Fixture out; if the site will not let you sign in here, sign in first with npm run keys:signin, then run this again).', JSON.stringify(t.asked));
         check('a clean recording is kept: the clip and its poster, and clips.json', result.kept === true && JSON.stringify(files) === '["clips.json","fixture.jpg","fixture.mp4"]', `${result.why || ''} ${files.join(' ')}`);
         check('every frame written carries the tick, and check() said the cover held', seen.ok === true && seen.count > 20 && seen.ticks.every((n) => n > 0), `${seen.count} frames`);
-        check(`the blur covers every element the list names, in every frame written (${seen.places?.length} of them: ${[...new Set(seen.places || [])].join(', ')})`, Object.keys(seen.regions?.page || {}).length >= 6 && worst(seen.rawPage || {}) < 60 && seen.rawPage['#plain'] >= 120, JSON.stringify(seen.rawPage));
+        check(`the blur covers every element the list names, in every frame written (${seen.places?.length} of them: ${[...new Set(seen.places || [])].join(', ')})`, Object.keys(seen.regions?.page || {}).some((k) => k.startsWith('code#')) && worst(seen.rawPage || {}) < 60 && seen.rawPage['#plain'] >= 120, JSON.stringify(seen.rawPage));
+        check("  and the owner's email and name stay sharp in them (only the API key is hidden)", seen.rawOwn?.email >= 100 && seen.rawOwn?.name >= 100, JSON.stringify(seen.rawOwn));
         check("  and the new key in the dialog, in every frame after it shows", seen.afterKey > 5 && Object.keys(seen.regions.dialog).length >= 1 && worst(seen.rawDialog) < 60, `${seen.afterKey} frames: ${JSON.stringify(seen.rawDialog)}`);
         check('the frames were in a folder of their own, deleted once the clip was made', !!seen.dir && !fs.existsSync(seen.dir), seen.dir);
         if (result.kept) {
@@ -665,6 +687,8 @@ $('no').onclick = () => $('c').close();
           const decoded = fs.readdirSync(dec).sort().map((f) => path.join(dec, f));
           const kept = await sharpest(decoded, seen.regions.page);
           const keptPoster = await sharpest([jpg], { ...seen.regions.page, ...seen.regions.dialog });
+          const keptOwn = await sharpest(decoded, seen.own);
+          check("  and the owner's email and name are sharp in the clip", keptOwn.email >= 90 && keptOwn.name >= 90, JSON.stringify(keptOwn));
           check(`in every frame of the clip (${decoded.length}) and the poster, the named elements are soft and the page's words sharp`, decoded.length > 30 && worst(kept) < 60 && kept['#plain'] >= 100 && worst(keptPoster) < 60, `${JSON.stringify(kept)} · poster ${JSON.stringify(keptPoster)}`);
           // The tick's corner, against the bar's own colour beside it (x 100-300, the same rows).
           // One filter thread, so a read of the same file is the same every time (clip-pacing.test).
