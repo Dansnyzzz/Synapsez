@@ -3957,6 +3957,32 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
   const badVideo = videos.filter(([, tag]) => !/\scontrols\b/.test(tag) || !/\smuted\b/.test(tag) || !/\splaysinline\b/.test(tag) || !/\spreload="none"/.test(tag) || !/\sposter="\/onboarding\/[^"]+\.jpg"/.test(tag) || !/\saria-label="[^"]+"/.test(tag) || /autoplay/.test(tag) || !/\swidth="\d+" height="\d+"/.test(tag));
   check('  every clip is muted, inline, its still frame first, named for a screen reader, and plays only when pressed (so it never moves for someone who asked for less motion)', videos.length > 0 && badVideo.length === 0, badVideo.map(([p]) => p).join(' '));
   check('  with no caption under any clip', PAGES.every((p) => !/<figcaption|<video\b[^>]*>[\s\S]*?<\/video>\s*<p class="(?:dim|caption)"/.test(page(p))));
+  // Review fix 6: what a page loads is there, not only the site's own address. Asked of the file system and
+  // nothing more (the owner's key recordings are never opened here). A key clip lists the guide's MP4 before
+  // its WebM; until that provider's MP4 is recorded, the WebM is what plays, so only the MP4 may be missing.
+  {
+    const isFile = (src) => {
+      const file = fileURLToPath(new URL(`public${src}`, root));
+      return fs.existsSync(file) && fs.statSync(file).isFile();
+    };
+    const loads = PAGES.flatMap((p) => [
+      ...[...page(p).matchAll(/<img\b[^>]*\ssrc="([^"]+)"/g)].map((m) => [p, 'img', m[1]]),
+      ...[...page(p).matchAll(/<video\b[^>]*\sposter="([^"]+)"/g)].map((m) => [p, 'poster', m[1]]),
+      ...[...page(p).matchAll(/<link\b[^>]*\srel="(?:stylesheet|icon)"[^>]*\shref="([^"]+)"/g)].map((m) => [p, 'link', m[1]]),
+    ]);
+    const absent = loads.filter(([, , src]) => !isFile(src)).map(([p, kind, src]) => `${p} ${kind}: ${src}`);
+    check('every picture, still frame, stylesheet and icon a page loads is a file in public/', loads.length >= 3 * PAGES.length && absent.length === 0, absent.slice(0, 4).join(' | '));
+    const sourceGaps = PAGES.flatMap((p) => [...page(p).matchAll(/<video\b[^>]*>([\s\S]*?)<\/video>/g)].flatMap((m) => {
+      const srcs = [...m[1].matchAll(/<source src="([^"]+)" type="video\/(mp4|webm)" \/>/g)].map((s) => s[1]);
+      const missing = srcs.filter((src) => !isFile(src));
+      const waitingOnRecording = (src) => /^\/onboarding\/keys\/[a-z]+\.mp4$/.test(src) && srcs.includes(src.replace(/\.mp4$/, '.webm')) && isFile(src.replace(/\.mp4$/, '.webm'));
+      return srcs.length === 0 || missing.length === srcs.length ? [`${p}: no source there`] : missing.filter((src) => !waitingOnRecording(src)).map((src) => `${p}: ${src}`);
+    }));
+    check('  every clip has a source that is there: each step clip\'s MP4, and a key clip\'s WebM while its MP4 is not recorded yet', sourceGaps.length === 0, sourceGaps.slice(0, 4).join(' | '));
+    // A step clip is named as the guide names its own: "Illustration: <the page's heading>", in that half's words.
+    const misnamed = FEATURES.flatMap((f) => ['vi', 'en'].flatMap((lang) => [...HALF[`features/${f}`][lang].matchAll(/<video\b[^>]*\saria-label="([^"]+)"/g)].filter((m) => m[1] !== say(lang, 'onb.video.label', { title: h1s(`features/${f}`, lang)[0] })).map((m) => `${f} ${lang}: ${m[1]}`)));
+    check('  every step clip is named as the guide names its clips, for its own page and language', misnamed.length === 0 && /video\.setAttribute\('aria-label', t\('onb\.video\.label', \{ title: t\(`onb\.\$\{step\}\.title`\) \}\)\);/.test(read('public/js/onboarding.js')), misnamed.join(' | '));
+  }
 
   // ── the links: every one lands, and stays in the reader's language ──
   const idsOf = (html) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
