@@ -31,8 +31,10 @@
 //     được rồi - các providers đều vậy": only the API key needs hiding, on every provider), an
 //     email, a name or a date on screen is no reason to drop a clip. What it read is never
 //     printed: only the provider, the frame's time and the kind of match.
-//   - The key the run makes is named ephapse-guide-<date> and deleted once its provider is
-//     recorded, where the site lets it; else the run says which to delete by hand. Its value
+//   - The key the run makes is named ephapse-guide, with no date, so none shows on screen (the
+//     owner, 2026-11-27), and deleted once its provider is recorded, where the site lets it;
+//     else the run says which to delete by hand. One already on the list, from an earlier run,
+//     is not made a second time: that provider is left out until the owner deletes it. Its value
 //     is never read: no clipboard, no text of the key's field, and the page's own Copy writes
 //     nothing to the clipboard (NO_CLIPBOARD). On CoArena, a POST to its
 //     /limits/requests (a request for higher limits) is stopped in every tab of the window while
@@ -246,9 +248,12 @@ export function providersFrom(argv, env = process.env) {
   return named.length ? [...new Set(named)] : PROVIDER_IDS;
 }
 
-// The day, on this machine's clock: in the key's name, in clips.json and in the MP4's metadata.
+// The day, on this machine's clock: in clips.json and in the MP4's metadata, never on screen.
 export const today = (now = new Date()) => `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-export const keyName = (date) => `ephapse-guide-${date}`;
+// The key the run makes: no date in its name, so the name box and the list show none (the
+// owner, 2026-11-27).
+export const KEY_NAME = 'ephapse-guide';
+export const keyName = () => KEY_NAME;
 
 // ── what may not be read in a kept frame ─────────────────────────────
 //
@@ -678,23 +683,9 @@ const STEPS = {
 // for), and the name absent twice, two seconds apart. Anything less is "unsure", and the owner
 // is told to delete it by hand: a live key said deleted would stay on their account.
 export async function deleteKey(walk) {
-  const { page, provider, name } = walk;
-  const readyMs = walk.readyMs ?? 15000;
-  const findMs = walk.findMs ?? 8000;
-  const listed = provider.listed || [button(CREATE_KEY)];
+  const { page, name } = walk;
   const accept = (dialog) => dialog.accept().catch(() => {});
-  const showing = async () => {
-    await open(page, provider.keysPage);
-    for (const finds of provider.list || []) {
-      const nav = await resolve(page, { find: finds }, { ms: findMs });
-      if (!nav) return false;
-      await nav.click();
-      await page.waitForTimeout(1500);
-    }
-    if (!(await resolve(page, { find: listed }, { ms: readyMs, any: true }))) return false;
-    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
-    return true;
-  };
+  const showing = () => showList(walk);
   const named = page.getByText(name, { exact: true }).filter({ visible: true });
   const absent = async () => {
     if ((await named.count()) > 0) return false;
@@ -737,6 +728,29 @@ export async function deleteKey(walk) {
   } finally {
     page.off('dialog', accept);
   }
+}
+
+// The keys list, reached and shown on proof: every step to it found, its create control showing
+// (a sign-in page, an error or a page still loading has none) and the page's requests done.
+async function showList(walk) {
+  const { page, provider } = walk;
+  await open(page, provider.keysPage);
+  for (const finds of provider.list || []) {
+    const nav = await resolve(page, { find: finds }, { ms: walk.findMs ?? 8000 });
+    if (!nav) return false;
+    await nav.click();
+    await page.waitForTimeout(1500);
+  }
+  if (!(await resolve(page, { find: provider.listed || [button(CREATE_KEY)] }, { ms: walk.readyMs ?? 15000, any: true }))) return false;
+  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+  return true;
+}
+
+// Whether a key of the run's name is on the list already: "there", "absent", or "unknown" when
+// the list could not be shown.
+async function onList(walk) {
+  if (!(await showList(walk))) return 'unknown';
+  return (await walk.page.getByText(walk.name, { exact: true }).filter({ visible: true }).count()) > 0 ? 'there' : 'absent';
 }
 
 // The key the run made: deleted, or named for the owner to delete by hand, and said so.
@@ -833,7 +847,7 @@ const firstLine = (err) => String(err?.message || err).split('\n')[0].trim();
 // `inspect`, for the tests, is handed the frames as written, before they are encoded and
 // deleted.
 export async function recordProvider(context, provider, { out = OUT, ffmpeg = findFfmpeg(), date = today(), ask, say = console.log, forbid = [], size = SIZE, box = BOX, readyMs = 15000, findMs = 8000, inspect = null } = {}) {
-  const name = keyName(date);
+  const name = keyName();
   const result = { id: provider.id, kept: false, why: null, findings: [], key: 'none', seconds: 0 };
   const page = await context.newPage();
   await page.addInitScript(NO_CLIPBOARD);
@@ -846,6 +860,15 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
       result.why = `left out. If it would not let you sign in inside this window, that is the site refusing a browser run by a script (the window is not disguised): sign in with npm run keys:signin, in an ordinary Chrome window, then run this again.`;
       return result;
     }
+    // A key of this name already there (an earlier run's) is not made a second time, which
+    // would leave two rows of one name that neither the run nor its deletion could tell apart.
+    const before = await onList(walk);
+    if (before === 'there') {
+      result.why = `left out: a key named ${name} is already on ${provider.label}, from an earlier run. Delete it there first, then run this again.`;
+      return result;
+    }
+    if (before === 'unknown') say(`  ${provider.label}: its list of keys could not be read before the run, so a key named ${name} there could not be looked for; going on.`);
+    await open(page, provider.keysPage);
     // From the page, so taken as numbers only: a page could send anything.
     await page.exposeFunction('__keysPress', (where) => {
       const box = where && { x: Number(where.x), y: Number(where.y), width: Number(where.width), height: Number(where.height) };
@@ -1032,7 +1055,7 @@ async function main() {
   console.log(`Recording the key clips for ${labels.join(', ')}.`);
   console.log(`Sign in first with npm run keys:signin, if you have not: it opens an ordinary Chrome on the recording's profile, where Google lets you sign in; the recording's own window is one a script runs, and Google refuses it.`);
   console.log('Only what shows an API key is blurred (your ruling of 2026-11-27): the new key, and the keys list\'s masked hints. Your email, name and picture stay as they are.');
-  console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName(date)}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
+  console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName()}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
   console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
 
   let context = null;
@@ -1072,7 +1095,7 @@ async function main() {
   const left = results.filter((r) => !r.kept);
   console.log(`\nKept: ${kept.map((r) => `${PROVIDERS[r.id].label} (${r.seconds.toFixed(1)} s)`).join(', ') || 'none'}.`);
   if (left.length) console.log(`Not kept: ${left.map((r) => PROVIDERS[r.id].label).join(', ')}.`);
-  for (const r of results.filter((x) => x.key === 'by hand')) console.log(`Delete the key named ${keyName(date)} on ${PROVIDERS[r.id].label} by hand.`);
+  for (const r of results.filter((x) => x.key === 'by hand')) console.log(`Delete the key named ${keyName()} on ${PROVIDERS[r.id].label} by hand.`);
   if (kept.length) console.log('Look at each kept clip before it is committed.');
   process.exitCode = left.length ? 1 : 0;
 }

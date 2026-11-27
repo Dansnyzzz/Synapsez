@@ -88,7 +88,7 @@ section('which providers: the five, and nothing else');
   const source = fs.readFileSync(path.join(root, 'scripts/record-keys.mjs'), 'utf8');
   const reads = source.match(/navigator\.clipboard|clipboard-read|\.(textContent|innerText|innerHTML|outerHTML|inputValue|allTextContents|allInnerTexts|textContents)\b|\.cookies\(|storageState|localStorage|sessionStorage|indexedDB|\bfetch\(|https?\.request|\.value\b/g) || [];
   check('the recorder reads no clipboard, no text of a field, no cookie or storage, and calls nothing', reads.length === 0, reads.join(' '));
-  check('  the key is named ephapse-guide-<date>, the date the day on this machine', R.keyName('2026-11-27') === 'ephapse-guide-2026-11-27' && R.today(new Date(2026, 0, 5)) === '2026-01-05');
+  check('  the key is named ephapse-guide, with no date (owner, 2026-11-27); the day is the one on this machine, for clips.json', R.KEY_NAME === 'ephapse-guide' && R.keyName() === 'ephapse-guide' && R.today(new Date(2026, 0, 5)) === '2026-01-05', `${R.KEY_NAME} ${R.keyName?.()}`);
   check('  .recordings/ is kept out of git', /^\.recordings\/$/m.test(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')));
 }
 
@@ -399,6 +399,8 @@ $('no').onclick = () => $('c').close();
           return route.fulfill({ contentType: 'application/json', body: JSON.stringify(state.keys.map((k) => ({ name: k.name, tail: k.key.slice(-4) }))) });
         }
         if (url.pathname === '/api/keys' && req.method() === 'POST') {
+          // A site takes a moment to make a key: a wait the clip goes through at 4x.
+          if (state.createDelay) await new Promise((r) => setTimeout(r, state.createDelay));
           const key = `rc_live_${crypto.randomBytes(16).toString('hex')}`;
           const form = JSON.parse(req.postData() || '{}');
           state.form = form;
@@ -570,6 +572,19 @@ $('no').onclick = () => $('c').close();
         check("  the guard is the context's, and the recording's context blocks service workers", /await guardContext\(context, provider, say\)/.test(source) && !/page\.route\(provider\.guard/.test(source) && /launchPersistentContext\(profile, \{[^}]*serviceWorkers: 'block'/.test(source));
       }
 
+      {
+        // A key named ephapse-guide already on the list (an earlier run's) is not made a second
+        // time: the provider is left out, saying so, before a key is made or a frame is taken.
+        const { state, context } = await site({ keys: [{ name: 'my-old-key', key: 'rc_live_0ld0ld0ld0ld0ld0ld0ld0ld0ld0ld0l' }, { name: 'ephapse-guide', key: 'rc_live_1eft0ver1eft0ver1eft0ver1eft' }] });
+        const lines = [];
+        let inspected = false;
+        const before = temps();
+        const out = path.join(os.tmpdir(), 'record-keys-never');
+        const got = await R.recordProvider(context, provider(), { out, ffmpeg: process.execPath, date, say: (l) => lines.push(l), size: WIN, box: WIN, readyMs: 2500, findMs: 2500, ask: async () => '', inspect: async () => (inspected = true) });
+        await context.close();
+        check('a key named ephapse-guide already there: no second is made, the provider is left out, and the owner is told to delete the old one first', got.kept === false && /^left out: a key named ephapse-guide is already on Fixture, from an earlier run\. Delete it there first, then run this again\.$/.test(got.why || '') && state.made.length === 0 && got.key === 'none' && !inspected && !fs.existsSync(out) && [...temps()].every((n) => before.has(n)), JSON.stringify({ why: got.why, made: state.made.length, key: got.key, inspected }));
+      }
+
       // The recorder's own sign-in prompt and its "left out" both point to keys:signin.
       const { context } = await site({ signedIn: false });
       const asked = [];
@@ -600,7 +615,7 @@ $('no').onclick = () => $('c').close();
 
         // ── a clean recording: signed in by hand, every step by itself ──
         const out = path.join(scratch, 'out');
-        const { state, context } = await site({ signedIn: false });
+        const { state, context } = await site({ signedIn: false, createDelay: 3500 });
         // What the clipboard holds before: the Copy press must not change it.
         await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: FIX });
         const pad = await context.newPage();
