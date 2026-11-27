@@ -3983,7 +3983,16 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
   const listed = ['vi', 'en'].map((lang) => [...HALF['keys/index'][lang].matchAll(/<li><a href="\/docs\/keys\/([a-z]+)\.html[^"]*">/g)].map((m) => m[1]));
   check('the key index lists every provider Settings offers, in the order the guide offers them when nothing is suggested, each with its line from Settings', listed.every((ids) => JSON.stringify(ids.slice(0, KEY_IDS.length)) === JSON.stringify(order)) && JSON.stringify([...order].sort()) === JSON.stringify([...KEY_IDS].sort()) && KEY_IDS.every((id) => lacking('keys/index', { vi: say('vi', `providers.about.${id}`), en: say('en', `providers.about.${id}`) }).length === 0), listed.map((ids) => ids.join(',')).join(' / '));
   says('  every one has free models, as the guide says of each', 'keys/index', { vi: 'Nhà cung cấp nào dưới đây cũng có model miễn phí', en: 'Every provider below has free models' }, KEY_IDS.every((id) => /free|miễn phí/i.test(say('en', `onb.keys.about.${id}`)) && /miễn phí/.test(say('vi', `onb.keys.about.${id}`))));
-  says('  one key an account is enough, in the guide\'s words', 'keys/index', { vi: say('vi', 'onb.keys.rule'), en: say('en', 'onb.keys.rule') }, true);
+  // Review fix 3: the guide's rule ("a second key only helps when it comes from another account") is not true of
+  // OrcaRouter, whose limits are a workspace's (registry: "Per workspace"; its rate-limits page). Until the guide's
+  // strings settle it, no page carries it: each provider's page says how its keys share limits, where that is known.
+  const ruled = PAGES.filter((p) => ['vi', 'en'].some((lang) => W(p, lang).includes(flat(say(lang, 'onb.keys.rule')))));
+  check('  the guide\'s one-key rule, which OrcaRouter\'s workspace limits contradict, is on no page', ruled.length === 0, ruled.join(' '));
+  {
+    const once = (p, key) => ['vi', 'en'].every((lang) => W(p, lang).split(flat(`${cap(say(lang, key))}.`)).length === 2);
+    check('  OpenRouter\'s page says once that one account takes one key here, as the provider table has it', once('keys/openrouter', 'keys.oneAccountOneKey') && providerEntry('openrouter').oneAccountOneKey === true);
+    check('  OrcaRouter\'s says once that every key of a workspace shares its limits, as the provider table has it', once('keys/orcarouter', 'keys.oneWorkspace') && providerEntry('orcarouter').oneAccountOneKey === false && /\/\/ Per workspace, from 00:00 UTC/.test(read('server/providers/registry.js')) && /workspace/.test(say('en', 'keys.oneWorkspace')));
+  }
   {
     const settings = read('server/settings.js');
     says(
