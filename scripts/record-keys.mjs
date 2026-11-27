@@ -630,7 +630,7 @@ async function glide(walk, to) {
 async function byHand(walk, question) {
   walk.rec.mark('idle');
   walk.listening = true;
-  const answer = await walk.ask(`${question} (or type skip and press Enter to leave ${walk.provider.label} out).`);
+  const answer = await walk.ask(`${question} (or type skip and press Enter to leave ${walk.provider.label} out).`, { hand: true });
   walk.listening = false;
   if (skipped(answer)) throw new Skip(`${walk.provider.label}: left out, as you asked.${walk.provider.hint ? ` ${walk.provider.hint}` : ''}`);
   walk.rec.mark('key', { before: 200, after: 500 });
@@ -717,10 +717,12 @@ const STEPS = {
       if (step.optional) return;
       if (step.creates) made(walk);
       await byHand(walk, `Could not find "${step.name}" on ${walk.provider.label}'s page by itself. Do it in the window: press "${step.name}", then come back here and press Enter`);
+      walk.say(`  ${walk.provider.label}: "${step.name}" done by hand.`);
     } else if (!(await enabledSoon(target))) {
       // A form that still wants something: the owner sees it, and sets it.
       if (step.creates) made(walk);
       await byHand(walk, `"${step.name}" on ${walk.provider.label}'s page cannot be pressed yet: the form wants something more. Set it in the window and press "${step.name}" yourself, then come back here and press Enter`);
+      walk.say(`  ${walk.provider.label}: "${step.name}" done by hand.`);
     } else {
       const box = await target.boundingBox();
       if (!box) throw new Error(`${walk.provider.label}: "${step.name}" has no place on screen.`);
@@ -730,6 +732,7 @@ const STEPS = {
       // Counted as made from the press on: if it throws after, the key may be there all the same.
       if (step.creates) made(walk);
       await target.click();
+      walk.say(`  ${walk.provider.label}: pressed "${step.name}".`);
     }
     await landed(walk, step);
     if (step.poster) {
@@ -751,11 +754,16 @@ const STEPS = {
     walk.rec.mark('type');
     await walk.page.keyboard.type(walk.name, { delay: 45 });
     await walk.page.waitForTimeout(300);
+    walk.say(`  ${walk.provider.label}: typed the key's name.`);
   },
   async set(walk, step) {
     let all = true;
     for (const field of step.fields) if (!(await setField(walk, field))) all = false;
-    if (!all && step.fallback) await STEPS.hand(walk, step.fallback);
+    if (all) walk.say(`  ${walk.provider.label}: set ${step.name}.`);
+    else if (step.fallback) {
+      await STEPS.hand(walk, step.fallback);
+      walk.say(`  ${walk.provider.label}: ${step.name} set by hand.`);
+    }
   },
   async hand(walk, step) {
     if (step.when && !(await resolve(walk.page, { find: step.when }, { ms: 3000 }))) return;
@@ -873,7 +881,7 @@ async function signedIn(walk) {
   if (skipped(answer)) return false;
   await open(page, provider.keysPage);
   if (await resolve(page, { find: provider.ready }, { ms: walk.readyMs, any: true })) return true;
-  answer = await walk.ask(`${provider.label}'s keys page does not show "${provider.readyName}" yet. If you are signed in and its keys page is open in the window, press Enter to record it as it is (or type skip and press Enter to leave ${provider.label} out).`);
+  answer = await walk.ask(`${provider.label}'s keys page does not show "${provider.readyName}" yet. If you are signed in and its keys page is open in the window, press Enter to record it as it is (or type skip and press Enter to leave ${provider.label} out).`, { hand: false });
   return !skipped(answer);
 }
 
@@ -960,6 +968,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
       result.why = `left out: a key named ${name} is already on ${provider.label}, from an earlier run. Delete it there first, then run this again.`;
       return result;
     }
+    say(`  ${provider.label}: signed in.`);
     if (before === 'unknown') say(`  ${provider.label}: its list of keys could not be read before the run, so a key named ${name} there could not be looked for; going on.`);
     await open(page, provider.keysPage);
     // From the page, so taken as numbers only: a page could send anything.
@@ -980,6 +989,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     const cover = await coverPage(page, { blur: provider.blur, rects: provider.rects || [] });
     capture = await startCapture(page, { width: size.width * CAPTURE_SCALE, height: size.height * CAPTURE_SCALE, quality: 92, personal: true, cover });
     live.dirs.add(capture.dir);
+    say(`  ${provider.label}: recording.`);
     walk.rec.begin();
     await page.waitForTimeout(900);
     try {
@@ -997,6 +1007,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
       stopped = err.message;
     }
     const report = await capture.check();
+    say(`  ${provider.label}: recorded ${((walk.rec.end - walk.rec.t0) / 1000).toFixed(1)} s; ${!stopped && report.ok ? 'the cover held' : 'the cover did not hold'}.`);
     if (inspect) await inspect({ frames, report, page, rec: walk.rec });
     if (walk.made) await settleKey(walk, result);
     if (result.why) return result;
@@ -1005,6 +1016,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
       return result;
     }
     await page.close().catch(() => {});
+    say(`  ${provider.label}: making the clip, and reading every frame of it back.`);
     // Made in the capture's own folder, which is deleted with the frames; copied out only once
     // it passed. A clip that fails leaves nothing, and the last good clip where it was.
     const rec = walk.rec;
@@ -1094,28 +1106,49 @@ export async function launchRecording({ profile = PROFILE } = {}) {
   throw new Error(profileInUse(profile) ? IN_USE : `Chrome would not open with the recording's profile: ${failed}.`);
 }
 
-// Questions to the owner, in this terminal. Ctrl+C at a question stops the run as it does
-// anywhere else; a closed input answers "skip", the question waiting too. One listener for the
-// close, whatever the number of questions (one each printed MaxListenersExceededWarning).
+// Questions to the owner: at this terminal, or from another process through a pipe (the
+// controller runs the recording, the owner only signs in). Each question is printed whole on
+// lines of its own and says what it needs: NEEDS_HAND (do something in the window first, then
+// Enter) or GO_ON (Enter is enough). Piped, a line that comes before its question waits for it,
+// and the answer taken is printed after the question, so a log of the output reads as a
+// transcript; at a keyboard an Enter typed before a question is let go. A closed input answers
+// "skip", a question waiting too, and says so. One listener for the close, however many
+// questions (one each printed MaxListenersExceededWarning).
+export const NEEDS_HAND = '[needs a hand in the window]';
+export const GO_ON = '[press Enter to go on]';
 export function terminal({ input = process.stdin, output = process.stdout } = {}) {
-  const rl = readline.createInterface({ input, output });
+  const rl = readline.createInterface({ input, terminal: false });
+  const piped = !input.isTTY;
+  const ahead = [];
   let closed = false;
   let waiting = null;
+  rl.on('line', (line) => {
+    if (waiting) {
+      const answer = waiting;
+      waiting = null;
+      answer(line);
+    } else if (piped) ahead.push(line);
+  });
   rl.on('close', () => {
     closed = true;
-    waiting?.('skip');
+    waiting?.(null);
     waiting = null;
   });
-  rl.on('SIGINT', () => process.emit('SIGINT'));
   return {
-    ask: (question) => {
-      if (closed) return Promise.resolve('skip');
+    ask: (question, { hand = true } = {}) => {
+      output.write(`\n${hand ? NEEDS_HAND : GO_ON} ${question}\n> `);
+      const taken = (line) => {
+        if (line === null) {
+          output.write('skip (the input is closed)\n');
+          return 'skip';
+        }
+        if (piped) output.write(`${line}\n`);
+        return line;
+      };
+      if (ahead.length) return Promise.resolve(taken(ahead.shift()));
+      if (closed) return Promise.resolve(taken(null));
       return new Promise((resolve) => {
-        waiting = resolve;
-        rl.question(`\n${question}\n> `, (answer) => {
-          waiting = null;
-          resolve(answer);
-        });
+        waiting = (line) => resolve(taken(line));
       });
     },
     close: () => rl.close(),

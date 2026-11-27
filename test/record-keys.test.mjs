@@ -117,6 +117,38 @@ section('which providers: the five, and nothing else');
   await new Promise((r) => setImmediate(r));
   process.off('warning', listen);
   check('fifteen questions in a row leave no listener behind, and a closed input answers skip', !!term && answers.length === 15 && answers[14] === 'answer 14' && last === 'skip' && !warned.includes('MaxListenersExceededWarning') && term.listeners() <= 2, JSON.stringify({ answers: answers.length, last, warned, listeners: term?.listeners?.() }));
+
+  // Piped from another process (the controller runs the recording; the owner only signs in):
+  // each question is printed whole and says what it needs, an answer sent ahead waits for its
+  // question, and a closed input says so and skips. At a keyboard, an Enter typed before a
+  // question is let go.
+  const printed = (stream) => {
+    let text = '';
+    stream.on('data', (d) => (text += d));
+    return () => text;
+  };
+  const pipeIn = new PassThrough();
+  const pipeOut = new PassThrough();
+  const shown = printed(pipeOut);
+  const piped = R.terminal({ input: pipeIn, output: pipeOut });
+  pipeIn.write('first\nskip\n');
+  await new Promise((r) => setImmediate(r));
+  const one = await piped.ask('Sign in to OpenRouter in this window, then press Enter here.', { hand: true });
+  const two = await piped.ask("OpenRouter's keys page does not show it yet.", { hand: false });
+  pipeIn.end();
+  const three = await piped.ask('A third question.', { hand: true });
+  const log = shown();
+  check('piped: answers sent ahead wait for their questions, each printed whole, saying whether it needs a hand in the window', one === 'first' && two === 'skip' && log.includes('[needs a hand in the window] Sign in to OpenRouter in this window, then press Enter here.\n> first\n') && log.includes("[press Enter to go on] OpenRouter's keys page does not show it yet.\n> skip\n"), JSON.stringify(log));
+  check('  and a closed input skips, saying so', three === 'skip' && log.includes('[needs a hand in the window] A third question.\n> skip (the input is closed)\n'), JSON.stringify(log.slice(-90)));
+  const keys = new PassThrough();
+  keys.isTTY = true;
+  const typed = R.terminal({ input: keys, output: new PassThrough() });
+  keys.write('stray\n');
+  await new Promise((r) => setImmediate(r));
+  const asked = typed.ask('After a stray Enter?', { hand: false });
+  keys.write('meant\n');
+  check('  at a keyboard, an Enter typed before a question is let go', (await asked) === 'meant');
+  typed.close();
 }
 
 section('what may not be read in a kept frame: an API key, and words of the owner\'s own');
@@ -639,6 +671,26 @@ $('no').onclick = () => $('c').close();
         check('a key named ephapse-guide already there: no second is made, the provider is left out, and the owner is told to delete the old one first', got.kept === false && /^left out: a key named ephapse-guide is already on Fixture, from an earlier run\. Delete it there first, then run this again\.$/.test(got.why || '') && state.made.length === 0 && got.key === 'none' && !inspected && !fs.existsSync(out) && [...temps()].every((n) => before.has(n)), JSON.stringify({ why: got.why, made: state.made.length, key: got.key, inspected }));
       }
 
+      {
+        // The pipe closing at the first prompt (the controller's process gone): that provider is
+        // left out cleanly, no key made and nothing kept.
+        const { PassThrough } = await import('node:stream');
+        const { state, context } = await site({ signedIn: false });
+        const input = new PassThrough();
+        const output = new PassThrough();
+        let text = '';
+        output.on('data', (d) => {
+          text += d;
+          if (text.endsWith('> ')) input.end();
+        });
+        const term = R.terminal({ input, output });
+        const out = path.join(os.tmpdir(), 'record-keys-never');
+        const before = temps();
+        const got = await R.recordProvider(context, provider(), { out, ffmpeg: process.execPath, date, say: () => {}, size: WIN, box: WIN, readyMs: 2500, findMs: 2500, ask: term.ask });
+        await context.close();
+        check('the input closing at a prompt: that provider is left out cleanly, no key made, nothing kept', got.kept === false && /^left out/.test(got.why || '') && state.made.length === 0 && !fs.existsSync(out) && [...temps()].every((n) => before.has(n)) && text.includes('> skip (the input is closed)'), JSON.stringify({ why: got.why, made: state.made.length, tail: text.slice(-60) }));
+      }
+
       // The recorder's own sign-in prompt and its "left out" both point to keys:signin.
       const { context } = await site({ signedIn: false });
       const asked = [];
@@ -678,19 +730,35 @@ $('no').onclick = () => $('c').close();
         await pad.close();
         const t = talk();
         const seen = {};
+        // Through a real terminal over a pipe, as the controller runs it: each prompt read from
+        // what is printed, and answered with a line once its hand is done.
+        const { PassThrough } = await import('node:stream');
+        const answers = new PassThrough();
+        const printedOut = new PassThrough();
+        let printedText = '';
+        printedOut.on('data', (d) => {
+          printedText += d;
+          if (printedText.endsWith('> ') && printedText.includes('[needs a hand in the window] Sign in to Fixture')) {
+            state.signedIn = true;
+            answers.write('\n');
+          }
+        });
+        const pipedTerm = R.terminal({ input: answers, output: printedOut });
         const result = await R.recordProvider(context, provider({ steps: R.PROVIDERS.openrouter.steps }), {
           out,
           ffmpeg,
           date,
-          say: t.say,
+          say: (line) => {
+            t.say(line);
+            printedOut.write(`${line}\n`);
+          },
           size: WIN,
           box: WIN,
           readyMs: 2500,
           findMs: 4000,
-          ask: async (question) => {
+          ask: (question, how) => {
             t.asked.push(question);
-            if (/^Sign in to Fixture/.test(question)) state.signedIn = true;
-            return '';
+            return pipedTerm.ask(question, how);
           },
           inspect: async ({ frames, report, page, rec }) => {
             seen.dir = path.dirname(frames[0]?.file || '');
@@ -722,6 +790,8 @@ $('no').onclick = () => $('c').close();
             seen.copied = await page.evaluate(() => window.__copied);
           },
         });
+        pipedTerm.close();
+        check('a log of what is printed is enough to follow the run: the sign-in asked for a hand, and each step and outcome said', printedText.includes('[needs a hand in the window] Sign in to Fixture in this window') && /Fixture: signed in\./.test(printedText) && /Fixture: recording\./.test(printedText) && /Fixture: pressed "Create key"\./.test(printedText) && /Fixture: set Expiration and Credit limit\./.test(printedText) && /Fixture: recorded \d+\.\d s; the cover held\./.test(printedText) && /Fixture: the key named ephapse-guide was deleted\./.test(printedText), printedText.split('\n').filter((l) => /Fixture:|\[/.test(l)).join(' | '));
         const after = await context.newPage();
         await after.goto(`${FIX}/keys`);
         const clipboard = await after.evaluate(() => navigator.clipboard.readText()).catch((err) => `unread: ${err.message}`);
