@@ -23,11 +23,13 @@
 //     box where a site gives no handle, and no frame reaches the disk until the page has said
 //     its cover held while it was drawn. The frames wait in a temporary folder that is deleted
 //     at the end, on a throw too. A recording whose check() fails is not encoded.
-//   - The clip and its poster are then read back, every frame, by OCR. An email, a key's start
-//     with four more of its characters, the key's name, the day's date or a word of the
-//     owner's own (.recordings/forbid.txt, one a line, optional, never printed) anywhere in
-//     them, and nothing is kept. What it read is never printed: only the provider, the
-//     frame's time and the kind of match.
+//   - The clip and its poster are then read back, every frame, by OCR. An API key's start with
+//     four more of its characters (sk-, rc_live_, coa_, AIza, AQ.), or a word of the owner's own
+//     (.recordings/forbid.txt, one a line, optional, never printed), anywhere in them, and
+//     nothing is kept. Since the owner's ruling of 2026-11-27 ("tôi chỉ cần che api key thôi
+//     được rồi - các providers đều vậy": only the API key needs hiding, on every provider), an
+//     email, a name or a date on screen is no reason to drop a clip. What it read is never
+//     printed: only the provider, the frame's time and the kind of match.
 //   - The key the run makes is named ephapse-guide-<date> and deleted once its provider is
 //     recorded, where the site lets it; else the run says which to delete by hand. Its value
 //     is never read: no clipboard, no text of the key's field, and the page's own Copy writes
@@ -269,37 +271,17 @@ const KEY_STARTS = [
   /(?<![A-Za-z0-9])A[Il1|]za[A-Za-z0-9_-]{4,}/,
   /(?<![A-Za-z0-9])AQ\s?[.,]\s?[A-Za-z0-9_-]{4,}/,
 ];
-const EMAILS = [/[\p{L}\p{N}._%+-]{2,}@[\p{L}\p{N}-]{2,}/u, /[\p{L}\p{N}._%+-]+\s?@\s?[\p{L}\p{N}-]+(?:\s?[.,]\s?[\p{L}\p{N}-]+)+/u];
 // Words compared without accents, case or extra spaces: OCR in English reads "Nguyễn" as "Nguyen".
 const plain = (text) => String(text).normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordIn = (phrase) => new RegExp(`(?<![\\p{L}\\p{N}])${plain(phrase).split(' ').map(escape).join('\\s*')}(?![\\p{L}\\p{N}])`, 'u');
-// The day in the forms a page writes it, in English and in Vietnamese.
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-function dateForms(date) {
-  const [y, m, d] = date.split('-').map(Number);
-  const mon = MONTHS[m - 1];
-  const two = (n) => String(n).padStart(2, '0');
-  const sep = '\\s?[-/.]\\s?';
-  return [
-    new RegExp(`(?<!\\d)${y}${sep}0?${m}${sep}0?${d}(?!\\d)`),
-    new RegExp(`(?<!\\d)0?${d}${sep}0?${m}${sep}(${y}|${two(y % 100)})(?!\\d)`),
-    new RegExp(`(?<!\\d)0?${m}${sep}0?${d}${sep}(${y}|${two(y % 100)})(?!\\d)`),
-    new RegExp(`\\b${mon}[a-z]*\\.?\\s0?${d}(?!\\d)`, 'i'),
-    new RegExp(`(?<!\\d)0?${d}\\s${mon}[a-z]*\\b`, 'i'),
-    new RegExp(`(?<!\\d)0?${d}\\s(thg|thang|tháng)\\s0?${m}(?!\\d)`, 'i'),
-  ];
-}
-
-// The kinds of thing found in what OCR read, never the words themselves.
-export function findPersonal(text, { forbid = [], date = null, name = null } = {}) {
+// The kinds of thing found in what OCR read, never the words themselves: an API key's start, and
+// a word of the owner's own. Nothing else fails a clip (the owner, 2026-11-27).
+export function findPersonal(text, { forbid = [] } = {}) {
   const found = new Set();
   const flat = plain(text);
-  if (EMAILS.some((re) => re.test(text))) found.add('an email');
   if (KEY_STARTS.some((re) => re.test(text))) found.add('a key prefix');
   if (forbid.some((word) => wordIn(word).test(flat))) found.add('a forbidden word');
-  if (name && wordIn(name.split('-').slice(0, 2).join(' ')).test(flat.replace(/[-_]/g, ' '))) found.add("the key's name");
-  if (date && dateForms(date).some((re) => re.test(flat))) found.add("the recording's date");
   return [...found];
 }
 
@@ -344,7 +326,7 @@ export function readPictures(folder) {
 // Returns where something was found and of which kind, never what. A picture the OCR gave no
 // words for, not even none, was not read: the clip fails rather than pass it as clean. `read`
 // is the OCR (readPictures), given for the tests.
-export function readBack(mp4, jpg, { ffmpeg, forbid = [], date = null, name = null, read = readPictures }) {
+export function readBack(mp4, jpg, { ffmpeg, forbid = [], read = readPictures }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-ocr-'));
   try {
     const decode = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', mp4, '-fps_mode', 'passthrough', path.join(dir, 'f%06d.png')], { encoding: 'utf8' });
@@ -367,7 +349,7 @@ export function readBack(mp4, jpg, { ffmpeg, forbid = [], date = null, name = nu
     if (unread.length) throw new Error(`The OCR check did not read ${unread.length} of ${seen.size} pictures: the clip is not kept unread.`);
     const findings = [];
     for (const file of names) {
-      const kinds = findPersonal(words.get(sameAs.get(file) || file), { forbid, date, name });
+      const kinds = findPersonal(words.get(sameAs.get(file) || file), { forbid });
       const frame = /^f(\d+)\.png$/.exec(file);
       for (const kind of kinds) findings.push({ at: frame ? Number(((Number(frame[1]) - 1) / fps).toFixed(2)) : null, kind });
     }
@@ -377,8 +359,8 @@ export function readBack(mp4, jpg, { ffmpeg, forbid = [], date = null, name = nu
   }
 }
 
-// What the OCR check found, said without what it read: "an email at 2.4 s (and 11 frames
-// more), a key prefix in the poster".
+// What the OCR check found, said without what it read: "a key prefix at 2.4 s (and 11 frames
+// more) and in the poster".
 export function sayFindings(findings) {
   const byKind = new Map();
   for (const f of findings) byKind.set(f.kind, [...(byKind.get(f.kind) || []), f.at]);
@@ -391,27 +373,23 @@ export function sayFindings(findings) {
     .join(', ');
 }
 
-// Why a clip that the OCR check failed is not kept, said by kind and time. The key's name and
-// the day are not anything the owner shows: when either is read, the site itself writes it
-// sharp somewhere the blur does not reach (its list of keys, a notice), and that is said too.
+// Why a clip that the OCR check failed is not kept, said by kind and time. A key read there was
+// shown sharp somewhere the blur does not reach, and that is said too: the place needs a selector
+// of its own in BASE_BLUR.
 export function whyNotKept(findings) {
-  const kinds = new Set(findings.map((f) => f.kind));
-  const own = kinds.has("the key's name") || kinds.has("the recording's date")
-    ? " The key's name and the day are not yours to hide: the site itself shows them sharp, in a place the blur does not reach (its list of keys, or a notice), and that place needs a selector of its own."
-    : '';
-  return `the clip is not kept: the check of every frame found ${sayFindings(findings)}.${own}`;
+  const key = findings.some((f) => f.kind === 'a key prefix') ? ' An API key shows sharp there, somewhere the blur does not reach: that place needs a selector of its own.' : '';
+  return `the clip is not kept: the check of every frame found ${sayFindings(findings)}.${key}`;
 }
 
-// A picture with a made-up key and email on it, drawn by Chrome as a page draws them: the OCR
-// check must find both, or it would pass every clip unread.
+// A picture with a made-up key on it, drawn by Chrome as a page draws one: the OCR check must
+// find it, or it would pass every clip unread.
 export async function ocrWorks(context) {
   const page = await context.newPage();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-ocr-'));
   try {
-    await page.setContent('<!doctype html><body style="margin:40px;background:#fff;color:#222;font:14px Arial,sans-serif"><p>Key: sk-or-v1-0123abcd4567</p><p>Signed in as test.person@example.com</p></body>');
+    await page.setContent('<!doctype html><body style="margin:40px;background:#fff;color:#222;font:14px Arial,sans-serif"><p>Key: sk-or-v1-0123abcd4567</p></body>');
     await page.screenshot({ path: path.join(dir, 'probe.png') });
-    const kinds = findPersonal(readPictures(dir).get('probe.png') || '');
-    return kinds.includes('an email') && kinds.includes('a key prefix');
+    return findPersonal(readPictures(dir).get('probe.png') || '').includes('a key prefix');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     await page.close().catch(() => {});
@@ -932,7 +910,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     // The day in the file's own metadata, never on screen.
     const stamp = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', paced, '-map', '0', '-c', 'copy', '-metadata', `creation_time=${date}T00:00:00Z`, '-movflags', '+faststart', clip], { encoding: 'utf8' });
     if (stamp.status !== 0) throw new Error(`ffmpeg could not date the clip: ${String(stamp.stderr).slice(-300)}`);
-    const checked = readBack(clip, still, { ffmpeg, forbid, date, name });
+    const checked = readBack(clip, still, { ffmpeg, forbid });
     if (checked.findings.length) {
       result.findings = checked.findings;
       result.why = whyNotKept(checked.findings);
@@ -1060,7 +1038,7 @@ async function main() {
   console.log(`Recording the key clips for ${labels.join(', ')}.`);
   console.log(`Sign in first with npm run keys:signin, if you have not: it opens an ordinary Chrome on the recording's profile, where Google lets you sign in; the recording's own window is one a script runs, and Google refuses it.`);
   console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName(date)}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
-  console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')})${forbid.length ? `, with ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}.`);
+  console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
 
   let context = null;
   try {
@@ -1080,7 +1058,7 @@ async function main() {
   const results = [];
   try {
     if (!(await ocrWorks(context))) {
-      console.error('The OCR check could not read a test picture of a made-up key and email, so it would pass a clip unread: nothing is recorded.');
+      console.error('The OCR check could not read a test picture of a made-up key, so it would pass a clip unread: nothing is recorded.');
       process.exitCode = 1;
       return;
     }

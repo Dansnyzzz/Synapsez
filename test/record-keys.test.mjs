@@ -115,28 +115,26 @@ section('which providers: the five, and nothing else');
   check('fifteen questions in a row leave no listener behind, and a closed input answers skip', !!term && answers.length === 15 && answers[14] === 'answer 14' && last === 'skip' && !warned.includes('MaxListenersExceededWarning') && term.listeners() <= 2, JSON.stringify({ answers: answers.length, last, warned, listeners: term?.listeners?.() }));
 }
 
-section('what may not be read in a kept frame');
+section('what may not be read in a kept frame: an API key, and words of the owner\'s own');
 {
-  const date = '2026-11-27';
-  const name = R.keyName(date);
-  const kinds = (text, extra = {}) => R.findPersonal(text, { date, name, ...extra }).sort().join(' | ');
+  const kinds = (text, extra = {}) => R.findPersonal(text, extra).sort().join(' | ');
   // What Windows OCR made of Chrome's text, measured 2026-11-26 (see the recorder).
   const keys = ['sk-or-vl -3f9a0c2d7e', 'rc live K3YOabcdEFGH', 'AlzaSyD3xampleKey00', 'Sk-orca-AbCd1234', 'coa_Zx81 QwErTy', 'AQ.Ab8RN6exampleKey', 'sk-ant-api03-xyzw', 'sk-or-v1-9b2c,.e41d', 'rc_live_K3Y0'];
   check('a key start with four of its characters after it, as OCR reads it', keys.every((k) => kinds(k) === 'a key prefix'), keys.filter((k) => kinds(k) !== 'a key prefix').join(' · '));
   const words = ['Create key', 'API keys', 'CoArena', 'risk-free', 'desk-top', 'sk-or', 'Ask-me', 'coa', 'AIza', 'Copy', 'by @lan', '2026', 'Nov 2', 'guide'];
   check('  and none in a page\'s own words', words.every((w) => kinds(w) === ''), words.filter((w) => kinds(w)).map((w) => `${w}: ${kinds(w)}`).join(' · '));
-  const mails = ['Ian.nguyen@example.com', 'owner+test@mailexample.org', 'lan @ example.com', 'x.y@host'];
-  check('an email, as OCR reads it', mails.every((m) => kinds(m) === 'an email'), mails.map((m) => `${m}: ${kinds(m)}`).join(' · '));
+  // The owner, 2026-11-27: only the API key is hidden; an email, a name, the key's name or a
+  // date on screen no longer fails a clip.
+  const shown = ['Ian.nguyen@example.com', 'owner+test@mailexample.org', 'lan @ example.com', 'ephapse-guide', 'ephapse-guide-2026-11-27', '2026-11-27', 'Nov 27, 2026', '27 thg 11, 2026', 'Signed in as Nguyen Thi Lan'];
+  check('an email, a name, the key\'s name or a date does not fail a clip', shown.every((m) => kinds(m) === ''), shown.filter((m) => kinds(m)).map((m) => `${m}: ${kinds(m)}`).join(' · '));
   check("the owner's own words, without accents, case or spacing, and only whole", kinds('Signed in as NGUYEN  THI LAN', { forbid: ['Nguyễn Thị Lan'] }) === 'a forbidden word' && kinds('Pricing plans', { forbid: ['Lan'] }) === '' && kinds('Lan', { forbid: ['lan'] }) === 'a forbidden word');
-  check("the key's name and the day, in the forms a page writes them", kinds('ephapse-guide-2026-11-27') === "the key's name | the recording's date" && kinds('ephapse guide') === "the key's name" && ['2026-11-27', '27/11/2026', '11/27/2026', 'Nov 27, 2026', 'Created 27 Nov', '27 thg 11, 2026'].every((d) => kinds(d) === "the recording's date") && kinds('Nov 28, 2026') === '' && kinds('2026-11-2') === '');
-  // When the key's name or the day fails a clip, the site itself shows it sharp where the blur does
-  // not reach, and the owner is told so.
-  const why = (findings) => (typeof R.whyNotKept === 'function' ? R.whyNotKept(findings) : '');
-  const named = why([{ at: 3.2, kind: "the key's name" }, { at: 3.2, kind: "the recording's date" }]);
-  const mailed = why([{ at: 1, kind: 'an email' }]);
-  check("a clip failed by the key's name or the day says the site itself shows it sharp, where nothing blurs it", /^the clip is not kept: the check of every frame found the key's name at 3\.2 s, the recording's date at 3\.2 s\. /.test(named) && /the site itself shows/.test(named) && /^the clip is not kept: the check of every frame found an email at 1\.0 s\.$/.test(mailed), `${named} · ${mailed}`);
-  const said = R.sayFindings([{ at: 2.43, kind: 'an email' }, { at: 2.5, kind: 'an email' }, { at: 3, kind: 'an email' }, { at: null, kind: 'a key prefix' }, { at: 1, kind: 'a key prefix' }]);
-  check('what was found is said by kind and time, nothing of what was read', said === 'an email at 2.4 s (and 2 frames more), a key prefix at 1.0 s and in the poster', said);
+  // A key that fails a clip shows sharp where the blur does not reach: the owner is told so.
+  const why = (findings) => R.whyNotKept(findings);
+  const keyed = why([{ at: 3.2, kind: 'a key prefix' }]);
+  const worded = why([{ at: 1, kind: 'a forbidden word' }]);
+  check('a clip failed by an API key says it shows where the blur does not reach; one failed by a word of yours says only that', /^the clip is not kept: the check of every frame found a key prefix at 3\.2 s\. An API key shows sharp there/.test(keyed) && worded === 'the clip is not kept: the check of every frame found a forbidden word at 1.0 s.', `${keyed} · ${worded}`);
+  const said = R.sayFindings([{ at: 2.43, kind: 'a key prefix' }, { at: 2.5, kind: 'a key prefix' }, { at: 3, kind: 'a key prefix' }, { at: null, kind: 'a forbidden word' }, { at: 1, kind: 'a forbidden word' }]);
+  check('what was found is said by kind and time, nothing of what was read', said === 'a key prefix at 2.4 s (and 2 frames more), a forbidden word at 1.0 s and in the poster', said);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'record-keys-test-'));
   try {
     const file = path.join(dir, 'forbid.txt');
@@ -578,7 +576,7 @@ $('no').onclick = () => $('c').close();
       else {
         {
           const { context } = await site({});
-          check(`the OCR check reads a made-up key and email off a page Chrome drew (Windows OCR: ${ocr.languages.join(', ')})`, await R.ocrWorks(context));
+          check(`the OCR check reads a made-up key off a page Chrome drew (Windows OCR: ${ocr.languages.join(', ')})`, await R.ocrWorks(context));
           await context.close();
         }
 
@@ -709,7 +707,7 @@ $('no').onclick = () => $('c').close();
         const kinds = new Set(result2.findings.map((f) => f.kind));
         console.log(`  leaking run: ${result2.why}`);
         check('a step not found by itself is asked of the owner, in those words, and the recording carries on with them', t2.asked.length === 1 && t2.asked[0] === 'Could not find "Make a key" on Fixture\'s page by itself. Do it in the window: press "Make a key", then come back here and press Enter (or type skip and press Enter to leave Fixture out).' && leak.state.made.length === 1, JSON.stringify(t2.asked));
-        check('a sharp key, an email and a forbidden word in the clip: it fails, saying the kinds and when', result2.kept === false && ['an email', 'a key prefix', 'a forbidden word', "the key's name", "the recording's date"].every((k) => kinds.has(k)) && /^the clip is not kept: the check of every frame found .*an email at \d+\.\d s/.test(result2.why), result2.why);
+        check('a sharp key and a word of yours in the clip: it fails, saying the kinds and when; the email beside them does not count', result2.kept === false && ['a key prefix', 'a forbidden word'].every((k) => kinds.has(k)) && kinds.size === 2 && /^the clip is not kept: the check of every frame found .*a key prefix at \d+\.\d s/.test(result2.why), result2.why);
         check('  nothing is kept: no clip, no poster, no clips.json', !fs.existsSync(out2) || fs.readdirSync(out2).length === 0, fs.existsSync(out2) ? fs.readdirSync(out2).join(' ') : 'no folder');
         check('  what it found holds a time and a kind only, and nothing it read was printed', result2.findings.every((f) => JSON.stringify(Object.keys(f)) === '["at","kind"]') && secretsIn(t2, leak.state).length === 0, JSON.stringify(secretsIn(t2, leak.state)));
         check('  and its key was deleted all the same', !leak.state.keys.some((k) => k.name === name) && result2.key === 'deleted');
