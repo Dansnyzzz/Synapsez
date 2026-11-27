@@ -1096,6 +1096,15 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
 
 // ── the run ──────────────────────────────────────────────────────────
 
+// Chrome's SingletonLock (outside Windows) points at "<host>-<pid>", the host's name dashes and
+// all: the two, or null for anything else.
+export function lockHolder(link) {
+  const text = String(link);
+  const at = text.lastIndexOf('-');
+  const pid = Number(text.slice(at + 1));
+  return at > 0 && Number.isInteger(pid) && pid > 0 ? { host: text.slice(0, at), pid } : null;
+}
+
 // Whether a Chrome has the profile open now, from Chrome's own lock and nothing else of the
 // profile's: on Windows its `lockfile` cannot be opened for writing while a Chrome holds it
 // (measured 2026-11-27: EBUSY; the file is gone once Chrome closes, and a second Chrome on the
@@ -1111,10 +1120,17 @@ export function profileInUse(dir = PROFILE) {
       return ['EBUSY', 'EPERM', 'EACCES'].includes(err.code);
     }
   }
+  let link;
   try {
-    const [host, pid] = fs.readlinkSync(path.join(dir, 'SingletonLock')).split(/-(?=d+$)/);
-    if (host !== os.hostname()) return true;
-    process.kill(Number(pid), 0);
+    link = fs.readlinkSync(path.join(dir, 'SingletonLock'));
+  } catch {
+    return false;
+  }
+  // A lock it cannot read, or another machine's (a synced folder), is taken as held.
+  const holder = lockHolder(link);
+  if (!holder || holder.host !== os.hostname()) return true;
+  try {
+    process.kill(holder.pid, 0);
     return true;
   } catch (err) {
     return err.code === 'EPERM';

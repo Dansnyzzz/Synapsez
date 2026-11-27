@@ -103,6 +103,10 @@ section('which providers: the five, and nothing else');
   const reads = source.match(/navigator\.clipboard|clipboard-read|\.(textContent|innerText|innerHTML|outerHTML|inputValue|allTextContents|allInnerTexts|textContents)\b|\.cookies\(|storageState|localStorage|sessionStorage|indexedDB|\bfetch\(|https?\.request|\.value\b/g) || [];
   check('the recorder reads no clipboard, no text of a field, no cookie or storage, and calls nothing', reads.length === 0, reads.join(' '));
   check('  the key is named ephapse-guide, with no date (owner, 2026-11-27); the day is the one on this machine, for clips.json', R.KEY_NAME === 'ephapse-guide' && R.keyName() === 'ephapse-guide' && R.today(new Date(2026, 0, 5)) === '2026-01-05', `${R.KEY_NAME} ${R.keyName?.()}`);
+  // Outside Windows, Chrome's SingletonLock points at "<host>-<pid>", and a host's name may hold
+  // dashes of its own.
+  const holder = (link) => JSON.stringify(typeof R.lockHolder === 'function' ? R.lockHolder(link) : 'no lockHolder');
+  check("the profile's lock outside Windows: its host and process read from the link, a dashed host too", holder('studio-mac-12345') === '{"host":"studio-mac","pid":12345}' && holder('box-7') === '{"host":"box","pid":7}' && holder('nonsense') === 'null', `${holder('studio-mac-12345')} ${holder('nonsense')}`);
   check('  .recordings/ is kept out of git', /^\.recordings\/$/m.test(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')));
 }
 
