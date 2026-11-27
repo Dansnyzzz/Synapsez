@@ -24,8 +24,16 @@
 //     every selector and rectangle, then a personal startCapture): what shows an API key is
 //     blurred by name (BASE_BLUR: the new key wherever it is shown, the keys list's masked
 //     hints), a fixed box where a site gives no handle, and no frame reaches the disk until the
-//     page has said its cover held while it was drawn. The frames wait in a temporary folder that is deleted
-//     at the end, on a throw too. A recording whose check() fails is not encoded.
+//     page has said its cover held while it was drawn. The frames wait in a temporary folder
+//     that is deleted at the end, on a throw too. A recording whose check() fails is not
+//     encoded.
+//   - By default the recorder walks each provider's steps itself (OpenRouter's required
+//     Expiration and Credit limit included) and asks the owner only for what it cannot do or
+//     find. With --by-hand it records while the owner makes the key, each press of theirs a
+//     moment of the clip, and keeps and deletes as it always does.
+//   - Its questions are printed whole, each saying whether it needs a hand in the window or
+//     only Enter, and its answers may come through a pipe: the controller can run it while the
+//     owner only signs in. Each step and outcome is said as it happens.
 //   - The clip and its poster are then read back, every frame, by OCR. An API key's start with
 //     four more of its characters (sk-, rc_live_, coa_, AIza, AQ.), or a word of the owner's own
 //     (.recordings/forbid.txt, one a line, optional, never printed), anywhere in them, and
@@ -781,7 +789,7 @@ const STEPS = {
     const box = await target.boundingBox();
     if (box) await glide(walk, { x: box.x + Math.min(box.width / 2, 40), y: box.y + box.height / 2 });
     await target.click();
-    // A name the site filled in is replaced; the box is blurred, so none of it shows.
+    // A name the site filled in is replaced.
     await target.fill('');
     walk.rec.mark('type');
     await walk.page.keyboard.type(walk.name, { delay: 45 });
