@@ -3858,8 +3858,10 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
  * The user docs (plan 2026-11-23-providers-clips-docs-guests, Task 6): static pages at /docs/,
  * Vietnamese first and English after it (#en), for people deciding whether and how to use
  * Ephapse. Held the way the old guide's facts were: what a page says of a limit or a feature is
- * read here from the code that makes it true, in both languages; the key steps are the guide's
- * own strings; and a key page shows a clip only while that provider's facts carry one, so the
+ * read here from the code that makes it true, in both languages; the key steps and the labels are
+ * the app's own strings; a provider's own figures (OpenRouter's 50 and 1,000 a day, 10 USD) are
+ * held only to this test's copy of its documentation as read on the day the page gives, since no
+ * code states them; and a key page shows a clip only while that provider's facts carry one, so the
  * commit that records Runcrate's or CoArena's clip changes the facts and this says which page
  * to give it to. Guests and paid plans are not described yet: they ship later, and a page must
  * not promise what does not ship.
@@ -3911,6 +3913,19 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
   check('every docs page is there and no other: the quick start, a key page per provider Settings offers, one per feature, plans, privacy and the FAQ', JSON.stringify(htmlPages) === JSON.stringify([...PAGES].sort()), `${htmlPages.join(' ')} vs ${[...PAGES].sort().join(' ')}`);
   check('  beside them only their stylesheet, which fetches nothing', JSON.stringify(files.filter((f) => !f.endsWith('.html'))) === '["docs.css"]' && !/@import|@font-face|url\(/i.test(has('public/docs/docs.css') ? read('public/docs/docs.css') : '@import'), files.join(' '));
   check('  and no page or word for Kilo, which was dropped', !files.some((f) => /kilo/i.test(f)) && PAGES.every((p) => !/\bkilo\b/i.test(words(page(p)))));
+
+  // Review fix 5: the comment at the head of each page says what holds its words, and no more than that.
+  {
+    const HEAD = [
+      "<!-- Ephapse's user docs (1.36.0): static, script-free, Vietnamese first and English after it",
+      '       (#en), as privacy.html is. test/features.test.mjs ("the user docs") holds what it says: a',
+      "       limit or a feature to the code that makes it true, the app's own words to the strings they",
+      "       are copied from, and a provider's own figures to its documentation as read on the day the",
+      '       page gives. Change any of them and that test says which page. -->',
+    ].join('\n');
+    const wrongHead = PAGES.filter((p) => !page(p).replace(/\r\n/g, '\n').includes(HEAD) || /Every claim on it is pinned to the code/.test(page(p)));
+    check('every page\'s head comment says what holds its words: the code, the app\'s strings, or a provider\'s dated documentation', wrongHead.length === 0, wrongHead.join(' '));
+  }
 
   // ── the frame of every page ──
   const frame = PAGES.flatMap((p) => {
