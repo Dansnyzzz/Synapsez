@@ -529,7 +529,30 @@ section('the deployed app answers');
   check('  each page under the page policy the rest of the site has', !!docsHome.csp && docsHome.csp === csp, docsHome.csp || 'none');
   const conf = json('vercel.json');
   const staticRule = (conf.headers || []).find((h) => h.source === '/((?!api/).*)');
-  const reachesDocs = (conf.rewrites || []).filter((r) => new RegExp(`^${r.source.replace(/:[a-z]+/g, '[^/]+').replace(/\(\.\*\)/g, '(.*)')}$`).test('/docs/keys/openrouter.html'));
+  // A rewrite's source as a pattern: whether it takes `path`, or null when it cannot be read (never a throw).
+  // Vercel's named forms first: `/:x*` is any number of segments, none included (so `/docs/:path*` takes
+  // `/docs`); `:x*` elsewhere any text; `:x` one segment. Mapping `:x` alone left `[^/]+*`, "Nothing to repeat".
+  const takes = (source, path) => {
+    try {
+      const pattern = source
+        .replace(/\/:[A-Za-z_]\w*\*/g, '(?:/.*)?')
+        .replace(/:[A-Za-z_]\w*\*/g, '.*')
+        .replace(/:[A-Za-z_]\w*/g, '[^/]+');
+      return new RegExp(`^${pattern}$`).test(path);
+    } catch {
+      return null;
+    }
+  };
+  // Probes, in this test's own data: Vercel's `:name*` form, a plain `:name`, and the regex form vercel.json uses.
+  const probes = [
+    takes('/docs/:path*', '/docs/keys/openrouter.html') === true,
+    takes('/docs/:path*', '/docs') === true,
+    takes('/assets/scenes/:file', '/assets/scenes/a.png') === true,
+    takes('/assets/scenes/:file', '/docs/keys/openrouter.html') === false,
+    takes('/api/((?!finance-sin1$).*)', '/api/bootstrap') === true,
+  ];
+  check('  a rewrite in any of Vercel\'s forms is read, so a new one fails a check rather than the suite', probes.every(Boolean), probes.map((ok) => (ok ? '✓' : '✗')).join(''));
+  const reachesDocs = (conf.rewrites || []).filter((r) => takes(r.source, '/docs/keys/openrouter.html') !== false);
   check('on Vercel no rewrite takes a docs address, and the CDN\'s header rule covers it', reachesDocs.length === 0 && !!staticRule && new RegExp(`^${staticRule.source}$`).test('/docs/keys/openrouter.html'), reachesDocs.map((r) => r.source).join(' '));
 
   server.close();
