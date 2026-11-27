@@ -97,7 +97,10 @@ export const BASE_BLUR = [
 // (Google's and OrcaRouter's pages follow the account's language). A step goes on by itself
 // only when exactly one thing on screen matches; otherwise, or when nothing does, the owner is
 // asked to do it in the window, and the recording carries on with them.
-const CREATE_KEY = /^\s*[+＋]?\s*(create|new|add|generate)( a)?( new)?( (api|secret))? key\s*$|^\s*[+＋]?\s*tạo (khóa|khoá|key)( api| mới)?\s*$/i;
+// A create control's words wherever they sit in a short name: "+ New key", "Create API key", an
+// icon's own name before them ("plus New key"), a shortcut after ("New key N"). A sentence that
+// only mentions them ("Learn how to create a new key…") is longer than any button's name.
+const CREATE_KEY = /^(?=.{0,32}$)(?:.*[^\p{L}])?(create|new|add|generate)( a)?( new)?( (api|secret))? key(?!\p{L})|^(?=.{0,32}$)(?:.*[^\p{L}])?tạo (khóa|khoá|key)(?!\p{L})/iu;
 const CONFIRM = /^\s*(create|generate|save|tạo|lưu)( (api |secret )?key| khóa| khoá)?\s*$/i;
 const COPY = /^\s*(copy|sao chép)( (api |secret )?key| khóa| khoá| to clipboard)?\s*$/i;
 const NAME = /name|tên|label|nhãn/i;
@@ -111,6 +114,8 @@ const role = (kind) => (name) => (scope) => scope.getByRole(kind, name ? { name 
 const button = role('button');
 const link = role('link');
 const tab = role('tab');
+// A control a person presses: a button, or a link drawn as one.
+const control = (name) => (scope) => scope.getByRole('button', { name }).or(scope.getByRole('link', { name }));
 const textbox = role('textbox');
 const dialogs = (page) => page.locator('dialog[open], [role=dialog], [role=alertdialog]').filter({ visible: true }).last();
 const inDialog = (find) => (page) => find(dialogs(page));
@@ -134,7 +139,7 @@ export function stopLimitRequests(say) {
 // are unconfirmed until the owner's run, which is why a step not found is asked of the owner.
 export const keySteps = ({ before = [], options = null } = {}) => [
   ...before,
-  { do: 'press', name: 'Create key', find: [button(CREATE_KEY)], opens: 'dialog' },
+  { do: 'press', name: 'Create key', find: [control(CREATE_KEY)], opens: 'dialog' },
   // Typed only into a box that says it is for the name, by its label, placeholder or own name:
   // "the one box of whatever dialog opened" could be a confirmation, or a search.
   { do: 'type', name: "the key's name", find: [inDialog(textbox(NAME)), inDialog((scope) => scope.getByPlaceholder(NAME)), inDialog((scope) => scope.locator(':is(input:not([type]), input[type="text" i], textarea):is([name*="name" i], [id*="name" i])'))] },
@@ -147,8 +152,12 @@ export const PROVIDERS = {
     id: 'openrouter',
     label: 'OpenRouter',
     keysPage: 'https://openrouter.ai/settings/keys',
-    ready: [button(CREATE_KEY)],
-    readyName: 'Create key',
+    // Where that takes a signed-in owner (their screenshot, 2026-11-27: "Keys | Settings |
+    // OpenRouter", a "+ New key" button and a left menu with "Keys"). The guide's form is kept:
+    // it finds the workspace, whatever its name.
+    alsoAt: ['https://openrouter.ai/workspaces/default/keys'],
+    ready: [control(CREATE_KEY)],
+    readyName: 'New key',
     blur: BASE_BLUR,
     rects: [],
     steps: keySteps({
@@ -172,7 +181,7 @@ export const PROVIDERS = {
     id: 'google',
     label: 'Google AI Studio',
     keysPage: 'https://aistudio.google.com/apikey',
-    ready: [button(CREATE_KEY)],
+    ready: [control(CREATE_KEY)],
     readyName: 'Create API key',
     blur: BASE_BLUR,
     rects: [],
@@ -200,7 +209,7 @@ export const PROVIDERS = {
     label: 'CoArena',
     keysPage: 'https://coarena.ai/account/api',
     // Its create button only: an "Accept" could be a cookie banner's, on a page signed out.
-    ready: [button(CREATE_KEY)],
+    ready: [control(CREATE_KEY)],
     readyName: 'Create key',
     blur: BASE_BLUR,
     rects: [],
@@ -741,7 +750,7 @@ async function showList(walk) {
     await nav.click();
     await page.waitForTimeout(1500);
   }
-  if (!(await resolve(page, { find: provider.listed || [button(CREATE_KEY)] }, { ms: walk.readyMs ?? 15000, any: true }))) return false;
+  if (!(await resolve(page, { find: provider.listed || [control(CREATE_KEY)] }, { ms: walk.readyMs ?? 15000, any: true }))) return false;
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
   return true;
 }

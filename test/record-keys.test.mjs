@@ -65,6 +65,10 @@ section('which providers: the five, and nothing else');
   guide.google = /google: \{ id: 'google', url: '([^']+)'/.exec(fs.readFileSync(path.join(root, 'public/js/onboarding-keys.js'), 'utf8'))?.[1];
   const pages = R.PROVIDER_IDS.map((id) => [id, R.PROVIDERS[id].keysPage.replace(/^https:\/\//, ''), guide[id]]);
   check("each records the keys page the guide sends a person to", pages.every(([, page, want]) => page === want), JSON.stringify(pages));
+  // OpenRouter's /settings/keys takes a signed-in owner to their workspace's keys page (the owner's
+  // screenshot, 2026-11-27: "Keys | Settings | OpenRouter" at /workspaces/default/keys); both
+  // forms are its keys page.
+  check("  OpenRouter's keys page in both its forms: the guide's, and where it takes a signed-in owner", R.PROVIDERS.openrouter.keysPage === 'https://openrouter.ai/settings/keys' && JSON.stringify(R.PROVIDERS.openrouter.alsoAt) === '["https://openrouter.ai/workspaces/default/keys"]', JSON.stringify(R.PROVIDERS.openrouter.alsoAt));
   check('each blurs the shared list and nothing more, and has no box: only what shows an API key (owner, 2026-11-27)', R.PROVIDER_IDS.every((id) => JSON.stringify(R.PROVIDERS[id].blur) === JSON.stringify(R.BASE_BLUR) && (R.PROVIDERS[id].rects || []).length === 0), R.PROVIDER_IDS.filter((id) => JSON.stringify(R.PROVIDERS[id].blur) !== JSON.stringify(R.BASE_BLUR) || (R.PROVIDERS[id].rects || []).length).join(' '));
   check('  its boxes inside the window, and every step named and of a known kind', R.PROVIDER_IDS.every((id) => (R.PROVIDERS[id].rects || []).every((r) => r.x >= 0 && r.y >= 0 && r.x + r.width <= R.SIZE.width && r.y + r.height <= R.SIZE.height) && R.PROVIDERS[id].steps.every((s) => ['press', 'type', 'hand'].includes(s.do) && (s.do === 'hand' ? typeof s.say === 'function' : s.name && s.find.length))));
   check('  each makes one key, and shows the press that copies it, its poster there', R.PROVIDER_IDS.every((id) => R.PROVIDERS[id].steps.filter((s) => s.creates).length === 1 && R.PROVIDERS[id].steps.at(-1).name === 'Copy' && R.PROVIDERS[id].steps.at(-1).poster));
@@ -267,6 +271,28 @@ else {
       const kept = ['logo', 'face', 'acct', 'uname', 'h1', 'create', 'nav', 'kname', 'khint', 'mail', 'words', 'menu', 'mi', 'dt', 'dl', 'i', 'expl', 'exp', 'limit', 'copy', 'line', 'pick'];
       check('blurred: what shows an API key (a masked hint in code or a code font, a read-only key box, a box or element holding a key)', blurred.every((id) => named[id]), blurred.filter((id) => !named[id]).join(' '));
       check('  sharp: the email, the name, the pictures, the account menu, a key\'s name, menus, and every control of the form', kept.every((id) => !named[id]), kept.filter((id) => named[id]).join(' '));
+
+      // A page signed in whose create button reads otherwise than expected is found by its role
+      // and its words before the owner is asked (the owner's screenshot, 2026-11-27: OpenRouter's
+      // keys page has a "+ New key" button and a left menu with "Keys"). Its shapes: words with
+      // a "+", an icon whose own name comes first, a shortcut after, a link rather than a button.
+      const shapes = {
+        plus: '<button>+ New key</button>',
+        icon: '<button><svg aria-label="plus" role="img" width="10" height="10"></svg> New key</button>',
+        shortcut: '<button>New key <kbd>N</kbd></button>',
+        link: '<a href="#new">+ New key</a>',
+        google: '<button>Create API key</button>',
+        vietnamese: '<button>Tạo khóa API</button>',
+      };
+      const createFinds = R.PROVIDERS.openrouter.steps[0].find;
+      const found = {};
+      for (const [shape, markup] of Object.entries(shapes)) {
+        await reader.setContent(`<!doctype html><body><nav><a href="#keys">Keys</a><a href="#credits">Credits</a></nav><h1>API Keys</h1><p><a href="#docs">Learn how to create a new key in our docs</a></p>${markup}</body>`);
+        const ready = (await Promise.all(R.PROVIDERS.openrouter.ready.map((find) => find(reader).filter({ visible: true }).count()))).reduce((a, b) => a + b, 0);
+        const press = (await Promise.all(createFinds.map((find) => find(reader).filter({ visible: true }).count())));
+        found[shape] = { ready, press };
+      }
+      check('a create button in any of its shapes is found by itself: signed in, and pressed, on a page with a "Keys" menu and a sentence about keys', Object.values(found).every((v) => v.ready >= 1 && v.press.some((n) => n === 1)), JSON.stringify(found));
 
       // On a real account a loose match does harm: a cookie banner's "Accept" is not a page
       // signed in, and a box in a dialog is typed into only when it says it is for the name.
