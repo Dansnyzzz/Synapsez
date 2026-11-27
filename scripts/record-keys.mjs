@@ -5,6 +5,8 @@
 //
 //   npm run keys:record                          every provider, in turn
 //   npm run keys:record -- --provider=google     one: openrouter, orcarouter, google, runcrate, coarena
+//   npm run keys:record -- --by-hand             the owner makes each key while it records (may
+//                                                go with --provider=<id>)
 //
 // FFMPEG must name a full ffmpeg build (libx264, drawtext; scripts/clip-pacing.mjs). It runs on
 // Windows, whose own OCR engine reads every kept frame back (scripts/ocr-frames.ps1).
@@ -263,6 +265,7 @@ export async function guardContext(context, provider, say) {
 export function providersFrom(argv, env = process.env) {
   const named = [];
   for (const arg of argv) {
+    if (arg === '--by-hand') continue;
     if (arg.startsWith('--provider=')) named.push(arg.slice('--provider='.length).trim().toLowerCase());
     else if (arg.startsWith('-')) throw new Error(`Unknown option ${arg}. Use --provider=<id>, one of: ${PROVIDER_IDS.join(', ')}.`);
     else throw new Error(`Unknown argument ${arg}. To record one provider: npm run keys:record -- --provider=${arg.toLowerCase()} (npm needs the -- before it). The providers are: ${PROVIDER_IDS.join(', ')}.`);
@@ -278,6 +281,14 @@ export function providersFrom(argv, env = process.env) {
     if (!Object.hasOwn(PROVIDERS, id)) throw new Error(`No provider called ${id || '(nothing)'}. The providers are: ${PROVIDER_IDS.join(', ')}.`);
   }
   return named.length ? [...new Set(named)] : PROVIDER_IDS;
+}
+
+// The run's options: which providers, and whether by hand. `--by-hand` (the owner, 2026-11-27:
+// "why not record while I do it?"): the owner makes each key in the window while it records,
+// and the recorder covers, records, checks, keeps and deletes as it always does. npm keeps the
+// flag, when it comes before its --, as npm_config_by_hand. The automatic run is the default.
+export function runOptions(argv, env = process.env) {
+  return { ids: providersFrom(argv, env), byHand: argv.includes('--by-hand') || env?.npm_config_by_hand === 'true' };
 }
 
 // The day, on this machine's clock: in clips.json and in the MP4's metadata, never on screen.
@@ -661,6 +672,27 @@ async function landed(walk, step) {
   return walk.page.waitForTimeout(900);
 }
 
+// By hand: the owner makes the key in the window while the recording runs, and says when it is
+// done. Each of their presses is a key moment, heard from the page's own pointerdown as a time
+// and a box (numbers only, never words: see HAND), and the camera follows it; the time between
+// presses plays at 4×, as the pacing rules have it. The recorder types nothing and moves
+// nothing. Enter ends it, on the dialog with the new key, blurred: the poster.
+async function ownersHand(walk) {
+  const { provider, name } = walk;
+  // Asked for, so named for Ctrl+C from here on; deleted at the end, as a made key is.
+  made(walk);
+  walk.listening = true;
+  const answer = await walk.ask(`Recording ${provider.label}. Make a key named ${name} in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied.`, { hand: true });
+  walk.listening = false;
+  if (skipped(answer)) throw new Skip(`${provider.label}: left out, as you asked.`);
+  const open = await dialogs(walk.page).boundingBox().catch(() => null);
+  if (open) walk.rec.zoom(open, { fit: true });
+  walk.rec.mark('key', { before: 600, after: 300 });
+  walk.rec.still();
+  await walk.page.waitForTimeout(400);
+  walk.say(`  ${provider.label}: the key made by hand.`);
+}
+
 // One of a form's fields, set as a person would: a choice (a select, or a menu that opens) takes
 // the option `choose` names, else the last, the longest; a number box takes the least it allows
 // (its min, or 1). False when the field cannot be found, or its menu shows nothing to choose.
@@ -945,9 +977,9 @@ const firstLine = (err) => String(err?.message || err).split('\n')[0].trim();
 // passed. `ask` puts a question to the owner and resolves to their answer; `say` prints a line.
 // `size` and `box` are the window and the clip's box (CSS pixels); `readyMs` is how long a
 // keys page has to show it is signed in, `findMs` how long a step looks for what it presses;
-// `inspect`, for the tests, is handed the frames as written, before they are encoded and
-// deleted.
-export async function recordProvider(context, provider, { out = OUT, ffmpeg = findFfmpeg(), date = today(), ask, say = console.log, forbid = [], size = SIZE, box = BOX, readyMs = 15000, findMs = 8000, inspect = null } = {}) {
+// `byHand`: the owner makes the key while it records (ownersHand); `inspect`, for the tests, is
+// handed the frames as written, before they are encoded and deleted.
+export async function recordProvider(context, provider, { out = OUT, ffmpeg = findFfmpeg(), date = today(), ask, say = console.log, forbid = [], size = SIZE, box = BOX, readyMs = 15000, findMs = 8000, byHand = false, inspect = null } = {}) {
   const name = keyName();
   const result = { id: provider.id, kept: false, why: null, findings: [], key: 'none', seconds: 0 };
   const page = await context.newPage();
@@ -993,7 +1025,8 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     walk.rec.begin();
     await page.waitForTimeout(900);
     try {
-      for (const step of provider.steps) await STEPS[step.do](walk, step);
+      if (byHand) await ownersHand(walk);
+      else for (const step of provider.steps) await STEPS[step.do](walk, step);
     } catch (err) {
       if (!(err instanceof Skip)) throw err;
       result.why = err.message.replace(`${provider.label}: `, '');
@@ -1158,8 +1191,9 @@ export function terminal({ input = process.stdin, output = process.stdout } = {}
 
 async function main() {
   let ids;
+  let byHand;
   try {
-    ids = providersFrom(process.argv.slice(2));
+    ({ ids, byHand } = runOptions(process.argv.slice(2)));
   } catch (err) {
     console.error(err.message);
     process.exit(1);
@@ -1178,10 +1212,12 @@ async function main() {
   const forbid = readForbid();
   const date = today();
   const labels = ids.map((id) => PROVIDERS[id].label);
-  console.log(`Recording the key clips for ${labels.join(', ')}.`);
+  console.log(`Recording the key clips for ${labels.join(', ')}${byHand ? ', by hand' : ''}.`);
   console.log(`Sign in first with npm run keys:signin, if you have not: it opens an ordinary Chrome on the recording's profile, where Google lets you sign in; the recording's own window is one a script runs, and Google refuses it.`);
   console.log('Only what shows an API key is blurred (your ruling of 2026-11-27): the new key, and the keys list\'s masked hints. Your email, name and picture stay as they are.');
-  console.log(`Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName()}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
+  console.log(byHand
+    ? `Chrome opens in a window of its own (its profile: .recordings/chrome-profile/), on each provider's keys page in turn, and records while you make the key there yourself, named ${keyName()}: each press of yours is a moment of the clip. Press Enter here when the key is shown and copied. Copy is shown, but nothing reaches your clipboard.`
+    : `Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName()}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
   console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
 
   let context = null;
@@ -1209,7 +1245,7 @@ async function main() {
     for (const id of ids) {
       const provider = PROVIDERS[id];
       console.log(`\n── ${provider.label} ──`);
-      const result = await recordProvider(context, provider, { ffmpeg, date, forbid, ask: prompt.ask });
+      const result = await recordProvider(context, provider, { ffmpeg, date, forbid, byHand, ask: prompt.ask });
       results.push(result);
       console.log(result.kept ? `  ${provider.label}: kept, ${result.seconds.toFixed(1)} s (public/onboarding/keys/${id}.mp4).` : `  ${provider.label}: ${result.why}`);
     }

@@ -56,6 +56,16 @@ section('which providers: the five, and nothing else');
     }
   };
   check('--provider without npm\'s --: taken as meant when valid, refused plainly when not, and when the line says otherwise', viaNpm('google') === '["google"]' && /^No provider called kilo\./.test(viaNpm('kilo')) && /^No provider called \(nothing\)/.test(viaNpm('true')) && /npm_config_provider|--provider=openrouter and --provider=google/.test(viaNpm('google', ['--provider=openrouter'])) && JSON.stringify(R.providersFrom([], {})) === JSON.stringify(R.PROVIDER_IDS), `${viaNpm('google')} · ${viaNpm('kilo')} · ${viaNpm('google', ['--provider=openrouter'])}`);
+  // --by-hand (the owner, 2026-11-27: "why not record while I do it?"), with --provider or alone;
+  // before npm's -- it reaches the script as npm_config_by_hand.
+  const opts = (argv, env = {}) => {
+    try {
+      return JSON.stringify(R.runOptions(argv, env));
+    } catch (err) {
+      return err.message;
+    }
+  };
+  check('--by-hand records by hand, with --provider or for all five; npm\'s own form too; the automatic run stays the default', opts(['--by-hand', '--provider=google']) === '{"ids":["google"],"byHand":true}' && opts(['--by-hand']) === `{"ids":${JSON.stringify(R.PROVIDER_IDS)},"byHand":true}` && opts([], { npm_config_by_hand: 'true' }) === `{"ids":${JSON.stringify(R.PROVIDER_IDS)},"byHand":true}` && opts(['--provider=coarena']) === '{"ids":["coarena"],"byHand":false}' && JSON.stringify(R.providersFrom(['--by-hand'], {})) === JSON.stringify(R.PROVIDER_IDS), `${opts(['--by-hand', '--provider=google'])} · ${opts([], { npm_config_by_hand: 'true' })}`);
   const bare = spawnSync(process.execPath, [path.join(root, 'scripts', 'record-keys.mjs'), 'google'], { cwd: root, encoding: 'utf8', timeout: 60000 });
   const swallowed = spawnSync(process.execPath, [path.join(root, 'scripts', 'record-keys.mjs')], { cwd: root, encoding: 'utf8', timeout: 60000, env: { ...process.env, npm_config_provider: 'kilo' } });
   check('  from the command line too: both stop before anything opens', bare.status === 1 && /Unknown argument google/.test(bare.stderr) && swallowed.status === 1 && /No provider called kilo/.test(swallowed.stderr) && !bare.stdout.trim() && !swallowed.stdout.trim(), `${bare.status}: ${bare.stderr.trim()} · ${swallowed.status}: ${swallowed.stderr.trim()}`);
@@ -875,6 +885,85 @@ $('no').onclick = () => $('c').close();
         check('  nothing is kept: no clip, no poster, no clips.json', !fs.existsSync(out2) || fs.readdirSync(out2).length === 0, fs.existsSync(out2) ? fs.readdirSync(out2).join(' ') : 'no folder');
         check('  what it found holds a time and a kind only, and nothing it read was printed', result2.findings.every((f) => JSON.stringify(Object.keys(f)) === '["at","kind"]') && secretsIn(t2, leak.state).length === 0, JSON.stringify(secretsIn(t2, leak.state)));
         check('  and its key was deleted all the same', !leak.state.keys.some((k) => k.name === name) && result2.key === 'deleted');
+      }
+
+      // ── by hand: the owner makes the key in the window while it records ──
+      // The test stands in for the owner: real presses with the mouse (the page hears each as a
+      // pointerdown), the name typed, the form filled. The recorder itself types nothing and
+      // moves nothing; it covers, records, checks, keeps, and deletes the key strictly.
+      if (can?.h264 && can?.drawtext && ocr.ok) {
+        const out4 = path.join(scratch, 'out4');
+        const hand = await site({ requireForm: true, createDelay: 1500 });
+        const asked4 = [];
+        const said4 = [];
+        let owner = false;
+        let byRecorder = 0;
+        hand.context.on('page', (p) => {
+          for (const [device, names] of [[p.keyboard, ['type', 'press', 'insertText', 'down', 'up']], [p.mouse, ['move', 'click', 'down', 'up', 'dblclick']]]) {
+            for (const nameOf of names) {
+              const real = device[nameOf].bind(device);
+              device[nameOf] = (...args) => {
+                if (!owner) byRecorder += 1;
+                return real(...args);
+              };
+            }
+          }
+        });
+        const seen4 = {};
+        const started = Date.now();
+        const result4 = await R.recordProvider(hand.context, provider({ steps: R.PROVIDERS.openrouter.steps }), {
+          out: out4,
+          ffmpeg,
+          date,
+          say: (line) => said4.push(line),
+          size: WIN,
+          box: WIN,
+          readyMs: 2500,
+          findMs: 4000,
+          byHand: true,
+          ask: async (question) => {
+            asked4.push(question);
+            if (!/^Recording Fixture\./.test(question)) return '';
+            const page = hand.context.pages().at(-1);
+            owner = true;
+            try {
+              const press = async (selector) => {
+                const b = await page.locator(selector).boundingBox();
+                await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 8 });
+                await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+                await page.waitForTimeout(450);
+              };
+              await press('#create');
+              await press('#kn');
+              await page.keyboard.press('Control+A');
+              await page.keyboard.type('ephapse-guide', { delay: 40 });
+              await press('#exp');
+              await page.selectOption('#exp', 'never');
+              await press('#limit');
+              await page.keyboard.type('1', { delay: 40 });
+              await press('#ok');
+              await page.locator('#copy').waitFor({ state: 'visible', timeout: 8000 });
+              await page.waitForTimeout(500);
+              await press('#copy');
+              await page.waitForTimeout(700);
+            } finally {
+              owner = false;
+            }
+            return '';
+          },
+          inspect: async ({ rec }) => {
+            seen4.moments = rec.events.filter((e) => e.kind === 'key' && e.t > 0).length;
+            seen4.raw = (rec.end - rec.t0) / 1000;
+          },
+        });
+        const took = (Date.now() - started) / 1000;
+        await hand.context.close();
+        const files4 = fs.existsSync(out4) ? fs.readdirSync(out4).sort() : [];
+        console.log(`  by hand: ${seen4.raw?.toFixed(1)} s recorded → ${result4.seconds} s; ${seen4.moments} key moments; the whole provider took ${took.toFixed(1)} s; ${result4.why || 'kept'}`);
+        check('by hand: one plain line asks the owner to make the key, and nothing else is asked', asked4.length === 1 && asked4[0] === 'Recording Fixture. Make a key named ephapse-guide in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied.', JSON.stringify(asked4));
+        check("  each of the owner's presses is a moment of the clip, and the recorder types and moves nothing", seen4.moments >= 6 && byRecorder === 0, JSON.stringify({ moments: seen4.moments, byRecorder }));
+        check('  the clip is kept, as an automatic one is', result4.kept === true && JSON.stringify(files4) === '["clips.json","fixture.jpg","fixture.mp4"]' && hand.state.form?.name === 'ephapse-guide', `${result4.why || ''} ${files4.join(' ')}`);
+        check('  and the key is deleted, by the strict rule', result4.key === 'deleted' && !hand.state.keys.some((k) => k.name === 'ephapse-guide') && hand.state.keys.some((k) => k.name === 'my-old-key') && said4.some((l) => /the key named ephapse-guide was deleted/.test(l)), JSON.stringify({ key: result4.key, keys: hand.state.keys.map((k) => k.name) }));
       }
 
       // ── the cover broken: check() fails, nothing is encoded or kept ──
