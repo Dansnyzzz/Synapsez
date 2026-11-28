@@ -290,6 +290,10 @@ export const PROVIDERS = {
     id: 'google',
     label: 'Google AI Studio',
     keysPage: 'https://aistudio.google.com/apikey',
+    // What its page said in the recorder's window, signed in (the owner's screenshot,
+    // 2026-11-27): a toast "Failed to list API keys: permission denied. Please try again.", a
+    // spinner for the list, the create button still there. The Vietnamese forms are unconfirmed.
+    refusal: /failed to list api keys|permission denied|không thể (liệt kê|tải) (các )?khóa api|quyền truy cập bị từ chối|bị từ chối quyền/i,
     ready: [control(CREATE_KEY)],
     readyName: 'Create API key',
     blur: BASE_BLUR,
@@ -1100,6 +1104,12 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     say(`  ${provider.label}: signed in.`);
     if (before === 'unknown') say(`  ${provider.label}: its list of keys could not be read before the run, so a key named ${name} there could not be looked for; going on.`);
     await open(page, provider.keysPage);
+    // A page that refuses keys, in its own words (matched in the page; nothing is read out),
+    // is left out before a key is made or a frame taken. Nothing here works around it.
+    if (provider.refusal && (await resolve(page, { find: [(scope) => scope.getByText(provider.refusal)] }, { ms: 6000, any: true }))) {
+      result.why = `left out: ${provider.label}'s page says it cannot list API keys ("permission denied"), so no key can be made here. Open the same page in the ordinary Chrome of npm run keys:signin: if it works there, ${provider.label} is refusing a window a script runs (this one is not disguised).`;
+      return result;
+    }
     // From the page, so taken as numbers only: a page could send anything.
     await page.exposeFunction('__keysPress', (where) => {
       const box = where && { x: Number(where.x), y: Number(where.y), width: Number(where.width), height: Number(where.height) };

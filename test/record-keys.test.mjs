@@ -450,6 +450,9 @@ else {
       // After a delete, a page that fails to show its list (an error, a sign-in) when asked to.
       if (s.listFailsAfterDelete && s.deletes > 0) return '<!doctype html><title>Error</title><body><h1>Something went wrong</h1></body>';
       if (!s.signedIn) return '<!doctype html><title>Sign in</title><body><h1>Sign in</h1><button>Sign in</button></body>';
+      // As Google AI Studio answered in the recorder's window (the owner's screenshot,
+      // 2026-11-27): signed in, its create button there, a toast, and a spinner for the list.
+      if (s.refuse) return '<!doctype html><title>API keys</title><body><h1>API keys</h1><button>Create API key</button><div role="progressbar" aria-label="Loading"></div><div role="status" style="position:fixed;bottom:20px;left:20px">Failed to list API keys: permission denied. Please try again.</div></body>';
       return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture keys</title></head>
 <body style="margin:0;background:#fff;color:#111;font:16px Arial,sans-serif">
 <header style="position:fixed;left:0;top:0;width:736px;height:56px;background:#1d2433"></header>
@@ -776,6 +779,26 @@ $('no').onclick = () => $('c').close();
         await context.close();
         const left = await framesLeft(before);
         check("a site that will not make a key, by hand: the owner types skip, the provider is left out cleanly, and no key is said to need deleting", got.kept === false && got.why === 'left out, as you asked.' && got.key === 'missing' && said.includes('  Fixture: no key named ephapse-guide is on its list, so there is nothing to delete. If one was made under another name, delete it by hand.') && !said.some((l) => /Delete the key named/.test(l)) && !fs.existsSync(out) && left.length === 0 && !R.pendingKeys().length && asked[0] === 'Recording Fixture. Make a key named ephapse-guide in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied, or type skip and press Enter if the site will not let you make one.', JSON.stringify({ why: got.why, key: got.key, said: said.filter((l) => /key/.test(l)), askedRight: asked[0] === 'Recording Fixture. Make a key named ephapse-guide in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied, or type skip and press Enter if the site will not let you make one.', outWritten: fs.existsSync(out), framesLeft: left, pending: R.pendingKeys() }));
+      }
+
+      {
+        // A page that refuses keys, as Google AI Studio's did in the recorder's window: read as
+        // a refusal, before a key is made or a frame taken, and the provider left out with a
+        // plain line pointing to the same page in keys:signin's ordinary window.
+        const pattern = R.PROVIDERS.google.refusal;
+        const says = (text) => !!pattern && pattern.test(text);
+        check("Google's refusal is known by its words: \"Failed to list API keys\", \"permission denied\", and Vietnamese forms (unconfirmed); not a page's ordinary words", says('Failed to list API keys: permission denied. Please try again.') && says('Permission denied') && says('Không thể liệt kê khóa API') && !says('API keys') && !says('Create API key') && !says('Failed to copy'), String(pattern));
+        for (const byHand of [false, true]) {
+          const { state, context } = await site({ refuse: true });
+          const said = [];
+          const asked = [];
+          const before = temps();
+          const out = path.join(os.tmpdir(), 'record-keys-never');
+          const got = await R.recordProvider(context, provider({ label: 'Google AI Studio', refusal: pattern }), { out, ffmpeg: process.execPath, date, say: (l) => said.push(l), size: WIN, box: WIN, readyMs: 2500, findMs: 2500, byHand, ask: async (q) => (asked.push(q), '') });
+          await context.close();
+          const left = await framesLeft(before);
+          check(`  a page that refuses keys${byHand ? ', by hand' : ''}: left out with a plain line, no key made, nothing asked, kept or left behind`, got.kept === false && /^left out: Google AI Studio's page says it cannot list API keys \("permission denied"\)/.test(got.why || '') && /npm run keys:signin/.test(got.why || '') && state.made.length === 0 && got.key === 'none' && asked.length === 0 && !fs.existsSync(out) && left.length === 0, JSON.stringify({ why: got.why, made: state.made.length, key: got.key, asked, left }));
+        }
       }
 
       // The recorder's own sign-in prompt and its "left out" both point to keys:signin.
