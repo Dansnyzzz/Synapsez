@@ -300,7 +300,9 @@ else {
         <dialog open><h2 id="dt">Your new key</h2><label id="dl" for="i">Name</label><input id="i">
           <label id="expl" for="exp">Expiration</label><select id="exp"><option>No expiration</option></select><input id="limit" type="number" min="1">
           <input id="shown" readonly value="key"><input id="valued" value="sk-or-v1-0123"><code id="dk">sk-or-v1-0123</code>
-          <div id="line"><span id="ds" class="api-key-value">sk-x</span><button id="copy">Copy</button></div><div id="pick" role="combobox">project-1234</div></dialog></body>`);
+          <div id="line"><span id="ds" class="api-key-value">sk-x</span><button id="copy">Copy</button></div><div id="pick" role="combobox">project-1234</div>
+          <button id="cp" class="copy-api-key-button">Copy</button><button id="agent" class="font-mono api-key-agent">Copy for your agent</button>
+          <a id="klink" class="api-key-link" href="#k">Show key</a><div id="rb" role="button" class="secret-reveal">Reveal</div><select id="ksel" class="api-key-scope"><option>All</option></select></dialog></body>`);
       const lists = Object.fromEntries(R.PROVIDER_IDS.map((id) => [id, R.PROVIDERS[id].blur]));
       const bad = await reader.evaluate((all) => Object.entries(all).filter(([, list]) => {
         try {
@@ -314,9 +316,13 @@ else {
       check("every provider's list is valid CSS, alone and as the cover joins it", bad.length === 0, bad.join(' '));
       const named = await reader.evaluate((list) => Object.fromEntries([...document.querySelectorAll('[id]')].map((el) => [el.id, el.matches(list.join(','))])), R.BASE_BLUR);
       const blurred = ['hintcode', 'mono', 'shown', 'valued', 'dk', 'ds'];
-      const kept = ['logo', 'face', 'acct', 'uname', 'h1', 'create', 'nav', 'kname', 'khint', 'mail', 'words', 'menu', 'mi', 'dt', 'dl', 'i', 'expl', 'exp', 'limit', 'copy', 'line', 'pick'];
+      const kept = ['logo', 'face', 'acct', 'uname', 'h1', 'create', 'nav', 'kname', 'khint', 'mail', 'words', 'menu', 'mi', 'dt', 'dl', 'i', 'expl', 'exp', 'limit', 'copy', 'line', 'pick', 'cp', 'agent', 'klink', 'rb', 'ksel'];
       check('blurred: what shows an API key (a masked hint in code or a code font, a read-only key box, a box or element holding a key)', blurred.every((id) => named[id]), blurred.filter((id) => !named[id]).join(' '));
       check('  sharp: the email, the name, the pictures, the account menu, a key\'s name, menus, and every control of the form', kept.every((id) => !named[id]), kept.filter((id) => named[id]).join(' '));
+      // CoArena's live clip (owner, 2026-11-27): its blue "Copy" and "Copy for your agent" were
+      // blurred beside the key box. A control is never blurred by a rule for how a key is shown,
+      // whatever its class or font: a button, a link, a role=button, a select.
+      check('  a control named for a key or drawn in a code font stays sharp: Copy, Copy for your agent, a link, a role=button, a select', ['cp', 'agent', 'klink', 'rb', 'ksel'].every((id) => !named[id]) && named.shown && named.ds, ['cp', 'agent', 'klink', 'rb', 'ksel'].filter((id) => named[id]).join(' '));
 
       {
         // OpenRouter's required fields, found by their visible labels and set by the recorder:
@@ -421,7 +427,7 @@ ${s.leak ? `<div id="leak" style="position:absolute;left:420px;top:290px;width:3
     <label for="limit" style="position:absolute;left:14px;top:150px">Credit limit *</label><input id="limit" type="number" min="1" style="position:absolute;left:120px;top:146px;width:80px;font:15px Arial">
     <label for="reset" style="position:absolute;left:14px;top:186px">Reset</label><select id="reset" style="position:absolute;left:120px;top:182px;font:15px Arial"><option value="never">Never</option><option value="daily">Daily</option><option value="monthly">Monthly</option></select>
     <button id="ok" style="position:absolute;left:14px;top:230px;width:70px;font:15px Arial">Create</button></div>
-  <div id="made" hidden><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Your new key</h2><code id="key" style="position:absolute;left:14px;top:50px;font:bold 13px monospace"></code><button id="copy" style="position:absolute;left:14px;top:230px;width:70px;font:15px Arial">Copy</button></div>
+  <div id="made" hidden><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Your new key</h2><code id="key" style="position:absolute;left:14px;top:50px;font:bold 13px monospace"></code><button id="copy" class="copy-api-key-button" style="position:absolute;left:14px;top:230px;width:70px;font:15px Arial">Copy</button><button id="agent" class="font-mono api-key-agent" style="position:absolute;left:110px;top:230px;font:bold 15px Arial;padding:2px 8px">Copy for your agent</button></div>
 </dialog>
 <dialog id="c"><p>Delete this key?</p><button id="yes">Delete</button> <button id="no">Cancel</button></dialog>
 <script>
@@ -802,6 +808,8 @@ $('no').onclick = () => $('c').close();
             seen.rawDialog = await sharpest(frames.filter((f) => f.t > shownAt + 150).map((f) => f.file), inDialog);
             seen.afterKey = frames.filter((f) => f.t > shownAt + 150).length;
             seen.copied = await page.evaluate(() => window.__copied);
+            const agent = await page.evaluate(() => { const r = document.getElementById('agent').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
+            seen.agent = await sharpest(frames.filter((f) => f.t > shownAt + 150).map((f) => f.file), { agent: device(agent) });
           },
         });
         pipedTerm.close();
@@ -819,6 +827,7 @@ $('no').onclick = () => $('c').close();
         check('every frame written carries the tick, and check() said the cover held', seen.ok === true && seen.count > 20 && seen.ticks.every((n) => n > 0), `${seen.count} frames`);
         check(`the blur covers every element the list names, in every frame written (${seen.places?.length} of them: ${[...new Set(seen.places || [])].join(', ')})`, Object.keys(seen.regions?.page || {}).some((k) => k.startsWith('code#')) && worst(seen.rawPage || {}) < 60 && seen.rawPage['#plain'] >= 120, JSON.stringify(seen.rawPage));
         check("  and the owner's email and name stay sharp in them (only the API key is hidden)", seen.rawOwn?.email >= 100 && seen.rawOwn?.name >= 100, JSON.stringify(seen.rawOwn));
+        check('  and the Copy buttons beside the key, named for it, stay sharp: "Copy for your agent" in every frame after the key shows', seen.agent?.agent >= 100, JSON.stringify(seen.agent));
         check("  and the new key in the dialog, in every frame after it shows", seen.afterKey > 5 && Object.keys(seen.regions.dialog).length >= 1 && worst(seen.rawDialog) < 60, `${seen.afterKey} frames: ${JSON.stringify(seen.rawDialog)}`);
         check('the frames were in a folder of their own, deleted once the clip was made', !!seen.dir && !fs.existsSync(seen.dir), seen.dir);
         if (result.kept) {

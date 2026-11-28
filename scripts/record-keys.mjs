@@ -89,16 +89,22 @@ export const BOX = { width: 736, height: 460 };
 const KEY_TEXT = ['sk-', 'rc_live_', 'coa_', 'AIza', 'AQ.'];
 // An element named for a key, but not a whole section that holds the controls too.
 const LEAF = ':not(:has(button, a, input, select, textarea, [role=button]))';
+// What a person presses or fills is never blurred by a rule for how a key is shown, whatever its
+// class or font: CoArena's blue "Copy" and "Copy for your agent" are named for the key and were
+// blurred beside it (the owner's live clip, 2026-11-27), so a viewer could not see what to press.
+// The key's own box is the one exception, at the top of the list.
+const CONTROL = 'button, a, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=checkbox], [role=switch], [role=combobox], select, input, textarea, label';
+const notControl = `:not(${CONTROL})`;
 export const BASE_BLUR = [
   // The new key, in the box that shows it.
   'input[readonly]', 'textarea[readonly]',
   ...KEY_TEXT.map((start) => `input[value^="${start}"]`),
   // Code and a code font, as a key and a list's masked hint are written.
-  'code', 'pre', 'samp', '[class*="mono" i]', '[style*="monospace" i]',
+  ...['code', 'pre', 'samp', '[class*="mono" i]', '[style*="monospace" i]'].map((how) => `${how}${notControl}`),
   // Named for what it holds.
-  ...['api-key', 'apikey', 'api_key', 'secret'].map((word) => `[class*="${word}" i]${LEAF}`),
+  ...['api-key', 'apikey', 'api_key', 'secret'].map((word) => `[class*="${word}" i]${notControl}${LEAF}`),
   // A key's start in a tip or a label of its own.
-  ...KEY_TEXT.flatMap((start) => [`[title^="${start}"]`, `[aria-label^="${start}"]`]),
+  ...KEY_TEXT.flatMap((start) => [`[title^="${start}"]${notControl}`, `[aria-label^="${start}"]${notControl}`]),
 ];
 
 // ── finding what to press ────────────────────────────────────────────
