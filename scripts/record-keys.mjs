@@ -86,7 +86,7 @@ export const BOX = { width: 736, height: 460 };
 // sharp. A page names no key as one, so a key is found by how it is shown: in a read-only box,
 // in a box, tip or label that starts as a key does, in code or a code font, or in an element
 // named for one. What this misses, the OCR check after it catches, and the clip is not kept.
-const KEY_TEXT = ['sk-', 'rc_live_', 'coa_', 'AIza', 'AQ.'];
+export const KEY_TEXT = ['sk-', 'rc_live_', 'coa_', 'AIza', 'AQ.'];
 // An element named for a key, but not a whole section that holds the controls too.
 const LEAF = ':not(:has(button, a, input, select, textarea, [role=button]))';
 // What a person presses or fills is never blurred by a rule for how a key is shown, whatever its
@@ -105,7 +105,76 @@ export const BASE_BLUR = [
   ...['api-key', 'apikey', 'api_key', 'secret'].map((word) => `[class*="${word}" i]${notControl}${LEAF}`),
   // A key's start in a tip or a label of its own.
   ...KEY_TEXT.flatMap((start) => [`[title^="${start}"]${notControl}`, `[aria-label^="${start}"]${notControl}`]),
+  // A key shown where none of the above can know it, marked by what it holds (markKeys). A
+  // control whose own words are the key is the key, and blurred as one.
+  '[data-clip-key]',
 ];
+
+// A key shown where no selector can know it: a plain <div> with no class and no code font, a text
+// box a script fills (the owner's OrcaRouter run, 2026-11-27: the new key sharp on screen). It is
+// marked by what it holds, in the page: any element whose own text starts as a key does
+// (KEY_TEXT, then a key's character), and any text box whose current value does, gets
+// data-clip-key, which BASE_BLUR names, so the cover blurs it and check() holds it to that as it
+// does any named element. Run before the page's own scripts, on every change to the document
+// (its observer's callback runs before the next paint) and on every animation frame (a value a
+// script sets makes no change to the document; the frame's callbacks run before it paints). The
+// mark is a presence and no more: nothing of the text is kept, shown, sent or handed to the
+// recorder, and nothing leaves the page.
+export const markKeys = ({ starts }) => {
+  const w = /** @type {any} */ (window);
+  if (Object.getOwnPropertyDescriptor(w, '__clipKeyMarks')) return;
+  Object.defineProperty(w, '__clipKeyMarks', { value: true });
+  const quote = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const key = new RegExp(`^\\s*(?:${starts.map(quote).join('|')})[A-Za-z0-9_-]`);
+  const mark = (el) => {
+    if (!el || el.hasAttribute('data-clip-key')) return;
+    // At once into the blur: a filter a page eases in would show the key while it eased.
+    el.style.setProperty('transition', 'none', 'important');
+    el.setAttribute('data-clip-key', '');
+  };
+  const own = (el) => {
+    let text = '';
+    for (const node of el.childNodes) if (node.nodeType === 3) text += node.data;
+    return text;
+  };
+  const look = (el) => {
+    if (el instanceof w.Element && key.test(own(el))) mark(el);
+  };
+  const sweep = (root) => {
+    if (root.nodeType === 3) return look(root.parentElement);
+    if (root.nodeType !== 1 && root.nodeType !== 9) return;
+    if (root.nodeType === 1) look(root);
+    const walker = document.createTreeWalker(root, 4);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) look(node.parentElement);
+  };
+  const boxes = () => {
+    for (const box of document.querySelectorAll('input, textarea')) if (!box.hasAttribute('data-clip-key') && key.test(box.value || '')) mark(box);
+  };
+  const start = () => {
+    sweep(document);
+    boxes();
+    new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'characterData') look(record.target.parentElement);
+        else if (record.type === 'childList') for (const node of record.addedNodes) sweep(node);
+      }
+      boxes();
+    }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['value'] });
+    const each = () => {
+      boxes();
+      w.requestAnimationFrame(each);
+    };
+    w.requestAnimationFrame(each);
+  };
+  if (document.documentElement) start();
+  else {
+    new MutationObserver((_, watch) => {
+      if (!document.documentElement) return;
+      watch.disconnect();
+      start();
+    }).observe(document, { childList: true });
+  }
+};
 
 // ── finding what to press ────────────────────────────────────────────
 //
@@ -998,6 +1067,8 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
   const result = { id: provider.id, kept: false, why: null, findings: [], key: 'none', seconds: 0 };
   const page = await context.newPage();
   await page.addInitScript(NO_CLIPBOARD);
+  // Before the cover and the page's own scripts, in every document: a key marked where it shows.
+  await page.addInitScript(markKeys, { starts: KEY_TEXT });
   const walk = { page, provider, name, ask, say, size, rec: recorder(size, box), readyMs, findMs, mouse: null, made: false, listening: false };
   let capture = null;
   let unguard = null;

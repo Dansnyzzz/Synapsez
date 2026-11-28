@@ -99,7 +99,13 @@ section('which providers: the five, and nothing else');
   check('  and no step presses a button that names limits or an upgrade', co.never.test('Request higher limits') && co.never.test('Upgrade') && co.never.test('Yêu cầu tăng hạn mức') && !co.never.test('Create key'));
 
   // It only drives pages: no clipboard, no key field's text, no cookies or storage, no calls.
-  const source = fs.readFileSync(path.join(root, 'scripts/record-keys.mjs'), 'utf8');
+  const whole = fs.readFileSync(path.join(root, 'scripts/record-keys.mjs'), 'utf8');
+  // The in-page marker (markKeys) reads the page's own text and box values to mark a key where it
+  // shows: in the page, never out of it. The rest of the recorder reads none of that.
+  const markerAt = whole.indexOf('export const markKeys = ');
+  const marker = markerAt >= 0 ? whole.slice(markerAt, whole.indexOf('\n};\n', markerAt) + 4) : '';
+  const source = marker ? whole.replace(marker, '') : whole;
+  check('the in-page marker hands nothing out: no binding, no console, no message, no request, and a mark that holds no text', marker.length > 200 && !/__\w+\(|console\.|postMessage|fetch\(|sendBeacon|XMLHttpRequest/.test(marker) && [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].every((m) => m[1] === "'data-clip-key', ''"), marker ? [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].map((m) => m[1]).join(' | ') : 'no markKeys');
   const reads = source.match(/navigator\.clipboard|clipboard-read|\.(textContent|innerText|innerHTML|outerHTML|inputValue|allTextContents|allInnerTexts|textContents)\b|\.cookies\(|storageState|localStorage|sessionStorage|indexedDB|\bfetch\(|https?\.request|\.value\b/g) || [];
   check('the recorder reads no clipboard, no text of a field, no cookie or storage, and calls nothing', reads.length === 0, reads.join(' '));
   check('  the key is named ephapse-guide, with no date (owner, 2026-11-27); the day is the one on this machine, for clips.json', R.KEY_NAME === 'ephapse-guide' && R.keyName() === 'ephapse-guide' && R.today(new Date(2026, 0, 5)) === '2026-01-05', `${R.KEY_NAME} ${R.keyName?.()}`);
@@ -369,6 +375,35 @@ else {
       }
       check('a create button in any of its shapes is found by itself: signed in, and pressed, on a page with a "Keys" menu and a sentence about keys', Object.values(found).every((v) => v.ready >= 1 && v.press.some((n) => n === 1)), JSON.stringify(found));
 
+      {
+        // A key shown where no selector can know it (the owner's OrcaRouter run, 2026-11-27: the
+        // new key sharp on screen) is marked by what it holds, in the page: an element whose own
+        // text starts as a key does, a text box whose value does, before the frame that would
+        // show it is painted; and the mark is only a mark.
+        const marking = await browser.newPage();
+        if (typeof R.markKeys === 'function') await marking.addInitScript(R.markKeys, { starts: R.KEY_TEXT });
+        await marking.goto(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><body>
+          <div id="plain">sk-or-v1-0123abcd4567</div><p id="hint">rc_live_…ab12</p><p id="sentence">Key: sk-or-v1-0123abcd</p>
+          <button id="copy">Copy</button><button id="keybtn">sk-orca-0123abcd</button><input id="box"><span id="later"></span><input id="box2">
+          <script>setTimeout(() => { document.getElementById('box').value = 'AIzaSyD0123456789'; document.getElementById('later').textContent = 'coa_Zx81QwErTy'; }, 200)</script></body>`)}`);
+        await marking.waitForTimeout(700);
+        const marks = await marking.evaluate(() => Object.fromEntries([...document.querySelectorAll('[id]')].map((el) => [el.id, el.getAttribute('data-clip-key')])));
+        // Set by script, then looked at in the frame's own rAF, after the marker's and before paint.
+        const sameFrame = await marking.evaluate(() => new Promise((done) => {
+          document.getElementById('box2').value = 'sk-ant-0123abcd';
+          const div = document.createElement('div');
+          div.id = 'added';
+          div.textContent = 'rc_live_K3Y0abcdEFGH';
+          document.body.append(div);
+          requestAnimationFrame(() => done([document.getElementById('box2').hasAttribute('data-clip-key'), div.hasAttribute('data-clip-key')]));
+        }));
+        await marking.close();
+        const want = { plain: '', hint: null, sentence: null, copy: null, keybtn: '', box: '', later: '' };
+        check('a key in a plain element or a box filled by script is marked by what it holds; a masked hint, a sentence and a Copy button are not; the mark holds no text', Object.entries(want).every(([id, v]) => marks[id] === v), JSON.stringify(marks));
+        check('  and one set by script is marked before the frame that would show it is painted', JSON.stringify(sameFrame) === '[true,true]', JSON.stringify(sameFrame));
+        check('  the mark is in the shared blur list, so the cover blurs it and check() holds it', R.BASE_BLUR.includes('[data-clip-key]'));
+      }
+
       // On a real account a loose match does harm: a cookie banner's "Accept" is not a page
       // signed in, and a box in a dialog is typed into only when it says it is for the name.
       await reader.setContent('<!doctype html><body><div role="dialog" aria-label="Cookies"><p>We use cookies.</p><button>Accept</button></div></body>');
@@ -418,7 +453,7 @@ else {
 <p id="plain" style="position:absolute;left:300px;top:104px;margin:0;font:bold 18px Arial">Keys for your projects</p>
 <button id="create" style="position:absolute;left:20px;top:146px;font:16px Arial;padding:6px 12px">+ New key</button>
 <table id="rows" style="position:absolute;left:420px;top:140px;border-collapse:collapse;font:bold 15px Arial"></table>
-${s.leak ? `<div id="leak" style="position:absolute;left:420px;top:290px;width:300px;font:bold 17px Arial;line-height:22px">sk-or-v1-LEAKED0000 leak.person@example.com Lan Nguyen</div>` : ''}
+${s.leak ? `<div id="leak" style="position:absolute;left:420px;top:290px;width:300px;font:bold 17px Arial;line-height:22px">Your key is sk-or-v1-LEAKED0000 · leak.person@example.com · Lan Nguyen</div>` : ''}
 <dialog id="d" style="position:fixed;inset:auto;left:20px;top:120px;margin:0;width:380px;height:280px;padding:0;border:1px solid #888;background:#fff;font:15px Arial">
   <div id="form"><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Create API key</h2>
     <label for="kn" style="position:absolute;left:14px;top:48px">Name *</label><input id="kn" value="Default key" style="position:absolute;left:120px;top:44px;width:200px;font:15px Arial">
@@ -427,7 +462,7 @@ ${s.leak ? `<div id="leak" style="position:absolute;left:420px;top:290px;width:3
     <label for="limit" style="position:absolute;left:14px;top:150px">Credit limit *</label><input id="limit" type="number" min="1" style="position:absolute;left:120px;top:146px;width:80px;font:15px Arial">
     <label for="reset" style="position:absolute;left:14px;top:186px">Reset</label><select id="reset" style="position:absolute;left:120px;top:182px;font:15px Arial"><option value="never">Never</option><option value="daily">Daily</option><option value="monthly">Monthly</option></select>
     <button id="ok" style="position:absolute;left:14px;top:230px;width:70px;font:15px Arial">Create</button></div>
-  <div id="made" hidden><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Your new key</h2><code id="key" style="position:absolute;left:14px;top:50px;font:bold 13px monospace"></code><button id="copy" class="copy-api-key-button" style="position:absolute;left:14px;top:230px;width:70px;font:15px Arial">Copy</button><button id="agent" class="font-mono api-key-agent" style="position:absolute;left:110px;top:230px;font:bold 15px Arial;padding:2px 8px">Copy for your agent</button></div>
+  <div id="made" hidden><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Your new key</h2><code id="key" style="position:absolute;left:14px;top:50px;font:bold 13px monospace"></code><div id="plainkey" style="position:absolute;left:14px;top:80px;font:bold 13px Arial"></div><input id="filled" style="position:absolute;left:14px;top:110px;width:330px;font:13px Arial"><button id="copy" class="copy-api-key-button" style="position:absolute;left:14px;top:230px;width:70px;font:15px Arial">Copy</button><button id="agent" class="font-mono api-key-agent" style="position:absolute;left:110px;top:230px;font:bold 15px Arial;padding:2px 8px">Copy for your agent</button></div>
 </dialog>
 <dialog id="c"><p>Delete this key?</p><button id="yes">Delete</button> <button id="no">Cancel</button></dialog>
 <script>
@@ -442,6 +477,9 @@ $('ok').onclick = async () => {
   const res = await fetch('/api/keys', { method: 'POST', body: JSON.stringify({ name: $('kn').value, expiration: $('exp').value, limit: $('limit').value, reset: $('reset').value }) });
   const { key } = await res.json();
   $('key').textContent = key;
+  // Shown again where no selector names it: a plain div, and a box a script fills.
+  $('plainkey').textContent = key;
+  $('filled').value = key;
   $('form').hidden = true;
   $('made').hidden = false;
   window.__keyShownAt = Date.now();
@@ -810,6 +848,8 @@ $('no').onclick = () => $('c').close();
             seen.copied = await page.evaluate(() => window.__copied);
             const agent = await page.evaluate(() => { const r = document.getElementById('agent').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; });
             seen.agent = await sharpest(frames.filter((f) => f.t > shownAt + 150).map((f) => f.file), { agent: device(agent) });
+            const shownBy = await page.evaluate(() => ['plainkey', 'filled'].map((id) => document.getElementById(id).getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })));
+            seen.byContent = await sharpest(frames.filter((f) => f.t > shownAt).map((f) => f.file), { plain: device(shownBy[0]), box: device(shownBy[1]) });
           },
         });
         pipedTerm.close();
@@ -828,6 +868,7 @@ $('no').onclick = () => $('c').close();
         check(`the blur covers every element the list names, in every frame written (${seen.places?.length} of them: ${[...new Set(seen.places || [])].join(', ')})`, Object.keys(seen.regions?.page || {}).some((k) => k.startsWith('code#')) && worst(seen.rawPage || {}) < 60 && seen.rawPage['#plain'] >= 120, JSON.stringify(seen.rawPage));
         check("  and the owner's email and name stay sharp in them (only the API key is hidden)", seen.rawOwn?.email >= 100 && seen.rawOwn?.name >= 100, JSON.stringify(seen.rawOwn));
         check('  and the Copy buttons beside the key, named for it, stay sharp: "Copy for your agent" in every frame after the key shows', seen.agent?.agent >= 100, JSON.stringify(seen.agent));
+        check('  and the key where no selector names it, in a plain div and in a box a script filled, is blurred in every frame written', worst(seen.byContent || { x: 999 }) < 60, JSON.stringify(seen.byContent));
         check("  and the new key in the dialog, in every frame after it shows", seen.afterKey > 5 && Object.keys(seen.regions.dialog).length >= 1 && worst(seen.rawDialog) < 60, `${seen.afterKey} frames: ${JSON.stringify(seen.rawDialog)}`);
         check('the frames were in a folder of their own, deleted once the clip was made', !!seen.dir && !fs.existsSync(seen.dir), seen.dir);
         if (result.kept) {
@@ -869,7 +910,9 @@ $('no').onclick = () => $('c').close();
         check('no request left for anywhere but the page, and nothing personal was printed', state.blocked.length === 0 && secretsIn(t, state).length === 0, JSON.stringify({ blocked: state.blocked, printed: secretsIn(t, state).length }));
 
         // ── a page that shows a key, an email and a name unblurred ──
-        // Its first step is not found by itself: the owner presses it in the window.
+        // Its first step is not found by itself: the owner presses it in the window. The key sits
+        // mid-sentence, which no selector and no content mark catches (a mark needs the text to
+        // start as a key does): only the OCR backstop is left to stop the clip.
         const out2 = path.join(scratch, 'out2');
         const leak = await site({ leak: true });
         const t2 = talk();
