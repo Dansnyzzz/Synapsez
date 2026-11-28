@@ -765,7 +765,7 @@ async function ownersHand(walk) {
   // Asked for, so named for Ctrl+C from here on; deleted at the end, as a made key is.
   made(walk);
   walk.listening = true;
-  const answer = await walk.ask(`Recording ${provider.label}. Make a key named ${name} in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied.`, { hand: true });
+  const answer = await walk.ask(`Recording ${provider.label}. Make a key named ${name} in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied, or type skip and press Enter if the site will not let you make one.`, { hand: true });
   walk.listening = false;
   if (skipped(answer)) throw new Skip(`${provider.label}: left out, as you asked.`);
   const open = await dialogs(walk.page).boundingBox().catch(() => null);
@@ -969,14 +969,20 @@ async function onList(walk) {
   return (await walk.page.getByText(walk.name, { exact: true }).filter({ visible: true }).count()) > 0 ? 'there' : 'absent';
 }
 
-// The key the run made: deleted, or named for the owner to delete by hand, and said so.
+// The key the run made: deleted, or named for the owner to delete by hand, and said so. A list
+// shown on proof with no key of the name on it ("missing": a site that would not make one, as
+// Google AI Studio would not in the recorder's window, 2026-11-27) has nothing to delete, and is
+// not told as if it had; the one caveat left is said.
 async function settleKey(walk, result) {
   const { provider, name, say } = walk;
   const gone = await deleteKey(walk).catch(() => 'unsure');
-  result.key = gone === 'deleted' ? 'deleted' : 'by hand';
+  result.key = gone === 'deleted' || gone === 'missing' ? gone : 'by hand';
   if (gone === 'deleted') {
     live.keys.delete(provider.id);
     say(`  ${provider.label}: the key named ${name} was deleted.`);
+  } else if (gone === 'missing') {
+    live.keys.delete(provider.id);
+    say(`  ${provider.label}: no key named ${name} is on its list, so there is nothing to delete. If one was made under another name, delete it by hand.`);
   } else say(`  Delete the key named ${name} on ${provider.label} by hand.`);
 }
 

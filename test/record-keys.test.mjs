@@ -28,6 +28,14 @@ const check = (label, pass, detail = '') => {
 const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
 const temps = () => new Set(fs.readdirSync(os.tmpdir()).filter((n) => /^clip-(frames|ocr)-/.test(n)));
 const tempsBefore = temps();
+// The folders of frames made since `before`, once any just deleted is gone: on Windows a folder
+// deleted while another process (a virus scanner) still holds a file in it stays listed a moment.
+const framesLeft = async (before) => {
+  for (const until = Date.now() + 3000; ; await new Promise((r) => setTimeout(r, 200))) {
+    const left = [...temps()].filter((n) => !before.has(n));
+    if (!left.length || Date.now() >= until) return left;
+  }
+};
 
 section('which providers: the five, and nothing else');
 {
@@ -749,6 +757,22 @@ $('no').onclick = () => $('c').close();
         check('the input closing at a prompt: that provider is left out cleanly, no key made, nothing kept', got.kept === false && /^left out/.test(got.why || '') && state.made.length === 0 && !fs.existsSync(out) && [...temps()].every((n) => before.has(n)) && text.includes('> skip (the input is closed)'), JSON.stringify({ why: got.why, made: state.made.length, tail: text.slice(-60) }));
       }
 
+      {
+        // A site that will not let the owner make a key (Google AI Studio in the recorder's
+        // window, 2026-11-27): by hand, the owner types skip. The run ends cleanly: nothing
+        // kept, no frame left, and no line telling them to delete a key the list shows is not
+        // there; the one honest caveat said instead.
+        const { context } = await site({});
+        const said = [];
+        const asked = [];
+        const before = temps();
+        const out = path.join(os.tmpdir(), 'record-keys-never');
+        const got = await R.recordProvider(context, provider({ steps: R.PROVIDERS.openrouter.steps }), { out, ffmpeg: process.execPath, date, say: (l) => said.push(l), size: WIN, box: WIN, readyMs: 2500, findMs: 2500, byHand: true, ask: async (q) => (asked.push(q), 'skip') });
+        await context.close();
+        const left = await framesLeft(before);
+        check("a site that will not make a key, by hand: the owner types skip, the provider is left out cleanly, and no key is said to need deleting", got.kept === false && got.why === 'left out, as you asked.' && got.key === 'missing' && said.includes('  Fixture: no key named ephapse-guide is on its list, so there is nothing to delete. If one was made under another name, delete it by hand.') && !said.some((l) => /Delete the key named/.test(l)) && !fs.existsSync(out) && left.length === 0 && !R.pendingKeys().length && asked[0] === 'Recording Fixture. Make a key named ephapse-guide in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied, or type skip and press Enter if the site will not let you make one.', JSON.stringify({ why: got.why, key: got.key, said: said.filter((l) => /key/.test(l)), askedRight: asked[0] === 'Recording Fixture. Make a key named ephapse-guide in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied, or type skip and press Enter if the site will not let you make one.', outWritten: fs.existsSync(out), framesLeft: left, pending: R.pendingKeys() }));
+      }
+
       // The recorder's own sign-in prompt and its "left out" both point to keys:signin.
       const { context } = await site({ signedIn: false });
       const asked = [];
@@ -1016,7 +1040,7 @@ $('no').onclick = () => $('c').close();
         await hand.context.close();
         const files4 = fs.existsSync(out4) ? fs.readdirSync(out4).sort() : [];
         console.log(`  by hand: ${seen4.raw?.toFixed(1)} s recorded → ${result4.seconds} s; ${seen4.moments} key moments; the whole provider took ${took.toFixed(1)} s; ${result4.why || 'kept'}`);
-        check('by hand: one plain line asks the owner to make the key, and nothing else is asked', asked4.length === 1 && asked4[0] === 'Recording Fixture. Make a key named ephapse-guide in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied.', JSON.stringify(asked4));
+        check('by hand: one plain line asks the owner to make the key, and nothing else is asked', asked4.length === 1 && asked4[0] === 'Recording Fixture. Make a key named ephapse-guide in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied, or type skip and press Enter if the site will not let you make one.', JSON.stringify(asked4));
         check("  each of the owner's presses is a moment of the clip, and the recorder types and moves nothing", seen4.moments >= 6 && byRecorder === 0, JSON.stringify({ moments: seen4.moments, byRecorder }));
         check('  the clip is kept, as an automatic one is', result4.kept === true && JSON.stringify(files4) === '["clips.json","fixture.jpg","fixture.mp4"]' && hand.state.form?.name === 'ephapse-guide', `${result4.why || ''} ${files4.join(' ')}`);
         check('  and the key is deleted, by the strict rule', result4.key === 'deleted' && !hand.state.keys.some((k) => k.name === 'ephapse-guide') && hand.state.keys.some((k) => k.name === 'my-old-key') && said4.some((l) => /the key named ephapse-guide was deleted/.test(l)), JSON.stringify({ key: result4.key, keys: hand.state.keys.map((k) => k.name) }));
