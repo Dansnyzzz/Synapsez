@@ -48,8 +48,9 @@
 //     is never read: no clipboard, no text of the key's field, and the page's own Copy writes
 //     nothing to the clipboard (NO_CLIPBOARD). On CoArena, a POST to its
 //     /limits/requests (a request for higher limits) is stopped in every tab of the window while
-//     it is recorded. A request a service worker makes passes a route unseen, so the window
-//     blocks service workers.
+//     it is recorded. A request a service worker makes passes a route unseen, so CoArena's
+//     window blocks service workers; every other provider's has them, as an ordinary page does
+//     (each provider gets a window of its own).
 //
 // Out: public/onboarding/keys/<id>.mp4 and .jpg, written only once a clip has passed every
 // check (a clip that fails leaves the last good one in place), and public/onboarding/keys/
@@ -331,6 +332,11 @@ export const PROVIDERS = {
   },
 };
 export const PROVIDER_IDS = Object.keys(PROVIDERS);
+
+// Service workers, blocked where a guard needs it (a request a service worker makes passes a
+// route unseen) and nowhere else: Google AI Studio, in a window that blocked them, said "Failed to
+// list API keys: permission denied" (2026-11-27), and an ordinary page has them.
+export const serviceWorkersFor = (provider) => (provider.guard ? 'block' : 'allow');
 
 // A provider's guard on every tab of the context, not only the one recording, for as long as
 // it is recorded; resolves to what takes it off again.
@@ -1229,16 +1235,17 @@ export function profileInUse(dir = PROFILE) {
 }
 export const IN_USE = "The recording's Chrome profile (.recordings/chrome-profile/) is open in another Chrome window: an npm run keys:signin window, or an earlier recording's. Close that window, then run this again.";
 
-// The recording's own Chrome, headed, on its profile, at 2×: said plainly, before anything
-// opens, when another Chrome has the profile.
-export async function launchRecording({ profile = PROFILE } = {}) {
+// The recording's own Chrome, headed, on its profile, at 2×, service workers as `serviceWorkers`
+// says (serviceWorkersFor): said plainly, before anything opens, when another Chrome has the
+// profile.
+export async function launchRecording({ profile = PROFILE, serviceWorkers = 'allow' } = {}) {
   if (profileInUse(profile)) throw new Error(IN_USE);
   fs.mkdirSync(profile, { recursive: true });
   const { chromium } = await import('playwright-core');
   let failed = '';
   for (const channel of ['chrome', 'msedge', undefined]) {
     try {
-      return await chromium.launchPersistentContext(profile, { channel, headless: false, serviceWorkers: 'block', args: [...CAPTURE_ARGS, '--window-position=0,0'], viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, handleSIGINT: false, handleSIGTERM: false });
+      return await chromium.launchPersistentContext(profile, { channel, headless: false, serviceWorkers, args: [...CAPTURE_ARGS, '--window-position=0,0'], viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, handleSIGINT: false, handleSIGTERM: false });
     } catch (err) {
       failed = firstLine(err);
     }
@@ -1327,13 +1334,6 @@ async function main() {
     : `Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName()}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
   console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
 
-  let context = null;
-  try {
-    context = await launchRecording();
-  } catch (err) {
-    console.error(err.message);
-    process.exit(1);
-  }
   const prompt = terminal();
   // Ctrl+C: the frames deleted now, the keys made so far named, then out.
   process.on('SIGINT', () => {
@@ -1343,22 +1343,38 @@ async function main() {
     process.exit(130);
   });
   const results = [];
+  let ocrChecked = false;
   try {
-    if (!(await ocrWorks(context))) {
-      console.error('The OCR check could not read a test picture of a made-up key, so it would pass a clip unread: nothing is recorded.');
-      process.exitCode = 1;
-      return;
-    }
+    // A window for each provider, its service workers as that provider needs (serviceWorkersFor).
     for (const id of ids) {
       const provider = PROVIDERS[id];
       console.log(`\n── ${provider.label} ──`);
-      const result = await recordProvider(context, provider, { ffmpeg, date, forbid, byHand, ask: prompt.ask });
-      results.push(result);
-      console.log(result.kept ? `  ${provider.label}: kept, ${result.seconds.toFixed(1)} s (public/onboarding/keys/${id}.mp4).` : `  ${provider.label}: ${result.why}`);
+      let context = null;
+      try {
+        context = await launchRecording({ serviceWorkers: serviceWorkersFor(provider) });
+      } catch (err) {
+        console.error(err.message);
+        process.exitCode = 1;
+        return;
+      }
+      try {
+        if (!ocrChecked) {
+          if (!(await ocrWorks(context))) {
+            console.error('The OCR check could not read a test picture of a made-up key, so it would pass a clip unread: nothing is recorded.');
+            process.exitCode = 1;
+            return;
+          }
+          ocrChecked = true;
+        }
+        const result = await recordProvider(context, provider, { ffmpeg, date, forbid, byHand, ask: prompt.ask });
+        results.push(result);
+        console.log(result.kept ? `  ${provider.label}: kept, ${result.seconds.toFixed(1)} s (public/onboarding/keys/${id}.mp4).` : `  ${provider.label}: ${result.why}`);
+      } finally {
+        await context.close().catch(() => {});
+      }
     }
   } finally {
     prompt.close();
-    await context.close().catch(() => {});
   }
   const kept = results.filter((r) => r.kept);
   const left = results.filter((r) => !r.kept);

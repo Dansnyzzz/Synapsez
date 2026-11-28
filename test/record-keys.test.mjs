@@ -721,7 +721,12 @@ $('no').onclick = () => $('c').close();
         check('CoArena: a POST for higher limits from another tab of the window is stopped, and never reaches the site', typeof release === 'function' && post === 'stopped' && state.seen.filter((r) => r === 'POST /api/v1/limits/requests').length === 1 && said.length === 1, JSON.stringify({ post, seen: state.seen.filter((r) => r.includes('limits')), said }));
         check('  anything else goes on, and the guard comes off when the provider is done', get === 'sent' && after === 'sent', `${get} ${after}`);
         const source = fs.readFileSync(path.join(root, 'scripts/record-keys.mjs'), 'utf8');
-        check("  the guard is the context's, and the recording's context blocks service workers", /await guardContext\(context, provider, say\)/.test(source) && !/page\.route\(provider\.guard/.test(source) && /launchPersistentContext\(profile, \{[^}]*serviceWorkers: 'block'/.test(source));
+        // Service workers are blocked only where a guard needs it (CoArena): Google AI Studio's
+        // run should have them as an ordinary page does (it said "Failed to list API keys:
+        // permission denied" in the recorder's window, 2026-11-27; the block was one of two
+        // possible causes). Each provider's window is launched with its own setting.
+        const swFor = (id) => (typeof R.serviceWorkersFor === 'function' ? R.serviceWorkersFor(R.PROVIDERS[id]) : 'no serviceWorkersFor');
+        check("  the guard is the context's, and service workers are blocked where a guard needs it, CoArena alone", /await guardContext\(context, provider, say\)/.test(source) && !/page\.route\(provider\.guard/.test(source) && R.PROVIDER_IDS.every((id) => swFor(id) === (id === 'coarena' ? 'block' : 'allow')) && /launchPersistentContext\(profile, \{[^}]*serviceWorkers,/.test(source) && /launchRecording\(\{ serviceWorkers: serviceWorkersFor\(provider\) \}\)/.test(source), JSON.stringify(Object.fromEntries(R.PROVIDER_IDS.map((id) => [id, swFor(id)]))));
       }
 
       {
