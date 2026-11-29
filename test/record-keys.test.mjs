@@ -120,7 +120,9 @@ section('which providers: the five, and nothing else');
   check('  and no step presses a button that names limits or an upgrade', co.never.test('Request higher limits') && co.never.test('Upgrade') && co.never.test('Yêu cầu tăng hạn mức') && !co.never.test('Create key'));
 
   // It only drives pages: no clipboard, no key field's text, no cookies or storage, no calls.
-  const whole = fs.readFileSync(path.join(root, 'scripts/record-keys.mjs'), 'utf8');
+  // Read as LF: a Windows checkout with core.autocrlf (.gitattributes leaves .mjs to it) writes
+  // CRLF, and the marker would not be found by its closing line.
+  const whole = fs.readFileSync(path.join(root, 'scripts/record-keys.mjs'), 'utf8').replace(/\r\n/g, '\n');
   // The in-page marker (markKeys) reads the page's own text and box values to mark a key where it
   // shows: in the page, never out of it. The rest of the recorder reads none of that.
   const markerAt = whole.indexOf('export const markKeys = ');
