@@ -909,11 +909,14 @@ const STEPS = {
 // confirming button. Anything not exactly so, and the key is left for the owner: a wrong row
 // would be one of their real keys. Its name is all it is found by; its value is never read.
 //
-// "Deleted" only on proof that the list is there to read and the key is not on it: every step
-// to the list found, the list's own create control showing (a sign-in page, an error or a
-// page still loading has none), the page's requests done (a list that comes late is waited
-// for), and the name absent twice, two seconds apart. Anything less is "unsure", and the owner
-// is told to delete it by hand: a live key said deleted would stay on their account.
+// "Deleted", and "missing" (none of the name was there to delete), only on proof that the list is
+// there to read and the key is not on it: every step to the list found, the list's own create
+// control showing (a sign-in page, an error or a page still loading has none), the page's
+// requests done, a row of the list itself showing a key's hint and no refusal on the page
+// (listShows, before the name is looked for and again after), and the name absent twice, two
+// seconds apart. Google AI Studio's refusing page has its create button and no list at all
+// (2026-11-27): a name not on it proves nothing. Anything less is "unsure", and the owner is told
+// to delete it by hand: a live key said deleted, or said never made, would stay on their account.
 export async function deleteKey(walk) {
   const { page, name } = walk;
   const timing = { ...TIMING, ...walk.timing };
@@ -929,7 +932,8 @@ export async function deleteKey(walk) {
   try {
     for (let round = 0; round < 3; round += 1) {
       if (!(await showing())) return 'unsure';
-      if (await absent()) return round > 0 ? 'deleted' : 'missing';
+      const shown = await listShows(walk);
+      if (await absent()) return shown && (await listShows(walk, 0)) ? (round > 0 ? 'deleted' : 'missing') : 'unsure';
       const holds = page.locator(ROWS).filter({ has: page.getByText(name, { exact: true }) });
       const rows = holds.filter({ hasNot: page.locator(ROWS).filter({ has: page.getByText(name, { exact: true }) }) }).filter({ visible: true });
       if ((await rows.count()) !== 1) return 'unsure';
@@ -980,6 +984,22 @@ async function showList(walk) {
   return true;
 }
 
+// Proof that what shows is the keys list itself, not a page that only looks like one: a row of it
+// showing a key's masked hint (an element the blur list names, the marker's mark included), and no
+// refusal in the page's own words. Looked for for up to `ms` (the time a keys page has to show);
+// a list with no hint the blur list knows, or none left, is no proof, and the key is "unsure".
+async function listShows(walk, ms = walk.readyMs ?? 15000) {
+  const { page, provider } = walk;
+  const rows = page.locator(ROWS).filter({ visible: true }).filter({ has: page.locator(BASE_BLUR.join(', ')) });
+  const refused = provider.refusal ? page.getByText(provider.refusal).filter({ visible: true }) : null;
+  for (const until = Date.now() + ms; ; ) {
+    if (refused && (await refused.count()) > 0) return false;
+    if ((await rows.count()) > 0) return true;
+    if (Date.now() >= until) return false;
+    await page.waitForTimeout(250);
+  }
+}
+
 // Whether a key of the run's name is on the list already: "there", "absent", or "unknown" when
 // the list could not be shown.
 async function onList(walk) {
@@ -988,9 +1008,10 @@ async function onList(walk) {
 }
 
 // The key the run made: deleted, or named for the owner to delete by hand, and said so. A list
-// shown on proof with no key of the name on it ("missing": a site that would not make one, as
-// Google AI Studio would not in the recorder's window, 2026-11-27) has nothing to delete, and is
-// not told as if it had; the one caveat left is said.
+// shown on proof (deleteKey) with no key of the name on it ("missing": the owner typed skip before
+// the site made one) has nothing to delete, and is not told as if it had; the one caveat left is
+// said. A page that shows no list, or refuses one, is "unsure": the by-hand line stays, here and
+// in the run's closing summary.
 async function settleKey(walk, result) {
   const { provider, name, say } = walk;
   const gone = await deleteKey(walk).catch(() => 'unsure');

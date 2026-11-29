@@ -475,7 +475,7 @@ else {
       if (!s.signedIn) return '<!doctype html><title>Sign in</title><body><h1>Sign in</h1><button>Sign in</button></body>';
       // As Google AI Studio answered in the recorder's window (the owner's screenshot,
       // 2026-11-27): signed in, its create button there, a toast, and a spinner for the list.
-      if (s.refuse) return '<!doctype html><title>API keys</title><body><h1>API keys</h1><button>Create API key</button><div role="progressbar" aria-label="Loading"></div><div role="status" style="position:fixed;bottom:20px;left:20px">Failed to list API keys: permission denied. Please try again.</div></body>';
+      if (s.refuse || (s.refuseAfterDelete && s.deletes > 0)) return '<!doctype html><title>API keys</title><body><h1>API keys</h1><button>Create API key</button><div role="progressbar" aria-label="Loading"></div><div role="status" style="position:fixed;bottom:20px;left:20px">Failed to list API keys: permission denied. Please try again.</div></body>';
       return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Fixture keys</title></head>
 <body style="margin:0;background:#fff;color:#111;font:16px Arial,sans-serif">
 <header style="position:fixed;left:0;top:0;width:736px;height:56px;background:#1d2433"></header>
@@ -487,6 +487,7 @@ else {
 <p id="plain" style="position:absolute;left:300px;top:104px;margin:0;font:bold 18px Arial">Keys for your projects</p>
 <button id="create" style="position:absolute;left:20px;top:146px;font:16px Arial;padding:6px 12px">+ New key</button>
 <table id="rows" style="position:absolute;left:420px;top:140px;border-collapse:collapse;font:bold 15px Arial"></table>
+${s.toast ? '<div role="status" style="position:fixed;bottom:20px;left:20px">Failed to list API keys: permission denied. Please try again.</div>' : ''}
 ${s.leak ? `<div id="leak" style="position:absolute;left:420px;top:290px;width:300px;font:bold 17px Arial;line-height:22px">Your key is sk-or-v1-LEAKED0000 · leak.person@example.com · Lan Nguyen</div>` : ''}
 <dialog id="d" style="position:fixed;inset:auto;left:20px;top:120px;margin:0;width:380px;height:280px;padding:0;border:1px solid #888;background:#fff;font:15px Arial">
   <div id="form"><h2 style="position:absolute;left:14px;top:10px;margin:0;font-size:20px">Create API key</h2>
@@ -650,16 +651,22 @@ $('no').onclick = () => $('c').close();
       const cases = [
         ['a key on a list that shows: deleted, and the other key left alone', {}, {}, 'deleted', (st) => !st.keys.some((k) => k.name === name) && st.keys.some((k) => k.name === 'my-old-key')],
         ['the list fails to show after the delete: not said deleted, though it was', { listFailsAfterDelete: true }, {}, 'unsure', (st) => st.deletes === 1],
-        ['the list comes 1.5 s late and the delete did not take: not said deleted',{ deleteIgnored: true, listDelayAfterDelete: 1500 }, {}, 'unsure', (st) => st.keys.some((k) => k.name === name), { idle: 3000 }],
+        ['the list comes late, after the wait for the page\'s requests, and the delete did not take: not said deleted', { deleteIgnored: true, listDelayAfterDelete: 1500 }, {}, 'unsure', (st) => st.keys.some((k) => k.name === name)],
         ['a step on the way to the list is not found: nothing is concluded, nothing pressed', {}, { list: [[(scope) => scope.getByRole('link', { name: /^no such tab$/ })]] }, 'unsure', (st) => st.deletes === 0],
         ['signed out (a session that ended): nothing is concluded, nothing pressed', { signedIn: false }, {}, 'unsure', (st) => st.deletes === 0],
-        ['a key that was never on the list: not said deleted', { keys: [old] }, {}, 'missing', (st) => st.deletes === 0],
+        ['a key that was never on the list, which shows another: nothing to delete, said only then', { keys: [old] }, {}, 'missing', (st) => st.deletes === 0],
+        // Google AI Studio's refusing page (the owner's screenshot, 2026-11-27): its create button,
+        // a spinner, a toast, and no list. A key made there and not shown is not proof of none.
+        ['a page that refuses to list keys, with a key made: unsure, never "nothing to delete"', { refuse: true }, { refusal: R.PROVIDERS.google.refusal }, 'unsure', (st) => st.deletes === 0],
+        ['  and one with its create button and a spinner, no list and no words for why: unsure', { refuse: true }, {}, 'unsure', (st) => st.deletes === 0],
+        ['  and a list that shows, under a toast refusing it: unsure', { keys: [old], toast: true }, { refusal: R.PROVIDERS.google.refusal }, 'unsure', (st) => st.deletes === 0],
+        ['a delete the site does not do, then a page that refuses to list keys: not said deleted', { deleteIgnored: true, refuseAfterDelete: true }, { refusal: R.PROVIDERS.google.refusal }, 'unsure', (st) => st.deletes === 1 && st.keys.some((k) => k.name === name)],
       ];
-      for (const [label, over, more, want, after, waits] of cases) {
+      for (const [label, over, more, want, after] of cases) {
         const { state, context } = await site({ keys: [old, ours], ...over });
         const page = await context.newPage();
         const started = Date.now();
-        const got = await R.deleteKey({ page, provider: provider(more), name, readyMs: 2500, findMs: 2500, timing: { ...FAST, ...waits } });
+        const got = await R.deleteKey({ page, provider: provider(more), name, readyMs: 2500, findMs: 2500, timing: FAST });
         check(`deleting: ${label}`, got === want && after(state), `${got} in ${((Date.now() - started) / 1000).toFixed(1)} s; ${JSON.stringify({ deletes: state.deletes, keys: state.keys.map((k) => k.name) })}`);
         await context.close();
       }
