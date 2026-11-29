@@ -26,7 +26,10 @@
 //     hints where they are written in code or start as a key does, sk-…ab12), a fixed box where
 //     a site gives no handle, and no frame reaches the disk until the
 //     page has said its cover held while it was drawn. The frames wait in a temporary folder
-//     that is deleted at the end, on a throw too. A recording whose check() fails is not
+//     of the recorder's own (keys-frames-<pid>-…, and keys-ocr-<pid>-… while they are read back)
+//     that is deleted at the end, on a throw too, and on a stop: Ctrl+C, Ctrl+Break, the console
+//     window closed or SIGTERM. A hard kill runs nothing, so each run's start deletes the folders
+//     a killed one left, unopened, saying only how many. A recording whose check() fails is not
 //     encoded.
 //   - By default the recorder walks each provider's steps itself (OpenRouter's required
 //     Expiration and Credit limit included) and asks the owner only for what it cannot do or
@@ -545,7 +548,7 @@ export function readPictures(folder) {
 // words for, not even none, was not read: the clip fails rather than pass it as clean. `read`
 // is the OCR (readPictures), given for the tests.
 export function readBack(mp4, jpg, { ffmpeg, forbid = [], read = readPictures }) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-ocr-'));
+  const dir = ownFolder('ocr');
   try {
     const decode = spawnSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', '-i', mp4, '-fps_mode', 'passthrough', path.join(dir, 'f%06d.png')], { encoding: 'utf8' });
     if (decode.status !== 0) throw new Error(`ffmpeg could not decode the clip to read it back: ${String(decode.stderr).slice(-300)}`);
@@ -573,7 +576,7 @@ export function readBack(mp4, jpg, { ffmpeg, forbid = [], read = readPictures })
     }
     return { pictures: names.length, read: seen.size, findings };
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    dropFolder(dir);
   }
 }
 
@@ -603,13 +606,13 @@ export function whyNotKept(findings) {
 // find it, or it would pass every clip unread.
 export async function ocrWorks(context) {
   const page = await context.newPage();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clip-ocr-'));
+  const dir = ownFolder('ocr');
   try {
     await page.setContent('<!doctype html><body style="margin:40px;background:#fff;color:#222;font:14px Arial,sans-serif"><p>Key: sk-or-v1-0123abcd4567</p></body>');
     await page.screenshot({ path: path.join(dir, 'probe.png') });
     return findPersonal(readPictures(dir).get('probe.png') || '').includes('a key prefix');
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    dropFolder(dir);
     await page.close().catch(() => {});
   }
 }
@@ -855,7 +858,7 @@ async function landed(walk, step) {
 // nothing. Enter ends it, on the dialog with the new key, blurred: the poster.
 async function ownersHand(walk) {
   const { provider, name } = walk;
-  // Asked for, so named for Ctrl+C from here on; deleted at the end, as a made key is.
+  // Asked for, so named for a stop from here on; deleted at the end, as a made key is.
   made(walk);
   walk.listening = true;
   const answer = await walk.ask(`Recording ${provider.label}. Make a key named ${name} in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied, or type skip and press Enter if the site will not let you make one.`, { hand: true });
@@ -911,11 +914,11 @@ export async function setField(walk, field) {
   return true;
 }
 
-// The key is made from the Create press on: named for Ctrl+C at once, before the wait for what
+// The key is made from the Create press on: named for a stop at once, before the wait for what
 // the press opens, so a run stopped during it still says which key to delete.
 function made(walk) {
   walk.made = true;
-  live.keys.set(walk.provider.id, `Delete the key named ${walk.name} on ${walk.provider.label} by hand.`);
+  keyMade(walk.provider, walk.name);
 }
 
 const STEPS = {
@@ -1172,10 +1175,91 @@ function whatBroke(report) {
   return out.join('; ') || 'the cover did not hold';
 }
 
-// Every capture folder and temporary folder in use, for Ctrl+C.
+// Every capture folder and temporary folder in use, and every key made and not yet deleted: what a
+// run stopped now deletes, and names (stopsOn).
 const live = { dirs: new Set(), keys: new Map() };
-// The keys a Ctrl+C now would name for the owner to delete by hand.
+// The keys a run stopped now would name for the owner to delete by hand.
 export const pendingKeys = () => [...live.keys.values()];
+export function keyMade(provider, name) {
+  live.keys.set(provider.id, `Delete the key named ${name} on ${provider.label} by hand.`);
+}
+
+// ── a run stopped ────────────────────────────────────────────────────
+//
+// The recorder's temporary folders carry its process's number (keys-frames-<pid>-…, a capture's
+// frames; keys-ocr-<pid>-…, a clip's frames decoded to be read back), so a later run can tell one
+// a killed run left from one in use; each is listed in live.dirs from the moment it is made.
+const OWN_FOLDER = /^keys-(frames|ocr)-(\d+)-/;
+export function ownFolder(kind) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `keys-${kind}-${process.pid}-`));
+  live.dirs.add(dir);
+  return dir;
+}
+// Deleted, and off the list; one a scanner still holds a moment is tried again, and one that
+// will not go stays listed for a stop, and for the next run's sweep.
+function dropFolder(dir) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    live.dirs.delete(dir);
+  } catch {
+    /* swept at the next start */
+  }
+}
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === 'EPERM';
+  }
+};
+
+// Stopped from outside, any way Windows and a shell have: Ctrl+C (SIGINT), Ctrl+Break (SIGBREAK),
+// the console window closed (SIGHUP; Windows gives the process about ten seconds), SIGTERM. Each
+// the same: every folder of frames deleted first, then the keys made so far named, then out, with
+// the signal's code. Written straight to the terminal, which on Windows a process.exit could
+// otherwise cut off; a closed window takes the words, never the deletion. A hard kill runs
+// nothing: the next start deletes what it left (sweepLeftovers).
+export const STOPS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'];
+export function stopsOn({ write = (text) => fs.writeSync(1, text), exit = (code) => process.exit(code) } = {}) {
+  const stop = (signal) => {
+    for (const dir of [...live.dirs]) dropFolder(dir);
+    try {
+      write(`\nStopped. No frame was kept.\n${[...live.keys.values()].map((line) => `${line}\n`).join('')}`);
+    } catch {
+      /* the console is gone with its window */
+    }
+    exit(128 + (os.constants.signals[signal] ?? 2));
+  };
+  for (const signal of STOPS) process.on(signal, () => stop(signal));
+  return stop;
+}
+
+// The folders a killed run left: its process gone, or the folder two hours old (a process's
+// number is given out again in time). Deleted unopened, never this run's own; how many is all
+// that is said.
+export function sweepLeftovers({ dir = os.tmpdir(), now = Date.now(), maxAge = 2 * 3600_000 } = {}) {
+  let removed = 0;
+  for (const name of fs.readdirSync(dir)) {
+    const own = OWN_FOLDER.exec(name);
+    if (!own || Number(own[2]) === process.pid) continue;
+    const full = path.join(dir, name);
+    let age;
+    try {
+      age = now - fs.statSync(full).mtimeMs;
+    } catch {
+      continue;
+    }
+    if (alive(Number(own[2])) && age <= maxAge) continue;
+    try {
+      fs.rmSync(full, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      removed += 1;
+    } catch {
+      /* held: the next start tries again */
+    }
+  }
+  return removed;
+}
 const firstLine = (err) => String(err?.message || err).split('\n')[0].trim();
 
 // Record one provider, in a tab of its own in `context`, and keep its clip only if every check
@@ -1194,6 +1278,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
   await page.addInitScript(markKeys, MARKS);
   const walk = { page, provider, name, ask, say, size, rec: recorder(size, box), readyMs, findMs, timing: { ...TIMING, ...timing }, mouse: null, made: false, listening: false };
   let capture = null;
+  let framesDir = null;
   let unguard = null;
   try {
     unguard = await guardContext(context, provider, say);
@@ -1233,8 +1318,8 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     }
     // One cover, with everything the recording needs, before the capture starts.
     const cover = await coverPage(page, { blur: provider.blur, rects: provider.rects || [] });
-    capture = await startCapture(page, { width: size.width * CAPTURE_SCALE, height: size.height * CAPTURE_SCALE, quality: 92, personal: true, cover });
-    live.dirs.add(capture.dir);
+    framesDir = ownFolder('frames');
+    capture = await startCapture(page, { width: size.width * CAPTURE_SCALE, height: size.height * CAPTURE_SCALE, quality: 92, personal: true, cover, dir: framesDir });
     say(`  ${provider.label}: recording.`);
     walk.rec.begin();
     await page.waitForTimeout(900);
@@ -1301,10 +1386,8 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
   } finally {
     await page.close().catch(() => {});
     await unguard?.();
-    if (capture) {
-      await capture.discard().catch(() => {});
-      live.dirs.delete(capture.dir);
-    }
+    if (capture) await capture.discard().catch(() => {});
+    if (framesDir) dropFolder(framesDir);
   }
 }
 
@@ -1372,7 +1455,7 @@ export async function launchRecording({ profile = PROFILE, serviceWorkers = 'all
   let failed = '';
   for (const channel of ['chrome', 'msedge', undefined]) {
     try {
-      return await chromium.launchPersistentContext(profile, { channel, headless: false, serviceWorkers, args: [...CAPTURE_ARGS, '--window-position=0,0'], viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, handleSIGINT: false, handleSIGTERM: false });
+      return await chromium.launchPersistentContext(profile, { channel, headless: false, serviceWorkers, args: [...CAPTURE_ARGS, '--window-position=0,0'], viewport: SIZE, deviceScaleFactor: CAPTURE_SCALE, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
     } catch (err) {
       failed = firstLine(err);
     }
@@ -1489,6 +1572,11 @@ async function main() {
     console.error(err.message);
     process.exit(1);
   }
+  // What a killed run left behind: deleted unopened, and only how many said. Then a stop, any way,
+  // deletes this run's frames as it goes.
+  const swept = sweepLeftovers();
+  if (swept) console.log(`Deleted ${swept} folder${swept > 1 ? 's' : ''} of frames that an earlier run, stopped, left behind.`);
+  stopsOn();
   const ffmpeg = findFfmpeg();
   const can = ffmpegCan(ffmpeg);
   if (!can.h264 || !can.filters || !can.drawtext) {
@@ -1512,13 +1600,6 @@ async function main() {
   console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.) with four more of its characters, or with a mask after it (sk-…ab12)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
 
   const prompt = terminal();
-  // Ctrl+C: the frames deleted now, the keys made so far named, then out.
-  process.on('SIGINT', () => {
-    for (const dir of live.dirs) fs.rmSync(dir, { recursive: true, force: true });
-    console.log('\nStopped. No frame was kept.');
-    for (const line of live.keys.values()) console.log(line);
-    process.exit(130);
-  });
   let ocrChecked = false;
   // A window for each provider, its service workers as that provider needs (serviceWorkersFor),
   // once the window before has let go of the profile.
