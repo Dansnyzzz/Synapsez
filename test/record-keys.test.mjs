@@ -2,11 +2,21 @@
 // a keys page with a made-up email, name, picture and key on it, served by the browser's own
 // routing (no port, no network, no sign-in), and driven through the recorder's real steps.
 //
-//   node test/record-keys.test.mjs
+//   npm run test:record-keys        the fast tier, in npm test's chain: seconds. The options, the
+//                                   OCR matcher, the terminal, keepClip, the blur list and the
+//                                   marker on a page of their own, the form's fields, the create
+//                                   button's shapes, the profile's lock, the run's clean-up.
+//   npm run test:record-keys:full   all of that, then the slow tier: the deletion matrix, the runs
+//                                   that end before a frame, the recordings and the by-hand run.
+//                                   Minutes. Run it before reporting, and whenever
+//                                   scripts/record-keys.mjs, scripts/clip-pacing.mjs or
+//                                   scripts/ocr-frames.ps1 change: npm test does not.
 //
-// The recording needs Chrome, a full ffmpeg (FFMPEG, as the recorder finds it) and the OCR
+// The recordings need Chrome, a full ffmpeg (FFMPEG, as the recorder finds it) and the OCR
 // engine Windows has; with one missing, that part says it was skipped and why, and the rest
-// still runs. The check() failure needs Chrome only.
+// still runs. The check() failure needs Chrome only. The fixture answers at once, so the
+// recorder's fixed waits are shortened for it (TIMING): what is tested is the order of things,
+// not how long a real site takes.
 /* global OffscreenCanvas, createImageBitmap */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,6 +36,9 @@ const check = (label, pass, detail = '') => {
   if (!pass) failures += 1;
 };
 const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
+// The slow tier (npm run test:record-keys:full), or the fast one alone (npm test).
+const FULL = process.argv.includes('--full');
+const tierStarted = Date.now();
 const temps = () => new Set(fs.readdirSync(os.tmpdir()).filter((n) => /^clip-(frames|ocr)-/.test(n)));
 const tempsBefore = temps();
 // The folders of frames made since `before`, once any just deleted is gone: on Windows a folder
@@ -122,6 +135,14 @@ section('which providers: the five, and nothing else');
   const holder = (link) => JSON.stringify(typeof R.lockHolder === 'function' ? R.lockHolder(link) : 'no lockHolder');
   check("the profile's lock outside Windows: its host and process read from the link, a dashed host too", holder('studio-mac-12345') === '{"host":"studio-mac","pid":12345}' && holder('box-7') === '{"host":"box","pid":7}' && holder('nonsense') === 'null', `${holder('studio-mac-12345')} ${holder('nonsense')}`);
   check('  .recordings/ is kept out of git', /^\.recordings\/$/m.test(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')));
+
+  // Two tiers: the full run took about fifteen minutes, and the gate runs all of npm test as one
+  // step of twenty. The fast tier is in the chain; the slow one is a script of its own, named
+  // where the other test scripts are.
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  check('two tiers: the fast one in npm test, the slow one on its own as npm run test:record-keys:full, and the README says when to run it', pkg.scripts['test:record-keys'] === 'node test/record-keys.test.mjs' && pkg.scripts['test:record-keys:full'] === 'node test/record-keys.test.mjs --full' && / node test\/record-keys\.test\.mjs && /.test(pkg.scripts.test) && !/record-keys\.test\.mjs --full/.test(pkg.scripts.test) && /npm run test:record-keys:full[\s\S]{0,400}record-keys\.mjs, clip-pacing\.mjs or ocr-frames\.ps1/.test(readme), JSON.stringify({ fast: pkg.scripts['test:record-keys'], full: pkg.scripts['test:record-keys:full'] }));
+  check("  the recorder's fixed waits are its own, each one shortened for a fixture by name", JSON.stringify(R.TIMING) === '{"settle":1200,"absent":2000,"afterClick":1500,"idle":15000,"refusal":6000}' && Object.isFrozen(R.TIMING), JSON.stringify(R.TIMING));
 }
 
 {
@@ -443,6 +464,8 @@ else {
     const FACE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36"><circle cx="18" cy="18" r="17" fill="#e8b48a"/><circle cx="12" cy="15" r="3"/><circle cx="24" cy="15" r="3"/><path d="M10 25q8 7 16 0" stroke="#000" stroke-width="2" fill="none"/></svg>')}`;
     const date = R.today();
     const name = R.keyName(date);
+    // The recorder's fixed waits for this fixture, which answers at once (100–300 ms).
+    const FAST = { settle: 150, absent: 200, afterClick: 300, idle: 300, refusal: 300 };
     // Laid out so the pointer's travels (to the create button, through the form on the left, to
     // Create, and Copy in Create's place) never cross what is measured, and the 4× mark (bottom
     // left) never covers it. The form is OpenRouter's (the owner's screenshot, 2026-11-27).
@@ -618,7 +641,7 @@ $('no').onclick = () => $('c').close();
     const device = (r) => ({ x: Math.round(r.x * 2), y: Math.round(r.y * 2), width: Math.round(r.width * 2), height: Math.round(r.height * 2) });
     const worst = (named) => Object.entries(named).filter(([k]) => k !== '#plain').reduce((m, [, v]) => Math.max(m, v), 0);
 
-    {
+    if (FULL) {
       // The key is said deleted only on proof: its list reached and showing (its create
       // control there, the page's requests done) and its name not on it, twice. Anything
       // else is "unsure", and the owner is told to delete it by hand.
@@ -627,16 +650,16 @@ $('no').onclick = () => $('c').close();
       const cases = [
         ['a key on a list that shows: deleted, and the other key left alone', {}, {}, 'deleted', (st) => !st.keys.some((k) => k.name === name) && st.keys.some((k) => k.name === 'my-old-key')],
         ['the list fails to show after the delete: not said deleted, though it was', { listFailsAfterDelete: true }, {}, 'unsure', (st) => st.deletes === 1],
-        ['the list comes 9 s late and the delete did not take: not said deleted', { deleteIgnored: true, listDelayAfterDelete: 9000 }, {}, 'unsure', (st) => st.keys.some((k) => k.name === name)],
+        ['the list comes 1.5 s late and the delete did not take: not said deleted',{ deleteIgnored: true, listDelayAfterDelete: 1500 }, {}, 'unsure', (st) => st.keys.some((k) => k.name === name), { idle: 3000 }],
         ['a step on the way to the list is not found: nothing is concluded, nothing pressed', {}, { list: [[(scope) => scope.getByRole('link', { name: /^no such tab$/ })]] }, 'unsure', (st) => st.deletes === 0],
         ['signed out (a session that ended): nothing is concluded, nothing pressed', { signedIn: false }, {}, 'unsure', (st) => st.deletes === 0],
         ['a key that was never on the list: not said deleted', { keys: [old] }, {}, 'missing', (st) => st.deletes === 0],
       ];
-      for (const [label, over, more, want, after] of cases) {
+      for (const [label, over, more, want, after, waits] of cases) {
         const { state, context } = await site({ keys: [old, ours], ...over });
         const page = await context.newPage();
         const started = Date.now();
-        const got = await R.deleteKey({ page, provider: provider(more), name, readyMs: 2500, findMs: 2500 });
+        const got = await R.deleteKey({ page, provider: provider(more), name, readyMs: 2500, findMs: 2500, timing: { ...FAST, ...waits } });
         check(`deleting: ${label}`, got === want && after(state), `${got} in ${((Date.now() - started) / 1000).toFixed(1)} s; ${JSON.stringify({ deletes: state.deletes, keys: state.keys.map((k) => k.name) })}`);
         await context.close();
       }
@@ -732,7 +755,7 @@ $('no').onclick = () => $('c').close();
         check("  the guard is the context's, and service workers are blocked where a guard needs it, CoArena alone", /await guardContext\(context, provider, say\)/.test(source) && !/page\.route\(provider\.guard/.test(source) && R.PROVIDER_IDS.every((id) => swFor(id) === (id === 'coarena' ? 'block' : 'allow')) && /launchPersistentContext\(profile, \{[^}]*serviceWorkers,/.test(source) && /launchRecording\(\{ serviceWorkers: serviceWorkersFor\(provider\) \}\)/.test(source), JSON.stringify(Object.fromEntries(R.PROVIDER_IDS.map((id) => [id, swFor(id)]))));
       }
 
-      {
+      if (FULL) {
         // A key named ephapse-guide already on the list (an earlier run's) is not made a second
         // time: the provider is left out, saying so, before a key is made or a frame is taken.
         const { state, context } = await site({ keys: [{ name: 'my-old-key', key: 'rc_live_0ld0ld0ld0ld0ld0ld0ld0ld0ld0ld0l' }, { name: 'ephapse-guide', key: 'rc_live_1eft0ver1eft0ver1eft0ver1eft' }] });
@@ -740,12 +763,12 @@ $('no').onclick = () => $('c').close();
         let inspected = false;
         const before = temps();
         const out = path.join(os.tmpdir(), 'record-keys-never');
-        const got = await R.recordProvider(context, provider(), { out, ffmpeg: process.execPath, date, say: (l) => lines.push(l), size: WIN, box: WIN, readyMs: 2500, findMs: 2500, ask: async () => '', inspect: async () => (inspected = true) });
+        const got = await R.recordProvider(context, provider(), { out, ffmpeg: process.execPath, date, say: (l) => lines.push(l), size: WIN, box: WIN, readyMs: 2500, findMs: 2500, timing: FAST, ask: async () => '', inspect: async () => (inspected = true) });
         await context.close();
         check('a key named ephapse-guide already there: no second is made, the provider is left out, and the owner is told to delete the old one first', got.kept === false && /^left out: a key named ephapse-guide is already on Fixture, from an earlier run\. Delete it there first, then run this again\.$/.test(got.why || '') && state.made.length === 0 && got.key === 'none' && !inspected && !fs.existsSync(out) && [...temps()].every((n) => before.has(n)), JSON.stringify({ why: got.why, made: state.made.length, key: got.key, inspected }));
       }
 
-      {
+      if (FULL) {
         // The pipe closing at the first prompt (the controller's process gone): that provider is
         // left out cleanly, no key made and nothing kept.
         const { PassThrough } = await import('node:stream');
@@ -760,12 +783,12 @@ $('no').onclick = () => $('c').close();
         const term = R.terminal({ input, output });
         const out = path.join(os.tmpdir(), 'record-keys-never');
         const before = temps();
-        const got = await R.recordProvider(context, provider(), { out, ffmpeg: process.execPath, date, say: () => {}, size: WIN, box: WIN, readyMs: 2500, findMs: 2500, ask: term.ask });
+        const got = await R.recordProvider(context, provider(), { out, ffmpeg: process.execPath, date, say: () => {}, size: WIN, box: WIN, readyMs: 2500, findMs: 2500, timing: FAST, ask: term.ask });
         await context.close();
         check('the input closing at a prompt: that provider is left out cleanly, no key made, nothing kept', got.kept === false && /^left out/.test(got.why || '') && state.made.length === 0 && !fs.existsSync(out) && [...temps()].every((n) => before.has(n)) && text.includes('> skip (the input is closed)'), JSON.stringify({ why: got.why, made: state.made.length, tail: text.slice(-60) }));
       }
 
-      {
+      if (FULL) {
         // A site that will not let the owner make a key (Google AI Studio in the recorder's
         // window, 2026-11-27): by hand, the owner types skip. The run ends cleanly: nothing
         // kept, no frame left, and no line telling them to delete a key the list shows is not
@@ -775,7 +798,7 @@ $('no').onclick = () => $('c').close();
         const asked = [];
         const before = temps();
         const out = path.join(os.tmpdir(), 'record-keys-never');
-        const got = await R.recordProvider(context, provider({ steps: R.PROVIDERS.openrouter.steps }), { out, ffmpeg: process.execPath, date, say: (l) => said.push(l), size: WIN, box: WIN, readyMs: 2500, findMs: 2500, byHand: true, ask: async (q) => (asked.push(q), 'skip') });
+        const got = await R.recordProvider(context, provider({ steps: R.PROVIDERS.openrouter.steps }), { out, ffmpeg: process.execPath, date, say: (l) => said.push(l), size: WIN, box: WIN, readyMs: 2500, findMs: 2500, timing: FAST, byHand: true, ask: async (q) => (asked.push(q), 'skip') });
         await context.close();
         const left = await framesLeft(before);
         check("a site that will not make a key, by hand: the owner types skip, the provider is left out cleanly, and no key is said to need deleting", got.kept === false && got.why === 'left out, as you asked.' && got.key === 'missing' && said.includes('  Fixture: no key named ephapse-guide is on its list, so there is nothing to delete. If one was made under another name, delete it by hand.') && !said.some((l) => /Delete the key named/.test(l)) && !fs.existsSync(out) && left.length === 0 && !R.pendingKeys().length && asked[0] === 'Recording Fixture. Make a key named ephapse-guide in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied, or type skip and press Enter if the site will not let you make one.', JSON.stringify({ why: got.why, key: got.key, said: said.filter((l) => /key/.test(l)), askedRight: asked[0] === 'Recording Fixture. Make a key named ephapse-guide in the window: press New key, fill the form, Create, then Copy. Press Enter here when the key is shown and copied, or type skip and press Enter if the site will not let you make one.', outWritten: fs.existsSync(out), framesLeft: left, pending: R.pendingKeys() }));
@@ -788,25 +811,27 @@ $('no').onclick = () => $('c').close();
         const pattern = R.PROVIDERS.google.refusal;
         const says = (text) => !!pattern && pattern.test(text);
         check("Google's refusal is known by its words: \"Failed to list API keys\", \"permission denied\", and Vietnamese forms (unconfirmed); not a page's ordinary words", says('Failed to list API keys: permission denied. Please try again.') && says('Permission denied') && says('Không thể liệt kê khóa API') && !says('API keys') && !says('Create API key') && !says('Failed to copy'), String(pattern));
-        for (const byHand of [false, true]) {
+        for (const byHand of FULL ? [false, true] : []) {
           const { state, context } = await site({ refuse: true });
           const said = [];
           const asked = [];
           const before = temps();
           const out = path.join(os.tmpdir(), 'record-keys-never');
-          const got = await R.recordProvider(context, provider({ label: 'Google AI Studio', refusal: pattern }), { out, ffmpeg: process.execPath, date, say: (l) => said.push(l), size: WIN, box: WIN, readyMs: 2500, findMs: 2500, byHand, ask: async (q) => (asked.push(q), '') });
+          const got = await R.recordProvider(context, provider({ label: 'Google AI Studio', refusal: pattern }), { out, ffmpeg: process.execPath, date, say: (l) => said.push(l), size: WIN, box: WIN, readyMs: 2500, findMs: 2500, timing: FAST, byHand, ask: async (q) => (asked.push(q), '') });
           await context.close();
           const left = await framesLeft(before);
           check(`  a page that refuses keys${byHand ? ', by hand' : ''}: left out with a plain line, no key made, nothing asked, kept or left behind`, got.kept === false && /^left out: Google AI Studio's page says it cannot list API keys \("permission denied"\)/.test(got.why || '') && /npm run keys:signin/.test(got.why || '') && state.made.length === 0 && got.key === 'none' && asked.length === 0 && !fs.existsSync(out) && left.length === 0, JSON.stringify({ why: got.why, made: state.made.length, key: got.key, asked, left }));
         }
       }
 
-      // The recorder's own sign-in prompt and its "left out" both point to keys:signin.
-      const { context } = await site({ signedIn: false });
-      const asked = [];
-      const left = await R.recordProvider(context, provider(), { out: path.join(os.tmpdir(), 'record-keys-never'), ffmpeg: process.execPath, date, say: () => {}, size: WIN, box: WIN, readyMs: 2500, findMs: 2500, ask: async (q) => (asked.push(q), 'skip') });
-      await context.close();
-      check('a provider left out at sign-in says to sign in with npm run keys:signin, and so does the prompt', left.kept === false && /npm run keys:signin/.test(left.why || '') && /npm run keys:signin/.test(asked[0] || ''), `${asked[0]} · ${left.why}`);
+      if (FULL) {
+        // The recorder's own sign-in prompt and its "left out" both point to keys:signin.
+        const { context } = await site({ signedIn: false });
+        const asked = [];
+        const left = await R.recordProvider(context, provider(), { out: path.join(os.tmpdir(), 'record-keys-never'), ffmpeg: process.execPath, date, say: () => {}, size: WIN, box: WIN, readyMs: 2500, findMs: 2500, timing: FAST, ask: async (q) => (asked.push(q), 'skip') });
+        await context.close();
+        check('a provider left out at sign-in says to sign in with npm run keys:signin, and so does the prompt', left.kept === false && /npm run keys:signin/.test(left.why || '') && /npm run keys:signin/.test(asked[0] || ''), `${asked[0]} · ${left.why}`);
+      }
     }
 
     const ffmpeg = (() => {
@@ -817,10 +842,11 @@ $('no').onclick = () => $('c').close();
       }
     })();
     const can = ffmpeg ? ffmpegCan(ffmpeg) : null;
-    const ocr = R.ocrEngine();
+    const ocr = FULL ? R.ocrEngine() : { ok: false, why: 'not looked for in the fast tier' };
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'record-keys-test-'));
     try {
-      if (!can?.h264 || !can?.drawtext) console.log(`  skipped the recordings: ${ffmpeg ? `${ffmpeg} cannot make H.264 with the 4× mark` : 'no ffmpeg'} — set FFMPEG to a full ffmpeg build to run them.`);
+      if (!FULL) console.log('  the deletion matrix, the runs that end before a frame, the recordings and the by-hand run are the slow tier: npm run test:record-keys:full (run it whenever record-keys.mjs, clip-pacing.mjs or ocr-frames.ps1 change).');
+      else if (!can?.h264 || !can?.drawtext) console.log(`  skipped the recordings: ${ffmpeg ? `${ffmpeg} cannot make H.264 with the 4× mark` : 'no ffmpeg'} — set FFMPEG to a full ffmpeg build to run them.`);
       else if (!ocr.ok) console.log(`  skipped the recordings: no OCR to check them with (${ocr.why}).`);
       else {
         {
@@ -866,6 +892,7 @@ $('no').onclick = () => $('c').close();
           box: WIN,
           readyMs: 2500,
           findMs: 4000,
+          timing: FAST,
           ask: (question, how) => {
             t.asked.push(question);
             return pipedTerm.ask(question, how);
@@ -978,6 +1005,7 @@ $('no').onclick = () => $('c').close();
           box: WIN,
           readyMs: 2500,
           findMs: 2500,
+          timing: FAST,
           forbid: ['Nguyễn Lan', 'Lan Nguyen'],
           ask: async (question) => {
             t2.asked.push(question);
@@ -999,7 +1027,7 @@ $('no').onclick = () => $('c').close();
       // The test stands in for the owner: real presses with the mouse (the page hears each as a
       // pointerdown), the name typed, the form filled. The recorder itself types nothing and
       // moves nothing; it covers, records, checks, keeps, and deletes the key strictly.
-      if (can?.h264 && can?.drawtext && ocr.ok) {
+      if (FULL && can?.h264 && can?.drawtext && ocr.ok) {
         const out4 = path.join(scratch, 'out4');
         const hand = await site({ requireForm: true, createDelay: 1500 });
         const asked4 = [];
@@ -1028,6 +1056,7 @@ $('no').onclick = () => $('c').close();
           box: WIN,
           readyMs: 2500,
           findMs: 4000,
+          timing: FAST,
           byHand: true,
           ask: async (question) => {
             asked4.push(question);
@@ -1074,41 +1103,44 @@ $('no').onclick = () => $('c').close();
         check('  and the key is deleted, by the strict rule', result4.key === 'deleted' && !hand.state.keys.some((k) => k.name === 'ephapse-guide') && hand.state.keys.some((k) => k.name === 'my-old-key') && said4.some((l) => /the key named ephapse-guide was deleted/.test(l)), JSON.stringify({ key: result4.key, keys: hand.state.keys.map((k) => k.name) }));
       }
 
-      // ── the cover broken: check() fails, nothing is encoded or kept ──
-      // A last good clip sits in the folder already; the page drops the blur sheet at the Copy
-      // press, after the key is made, and gives no way to delete a key.
-      const out3 = path.join(scratch, 'out3');
-      fs.mkdirSync(out3);
-      for (const [file, body] of [['fixture.mp4', 'the last good clip'], ['fixture.jpg', 'its poster'], ['clips.json', '{"clips":{}}\n']]) fs.writeFileSync(path.join(out3, file), body);
-      const before = fs.readdirSync(out3).map((f) => `${f}:${fs.readFileSync(path.join(out3, f), 'utf8')}`).join('|');
-      const broken = await site({ breakOnCopy: true, noDelete: true });
-      const t3 = talk();
-      const seen3 = {};
-      const result3 = await R.recordProvider(broken.context, provider(), {
-        out: out3,
-        ffmpeg: ffmpeg || process.execPath,
-        date,
-        say: t3.say,
-        size: WIN,
-        box: WIN,
-        readyMs: 2500,
-        findMs: 4000,
-        ask: async (question) => {
-          t3.asked.push(question);
-          return 'skip';
-        },
-        inspect: async ({ frames }) => {
-          seen3.dir = path.dirname(frames[0]?.file || '');
-        },
-      });
-      await broken.context.close();
-      const after = fs.readdirSync(out3).map((f) => `${f}:${fs.readFileSync(path.join(out3, f), 'utf8')}`).join('|');
-      console.log(`  broken run: ${result3.why}`);
-      check("the page drops the blur sheet: check() fails, and the recording is not kept, saying what broke", result3.kept === false && /^the recording is not kept: .*the blur sheet was dropped/.test(result3.why || ''), result3.why);
-      check('  nothing was encoded, and the last good clip, its poster and clips.json are as they were', after === before, after);
-      check('  its frames were deleted', !!seen3.dir && !fs.existsSync(seen3.dir), seen3.dir);
-      check('  a key the page gives no way to delete is named for the owner to delete by hand', result3.key === 'by hand' && t3.said.includes(`  Delete the key named ${name} on Fixture by hand.`) && broken.state.keys.some((k) => k.name === name), JSON.stringify(t3.said));
-      check('  and nothing personal was printed', secretsIn(t3, broken.state).length === 0 && t3.asked.length === 0);
+      if (FULL) {
+        // ── the cover broken: check() fails, nothing is encoded or kept ──
+        // A last good clip sits in the folder already; the page drops the blur sheet at the Copy
+        // press, after the key is made, and gives no way to delete a key.
+        const out3 = path.join(scratch, 'out3');
+        fs.mkdirSync(out3);
+        for (const [file, body] of [['fixture.mp4', 'the last good clip'], ['fixture.jpg', 'its poster'], ['clips.json', '{"clips":{}}\n']]) fs.writeFileSync(path.join(out3, file), body);
+        const before = fs.readdirSync(out3).map((f) => `${f}:${fs.readFileSync(path.join(out3, f), 'utf8')}`).join('|');
+        const broken = await site({ breakOnCopy: true, noDelete: true });
+        const t3 = talk();
+        const seen3 = {};
+        const result3 = await R.recordProvider(broken.context, provider(), {
+          out: out3,
+          ffmpeg: ffmpeg || process.execPath,
+          date,
+          say: t3.say,
+          size: WIN,
+          box: WIN,
+          readyMs: 2500,
+          findMs: 4000,
+          timing: FAST,
+          ask: async (question) => {
+            t3.asked.push(question);
+            return 'skip';
+          },
+          inspect: async ({ frames }) => {
+            seen3.dir = path.dirname(frames[0]?.file || '');
+          },
+        });
+        await broken.context.close();
+        const after = fs.readdirSync(out3).map((f) => `${f}:${fs.readFileSync(path.join(out3, f), 'utf8')}`).join('|');
+        console.log(`  broken run: ${result3.why}`);
+        check("the page drops the blur sheet: check() fails, and the recording is not kept, saying what broke", result3.kept === false && /^the recording is not kept: .*the blur sheet was dropped/.test(result3.why || ''), result3.why);
+        check('  nothing was encoded, and the last good clip, its poster and clips.json are as they were', after === before, after);
+        check('  its frames were deleted', !!seen3.dir && !fs.existsSync(seen3.dir), seen3.dir);
+        check('  a key the page gives no way to delete is named for the owner to delete by hand', result3.key === 'by hand' && t3.said.includes(`  Delete the key named ${name} on Fixture by hand.`) && broken.state.keys.some((k) => k.name === name), JSON.stringify(t3.said));
+        check('  and nothing personal was printed', secretsIn(t3, broken.state).length === 0 && t3.asked.length === 0);
+      }
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -1120,5 +1152,6 @@ $('no').onclick = () => $('c').close();
 const left = [...temps()].filter((n) => !tempsBefore.has(n));
 check('no folder of frames, and none of OCR, was left behind', left.length === 0, left.join(' '));
 
+console.log(`\n  the ${FULL ? 'full run (both tiers)' : 'fast tier'} took ${((Date.now() - tierStarted) / 1000).toFixed(1)} s`);
 console.log(failures === 0 ? '\n\x1b[32mThe key clips are recorded, checked and kept as they should be.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);
 process.exit(failures === 0 ? 0 : 1);

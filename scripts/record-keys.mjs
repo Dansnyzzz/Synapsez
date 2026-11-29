@@ -77,6 +77,12 @@ export const FORBID = path.join(root, '.recordings', 'forbid.txt');
 // page can be reached by hand; the clip is the box at 2×, 1472×920.
 export const SIZE = { width: 1024, height: 640 };
 export const BOX = { width: 736, height: 460 };
+// The fixed waits (ms), as a real site needs them. `settle`: after a page has loaded, for what
+// its scripts draw; `absent`: between the two looks that find a key's name gone; `afterClick`: after
+// a press on the way to the list, or a delete; `idle`: the longest the list's requests are waited
+// for; `refusal`: how long a page has to say it refuses keys. Each may be given shorter, by name,
+// for a page that answers at once (the tests' fixture).
+export const TIMING = Object.freeze({ settle: 1200, absent: 2000, afterClick: 1500, idle: 15000, refusal: 6000 });
 
 // ── what is blurred ──────────────────────────────────────────────────
 //
@@ -910,12 +916,13 @@ const STEPS = {
 // is told to delete it by hand: a live key said deleted would stay on their account.
 export async function deleteKey(walk) {
   const { page, name } = walk;
+  const timing = { ...TIMING, ...walk.timing };
   const accept = (dialog) => dialog.accept().catch(() => {});
   const showing = () => showList(walk);
   const named = page.getByText(name, { exact: true }).filter({ visible: true });
   const absent = async () => {
     if ((await named.count()) > 0) return false;
-    await page.waitForTimeout(2000);
+    await page.waitForTimeout(timing.absent);
     return (await named.count()) === 0;
   };
   page.on('dialog', accept);
@@ -946,7 +953,7 @@ export async function deleteKey(walk) {
         if ((await yes.count()) !== 1) return 'unsure';
         await yes.click();
       }
-      await page.waitForTimeout(1500);
+      await page.waitForTimeout(timing.afterClick);
     }
     return 'unsure';
   } catch {
@@ -960,15 +967,16 @@ export async function deleteKey(walk) {
 // (a sign-in page, an error or a page still loading has none) and the page's requests done.
 async function showList(walk) {
   const { page, provider } = walk;
-  await open(page, provider.keysPage);
+  const timing = { ...TIMING, ...walk.timing };
+  await open(page, provider.keysPage, timing);
   for (const finds of provider.list || []) {
     const nav = await resolve(page, { find: finds }, { ms: walk.findMs ?? 8000 });
     if (!nav) return false;
     await nav.click();
-    await page.waitForTimeout(1500);
+    await page.waitForTimeout(timing.afterClick);
   }
   if (!(await resolve(page, { find: provider.listed || [control(CREATE_KEY)] }, { ms: walk.readyMs ?? 15000, any: true }))) return false;
-  await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+  await page.waitForLoadState('networkidle', { timeout: timing.idle }).catch(() => {});
   return true;
 }
 
@@ -996,21 +1004,21 @@ async function settleKey(walk, result) {
   } else say(`  Delete the key named ${name} on ${provider.label} by hand.`);
 }
 
-async function open(page, url) {
+async function open(page, url, timing = TIMING) {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForLoadState('load', { timeout: 20000 }).catch(() => {});
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(timing.settle);
 }
 
 // Signed in when the keys page shows what it shows only to someone signed in; else the owner
 // signs in by hand in the window, and says when.
 async function signedIn(walk) {
   const { page, provider } = walk;
-  await open(page, provider.keysPage);
+  await open(page, provider.keysPage, walk.timing);
   if (await resolve(page, { find: provider.ready }, { ms: walk.readyMs, any: true })) return true;
   let answer = await walk.ask(`Sign in to ${provider.label} in this window, then press Enter here (or type skip and press Enter to leave ${provider.label} out; if the site will not let you sign in here, sign in first with npm run keys:signin, then run this again).`);
   if (skipped(answer)) return false;
-  await open(page, provider.keysPage);
+  await open(page, provider.keysPage, walk.timing);
   if (await resolve(page, { find: provider.ready }, { ms: walk.readyMs, any: true })) return true;
   answer = await walk.ask(`${provider.label}'s keys page does not show "${provider.readyName}" yet. If you are signed in and its keys page is open in the window, press Enter to record it as it is (or type skip and press Enter to leave ${provider.label} out).`, { hand: false });
   return !skipped(answer);
@@ -1076,16 +1084,17 @@ const firstLine = (err) => String(err?.message || err).split('\n')[0].trim();
 // passed. `ask` puts a question to the owner and resolves to their answer; `say` prints a line.
 // `size` and `box` are the window and the clip's box (CSS pixels); `readyMs` is how long a
 // keys page has to show it is signed in, `findMs` how long a step looks for what it presses;
-// `byHand`: the owner makes the key while it records (ownersHand); `inspect`, for the tests, is
-// handed the frames as written, before they are encoded and deleted.
-export async function recordProvider(context, provider, { out = OUT, ffmpeg = findFfmpeg(), date = today(), ask, say = console.log, forbid = [], size = SIZE, box = BOX, readyMs = 15000, findMs = 8000, byHand = false, inspect = null } = {}) {
+// `timing`, any of the fixed waits shortened (TIMING); `byHand`: the owner makes the key while
+// it records (ownersHand); `inspect`, for the tests, is handed the frames as written, before
+// they are encoded and deleted.
+export async function recordProvider(context, provider, { out = OUT, ffmpeg = findFfmpeg(), date = today(), ask, say = console.log, forbid = [], size = SIZE, box = BOX, readyMs = 15000, findMs = 8000, timing = {}, byHand = false, inspect = null } = {}) {
   const name = keyName();
   const result = { id: provider.id, kept: false, why: null, findings: [], key: 'none', seconds: 0 };
   const page = await context.newPage();
   await page.addInitScript(NO_CLIPBOARD);
   // Before the cover and the page's own scripts, in every document: a key marked where it shows.
   await page.addInitScript(markKeys, { starts: KEY_TEXT });
-  const walk = { page, provider, name, ask, say, size, rec: recorder(size, box), readyMs, findMs, mouse: null, made: false, listening: false };
+  const walk = { page, provider, name, ask, say, size, rec: recorder(size, box), readyMs, findMs, timing: { ...TIMING, ...timing }, mouse: null, made: false, listening: false };
   let capture = null;
   let unguard = null;
   try {
@@ -1103,10 +1112,10 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
     }
     say(`  ${provider.label}: signed in.`);
     if (before === 'unknown') say(`  ${provider.label}: its list of keys could not be read before the run, so a key named ${name} there could not be looked for; going on.`);
-    await open(page, provider.keysPage);
+    await open(page, provider.keysPage, walk.timing);
     // A page that refuses keys, in its own words (matched in the page; nothing is read out),
     // is left out before a key is made or a frame taken. Nothing here works around it.
-    if (provider.refusal && (await resolve(page, { find: [(scope) => scope.getByText(provider.refusal)] }, { ms: 6000, any: true }))) {
+    if (provider.refusal && (await resolve(page, { find: [(scope) => scope.getByText(provider.refusal)] }, { ms: walk.timing.refusal, any: true }))) {
       result.why = `left out: ${provider.label}'s page says it cannot list API keys ("permission denied"), so no key can be made here. Open the same page in the ordinary Chrome of npm run keys:signin: if it works there, ${provider.label} is refusing a window a script runs (this one is not disguised).`;
       return result;
     }

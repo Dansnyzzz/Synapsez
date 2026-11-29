@@ -52,6 +52,7 @@
     "test:features": "node test/features.test.mjs",
     "test:clip-pacing": "node test/clip-pacing.test.mjs",
     "test:record-keys": "node test/record-keys.test.mjs",
+    "test:record-keys:full": "node test/record-keys.test.mjs --full",
     "test:step-order": "node test/step-order.test.mjs",
     "test:plan-window": "node test/plan-window.test.mjs",
     "test:stop-now": "node test/stop-now.test.mjs",

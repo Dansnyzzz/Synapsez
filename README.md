@@ -3004,6 +3004,10 @@ npm run test:deploy           # just the Vercel paths
 npm run test:ui               # the real app in a real browser: layout, theme, filtering
 npm run test:ui-chat          # just the conversation screen's part of that, about a minute
 npm run onboarding:record     # re-record the getting-started guide's clips (vi + en; FFMPEG = a full ffmpeg)
+npm run test:record-keys      # the key clips' recorder, its fast tier (in npm test): seconds
+npm run test:record-keys:full # and its slow tier: the recordings, the deletion matrix, the by-hand run (minutes;
+                              # Chrome, FFMPEG, Windows OCR). npm test does not run it: run it before you report, and
+                              # whenever record-keys.mjs, clip-pacing.mjs or ocr-frames.ps1 change
 ```
 
 The getting-started guide has seven steps and shows a short clip on those that are watched rather than done (1, 4, 5, 6 and 7):
