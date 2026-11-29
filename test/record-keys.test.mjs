@@ -567,7 +567,7 @@ else {
           <button id="splitb"><span>sk-orca-</span><span>0123abcd</span></button>
           <div id="long"><span>sk-or-v1-</span><span id="l2">abcd</span> ${prose}</div>
           <table><tr id="row"><td id="cell">sk-or-v1-abc…123</td><td><button id="del">Delete</button></td></tr></table>
-          <div id="rowlike"><code id="rh">sk-…ab12</code><span id="when">Created 2 days ago</span></div>
+          <div id="rowlike"><code id="rh">sk-…ab12</code><span id="when" style="margin-left:12px">Created 2 days ago</span></div>
           <div id="late"><span id="late1"></span><span id="late2"></span></div>
           <div id="lab">Key: <span id="lp">sk-or-v1-</span><span id="lb">9f8e7d6c5b4a</span></div>
           <div id="bare">Key: <span id="bp">sk-or-v1-</span>8e7d6c5b4a9f</div>
@@ -575,13 +575,18 @@ else {
           <div id="barecode"><code id="bcode">sk-or-v1-</code>6c5b4a9f8e7d<button>Copy</button></div>
           <p id="barel">${prose}<span>sk-or-v1-</span>5b4a9f8e7d6c ${prose}</p>
           <div id="lab2">Key: <span id="l2p"></span><span id="l2b"></span></div>
+          <div id="stacked"><div>sk-or-v1-</div><div>0123abcd4567</div></div>
+          <div id="gapped" style="display:flex;gap:2px"><div>sk-or-v1-</div><div>1123abcd4567</div></div>
+          <div id="spaced"><span>sk-or-v1-</span> <span>2123abcd4567</span></div>
+          <div id="withcopy"><span>sk-or-v1-</span><span>3123abcd4567<button>Copy</button></span></div>
+          <div id="worded"><span>sk-or-v1-</span><span>4123abcd4567 copied</span></div>
           <script>setTimeout(() => { document.getElementById('late2').textContent = '9f8e7d6c5b4a'; document.getElementById('late1').textContent = 'rc_live_'; }, 100);
             setTimeout(() => { document.getElementById('l2p').textContent = 'sk-or-v1-'; }, 120);
             setTimeout(() => { document.getElementById('l2b').textContent = '4a9f8e7d6c5b'; }, 240);</script></body>`)}`);
         await marking.waitForTimeout(500);
         // Each case: the pieces of its key, by their words, and whether each is under a blur (its own
         // element's, or one around it): "whole", "none", or "half" with which.
-        const cases = { split: ['sk-or-v1-', '0123abcd4567'], splitc: ['sk-or-v1-', '0123abcd'], splitb: ['sk-orca-', '0123abcd'], long: ['sk-or-v1-', 'abcd'], row: ['sk-or-v1-abc…123'], rowlike: ['sk-…ab12'], late: ['rc_live_', '9f8e7d6c5b4a'], lab: ['sk-or-v1-', '9f8e7d6c5b4a'], bare: ['sk-or-v1-', '8e7d6c5b4a9f'], barec: ['sk-or-v1-', '7d6c5b4a9f8e'], barecode: ['sk-or-v1-', '6c5b4a9f8e7d'], barel: ['sk-or-v1-', '5b4a9f8e7d6c'], lab2: ['sk-or-v1-', '4a9f8e7d6c5b'] };
+        const cases = { split: ['sk-or-v1-', '0123abcd4567'], splitc: ['sk-or-v1-', '0123abcd'], splitb: ['sk-orca-', '0123abcd'], long: ['sk-or-v1-', 'abcd'], row: ['sk-or-v1-abc…123'], rowlike: ['sk-…ab12'], late: ['rc_live_', '9f8e7d6c5b4a'], lab: ['sk-or-v1-', '9f8e7d6c5b4a'], bare: ['sk-or-v1-', '8e7d6c5b4a9f'], barec: ['sk-or-v1-', '7d6c5b4a9f8e'], barecode: ['sk-or-v1-', '6c5b4a9f8e7d'], barel: ['sk-or-v1-', '5b4a9f8e7d6c'], lab2: ['sk-or-v1-', '4a9f8e7d6c5b'], stacked: ['sk-or-v1-', '0123abcd4567'], gapped: ['sk-or-v1-', '1123abcd4567'], spaced: ['sk-or-v1-', '2123abcd4567'], withcopy: ['sk-or-v1-', '3123abcd4567'], worded: ['sk-or-v1-', '4123abcd4567'] };
         const sharp = { splitc: 'Copy', long: 'and this is a passage', row: 'Delete', rowlike: 'Created 2 days ago', lab: 'Key:', barec: 'Copy', barel: 'and this is a passage', lab2: 'Key:' };
         const split = await marking.evaluate(({ list, cases: all, sharp: kept }) => {
           const under = (root, words) => {
@@ -597,8 +602,13 @@ else {
           for (const [id, words] of Object.entries(kept)) out[`${id} keeps "${words}" sharp`] = under(document.getElementById(id), words) === false;
           return out;
         }, { list: R.BASE_BLUR, cases, sharp });
-        const splitWant = { split: 'whole', splitc: 'whole', splitb: 'whole', long: 'whole', row: 'whole', rowlike: 'whole', late: 'whole', lab: 'whole', bare: 'whole', barec: 'none', barecode: 'none', barel: 'none', lab2: 'whole' };
-        check('a key split over elements is blurred whole, never half: from its start, piece by piece, behind a label ("Key: …"), in a passage, arriving late; a bare piece beside it takes the short element around it, or, with a control or a passage there, nothing of the key is blurred', Object.entries(splitWant).every(([id, v]) => split[id] === v), JSON.stringify(Object.fromEntries(Object.keys(splitWant).map((id) => [id, split[id]]))));
+        const splitWant = { split: 'whole', splitc: 'whole', splitb: 'whole', long: 'whole', row: 'whole', rowlike: 'whole', late: 'whole', lab: 'whole', bare: 'whole', barec: 'none', barecode: 'none', barel: 'none', lab2: 'whole', stacked: 'whole', gapped: 'whole', spaced: 'whole', withcopy: 'none', worded: 'whole' };
+        // Where the walk stops but what comes next could be the rest of the key (its text starts with
+        // a key's characters, and it touches the key on the line, or the key so far ends on a dash
+        // or an underscore, or is only its start), the start is never marked alone: the next piece
+        // is marked whole, or, where it cannot be (a control in it), nothing of the key is blurred.
+        // Stacked blocks, a gap of 2 px, a space, a Copy inside the body's element, words after it.
+        check('a key split over elements is blurred whole, never half: from its start, piece by piece, behind a label ("Key: …"), in a passage, arriving late, in stacked blocks or with a gap, a space or words after its body; a bare piece beside it takes the short element around it, or, with a control or a passage there, nothing of the key is blurred', Object.entries(splitWant).every(([id, v]) => split[id] === v), JSON.stringify(Object.fromEntries(Object.keys(splitWant).map((id) => [id, split[id]]))));
         check("  and what sits beside the key stays sharp: its Copy, a row's Delete and other words, a label, the passage around it", Object.keys(sharp).every((id) => split[`${id} keeps "${sharp[id]}" sharp`] === true), JSON.stringify(Object.fromEntries(Object.entries(split).filter(([k]) => k.includes('keeps')))));
         // Rows as React writes them, with no whitespace between cells: a hint, the key's name and a
         // date. Only the hint is blurred; the name and the date stay sharp (the owner's ruling), in a

@@ -138,10 +138,13 @@ export const BASE_BLUR = [
 // (<span>sk-or-v1-</span><span>…</span>) is blurred whole or not at all: from its start, each next
 // piece is marked, through inline elements, until a space, a control, a picture or a break, a cell
 // or a block's edge (unless the next block's text touches it on the line), or a piece with words
-// in it. A piece no element of its own holds (a bare text node beside the start) takes the
-// smallest short element without a control that holds the whole key, a label with it; where there
-// is none, the start is left sharp (data-clip-sharp), so the OCR reads the key and the clip is not
-// kept. Run before the page's own scripts, on every change to the document
+// in it. Where it stops but what comes next could be the rest of the key (its text starts with a
+// key's characters, and it touches the key on the line, or the key so far ends on a dash or an
+// underscore, or is only its start), the start is never marked alone: that next piece is marked
+// whole, or, where it cannot be (a control in it, a passage), the key is left sharp. A piece no
+// element of its own holds (a bare text node beside the start) takes the smallest short element
+// without a control that holds the whole key, a label with it; where there is none, the key is
+// left sharp (data-clip-sharp), so the OCR reads it and the clip is not kept. Run before the page's own scripts, on every change to the document
 // (its observer's callback runs before the next paint), on every animation frame (a value a
 // person types makes no change to the document; the frame's callbacks run before it paints), and
 // as a script sets a box's value: the value setter of every input and textarea is wrapped, pinned
@@ -156,6 +159,12 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
   const quote = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const masked = mask.replace(/[\]\\^-]/g, '\\$&');
   const key = new RegExp(`^\\s*(?:${starts.map(quote).join('|')})[A-Za-z0-9_${masked}-]`);
+  // A key's start with nothing after it in its own element (<span>rc_live_</span>…): a start all
+  // the same, its rest in the elements after it.
+  const startOnly = new RegExp(`^\\s*(?:${starts.map(quote).join('|')})\\s*$`);
+  // Whether the key so far could not end where it is: on a dash or an underscore, or with nothing
+  // but its start (a key's body is neither).
+  const unfinished = (text) => /[-_]$/.test(text) || startOnly.test(text);
   const mark = (el) => {
     if (!el || el.hasAttribute('data-clip-key')) return;
     // At once into the blur: a filter a page eases in would show the key while it eased.
@@ -242,43 +251,76 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
     if (!end || !begin) return null;
     return Math.abs(end.top - begin.top) < Math.max(end.height, begin.height) / 2 && Math.abs(begin.left - end.right) <= 1.5;
   };
+  // The first characters of an element's text, a space at each block inside it.
+  const head = (el) => {
+    let text = '';
+    const walker = document.createTreeWalker(el, 5);
+    for (let node = walker.nextNode(); node && text.length < 64; node = walker.nextNode()) {
+      if (node.nodeType === 1) {
+        if (block(node) || node.localName === 'br') text += ' ';
+      } else text += node.data;
+    }
+    return text;
+  };
+  // What comes after a node, past spaces between: the next sibling with something drawn in it.
+  const following = (node) => {
+    for (let next = node?.nextSibling; next; next = next.nextSibling) {
+      if (next.nodeType === 3 ? next.data.trim() : next.nodeType === 1 && (head(next).trim() || next.localName === 'br')) return next.localName === 'br' ? following(next) : next;
+    }
+    return null;
+  };
   // The rest of a key after the element its start is in: each next piece, out through inline
   // parents. `marks`: the elements that hold a piece of it each; `loose`: the pieces no element of
-  // their own holds (a bare text node beside the start).
+  // their own holds (a bare text node beside the start); `soFar`: the key's characters found;
+  // `last`: its last text; `next`: where the walk stopped, if something is drawn there, to be
+  // weighed (settle); `level`: the element whose children it was walking then.
   const onward = (from) => {
     const marks = [];
     const loose = [];
+    let soFar = texts(from).map((t) => t.data).join('').trim();
     let last = texts(from).at(-1);
     let at = from;
+    const done = (next = null) => ({ marks, loose, soFar, last, next, level: at.parentElement });
     for (let up = 0; at && up < 4; up += 1) {
       for (let node = at.nextSibling; node; node = node.nextSibling) {
         if (node.nodeType === 3) {
           if (!node.data) continue;
+          // A space: what follows it is weighed.
+          if (/^\s/.test(node.data)) return done(node.data.trim() ? node : following(node));
           const piece = keyRun(node.data);
-          if (!piece) return { marks, loose };
+          if (!piece) return done();
           loose.push(node);
-          if (piece.length < node.data.length) return { marks, loose };
+          soFar += piece;
+          if (piece.length < node.data.length) return done();
           last = node;
           continue;
         }
         if (node.nodeType !== 1) continue;
-        if (ends(node)) return { marks, loose };
-        const text = short(node);
-        if (text === null) return { marks, loose };
-        if (!text) continue;
-        const piece = keyRun(text);
-        // A space or a character no key has; another cell or block, unless its text touches the
-        // key's on the line; a control inside it; words in it: the key ended before it.
-        if (!piece || (block(node) && touch(last, texts(node)[0]) !== true) || holds(node) || /\s/.test(text.trim())) return { marks, loose };
+        if (node.localName === 'br') return done(following(node));
+        const text = ends(node) ? null : short(node);
+        if (text === '') continue;
+        const piece = text === null ? '' : keyRun(text);
+        // A control, a picture or a box; a passage; a space or a character no key has; another cell
+        // or block, unless its text touches the key's on the line; a control inside it; words in
+        // it: the walk stops, and what it stopped at is weighed.
+        if (!piece || (block(node) && touch(last, texts(node)[0]) !== true) || holds(node) || /\s/.test(text.trim())) return done(node);
         marks.push(node);
-        if (piece.length < text.length) return { marks, loose };
+        soFar += piece;
+        if (piece.length < text.length) return done();
         last = texts(node).at(-1) || last;
       }
       const parent = at.parentElement;
-      if (!parent || parent === document.body || block(parent) || ends(parent)) break;
+      if (!parent || parent === document.body || block(parent) || ends(parent)) return done(parent && parent !== document.body ? following(parent) : null);
       at = parent;
     }
-    return { marks, loose };
+    return done();
+  };
+  // The key left sharp: no mark on it, and no rule's blur, so the OCR reads it whole.
+  const sharpen = (from, upto) => {
+    for (let at = from; at && at !== upto && at !== document.body; at = at.parentElement) {
+      at.removeAttribute('data-clip-key');
+      at.setAttribute('data-clip-sharp', '');
+    }
   };
   // A key's start, and so its whole key: marked with every piece of it; where a piece of it is a
   // bare text node, the smallest short element without a control that holds it all is marked; where
@@ -286,19 +328,30 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
   // OCR reads the key whole. Never half a key blurred: its start hidden would hide what the OCR
   // looks for, and a sharp rest would pass both checks.
   const settle = (from) => {
-    const { marks, loose } = endsIn(from) ? { marks: [], loose: [] } : onward(from);
+    const walk = endsIn(from) ? null : onward(from);
+    const marks = walk?.marks || [];
+    const loose = walk?.loose || [];
+    // Where the walk stopped, what comes next may be the rest of the key: its text starts with a
+    // key's characters, and it touches the key on the line, or the key so far could not end there.
+    // Then it is the key's too, marked whole, or, where it cannot be, the key is left sharp: never
+    // its start marked alone.
+    const next = walk?.next;
+    if (next) {
+      const words = next.nodeType === 3 ? next.data.trimStart() : head(next);
+      if (keyRun(words) && (unfinished(walk.soFar) || touch(walk.last, next.nodeType === 3 ? next : texts(next)[0]) === true)) {
+        if (next.nodeType === 3) loose.push(next);
+        else if (!ends(next) && !holds(next) && short(next) !== null) marks.push(next);
+        else return sharpen(from, walk.level);
+      }
+    }
     if (loose.length) {
       const around = loose.at(-1).parentElement;
       const fits = around && around !== document.body && around !== document.documentElement && around.contains(from) && short(around) !== null && !holds(around);
-      if (!fits) {
-        for (let at = from; at && at !== around && at !== document.body; at = at.parentElement) {
-          at.removeAttribute('data-clip-key');
-          at.setAttribute('data-clip-sharp', '');
-        }
-        return;
-      }
+      if (!fits) return sharpen(from, around);
       marks.push(around);
     }
+    // Only a key's start, with nothing that could be its rest: nothing to hide.
+    if (walk && !marks.length && startOnly.test(walk.soFar)) return;
     for (let at = from; at?.hasAttribute('data-clip-sharp'); at = at.parentElement) at.removeAttribute('data-clip-sharp');
     mark(from);
     for (const el of marks) mark(el);
@@ -312,7 +365,7 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
   };
   const look = (el) => {
     if (!(el instanceof w.Element)) return;
-    if (key.test(own(el))) begin(el);
+    if (key.test(own(el)) || startOnly.test(own(el))) begin(el);
     // A key split from its very start (<span>rc_live_</span><span>…</span>): the element whose text,
     // a space at each block, starts as a key does, begun where its first text is.
     for (let at = el, up = 0; at && up < 4 && at !== document.body && at !== document.documentElement; at = at.parentElement, up += 1) {
