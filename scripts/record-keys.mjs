@@ -1373,11 +1373,13 @@ export async function launchRecording({ profile = PROFILE, serviceWorkers = 'all
 // Questions to the owner: at this terminal, or from another process through a pipe (the
 // controller runs the recording, the owner only signs in). Each question is printed whole on
 // lines of its own and says what it needs: NEEDS_HAND (do something in the window first, then
-// Enter) or GO_ON (Enter is enough). Piped, a line that comes before its question waits for it,
-// and the answer taken is printed after the question, so a log of the output reads as a
-// transcript; at a keyboard an Enter typed before a question is let go. A closed input answers
-// "skip", a question waiting too, and says so. One listener for the close, however many
-// questions (one each printed MaxListenersExceededWarning).
+// Enter) or GO_ON (Enter is enough). Piped, a line that comes before a GO_ON question waits for
+// it; a NEEDS_HAND question lets go of every line that came before it was printed, and says how
+// many, so an early Enter cannot pass a step the owner has not done. The answer taken is printed
+// after the question, so a log of the output reads as a transcript; at a keyboard an Enter typed
+// before a question is let go. A closed input answers "skip", a question waiting too, and says
+// so. One listener for the close, however many questions (one each printed
+// MaxListenersExceededWarning).
 export const NEEDS_HAND = '[needs a hand in the window]';
 export const GO_ON = '[press Enter to go on]';
 export function terminal({ input = process.stdin, output = process.stdout } = {}) {
@@ -1400,7 +1402,10 @@ export function terminal({ input = process.stdin, output = process.stdout } = {}
   });
   return {
     ask: (question, { hand = true } = {}) => {
-      output.write(`\n${hand ? NEEDS_HAND : GO_ON} ${question}\n> `);
+      // A hand first, then Enter: a line sent before the question was asked is not its answer.
+      const early = hand ? ahead.splice(0).length : 0;
+      const dropped = early ? `(${early} line${early > 1 ? 's' : ''} sent before this question ${early > 1 ? 'were' : 'was'} let go: it needs your hand in the window first.)\n` : '';
+      output.write(`\n${dropped}${hand ? NEEDS_HAND : GO_ON} ${question}\n> `);
       const taken = (line) => {
         if (line === null) {
           output.write('skip (the input is closed)\n');

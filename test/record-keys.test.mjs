@@ -170,9 +170,10 @@ section('which providers: the five, and nothing else');
   check('fifteen questions in a row leave no listener behind, and a closed input answers skip', !!term && answers.length === 15 && answers[14] === 'answer 14' && last === 'skip' && !warned.includes('MaxListenersExceededWarning') && term.listeners() <= 2, JSON.stringify({ answers: answers.length, last, warned, listeners: term?.listeners?.() }));
 
   // Piped from another process (the controller runs the recording; the owner only signs in):
-  // each question is printed whole and says what it needs, an answer sent ahead waits for its
-  // question, and a closed input says so and skips. At a keyboard, an Enter typed before a
-  // question is let go.
+  // each question is printed whole and says what it needs. One that needs a hand in the window
+  // lets go of every line sent before it was printed, and says so: an early Enter must not pass a
+  // step the owner has not done. One that needs only Enter takes a line sent ahead. A closed input
+  // says so and skips. At a keyboard, an Enter typed before a question is let go.
   const printed = (stream) => {
     let text = '';
     stream.on('data', (d) => (text += d));
@@ -182,14 +183,19 @@ section('which providers: the five, and nothing else');
   const pipeOut = new PassThrough();
   const shown = printed(pipeOut);
   const piped = R.terminal({ input: pipeIn, output: pipeOut });
-  pipeIn.write('first\nskip\n');
+  pipeIn.write('early\n');
   await new Promise((r) => setImmediate(r));
-  const one = await piped.ask('Sign in to OpenRouter in this window, then press Enter here.', { hand: true });
+  const asking = piped.ask('Sign in to OpenRouter in this window, then press Enter here.', { hand: true });
+  pipeIn.write('first\n');
+  const one = await asking;
+  pipeIn.write('ahead\n');
+  await new Promise((r) => setImmediate(r));
   const two = await piped.ask("OpenRouter's keys page does not show it yet.", { hand: false });
   pipeIn.end();
   const three = await piped.ask('A third question.', { hand: true });
   const log = shown();
-  check('piped: answers sent ahead wait for their questions, each printed whole, saying whether it needs a hand in the window', one === 'first' && two === 'skip' && log.includes('[needs a hand in the window] Sign in to OpenRouter in this window, then press Enter here.\n> first\n') && log.includes("[press Enter to go on] OpenRouter's keys page does not show it yet.\n> skip\n"), JSON.stringify(log));
+  check('piped: a question that needs a hand lets go of a line sent before it was printed, saying so, and takes the next; each printed whole', one === 'first' && log.includes('\n(1 line sent before this question was let go: it needs your hand in the window first.)\n[needs a hand in the window] Sign in to OpenRouter in this window, then press Enter here.\n> first\n'), JSON.stringify(log));
+  check('  and one that needs only Enter takes a line sent ahead', two === 'ahead' && log.includes("[press Enter to go on] OpenRouter's keys page does not show it yet.\n> ahead\n"), JSON.stringify(log));
   check('  and a closed input skips, saying so', three === 'skip' && log.includes('[needs a hand in the window] A third question.\n> skip (the input is closed)\n'), JSON.stringify(log.slice(-90)));
   const keys = new PassThrough();
   keys.isTTY = true;
