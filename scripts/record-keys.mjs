@@ -110,10 +110,12 @@ const LEAF = ':not(:has(button, a, input, select, textarea, [role=button]))';
 // The key's own box is the one exception, at the top of the list.
 const CONTROL = 'button, a, [role=button], [role=link], [role=tab], [role=menuitem], [role=option], [role=checkbox], [role=switch], [role=combobox], select, input, textarea, label';
 const notControl = `:not(${CONTROL})`;
-// A key's start the marker could not blur with the rest of its key is left sharp on purpose
-// (data-clip-sharp), so the OCR reads the key whole and the clip is not kept: no rule blurs it, a
-// code font's included. Half a key blurred would hide what the OCR looks for.
-const LEFT_SHARP = ':not([data-clip-sharp])';
+// A key the marker could not blur whole is left sharp on purpose, so the OCR reads it and the clip
+// is not kept: no rule blurs it, a code font's included. Half a key blurred would hide what the
+// OCR looks for. The mark is named for the run (data-clip-sharp-<random>), so a page's own
+// attribute cannot take a key out of the blur.
+const SHARP = `data-clip-sharp-${crypto.randomBytes(6).toString('hex')}`;
+const LEFT_SHARP = `:not([${SHARP}])`;
 export const BASE_BLUR = [
   // The new key, in the box that shows it.
   'input[readonly]', 'textarea[readonly]',
@@ -144,15 +146,16 @@ export const BASE_BLUR = [
 // whole, or, where it cannot be (a control in it, a passage), the key is left sharp. A piece no
 // element of its own holds (a bare text node beside the start) takes the smallest short element
 // without a control that holds the whole key, a label with it; where there is none, the key is
-// left sharp (data-clip-sharp), so the OCR reads it and the clip is not kept. Run before the page's own scripts, on every change to the document
-// (its observer's callback runs before the next paint), on every animation frame (a value a
+// left sharp (its mark of the run, MARKS.sharp), so the OCR reads it and the clip is not kept.
+// Run before the page's own scripts, on every change to the document (its observer's callback
+// runs before the next paint), on every animation frame (a value a
 // person types makes no change to the document; the frame's callbacks run before it paints), and
 // as a script sets a box's value: the value setter of every input and textarea is wrapped, pinned
 // before the page's own scripts as NO_CLIPBOARD is, so the mark lands in the same task (a value
 // set in a later animation-frame or resize-observer callback would paint once unmarked). The
 // mark is a presence and no more: nothing of the text is kept, shown, sent or handed to the
 // recorder, and nothing leaves the page.
-export const markKeys = ({ starts, mask = '', controls = '' }) => {
+export const markKeys = ({ starts, mask = '', controls = '', sharp = 'data-clip-sharp' }) => {
   const w = /** @type {any} */ (window);
   if (Object.getOwnPropertyDescriptor(w, '__clipKeyMarks')) return;
   Object.defineProperty(w, '__clipKeyMarks', { value: true });
@@ -325,13 +328,13 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
     for (const piece of [from, ...pieces]) all.push(...piece.querySelectorAll('*'));
     for (const el of all) {
       el.removeAttribute('data-clip-key');
-      el.setAttribute('data-clip-sharp', '');
+      el.setAttribute(sharp, '');
     }
   };
   // A key blurred after all (its page changed): no piece of it left sharp from an earlier pass.
   const unsharpen = (from, pieces) => {
-    for (const piece of [from, ...pieces]) for (const el of [piece, ...piece.querySelectorAll('[data-clip-sharp]')]) el.removeAttribute('data-clip-sharp');
-    for (let at = from.parentElement; at?.hasAttribute('data-clip-sharp'); at = at.parentElement) at.removeAttribute('data-clip-sharp');
+    for (const piece of [from, ...pieces]) for (const el of [piece, ...piece.querySelectorAll(`[${sharp}]`)]) el.removeAttribute(sharp);
+    for (let at = from.parentElement; at?.hasAttribute(sharp); at = at.parentElement) at.removeAttribute(sharp);
   };
   // A key's start, and so its whole key: marked with every piece of it; where a piece of it is a
   // bare text node, the smallest short element without a control that holds it all is marked; where
@@ -445,7 +448,7 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
   }
 };
 // What the marker is handed, in the recorder's window and in the tests alike.
-export const MARKS = Object.freeze({ starts: KEY_TEXT, mask: MASK, controls: CONTROL });
+export const MARKS = Object.freeze({ starts: KEY_TEXT, mask: MASK, controls: CONTROL, sharp: SHARP });
 
 // ── finding what to press ────────────────────────────────────────────
 //

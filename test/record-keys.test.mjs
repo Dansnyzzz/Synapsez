@@ -23,7 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const R = await import('../scripts/record-keys.mjs');
 const { CAPTURE_ARGS, mp4Facts, jpegSize, readTick, findFfmpeg, ffmpegCan, pacedSegments, fastSeconds } = await import('../scripts/clip-pacing.mjs');
@@ -128,7 +128,7 @@ section('which providers: the five, and nothing else');
   const markerAt = whole.indexOf('export const markKeys = ');
   const marker = markerAt >= 0 ? whole.slice(markerAt, whole.indexOf('\n};\n', markerAt) + 4) : '';
   const source = marker ? whole.replace(marker, '') : whole;
-  check('the in-page marker hands nothing out: no binding, no console, no message, no request, and a mark that holds no text (the mark of a key, or a start left sharp so the OCR reads it)', marker.length > 200 && !/__\w+\(|console\.|postMessage|fetch\(|sendBeacon|XMLHttpRequest/.test(marker) && [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].every((m) => ["'data-clip-key', ''", "'data-clip-sharp', ''"].includes(m[1])), marker ? [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].map((m) => m[1]).join(' | ') : 'no markKeys');
+  check('the in-page marker hands nothing out: no binding, no console, no message, no request, and a mark that holds no text (the mark of a key, or a start left sharp so the OCR reads it)', marker.length > 200 && !/__\w+\(|console\.|postMessage|fetch\(|sendBeacon|XMLHttpRequest/.test(marker) && [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].every((m) => ["'data-clip-key', ''", "sharp, ''"].includes(m[1])), marker ? [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].map((m) => m[1]).join(' | ') : 'no markKeys');
   const reads = source.match(/navigator\.clipboard|clipboard-read|\.(textContent|innerText|innerHTML|outerHTML|inputValue|allTextContents|allInnerTexts|textContents)\b|\.cookies\(|storageState|localStorage|sessionStorage|indexedDB|\bfetch\(|https?\.request|\.value\b/g) || [];
   check('the recorder reads no clipboard, no text of a field, no cookie or storage, and calls nothing', reads.length === 0, reads.join(' '));
   check('  the key is named ephapse-guide, with no date (owner, 2026-11-27); the day is the one on this machine, for clips.json', R.KEY_NAME === 'ephapse-guide' && R.keyName() === 'ephapse-guide' && R.today(new Date(2026, 0, 5)) === '2026-01-05', `${R.KEY_NAME} ${R.keyName?.()}`);
@@ -633,7 +633,15 @@ else {
         check("a key in a plain element or a box filled by script is marked by what it holds, and so is a list's masked hint (sk-…ab12, coa_••••ab12); a sentence and a Copy button are not; the mark holds no text", Object.entries(want).every(([id, v]) => marks[id] === v), JSON.stringify(marks));
         check('  and one set by script is marked before the frame that would show it is painted', JSON.stringify(sameFrame) === '[true,true]', JSON.stringify(sameFrame));
         check('  and one set in a later animation-frame or resize-observer callback is marked as it is set: an input and a textarea', asSet.frame === true && asSet.resize === true, JSON.stringify(asSet));
-        check('  the mark is in the shared blur list, so the cover blurs it and check() holds it', R.BASE_BLUR.includes('[data-clip-key]:not([data-clip-sharp])') && R.BASE_BLUR.every((sel) => sel.endsWith(':not([data-clip-sharp])')), JSON.stringify(R.BASE_BLUR.filter((sel) => !sel.endsWith(':not([data-clip-sharp])'))));
+        check('  the mark is in the shared blur list, so the cover blurs it and check() holds it', R.BASE_BLUR.includes(`[data-clip-key]:not([${R.MARKS.sharp}])`) && R.BASE_BLUR.every((sel) => sel.endsWith(`:not([${R.MARKS.sharp}])`)), JSON.stringify(R.BASE_BLUR.filter((sel) => !sel.endsWith(`:not([${R.MARKS.sharp}])`))));
+        // The mark that leaves a key sharp is named for the run, so a site's own data-clip-sharp (or
+        // any attribute a page could carry) cannot take a key out of the blur.
+        const other = spawnSync(process.execPath, ['--input-type=module', '-e', 'const R = await import(process.argv[2]); console.log(R.MARKS.sharp)', 'name-test', pathToFileURL(path.join(root, 'scripts', 'record-keys.mjs')).href], { encoding: 'utf8' }).stdout.trim();
+        const owned = await reader.evaluate((list) => {
+          document.body.innerHTML = '<code id="own" data-clip-sharp>sk-or-v1-0123abcd4567</code><div id="ownk" data-clip-key data-clip-sharp="">x</div>';
+          return ['own', 'ownk'].map((id) => document.getElementById(id).matches(list.join(',')));
+        }, R.BASE_BLUR);
+        check("  the mark that leaves a key sharp is named for the run, and a page's own data-clip-sharp takes nothing out of the blur", /^data-clip-sharp-[0-9a-f]{12}$/.test(R.MARKS.sharp || '') && /^data-clip-sharp-[0-9a-f]{12}$/.test(other) && other !== R.MARKS.sharp && JSON.stringify(owned) === '[true,true]', JSON.stringify({ name: R.MARKS.sharp, another: other, owned }));
       }
 
       // On a real account a loose match does harm: a cookie banner's "Accept" is not a page
