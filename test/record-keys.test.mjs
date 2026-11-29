@@ -318,6 +318,17 @@ section('what may not be read in a kept frame: an API key, and words of the owne
   check("  and a list's masked hint: a key's start, then a mask (…, •, *, ., ·)", hints.every((k) => kinds(k) === 'a key prefix'), hints.filter((k) => kinds(k) !== 'a key prefix').join(' · '));
   const words = ['Create key', 'API keys', 'CoArena', 'risk-free', 'desk-top', 'sk-or', 'Ask-me', 'coa', 'AIza', 'Copy', 'by @lan', '2026', 'Nov 2', 'guide', 'Ask-…', 'risk-*', 'Task-.', 'coa…', 'Loading…', '• Keys', '*'];
   check('  and none in a page\'s own words', words.every((w) => kinds(w) === ''), words.filter((w) => kinds(w)).map((w) => `${w}: ${kinds(w)}`).join(' · '));
+  // A key's body shown sharp with no start beside it (its start blurred, or set apart by a layout
+  // the marker did not read as one key): a second backstop that does not depend on the page's
+  // layout. Made-up bodies of the providers' shapes, and as OCR reads them (a space either side of a
+  // dash); then what a keys page shows besides keys, which must not drop a clip.
+  // The last three as Windows OCR read them off Chrome's Arial (2026-11-29): 64 hex characters in
+  // three words, a 0 as an O; Google's body with its underscore as a space.
+  const bodies = ['3f9a0c2d7e1b4a5968c7d0e2f13a4b5c6d7e8f9012a3b4c5d6e7f8091a2b3c4d', 'SyD3xampleK3y00-AbCdEfGh1234567890x', 'Ab8RN6exampleKey0123456789abcdef', 'Zx81QwErTy5612AbCdEf', 'a1b2c3d4e5f6a7b8c9d0 - e1f2a3b4c5d6', 'Key: [blurred] 9f8e7d6c5b4a3f2e1d0c9b8a', '3f9aOc2d7e1 b4a5968c7dOe2f13a4 a2b3c4d', 'SyBk3jFOw 9xQe2LmP7vR1tZ4nC8uH6gD5a', 'Key:\n9f8e7d6c5b4a3f2e1dOc9b8a7f6e5d4c.'];
+  check("a key's body shown sharp with no start beside it: twenty or more of a key's characters, letters and digits turning as a random key's do", bodies.every((b) => kinds(b) === 'a key body'), bodies.filter((b) => kinds(b) !== 'a key body').map((b) => `${b.length} characters: ${kinds(b) || 'nothing'}`).join(' · '));
+  const ids = ['Request 3f2a9c1e 8b7d 4e6f 9a0b 1c2d3e4f5a6b', 'Request 3f2a9c1e-8b7d-4e6f 9a0b-1c2d3e4f5a6b', 'deepseek-rl -distill-llama-70b', 'meta-llama/llama-3.3-70b-instruct:free', 'claude-3-5-sonnet-20241022', 'deepseek-r1-distill-llama-70b', 'gpt-4o-mini-2024-07-18', '3f2a9c1e-8b7d-4e6f-9a0b-1c2d3e4f5a6b', 'gen-lang-client-0465123456', 'ephapse-guide-2026-11-27', 'internationalization2026', '2026-11-27T04:03:03Z', 'Created 2 days ago · Last used 2026-11-27 · $0.0000', 'Keys for your projects', 'cus_N2fGh3JkLmNoPq'];
+  check("  and not what a keys page shows besides: model ids, a UUID (a request's, a workspace's; its dashes read as spaces too), Google's project ids, a key's name with a date, a word with a year, dates, words", ids.every((t) => kinds(t) === ''), ids.filter((t) => kinds(t)).map((t) => `${t.length} characters: ${kinds(t)}`).join(' · '));
+  check('  and one found says the blur does not reach it, as a key prefix does', /^the clip is not kept: the check of every frame found a key body at 2\.0 s\. An API key shows sharp there/.test(R.whyNotKept([{ at: 2, kind: 'a key body' }])), R.whyNotKept([{ at: 2, kind: 'a key body' }]));
   // The owner, 2026-11-27: only the API key is hidden; an email, a name, the key's name or a
   // date on screen no longer fails a clip.
   const shown = ['Ian.nguyen@example.com', 'owner+test@mailexample.org', 'lan @ example.com', 'ephapse-guide', 'ephapse-guide-2026-11-27', '2026-11-27', 'Nov 27, 2026', '27 thg 11, 2026', 'Signed in as Nguyen Thi Lan'];
@@ -1101,6 +1112,21 @@ $('no').onclick = () => $('c').close();
         {
           const { context } = await site({});
           check(`the OCR check reads a made-up key off a page Chrome drew (Windows OCR: ${ocr.languages.join(', ')})`, await R.ocrWorks(context));
+          // A key's start blurred and its body sharp beside it, as the probe found; and a keys page's
+          // ordinary words, model ids and dates, which must not drop a clip.
+          const drawnDir = fs.mkdtempSync(path.join(scratch, 'body-'));
+          const page = await context.newPage();
+          const look = 'margin:40px;background:#fff;color:#222;font:15px Arial,sans-serif';
+          await page.setContent(`<!doctype html><body style="${look}"><div style="filter:blur(6px)">sk-or-v1-</div><div>3f9a0c2d7e1b4a5968c7d0e2f13a4b5c6d7e8f9012a3b4c5d6e7f8091a2b3c4d</div></body>`);
+          await page.screenshot({ path: path.join(drawnDir, 'body.png') });
+          await page.setContent(`<!doctype html><body style="${look}"><p>Key: <span style="filter:blur(6px)">sk-or-v1-</span> 9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c</p></body>`);
+          await page.screenshot({ path: path.join(drawnDir, 'spaced.png') });
+          await page.setContent(`<!doctype html><body style="${look}"><p>ephapse-guide · Created 2 days ago · Last used 2026-11-27</p><p>Model: claude-3-5-sonnet-20241022 · deepseek-r1-distill-llama-70b</p><p>Project gen-lang-client-0465123456 · Request 3f2a9c1e-8b7d-4e6f-9a0b-1c2d3e4f5a6b</p></body>`);
+          await page.screenshot({ path: path.join(drawnDir, 'ordinary.png') });
+          await page.close();
+          const read = R.readPictures(drawnDir);
+          const found = { body: R.findPersonal(read.get('body.png') || ''), spaced: R.findPersonal(read.get('spaced.png') || ''), ordinary: R.findPersonal(read.get('ordinary.png') || '') };
+          check("  and a key's body sharp beside its blurred start, read off the page, drops the clip (a 64-character body on a line of its own, a 32-character one after a space); a page of a key's name, model ids, a project id, a request id and dates does not", found.body.includes('a key body') && found.spaced.includes('a key body') && found.ordinary.length === 0, JSON.stringify(found));
           await context.close();
         }
 

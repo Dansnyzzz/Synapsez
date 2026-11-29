@@ -40,7 +40,9 @@
 //     owner only signs in. Each step and outcome is said as it happens.
 //   - The clip and its poster are then read back, every frame, by OCR. An API key's start (sk-,
 //     rc_live_, coa_, AIza, AQ.) with four more of its characters, or with a mask after it as a
-//     list's hint is written (sk-…ab12, coa_••••ab12), or a word of the owner's own
+//     list's hint is written (sk-…ab12, coa_••••ab12); a key's body with no start beside it (20 or
+//     more of its characters, letters and digits turning as a random key's do); or a word of the
+//     owner's own
 //     (.recordings/forbid.txt, one a line, optional, never printed), anywhere in them, and
 //     nothing is kept. Since the owner's ruling of 2026-11-27 ("tôi chỉ cần che api key thôi
 //     được rồi - các providers đều vậy": only the API key needs hiding, on every provider), an
@@ -692,16 +694,52 @@ const KEY_STARTS = [
   new RegExp(`(?<![A-Za-z0-9])A[Il1|]za(?:[A-Za-z0-9_-]{4,}|${HIDDEN})`),
   new RegExp(`(?<![A-Za-z0-9])AQ\\s?[.,]\\s?(?:[A-Za-z0-9_-]{4,}|${HIDDEN})`),
 ];
+// A key's body shown sharp with no start beside it: its start blurred, or set apart by a layout the
+// marker did not read as one key. A second backstop that does not depend on the page's layout (the
+// review of round 5): 20 or more of a key's characters on a line, that turn between a letter and a
+// digit four times or more inside their pieces, as a random key does. Windows OCR reads such a body
+// in pieces (measured 2026-11-29 on Chrome's Arial at the clips' scale: 64 hex characters came back
+// as three words, an underscore as a space, a 13 px body as 17 characters), so the words of a line
+// that each look like a piece of one (a key's characters only, two such turns or more, or a dash
+// alone) are read together, and a single dash or underscore with spaces either side is a key's.
+// Not a UUID (a request's, a workspace's: 8-4-4-4-12, its dashes read or not). Measured on the step
+// clips' 2948 frames and posters: none matched; nor did model ids (claude-3-5-sonnet-20241022,
+// deepseek-r1-distill-llama-70b), Google's project ids (gen-lang-client-0465123456), a key's name
+// with a date, a word with a year or dates. What OCR does not read, it cannot catch: a body in a
+// proportional font drawn right against a blurred start came back unread.
+const PIECE = /^[A-Za-z0-9_-]+$/;
+const turns = (run) => run.split(/[-_]/).reduce((n, piece) => n + (piece.match(/[A-Za-z](?=\d)|\d(?=[A-Za-z])/g) || []).length, 0);
+export function keyBody(text) {
+  for (const line of String(text).split(/\r?\n/)) {
+    let run = [];
+    const found = () => {
+      const joined = run.join('');
+      const shape = run.flatMap((word) => word.split(/[-_]/)).filter(Boolean).map((piece) => piece.length).join(',');
+      run = [];
+      return joined.length >= 20 && turns(joined) >= 4 && shape !== '8,4,4,4,12';
+    };
+    for (const raw of line.replace(/[\u2010-\u2015\u2212]/g, '-').split(/\s+/)) {
+      // A word's own punctuation round it is not the key's: "(…)", "…,", "….".
+      const word = raw.replace(/^[(["'«]+|[)\]"'».,;:!?]+$/g, '');
+      if (word && PIECE.test(word) && (/^[-_]+$/.test(word) || turns(word) >= 2)) run.push(word);
+      else if (run.length && found()) return true;
+    }
+    if (run.length && found()) return true;
+  }
+  return false;
+}
 // Words compared without accents, case or extra spaces: OCR in English reads "Nguyễn" as "Nguyen".
 const plain = (text) => String(text).normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordIn = (phrase) => new RegExp(`(?<![\\p{L}\\p{N}])${plain(phrase).split(' ').map(escape).join('\\s*')}(?![\\p{L}\\p{N}])`, 'u');
-// The kinds of thing found in what OCR read, never the words themselves: an API key's start, and
-// a word of the owner's own. Nothing else fails a clip (the owner, 2026-11-27).
+// The kinds of thing found in what OCR read, never the words themselves: an API key's start, a
+// key's body with no start beside it, and a word of the owner's own. Nothing else fails a clip
+// (the owner, 2026-11-27).
 export function findPersonal(text, { forbid = [] } = {}) {
   const found = new Set();
   const flat = plain(text);
   if (KEY_STARTS.some((re) => re.test(text))) found.add('a key prefix');
+  if (keyBody(text)) found.add('a key body');
   if (forbid.some((word) => wordIn(word).test(flat))) found.add('a forbidden word');
   return [...found];
 }
@@ -798,7 +836,7 @@ export function sayFindings(findings) {
 // shown sharp somewhere the blur does not reach, and that is said too: the place needs a selector
 // of its own in BASE_BLUR.
 export function whyNotKept(findings) {
-  const key = findings.some((f) => f.kind === 'a key prefix') ? ' An API key shows sharp there, somewhere the blur does not reach: that place needs a selector of its own.' : '';
+  const key = findings.some((f) => f.kind === 'a key prefix' || f.kind === 'a key body') ? ' An API key shows sharp there, somewhere the blur does not reach: that place needs a selector of its own.' : '';
   return `the clip is not kept: the check of every frame found ${sayFindings(findings)}.${key}`;
 }
 
@@ -1797,7 +1835,7 @@ async function main() {
   console.log(byHand
     ? `Chrome opens in a window of its own (its profile: .recordings/chrome-profile/), on each provider's keys page in turn, and records while you make the key there yourself, named ${keyName()}: each press of yours is a moment of the clip. Press Enter here when the key is shown and copied. Copy is shown, but nothing reaches your clipboard.`
     : `Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName()}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
-  console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.) with four more of its characters, or with a mask after it (sk-…ab12)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
+  console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.) with four more of its characters, or with a mask after it (sk-…ab12), and for a key's body shown without its start (20 or more of its characters, letters and digits mixed)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
 
   const prompt = terminal();
   let ocrChecked = false;
