@@ -1350,6 +1350,16 @@ export function profileInUse(dir = PROFILE) {
     return err.code === 'EPERM';
   }
 }
+// Whether the profile is free within `ms`: the window before has only just closed when the next
+// provider's opens, and a Chrome lets go of its lock at once (measured 2026-11-27, 5 of 5), so a
+// moment is plenty; a window still open elsewhere is said so by launchRecording.
+export async function waitForProfile(profile = PROFILE, { ms = 10000, every = 250 } = {}) {
+  for (const until = Date.now() + ms; ; ) {
+    if (!profileInUse(profile)) return true;
+    if (Date.now() >= until) return false;
+    await new Promise((r) => setTimeout(r, every));
+  }
+}
 export const IN_USE = "The recording's Chrome profile (.recordings/chrome-profile/) is open in another Chrome window: an npm run keys:signin window, or an earlier recording's. Close that window, then run this again.";
 
 // The recording's own Chrome, headed, on its profile, at 2×, service workers as `serviceWorkers`
@@ -1425,6 +1435,51 @@ export function terminal({ input = process.stdin, output = process.stdout } = {}
   };
 }
 
+// Every provider in turn, each in a window of its own (`launch`), recorded by `record`. A window
+// that will not open leaves its provider out, said so, and the run goes on: the closing summary,
+// and the by-hand delete lines in it, are always said. A throw from `record` itself (the OCR check
+// that could not read its test picture) ends the run there, its summary said all the same.
+export async function recordAll(ids, { launch, record, say = console.log, warn = console.error }) {
+  const results = [];
+  let stopped = false;
+  for (const id of ids) {
+    const provider = PROVIDERS[id];
+    say(`\n── ${provider.label} ──`);
+    let context = null;
+    try {
+      context = await launch(provider);
+    } catch (err) {
+      const result = { id, kept: false, why: `left out: its window would not open. ${firstLine(err)}`, findings: [], key: 'none', seconds: 0 };
+      results.push(result);
+      say(`  ${provider.label}: ${result.why}`);
+      continue;
+    }
+    try {
+      const result = await record(context, provider);
+      results.push(result);
+      say(result.kept ? `  ${provider.label}: kept, ${result.seconds.toFixed(1)} s (public/onboarding/keys/${id}.mp4).` : `  ${provider.label}: ${result.why}`);
+    } catch (err) {
+      warn(firstLine(err));
+      stopped = true;
+      break;
+    } finally {
+      await context.close().catch(() => {});
+    }
+  }
+  return { results, stopped };
+}
+
+// The run's closing lines: what was kept, what was not, and each key to delete by hand.
+export function summary(results) {
+  const kept = results.filter((r) => r.kept);
+  const left = results.filter((r) => !r.kept);
+  const lines = [`\nKept: ${kept.map((r) => `${PROVIDERS[r.id].label} (${r.seconds.toFixed(1)} s)`).join(', ') || 'none'}.`];
+  if (left.length) lines.push(`Not kept: ${left.map((r) => PROVIDERS[r.id].label).join(', ')}.`);
+  for (const r of results.filter((x) => x.key === 'by hand')) lines.push(`Delete the key named ${keyName()} on ${PROVIDERS[r.id].label} by hand.`);
+  if (kept.length) lines.push('Look at each kept clip before it is committed.');
+  return lines;
+}
+
 async function main() {
   let ids;
   let byHand;
@@ -1464,47 +1519,28 @@ async function main() {
     for (const line of live.keys.values()) console.log(line);
     process.exit(130);
   });
-  const results = [];
   let ocrChecked = false;
-  try {
-    // A window for each provider, its service workers as that provider needs (serviceWorkersFor).
-    for (const id of ids) {
-      const provider = PROVIDERS[id];
-      console.log(`\n── ${provider.label} ──`);
-      let context = null;
-      try {
-        context = await launchRecording({ serviceWorkers: serviceWorkersFor(provider) });
-      } catch (err) {
-        console.error(err.message);
-        process.exitCode = 1;
-        return;
-      }
-      try {
-        if (!ocrChecked) {
-          if (!(await ocrWorks(context))) {
-            console.error('The OCR check could not read a test picture of a made-up key, so it would pass a clip unread: nothing is recorded.');
-            process.exitCode = 1;
-            return;
-          }
-          ocrChecked = true;
-        }
-        const result = await recordProvider(context, provider, { ffmpeg, date, forbid, byHand, ask: prompt.ask });
-        results.push(result);
-        console.log(result.kept ? `  ${provider.label}: kept, ${result.seconds.toFixed(1)} s (public/onboarding/keys/${id}.mp4).` : `  ${provider.label}: ${result.why}`);
-      } finally {
-        await context.close().catch(() => {});
-      }
+  // A window for each provider, its service workers as that provider needs (serviceWorkersFor),
+  // once the window before has let go of the profile.
+  const launch = async (provider) => {
+    await waitForProfile(PROFILE);
+    return launchRecording({ serviceWorkers: serviceWorkersFor(provider) });
+  };
+  const record = async (context, provider) => {
+    if (!ocrChecked) {
+      if (!(await ocrWorks(context))) throw new Error('The OCR check could not read a test picture of a made-up key, so it would pass a clip unread: nothing more is recorded.');
+      ocrChecked = true;
     }
+    return recordProvider(context, provider, { ffmpeg, date, forbid, byHand, ask: prompt.ask });
+  };
+  let run;
+  try {
+    run = await recordAll(ids, { launch, record });
   } finally {
     prompt.close();
   }
-  const kept = results.filter((r) => r.kept);
-  const left = results.filter((r) => !r.kept);
-  console.log(`\nKept: ${kept.map((r) => `${PROVIDERS[r.id].label} (${r.seconds.toFixed(1)} s)`).join(', ') || 'none'}.`);
-  if (left.length) console.log(`Not kept: ${left.map((r) => PROVIDERS[r.id].label).join(', ')}.`);
-  for (const r of results.filter((x) => x.key === 'by hand')) console.log(`Delete the key named ${keyName()} on ${PROVIDERS[r.id].label} by hand.`);
-  if (kept.length) console.log('Look at each kept clip before it is committed.');
-  process.exitCode = left.length ? 1 : 0;
+  for (const line of summary(run.results)) console.log(line);
+  process.exitCode = run.stopped || run.results.some((r) => !r.kept) ? 1 : 0;
 }
 
 // Run as a script, not imported (the test imports it). Windows paths compared without case:

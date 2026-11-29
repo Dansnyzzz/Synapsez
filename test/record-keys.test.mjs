@@ -208,6 +208,33 @@ section('which providers: the five, and nothing else');
   typed.close();
 }
 
+{
+  // A window that will not open for one provider (its profile still held, Chrome failing) leaves
+  // that provider out, and the run goes on to the next and to its closing summary, the by-hand
+  // delete lines included; every window that opened is closed.
+  const said = [];
+  const launched = [];
+  const closed = [];
+  const run = typeof R.recordAll === 'function'
+    ? await R.recordAll(['openrouter', 'orcarouter', 'google'], {
+      launch: async (p) => {
+        launched.push(p.id);
+        if (p.id === 'orcarouter') throw new Error(R.IN_USE);
+        return { close: async () => closed.push(p.id) };
+      },
+      record: async (context, p) => ({ id: p.id, kept: p.id === 'google', why: p.id === 'google' ? null : 'the recording is not kept: a test.', findings: [], key: p.id === 'openrouter' ? 'by hand' : 'deleted', seconds: 9.5 }),
+      say: (line) => said.push(line),
+      warn: (line) => said.push(line),
+    })
+    : null;
+  const orca = run?.results.find((r) => r.id === 'orcarouter');
+  check('a window that will not open leaves its provider out, saying why, and the run goes on: the next recorded, every window that opened closed', JSON.stringify(launched) === '["openrouter","orcarouter","google"]' && run?.results.length === 3 && run.stopped === false && orca?.kept === false && orca.key === 'none' && /^left out: its window would not open\. The recording's Chrome profile/.test(orca.why) && JSON.stringify(closed) === '["openrouter","google"]' && said.some((l) => /OrcaRouter: left out: its window would not open/.test(l)), JSON.stringify({ launched, closed, orca, said }));
+  const lines = run && typeof R.summary === 'function' ? R.summary(run.results) : [];
+  check('  and the closing summary is said, with its by-hand delete line', lines.join('|') === '\nKept: Google AI Studio (9.5 s).|Not kept: OpenRouter, OrcaRouter.|Delete the key named ephapse-guide on OpenRouter by hand.|Look at each kept clip before it is committed.', JSON.stringify(lines));
+  const whole = fs.readFileSync(path.join(root, 'scripts/record-keys.mjs'), 'utf8');
+  check('  the recorder runs every provider so, waiting a moment for the profile first', /await recordAll\(ids, \{ launch, record \}\)/.test(whole) && /await waitForProfile\(PROFILE\)/.test(whole) && /for \(const line of summary\(run\.results\)\)/.test(whole));
+}
+
 section('what may not be read in a kept frame: an API key, and words of the owner\'s own');
 {
   const kinds = (text, extra = {}) => R.findPersonal(text, extra).sort().join(' | ');
@@ -746,6 +773,8 @@ $('no').onclick = () => $('c').close();
         let signin = null;
         let recorder = '';
         let held = null;
+        let gaveUp = null;
+        let freed = null;
         try {
           held = lock();
           signin = await S?.signIn?.({ profile, chrome: 'not-started', say: (line) => said.push(line), spawnChrome: () => {
@@ -757,12 +786,16 @@ $('no').onclick = () => $('c').close();
           } catch (err) {
             recorder = err.message;
           }
+          gaveUp = await R.waitForProfile?.(profile, { ms: 600 });
+          freed = R.waitForProfile?.(profile, { ms: 15000 });
         } finally {
           await holder?.close();
         }
+        freed = await freed;
         check("the profile's lock: free, held while a Chrome has the profile open, free again after", free === false && held === true && lock() === false, JSON.stringify({ free, held, after: lock() }));
         check('keys:signin says plainly that the profile is open in another Chrome, and starts nothing', signin?.ok === false && spawned === 0 && said.some((l) => /open in another Chrome window/.test(l)), JSON.stringify({ signin, spawned, said }));
         check('  and so does the recorder, before it opens anything', /open in another Chrome window/.test(recorder), recorder);
+        check("  the run waits a moment for the profile: it gives up while another Chrome holds it, and goes on once it is let go", gaveUp === false && freed === true, JSON.stringify({ gaveUp, freed }));
         // On a free profile: started once, waited for, and the next step said; one that closes at
         // once (another Chrome had it after all, code 21) is said too.
         const run = async (code, ms) => {
