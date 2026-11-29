@@ -1,32 +1,33 @@
-import { t } from './i18n.js';
+import { t, currentLanguage } from './i18n.js';
 import { escapeHtml } from './markdown.js';
 import { looksLikeKey, looksWhole } from './key-shapes.js';
 import { hintText } from './key-hint.js';
 import { uncheckedNote } from './key-saved.js';
 import { CONNECTOR_BY_ID } from './connector-catalog.js';
-import { PROVIDER_FACTS, POSTER } from './provider-facts.js';
+import { PROVIDER_FACTS } from './provider-facts.js';
 import { openClip, FULL_ICON } from './gallery.js';
 
 const PLAY_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M6 4.5v11l9-5.5z" fill="currentColor"/></svg>';
 const PAUSE_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5.5 4.5h3v11h-3zM11.5 4.5h3v11h-3z" fill="currentColor"/></svg>';
 
 /**
- * Getting a key, step by step, inside the guide (owner, 2026-11-06).
+ * Getting a key, step by step, the guide's first step (owner, 2026-11-06; first, 2026-11-30).
  *
  * Which provider first: the one the best free model runs on right now, read from the
  * administrators' suggestion each time the step is drawn, so it moves when they change
- * it. Then what to do there, from pressing the button that opens its page to the key
- * pasted back here, one key to a box: it is checked the moment it is pasted, locked when it
- * is kept, and a fresh box opens for the next. A refused key stays in its box, red, with the
- * provider's own reason, so it can be fixed in place.
+ * it. Its card opens chosen and carries a "Suggested" tag beside its name, where it is seen
+ * (owner, 2026-11-30: a grey line under it was missed). The others are a press away, and
+ * every one has a page in the docs behind "Other providers →". Then what to do there, from
+ * pressing the button that opens its page to the key pasted back here, one key to a box: it
+ * is checked the moment it is pasted, locked when it is kept, and a fresh box opens for the
+ * next. A refused key stays in its box, red, with the provider's own reason, so it can be
+ * fixed in place.
  *
- * Above the steps plays a recording of the real provider page, made on 2026-11-16 with
- * everything personal blurred (public/onboarding/keys/). It replaces the drawings this
- * had: they had drifted from the pages, and a recording shows what to look for rather
- * than what somebody once believed it would be. A page changes without notice, so the
- * caption says when it was made, and the steps are words as well, for the day it no
- * longer matches. One file serves both languages: OpenRouter's site has only English,
- * Google's and OrcaRouter's were recorded in Vietnamese.
+ * Beside the steps plays a recording of the real provider page, everything that shows a key
+ * blurred (public/onboarding/keys/, scripts/record-keys.mjs), where one is recorded; where
+ * none is yet there is no frame at all, and the steps across the card. A page changes
+ * without notice, so the steps are words as well, for the day the recording no longer
+ * matches. One file serves both languages.
  *
  * @typedef {{ id: number, key: string, state: 'idle' | 'checking' | 'ok' | 'bad', tail: string, text: string, extra: string, timer: ReturnType<typeof setTimeout> | null }} KeyRow
  * @typedef {{ id: string, url: string, hint: string, clip: string | null, width: number, height: number, steps: string[] }} ProviderGuide
@@ -34,7 +35,7 @@ const PAUSE_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden=
 
 // Each provider's guide and name. The OpenAI-compatible ones are their facts
 // (provider-facts.js), which the server's provider table reads too; Google is its own.
-// `clip` is null for a provider whose recording is not made yet: its slot shows POSTER.
+// `clip` is null for a provider whose recording is not made yet: its card shows no clip.
 /** @type {Record<string, ProviderGuide>} */
 export const GUIDES = {
   ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, { id: fact.id, url: fact.guide.page, hint: fact.keyHint, clip: fact.guide.clip, width: fact.guide.width, height: fact.guide.height, steps: [...fact.guide.steps] }])),
@@ -63,9 +64,12 @@ export function providerOrder(recommended) {
   return [first, ...ORDER.filter((id) => id !== first)];
 }
 
+/** The docs' page of every provider, each with its steps, in the interface's language. */
+const OTHERS = () => `/docs/keys/index.html${currentLanguage() === 'en' ? '#en' : ''}`;
+
 /**
  * @param {{ providers: () => Record<string, any>, recommended: () => any,
- *   addKey: (provider: string, key: string) => Promise<any>, onSaved: () => void }} deps
+ *   addKey: (provider: string, key: string) => Promise<any>, onSaved: (saved: { kind: string, id: string }) => void }} deps
  */
 export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
   /** The provider chosen. Null until somebody presses one: then it follows the suggestion. */
@@ -110,12 +114,8 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
   /** The recording of this provider's page, its still frame first; the video has its accessible name and no visible caption. */
   function clipHtml(guide) {
     const name = NAMES[guide.id];
-    // No recording yet: a still in its place, decoration only — the steps in words say everything.
-    if (!guide.clip) {
-      return `<div class="onbk__clip">
-          <div class="onbk__video"><img src="${POSTER}" alt="" width="${guide.width}" height="${guide.height}" /></div>
-        </div>`;
-    }
+    // No recording yet: no frame at all. The steps in words say everything.
+    if (!guide.clip) return '';
     const base = `/onboarding/keys/${guide.id}`;
     // MP4 first (it plays on iOS Safari); the WebM recorded before it stays as the fallback
     // until every provider's clip is recorded again as MP4 (scripts/record-keys.mjs).
@@ -195,7 +195,7 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
     const flags = (row.state === 'bad' ? ' aria-invalid="true"' : '') + (row.state === 'checking' ? ' aria-busy="true"' : '');
     return `<li class="onbk__row is-${row.state}" data-key-row="${row.id}">
         <label for="onbk-key-${row.id}">${escapeHtml(t('onb.keys.boxLabel', { n }))}</label>
-        <input id="onbk-key-${row.id}" class="onbk__box" type="text" spellcheck="false" autocomplete="off" ${mode} aria-describedby="onbk-note-${row.id} onbk-rule"${flags} />
+        <input id="onbk-key-${row.id}" class="onbk__box" type="text" spellcheck="false" autocomplete="off" ${mode} aria-describedby="onbk-note-${row.id} onbk-safe"${flags} />
         <p class="onbk__note" id="onbk-note-${row.id}">${noteHtml(row)}</p>
       </li>`;
   }
@@ -261,8 +261,8 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
       const note = uncheckedNote(saved, where);
       row.text = [saved.moved ? t(/^[AEIOU]/i.test(where) ? 'onb.keys.movedAn' : 'onb.keys.movedA', { where }) : t('onb.keys.added'), note].filter(Boolean).join('. ');
       if (row === rows[rows.length - 1]) rows.push(blankRow());
-      // Keeping a key redraws the step (its "done" line, the card's count); the rows come back from here.
-      onSaved();
+      // Keeping a key redraws the step (its "done" line, the card's count, the model step after it); the rows come back from here.
+      onSaved(saved);
       focusBox();
       announce(row.extra ? `${row.text.replace(/\.$/, '')}. ${row.extra}` : row.text);
     } catch (err) {
@@ -288,30 +288,37 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
     const chosen = current();
     const guide = GUIDES[chosen];
     const status = providers() || {};
+    // Once the account holds a key, getting one is no longer the thing to press: Continue is.
+    const kept = Object.values(status).some((p) => p?.own);
+    // What each is, said once under the row for the one chosen, so the row stays one line on a
+    // laptop and the box below it in view; a screen reader hears each card's with its name.
+    const why = (id) => t(id === order[0] ? 'onb.keys.suggested' : `onb.keys.about.${id}`);
     host.innerHTML = `<div class="onbk">
         <div class="onbk__choose" role="radiogroup" aria-label="${escapeHtml(t('onb.keys.which'))}">
           ${order
             .map((id, i) => {
               const held_ = (status[id]?.keys || []).length;
               return `<button type="button" class="onbk__card${id === chosen ? ' is-on' : ''}" role="radio" aria-checked="${id === chosen}" data-key-provider="${id}">
-                <strong>${escapeHtml(NAMES[id])}</strong>
-                <span class="onbk__why">${escapeHtml(t(i === 0 ? 'onb.keys.suggested' : `onb.keys.about.${id}`))}</span>
+                <span class="onbk__name"><strong>${escapeHtml(NAMES[id])}</strong>${i === 0 ? `<span class="onb__tag">${escapeHtml(t('onb.suggested'))}</span>` : ''}</span>
+                <span class="sr-only">${escapeHtml(why(id))}</span>
                 ${held_ ? `<span class="onb__badge">${escapeHtml(t('onb.keys.held', { n: held_ }))}</span>` : ''}
               </button>`;
             })
             .join('')}
         </div>
-        <div class="onbk__how">
+        <p class="onbk__why" aria-hidden="true">${escapeHtml(why(chosen))}</p>
+        <div class="onbk__how${guide.clip ? '' : ' is-words'}">
           <ol class="onbk__steps">
             ${guide.steps.map((step, i) => `<li><button type="button" data-key-step="${i}" class="onbk__step"><span class="onbk__n">${i + 1}</span><span>${escapeHtml(t(`onb.keys.step.${step}.${guide.id}`))}</span></button></li>`).join('')}
           </ol>
           ${clipHtml(guide)}
         </div>
         <div class="onbk__do">
-          <a class="btn btn--primary" href="https://${guide.url}" target="_blank" rel="noopener" data-key-get>${escapeHtml(t('onb.keys.get', { provider: NAMES[chosen] }))} ↗</a>
+          <a class="btn ${kept ? 'btn--ghost' : 'btn--primary'}" href="https://${guide.url}" target="_blank" rel="noopener" data-key-get>${escapeHtml(t('onb.keys.get', { provider: NAMES[chosen] }))} ↗</a>
+          <a class="onbk__others" href="${OTHERS()}" target="_blank" rel="noopener" data-key-others>${escapeHtml(t('onb.2.other'))}</a>
         </div>
         <ul class="onbk__keys" data-key-rows></ul>
-        <p class="onbk__rule" id="onbk-rule">${escapeHtml(t('onb.keys.rule'))}</p>
+        <p class="onbk__safe" id="onbk-safe">${escapeHtml(t('onb.2.safety'))}</p>
       </div>`;
     paintRows();
     paintStep();

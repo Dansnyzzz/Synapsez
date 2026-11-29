@@ -7,10 +7,12 @@
 // In the table's order. `keyShape` is null where a provider's keys have no shape it states.
 // `note` is the locale key Settings shows under the provider's keys, or null. `console` is where
 // a key is made, and `usage` where its figures are shown, when that is another page. `guide.clip`
-// is null until its recording is made; the guide shows `POSTER` in its place meanwhile.
+// is null until its recording is made; the quick start's key card and its docs page show none meanwhile.
 // `pickNote` is the locale key of the line the model picker shows on each of its models, for a
 // provider used only when a person picks it (registry.js `onlyWhenPicked`): what it keeps, and what
 // goes there with the account's default model (the owner, 2026-11-25: "Everything, with a notice").
+// `limitsNote` is the locale key of the provider's own published limits for its free models, which the
+// guide's model step shows for a free pick on it (the docs' key page states the same figures), or null.
 export const PROVIDER_FACTS = [
   {
     id: 'openrouter',
@@ -21,6 +23,7 @@ export const PROVIDER_FACTS = [
     usage: 'https://openrouter.ai/settings/credits',
     site: 'openrouter.ai',
     note: 'keys.oneAccountOneKey',
+    limitsNote: 'onb.3.limits',
     guide: { clip: 'keys/openrouter', page: 'openrouter.ai/settings/keys', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
@@ -33,6 +36,7 @@ export const PROVIDER_FACTS = [
     console: 'https://www.orcarouter.ai/console',
     site: 'orcarouter.ai',
     note: 'keys.oneWorkspace',
+    limitsNote: null,
     guide: { clip: 'keys/orcarouter', page: 'www.orcarouter.ai/console', width: 1280, height: 712, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
@@ -46,6 +50,7 @@ export const PROVIDER_FACTS = [
     site: 'runcrate.ai',
     // Past the week's free allowance its free models bill an account with credit or a card.
     note: 'keys.runcrateBills',
+    limitsNote: null,
     guide: { clip: null, page: 'runcrate.ai/dashboard', width: 1280, height: 720, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
@@ -58,6 +63,7 @@ export const PROVIDER_FACTS = [
     console: 'https://coarena.ai/account/api',
     site: 'coarena.ai',
     note: null,
+    limitsNote: null,
     // Its terms, read 2026-11-23: it stores every prompt and reply, may license them on, and "You cannot withdraw what you send."
     pickNote: 'models.pickNote.coarena',
     guide: { clip: null, page: 'coarena.ai/account/api', width: 1280, height: 720, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
@@ -66,6 +72,3 @@ export const PROVIDER_FACTS = [
 
 // The facts by provider id.
 export const FACT_OF = new Map(PROVIDER_FACTS.map((fact) => [fact.id, fact]));
-
-// The still shown in a guide's clip slot while its recording is not made yet: a drawing, with no words in it.
-export const POSTER = '/onboarding/keys/poster.svg';

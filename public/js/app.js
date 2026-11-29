@@ -226,7 +226,8 @@ setCitationEvidence(() => {
 const screenPanel = createScreen();
 
 /**
- * The five-step guide, shown once to a new account.
+ * The guide, shown once to a new account and opened again from the account menu's
+ * "Quick start": the key first, then the model picked for it (owner, 2026-11-30).
  *
  * Wired here rather than inside `start()` because the callbacks reach into the
  * app — the key settings, the model picker, the composer — and those are the
@@ -234,10 +235,12 @@ const screenPanel = createScreen();
  */
 const onboarding = createOnboarding({
   providers: () => state.boot?.providers || {},
-  isFree: () => attachments.isFree(),
   recommended: () => state.boot?.recommended || null,
+  // The model suggested for this account's keys (recommend.js suggestionFor), sent by the
+  // bootstrap and again by every key kept (`takeKey`).
   suggestion: () => state.boot?.suggestion || null,
   currentModel: () => state.model,
+  models: (params) => api.models(params),
   addKey: (provider, key) => takeKey(provider, key),
   useModel: (id) => chooseModel(id),
   onTryPrompt: (text) => setComposerText(text),
@@ -6559,9 +6562,9 @@ function fillSettings() {
       try {
         const result = await takeKey(provider, value);
         input.value = '';
-        // Step 2 of the guide says whether a key exists. It is open behind this
-        // sheet, so telling somebody to paste a key they have just pasted would
-        // be the guide arguing with them.
+        // The guide's first step says whether a key exists. It may be open behind
+        // this sheet, and telling somebody to paste a key they have just pasted
+        // would be the guide arguing with them.
         onboarding.refresh();
         const saved = result.saved;
         const nameOf = (id) => state.boot.providerMeta?.[id]?.label || id;

@@ -11,7 +11,7 @@ import { openCascade, closePlus } from './plus-menu.js';
  *   Theme               the looks an account holds (2026-11-04)
  *   Ranking             the month's and year's boards
  *   Language ›          Tiếng Việt · English
- *   Get help            the getting-started guide
+ *   Quick start         the three cards a new account is shown (onboarding.js, 1.36.0)
  *   Give feedback       to the people who run the deployment
  *   ───
  *   View changelog      what each version changed
@@ -143,7 +143,7 @@ export function openAccountMenu(anchor, deps) {
       { id: 'theme', label: t('account.theme'), icon: ICON.theme, run: () => deps.openSettings('theme') },
       { id: 'ranking', label: t('account.ranking'), icon: ICON.ranking, run: () => deps.openSettings('ranking') },
       { id: 'language', label: t('account.language'), icon: ICON.language, sub: () => languageItems(deps) },
-      { id: 'help', label: t('account.help'), icon: ICON.help, run: () => deps.openGuide() },
+      { id: 'quickstart', label: t('account.quickStart'), icon: ICON.help, run: () => deps.openGuide() },
       { id: 'feedback', label: t('account.feedback'), icon: ICON.feedback, run: () => deps.openFeedback() },
       null,
       // Only where the server says this account sees billing (administrators, in preview — 2026-11-14).

@@ -971,17 +971,19 @@
       </div>
     </dialog>
 
-    <!-- ── Getting started ─────────────────────────────────────────────
-         Five steps, shown once to a new account, in the order things
-         actually stop working: what this is, a key, which model, one real
-         question, and what the assistant may do on its own.
+    <!-- ── Getting started (the account menu's "Quick start") ────────────
+         Seven steps, shown once to a new account: the key first, then the model
+         picked for it (owner, 2026-11-30), then what Ephapse does, its cloud
+         computer, its levels of freedom, Automations and Bot, and a first task,
+         each of those a sentence, a clip and "Read more →" to the docs at /docs/.
 
-         Skippable at every step. See onboarding.js for why each step is
-         there and why it never appears over the new-model question. -->
+         No Skip on the key and the model; from step 3 on, Skip and Escape close
+         it. See onboarding.js for why each step is there and why it never
+         appears over the new-model question. -->
     <dialog id="onboarding" class="sheet sheet--onb" aria-labelledby="onb-title">
       <div class="onb">
         <header class="onb__head">
-          <h2 id="onb-title" data-i18n="onb.title">Getting started with Ephapse</h2>
+          <h2 id="onb-title" data-i18n="onb.title">Quick start</h2>
           <span class="onb__count" id="onb-step"></span>
         </header>
 
@@ -1001,7 +1003,8 @@
         <div class="onb__body" id="onb-body"></div>
 
         <footer class="onb__foot">
-          <button class="btn btn--ghost" id="onb-skip" type="button" data-i18n="action.skip">Skip</button>
+          <!-- Shown from step 3 on: the key and the model come first (onboarding.js). -->
+          <button class="btn btn--ghost" id="onb-skip" type="button" data-i18n="onb.skip" hidden>Skip the guide</button>
           <span class="onb__spacer"></span>
           <button class="btn btn--ghost" id="onb-back" type="button" data-i18n="action.back" hidden>Back</button>
           <button class="btn btn--primary" id="onb-next" type="button" data-i18n="action.next">Continue</button>
@@ -1634,8 +1637,8 @@
             <h3 class="settings__title" data-i18n="settings.help">Help</h3>
             <div class="srow">
               <div class="srow__text">
-                <span class="srow__label" data-i18n="settings.help.label">Guide</span>
-                <p class="srow__desc" data-i18n="settings.help.hint">Show the five-step guide for people just starting out.</p>
+                <span class="srow__label" data-i18n="settings.help.label">Quick start</span>
+                <p class="srow__desc" data-i18n="settings.help.hint">Show the guide again: your key, your model, then what Ephapse can do.</p>
               </div>
               <div class="srow__control">
                 <button class="btn btn--small" id="open-onboarding" type="button" data-i18n="settings.open">Open</button>

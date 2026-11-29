@@ -533,7 +533,8 @@ const STAGE = () => {
 };
 
 // ── the scenes ───────────────────────────────────────────────────────
-// Named for what they show; `step` is the old guide's step each one illustrates.
+// Named for what they show; `step` is the guide's step each one plays on (onboarding.js CLIPS):
+// the key and the model, steps 1 and 2, are done rather than watched, so the clips start at 3.
 // What comes before `rec.begin()` is set-up and is cut from the clip. The dull parts (the
 // question typed, a search or a cell running, words streaming, the pointer travelling)
 // are long enough to play at 4× for a second or so; what matters (a press, a result, the
@@ -542,7 +543,7 @@ const SCENES = {
   // A question typed and sent, a web search with its sources, an answer that cites them,
   // and a Word report made by create_file.
   search: {
-    step: 1,
+    step: 3,
     async play({ page, lang, rec, assets }) {
       await page.evaluate(STAGE);
       rec.begin();
@@ -714,13 +715,15 @@ const SCENES = {
     },
   },
 
-  // A suggestion from the guide goes into the box; sending it starts the work.
+  // A suggestion from the guide's last step goes into the box; sending it starts the work.
   'first-task': {
     step: 7,
     async play({ page, lang, rec }) {
       await page.evaluate(STAGE);
       await page.evaluate(() => document.getElementById('open-onboarding').click());
       await page.waitForTimeout(400);
+      // Six presses of → (Continue) from the key step: past the model, whose pick is already the
+      // demo account's, and the four introductions, to the first task.
       for (let i = 0; i < 6; i += 1) await page.keyboard.press('ArrowRight');
       // The guide's own clip stays out of this one: a clip inside itself would
       // show whatever the last recording happened to be.
@@ -774,7 +777,7 @@ const SCENES = {
     },
   },
 };
-// The old guide's step numbers, for `--step=N`.
+// The guide's step numbers, for `--step=N`.
 const BY_STEP = Object.fromEntries(Object.entries(SCENES).map(([name, scene]) => [scene.step, name]));
 const onlyScene = arg('scene') || (arg('step') ? BY_STEP[Number(arg('step'))] : null);
 if (onlyScene && !SCENES[onlyScene]) throw new Error(`No scene called ${onlyScene}. The scenes: ${Object.keys(SCENES).join(', ')}.`);

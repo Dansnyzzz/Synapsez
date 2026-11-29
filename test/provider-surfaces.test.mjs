@@ -1184,10 +1184,14 @@ section('CoArena is used only when a person picks it: one check for every choose
     }
     await hush();
   }
-  // The one control that lists the library, and it sets the account's default model: no bot, schedule, automation,
-  // conversation or project has a model control of its own. One added without the note fails here.
+  // The controls that list the library both set the account's default model: no bot, schedule, automation,
+  // conversation or project has a model control of its own. One added without the note fails here. The guide's
+  // model step (1.36.0) is the other, handed the library by app.js, and draws each model as the browser's own card,
+  // the note with it.
   const listers = fs.readdirSync(new URL('../public/js/', import.meta.url)).filter((file) => file.endsWith('.js') && /\bapi\.models\(/.test(read(`public/js/${file}`)));
-  check('the model browser is the one control that lists the library', same(listers, ['models.js']), listers.join());
+  const appCalls = read('public/js/app.js').match(/\bapi\.models\([^)]*\)/g) || [];
+  const guide = read('public/js/onboarding.js');
+  check('the model browser and the guide\'s model step are the only controls that list the library, the guide with the browser\'s card', same(listers, ['app.js', 'models.js']) && same(appCalls, ['api.models(params)']) && /models: \(params\) => api\.models\(params\),/.test(read('public/js/app.js')) && /import \{ modelCard, priceLine \} from '\.\/models\.js';/.test(guide) && /modelCard\(m, \{ current: on \}\)/.test(guide), listers.join());
   check('  what it picks is the account\'s default model, which is what the note says', /onPick: \(modelId\) => chooseModel\(modelId\)/.test(read('public/js/app.js')) && /api\.savePrefs\(\{ defaultModel: modelId \}\)/.test(read('public/js/app.js')));
   const made = ['server/app.js', 'server/tools/cloud.js', 'server/bots/porting.js', 'server/bots/team.js', 'server/routes/bots.js'].flatMap((file) => [...read(file).matchAll(/createTask\((?:req\.user\.id|userId), \{[\s\S]{0,400}?model: ([^,]+),/g)].map((match) => match[1]));
   check('  and every schedule, automation and bot is made with no model of its own', made.length >= 6 && made.every((value) => value === 'null'), made.join());

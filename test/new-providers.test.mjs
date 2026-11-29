@@ -1062,15 +1062,14 @@ section('nothing a model reads names them');
   check('  and an overloaded one as busy', /too many requests at once/.test(busy) && !busy.includes(VENDOR), busy);
 }
 
-section('the guide: a slot for each clip, a still until it is recorded');
+section('the guide: a key card for each, with no clip until it is recorded');
 {
   const keys = await import('../public/js/onboarding-keys.js');
-  const { POSTER = '/missing' } = await import('../public/js/provider-facts.js').catch(() => ({}));
   for (const id of NEW) {
     const guide = keys.GUIDES?.[id];
-    check(`${id}: its guide, with no recording yet, shows the still`, !!guide && guide.clip === null && entry(id)?.guide.clip === null && keys.NAMES?.[id] === LABEL[id], JSON.stringify(guide));
+    check(`${id}: its guide, with no recording yet, has no clip`, !!guide && guide.clip === null && entry(id)?.guide.clip === null && keys.NAMES?.[id] === LABEL[id], JSON.stringify(guide));
   }
-  check('  the still is there', fs.existsSync(new URL(`../public${POSTER}`, import.meta.url)), POSTER);
+  check('  and the card draws no frame for a clip that is not there (1.36.0: no still in its place)', /if \(!guide\.clip\) return '';/.test(fs.readFileSync(new URL('../public/js/onboarding-keys.js', import.meta.url), 'utf8')));
   check('every step of theirs has words in both languages', await (async () => {
     const { vi } = await import('../public/js/locales/vi.js');
     const { en } = await import('../public/js/locales/en.js');

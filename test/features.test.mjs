@@ -2136,15 +2136,22 @@ section('a share link serves one file, sandboxed, and nothing once taken back');
  * pairing had left the interface, and said a suggestion ran when it is only put
  * in the box. Each fact it states now is held to the code that makes it true.
  */
-section('the getting-started guide says only what is true');
+section('the guide says only what is true: the key first, then the model picked for it (owner, 2026-11-30)');
 {
   const { vi } = await import('../public/js/locales/vi.js');
   const { en } = await import('../public/js/locales/en.js');
   const { PROVIDERS, OFFERED_KEY_PROVIDERS } = await import('../server/providers/catalog.js');
-  const { cloudBudgets } = await import('../server/sandbox.js');
+  const { providerOrder } = await import('../public/js/onboarding-keys.js');
+  const { FACT_OF } = await import('../public/js/provider-facts.js');
+  const rec = await import('../server/recommend.js');
+  const { providerEntry, mayBeChosenFor } = await import('../server/providers/registry.js');
+  const read = (path) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+  const guideSource = read('../public/js/onboarding.js');
+  const keysSource = read('../public/js/onboarding-keys.js');
+  const settingsSource = read('../server/settings.js');
+  const appSource = read('../public/js/app.js');
   // The providers Settings offers a key for — Anthropic's and OpenAI's own keys
   // are no longer offered; their models come through the two routers (owner, 2026-10-25).
-  const labels = OFFERED_KEY_PROVIDERS.map((id) => PROVIDERS[id].label);
   const retired = Object.keys(PROVIDERS).filter((id) => !OFFERED_KEY_PROVIDERS.includes(id)).map((id) => PROVIDERS[id].label);
   check('Anthropic and OpenAI are the providers whose own key is no longer offered', retired.join() === 'Anthropic,OpenAI', retired.join());
   {
@@ -2156,24 +2163,22 @@ section('the getting-started guide says only what is true');
     const held = Object.keys(keyProviderMeta({ anthropic: { own: true, keys: [{ position: 1 }] }, openai: { own: false, shared: true } }));
     check('…and still shows a key the account already holds, but not a deployment-wide one', held.join() === 'anthropic,google,openrouter,orcarouter,runcrate,coarena', held.join());
   }
+
+  // The order, and the quick start's feel (owner, 2026-11-30): a short title, a sentence or two, one thing to press.
+  check('seven steps, in this order: the key, the model, what Ephapse does, the cloud computer, the levels, Automations and Bot, a first task', /const TOTAL = 7;/.test(guideSource) && /const ORDER = \[2, 3, 1, 4, 5, 6, 7\];/.test(guideSource) && /const FIRST = 2;/.test(guideSource));
+  const sentences = (text) => String(text || '').split(/(?<=[.!?:])\s+(?=\S)/).filter((s) => /[.!?]$/.test(s.trim())).length;
   for (const [lang, dict] of [['vi', vi], ['en', en]]) {
-    const many = String(dict['onb.2.many'] || '');
-    check(`${lang}: the key step names every provider Settings offers`, labels.every((label) => many.includes(label)), `${labels.filter((l) => !many.includes(l)).join(', ')} missing from: ${many}`);
-    const named = ['Mistral', 'Groq', 'DeepSeek', 'Cohere', 'xAI', 'Azure', ...retired].filter((other) => many.includes(other));
-    check(`${lang}:   and none there is not`, named.length === 0, named.join(', '));
-    const limits = String(dict['onb.3.limits'] || '');
-    check(`${lang}: the free limits are OpenRouter's own figures`, /\b20\b/.test(limits) && /\b50\b/.test(limits) && /1[.,]000/.test(limits), limits);
-    const { perAccount, total } = cloudBudgets({});
-    const cloud = String(dict['onb.4.limit'] || '');
-    check(`${lang}: the cloud computer's limits are the code's defaults`, cloud.includes(String(perAccount)) && cloud.includes(String(total)), `${perAccount}/${total} in: ${cloud}`);
-    const guide = Object.entries(dict).filter(([key]) => key.startsWith('onb.')).map(([, text]) => String(text));
-    const promises = guide.filter((text) => /máy tính của bạn|your computer|chạy luôn|runs? (straight|right) away/i.test(text));
+    check(`${lang}: each step has a title and a short name for its tab`, [1, 2, 3, 4, 5, 6, 7].every((n) => !!dict[`onb.${n}.title`] && !!dict[`onb.${n}.tab`]), [1, 2, 3, 4, 5, 6, 7].filter((n) => !dict[`onb.${n}.tab`]).join());
+    const long = [1, 2, 3, 4, 5, 6, 7].filter((n) => sentences(dict[`onb.${n}.body`]) > 2);
+    check(`${lang}:   and a sentence or two under it, no more`, long.length === 0, long.map((n) => dict[`onb.${n}.body`]).join(' | '));
+    const all = Object.entries(dict).filter(([key]) => key.startsWith('onb.')).map(([, text]) => String(text));
+    const promises = all.filter((text) => /máy tính của bạn|your computer|chạy luôn|runs? (straight|right) away/i.test(text));
     check(`${lang}: nothing promises work on a paired computer, or that a suggestion runs by itself`, promises.length === 0, promises.join(' | '));
-    // create_file "does not write PDFs" (its own description): a PDF is printed from the viewer.
-    const documents = String(dict['onb.1.b'] || '');
-    check(`${lang}: the documents it writes are the ones create_file writes, and a PDF is printed`, /Word/.test(documents) && /Excel/.test(documents) && /PowerPoint/.test(documents) && (!/PDF/.test(documents) || /\bIn\b|Print/.test(documents)), documents);
-    const tries = [1, 2, 3, 4, 5, 6].map((n) => dict[`onb.7.try${n}`]).filter(Boolean);
-    check(`${lang}: six different things to try`, new Set(tries).size === 6, `${tries.length}`);
+    // The controller's ruling (task-5-addendum.md): the four the old guide had wrong are gone, not reworded.
+    const wrong = ['onb.keys.rule', 'onb.3.keys', 'onb.4.limit', 'onb.2.pending'].filter((key) => key in dict);
+    check(`${lang}: the old guide's four wrong sentences are gone: the one-key rule, OpenRouter's "more keys", the cloud computer's figures and "no key, no answer"`, wrong.length === 0, wrong.join(', '));
+    const tries = [1, 2, 3].map((n) => dict[`onb.7.try${n}`]).filter(Boolean);
+    check(`${lang}: three different things to try, and no more`, new Set(tries).size === 3 && !(`onb.7.try4` in dict), `${tries.length}`);
 
     // The key steps as the providers' pages are today (recorded 2026-11-16).
     const stepText = (provider, name) => String(dict[`onb.keys.step.${name}.${provider}`] || '');
@@ -2185,41 +2190,82 @@ section('the getting-started guide says only what is true');
     check(`${lang}:   and its new key starts with AQ., with no AIza in the copy text`, /AQ\./.test(stepText('google', 'copy')) && !/AIza/.test(stepText('google', 'copy')), stepText('google', 'copy'));
     const orca = stepText('orcarouter', 'create');
     check(`${lang}: OrcaRouter's free plan limits the keys, and the way out is to delete one or reuse one`, (/delete a key you no longer use/.test(orca) && /reuse one you have/.test(orca)) || (/xoá một key không dùng nữa/.test(orca) && /dùng lại một key/.test(orca)), orca);
-
-    // Step 6, Automations & Bot: every sentence held to the code that makes it true.
-    const six = (key) => String(dict[`onb.6.${key}`] || '');
-    const read = (path) => fs.readFileSync(new URL(path, import.meta.url), 'utf8');
-    check(`${lang}: Automations has the two tabs the sentence names, by the page's own labels`, /AUTO_TABS = \/\*\* @type \{const\} \*\/ \(\['workflows', 'scheduled'\]\)/.test(read('../public/js/automations.js')) && six('a').includes(dict['nav.workflows']) && six('a').includes(dict['nav.scheduled']), six('a'));
-    check(`${lang}:   a workflow runs steps in order, each seeing what the one before produced`, /in order|theo thứ tự/.test(dict['wf.lede']) && /sees what the last one produced|thấy được kết quả của bước trước/.test(dict['wf.lede']) && /in order|theo thứ tự/.test(six('a')) && /produced|kết quả của bước trước/.test(six('a')), six('a'));
-    check(`${lang}:   a scheduled task runs on a clock, or only on Run now`, /FREQUENCIES = \['manual'/.test(read('../server/scheduler.js')) && six('a').includes(dict['pages.tasks.runNow']), six('a'));
-    check(`${lang}: each scheduled run lands in a conversation of its own`, /conversation of its own/.test(read('../server/scheduler.js')) && /own conversation|cuộc trò chuyện riêng/.test(dict['pages.tasks.lede']) && /conversation of its own|cuộc trò chuyện riêng/.test(six('b')), six('b'));
-    {
-      // The count on the Automations item is the page's own summary: needs you, failed (unless paused), overdue.
-      const { taskState } = await import('../public/js/automation-status.js');
-      const now = Date.parse('2026-11-16T09:00:00Z');
-      const base = { enabled: true, cron: '08:00', next_run_at: '2026-11-17T01:00:00Z' };
-      const needs = taskState({ ...base, run_state: 'needs_attention' }, now).attention;
-      const failed = taskState({ ...base, last_status: 'error: no' }, now).attention;
-      const pausedFailed = taskState({ ...base, enabled: false, last_status: 'error: no' }, now).attention;
-      const overdue = taskState({ ...base, next_run_at: '2026-11-16T08:00:00Z' }, now).attention;
-      const fine = taskState({ ...base, last_status: 'ok' }, now).attention;
-      check(`${lang}: the count is for what needs you, what failed (unless paused) and what is overdue`, needs && failed && !pausedFailed && overdue && !fine && /id="auto-badge"/.test(read('../public/index.html')) && /paused|tạm dừng/.test(six('c')), JSON.stringify({ needs, failed, pausedFailed, overdue, fine }));
-    }
-    const teamSource = read('../server/bots/team.js');
-    const promptSource = read('../server/bots/prompt.js');
-    check(`${lang}: every account has Chief, the main bot`, /export async function ensureChief/.test(teamSource) && /await ensureChief\(req\.user\.id/.test(read('../server/routes/bots.js')) && /Chief/.test(six('d')), six('d'));
-    check(`${lang}: each bot is its own long conversation with a role, instructions and memory`, /its own long-lived conversation/.test(promptSource) && /Your role:/.test(promptSource) && /Instructions the user wrote for you/.test(promptSource) && /Your memory, /.test(promptSource), six('d'));
-    check(`${lang}: Chief sets bots and groups up, and the button is the one the page has`, /create_bot/.test(promptSource) && /create_group/.test(promptSource) && six('e').includes(dict['bots.new']) && /data-act="new"/.test(read('../public/js/bots.js')), six('e'));
-    check(`${lang}: in a group its admin answers first, and @ calls a bot`, /admin|quản trị/i.test(dict['bots.emptyGroup']) && dict['bots.emptyGroup'].includes('@') && six('f').includes('@') && /admin|quản trị/i.test(six('f')), six('f'));
-    check(`${lang}: every bot answers on the model chosen in the top bar`, /Every bot answers on the model the user picked in the app\\'s top bar/.test(promptSource) && /top bar|thanh trên/.test(dict['bots.f.modelNote']) && /top bar|thanh trên/.test(six('model')), six('model'));
-    check(`${lang}: seven tabs, Automations & Bot sixth, First task last`, [1, 2, 3, 4, 5, 6, 7].every((n) => dict[`onb.${n}.tab`]) && /Automations|Tự động/.test(dict['onb.6.tab']) && /First task|Việc đầu tiên/.test(dict['onb.7.tab']), `${dict['onb.6.tab']} / ${dict['onb.7.tab']}`);
     // Every video has its accessible name, and none has a visible caption (owner, 2026-11-17).
-    check(`${lang}: the provider videos have an accessible name and no visible caption`, /{provider}/.test(dict['onb.keys.clipLabel'] || '') && !('onb.keys.clip' in dict) && !/figcaption|onbk__sample/.test(read('../public/js/onboarding-keys.js')), dict['onb.keys.clipLabel']);
+    check(`${lang}: the provider videos have an accessible name and no visible caption`, /{provider}/.test(dict['onb.keys.clipLabel'] || '') && !('onb.keys.clip' in dict) && !/figcaption|onbk__sample/.test(keysSource), dict['onb.keys.clipLabel']);
   }
-  check('the guide counts seven steps', /const TOTAL = 7;/.test(fs.readFileSync(new URL('../public/js/onboarding.js', import.meta.url), 'utf8')));
+
+  // Step 1: the key.
+  {
+    const shared = read('../server/providers/index.js');
+    check('step 1 offers every provider, the suggested one first and open, a "Suggested" tag beside its name', /const current = \(\) => picked \|\| providerOrder\(recommended\(\)\)\[0\];/.test(keysSource) && /\$\{i === 0 \? `<span class="onb__tag">\$\{escapeHtml\(t\('onb\.suggested'\)\)\}<\/span>` : ''\}/.test(keysSource) && providerOrder({ free: { id: 'google/gemini-x' } })[0] === 'google' && providerOrder({ free: { id: 'auto' } })[0] === 'openrouter' && en['onb.suggested'] === 'Suggested' && vi['onb.suggested'] === 'Gợi ý');
+    check('  the tag is a badge in the accent colour, not grey text: more visible than the count of keys held', /\.onb__tag \{[^}]*background: var\(--accent\);[^}]*color: var\(--on-accent\);[^}]*font-weight: 700;/.test(read('../public/css/app.css')) && /best free model/.test(en['onb.keys.suggested']) && !/^Suggested/.test(en['onb.keys.suggested']));
+    check('  its numbered steps in words, its clip only where its facts carry one, and no frame where they do not', /<ol class="onbk__steps">/.test(keysSource) && /data-key-step="\$\{i\}"/.test(keysSource) && /if \(!guide\.clip\) return '';/.test(keysSource) && /<div class="onbk__how\$\{guide\.clip \? '' : ' is-words'\}">/.test(keysSource) && !/POSTER|poster\.svg|<img/.test(keysSource));
+    check('  "Other providers →" opens the docs\' page of every provider, by its file name, in the reader\'s language', /const OTHERS = \(\) => `\/docs\/keys\/index\.html\$\{currentLanguage\(\) === 'en' \? '#en' : ''\}`;/.test(keysSource) && /<a class="onbk__others" href="\$\{OTHERS\(\)\}" target="_blank" rel="noopener" data-key-others>\$\{escapeHtml\(t\('onb\.2\.other'\)\)\}<\/a>/.test(keysSource) && fs.existsSync(new URL('../public/docs/keys/index.html', import.meta.url)) && /→$/.test(en['onb.2.other']) && /→$/.test(vi['onb.2.other']));
+    check('  getting the key is the thing to press until the account holds one; then Continue is, and nothing moves on by itself', /const kept = Object\.values\(status\)\.some\(\(p\) => p\?\.own\);/.test(keysSource) && /<a class="btn \$\{kept \? 'btn--ghost' : 'btn--primary'\}"/.test(keysSource) && /const main = n !== 2 \|\| ownKey\(\);\s*next\.classList\.toggle\('btn--primary', main\);\s*next\.classList\.toggle\('btn--ghost', !main\);/.test(guideSource) && !/go\(step \+ 1\)|forward\(\)/.test(/onSaved: \(saved\) => \{[\s\S]*?\n {4}\},/.exec(guideSource)?.[0] || 'forward()'));
+    check(
+      '  with no key, it says what happens, from the boot data: free models on the key the deployment shares, or nothing answers',
+      /const state = ownKey\(\) \? \['is-done', 'onb\.2\.done'\] : sharedKey\(\) \? \['is-todo', 'onb\.2\.noKeyShared'\] : \['is-todo', 'onb\.2\.noKeyNone'\];/.test(guideSource) &&
+        /const sharedKey = \(\) => Object\.values\(status\(\)\)\.some\(\(p\) => p\?\.shared\);/.test(guideSource) &&
+        /shared: list\.length === 0 && shared,/.test(settingsSource) && /if \(shared && !freeModel && provider !== 'google' && freeTierOnly\(\)\) \{/.test(shared) &&
+        !rec.runnable('auto', {}) && /\{where\}/.test(en['onb.2.noKeyNone']) && /\{where\}/.test(vi['onb.2.noKeyNone']),
+    );
+    check('  "done" is a key of the account\'s own: the shared one is not', /const ownKey = \(\) => Object\.values\(status\(\)\)\.some\(\(p\) => p\?\.own\);/.test(guideSource) && /own: list\.length > 0,/.test(settingsSource));
+    check('  and the line under the box, which each box points to, is how keys are kept', /<p class="onbk__safe" id="onbk-safe">\$\{escapeHtml\(t\('onb\.2\.safety'\)\)\}<\/p>/.test(keysSource) && /aria-describedby="onbk-note-\$\{row\.id\} onbk-safe"/.test(keysSource) && /const hintFor = \(value\) => `…\$\{String\(value\)\.slice\(-4\)\}`;/.test(settingsSource));
+  }
+
+  // Step 2: the model, picked for the keys step 1 left.
+  {
+    check('step 2 picks the suggestion for the account\'s keys, as the bootstrap and every kept key send it (recommend.js suggestionFor)', /const pick = suggestion\(\)\?\.id \? suggestion\(\) : null;/.test(guideSource) && /suggestion: \(\) => state\.boot\?\.suggestion \|\| null,/.test(appSource) && /state\.boot\.suggestion = result\.suggestion;/.test(appSource) && /const suggestion = await suggestionFor\(providers\)\.catch\(\(\) => null\);/.test(read('../server/app.js')));
+    check('  it opens already chosen, marked with the same "Suggested" tag', /return chosen \|\| pick\?\.id \|\| currentModel\(\) \|\| null;/.test(guideSource) && /\$\{model\.id === pick\?\.id \? tag\(\) : ''\}/.test(guideSource) && /const tag = \(\) => `<span class="onb__tag">\$\{escapeHtml\(t\('onb\.suggested'\)\)\}<\/span>`;/.test(guideSource));
+    // What the suggestion is held to is pinned with the store in "keys: … the suggested model" below; the rules the guide leans on:
+    check(
+      '  paid only where the provider itself said the key has credit: a key it said nothing about, or no, gets the free one',
+      rec.paidProviders({ openrouter: { own: true, keys: [{ paid: true }] } }).has('openrouter') && rec.paidProviders({ openrouter: { own: true, keys: [{ paid: null }] } }).size === 0 && rec.paidProviders({ openrouter: { own: true, keys: [{ paid: false }] } }).size === 0 && rec.paidProviders({ openrouter: { own: false, shared: true, keys: [] } }).size === 0 && /if \(pick\?\.funded\) add\(rec\.paid, 'paid'\);/.test(guideSource),
+    );
+    check(
+      '  CoArena is never picked or offered: no route reaches it, and a CoArena key alone is suggested nothing',
+      mayBeChosenFor('coarena/lab/x') === false && (await rec.pickRoute('coarena/lab/x', 'free', { coarena: { configured: true, own: true, keys: [{ paid: true }] } }, new Set(['coarena']))) === null && (await rec.suggestionFor({ coarena: { configured: true, own: true, keys: [{ paid: true }] } }, { free: 'coarena/lab/x', freeSecond: null, paid: 'coarena/lab/y' })) === null && providerEntry('coarena').onlyWhenPicked === true,
+    );
+    check('  a CoArena key kept on step 1 lists its free models for the person to pick, each with what CoArena keeps', /if \(last && !list\.some\(\(m\) => providerOfModel\(m\.id\) === last\)\) \{/.test(guideSource) && /models\(\{ provider: last, tier: 'free', limit: 3 \}\)/.test(guideSource) && /last === 'coarena' \? t\('onb\.3\.coarena'\)/.test(guideSource) && /modelCard\(m, \{ current: on \}\)/.test(guideSource) && /const note = FACT_OF\.get\(String\(model\?\.provider \|\| ''\)\)\?\.pickNote;/.test(read('../public/js/models.js')) && /never picks CoArena/.test(en['onb.3.coarena']));
+    check('  the pick is taken only on Continue (its button or →), never when the step opens or is pressed', (guideSource.match(/useModel\(/g) || []).length === 1 && /async function applyPick\(\) \{\s*const id = selected\(\);\s*if \(id && id !== currentModel\(\)\) await useModel\(id\);\s*\}/.test(guideSource) && /async function forward\(\) \{\s*if \(step === TOTAL\) return finish\(\);\s*if \(part\(\) === 3\) await applyPick\(\);\s*go\(step \+ 1\);\s*\}/.test(guideSource) && /next\.addEventListener\('click', \(\) => void forward\(\)\);/.test(guideSource) && /event\.key === 'ArrowRight' && step < TOTAL\) \{\s*event\.preventDefault\(\);\s*void forward\(\);/.test(guideSource) && /chosen = button\.dataset\.useModel \|\| button\.dataset\.model \|\| null;\s*render\(\);/.test(guideSource) && /useModel: \(id\) => chooseModel\(id\),/.test(appSource));
+    check('  a paid pick shows its price and says plainly that it spends the key\'s credit', /if \(model\.role === 'paid'\) \{[\s\S]{0,120}const known = libraryModel\(model\.id\);[\s\S]{0,120}priceLine\(known\)[\s\S]{0,200}t\('onb\.3\.spends', \{ provider:/.test(guideSource) && /spends the credit on your \{provider\} key/.test(en['onb.3.spends']) && /tiêu credit trên key \{provider\}/.test(vi['onb.3.spends']));
+    // The facts callout: those of the provider the chosen model runs on, as its docs page states them, then the one-model line.
+    const openrouter = providerEntry('openrouter');
+    check(
+      '  its facts are the chosen model\'s provider\'s, from provider-facts.js: its free limits (left out for a paid pick), its own line on keys or billing, and what happens when a key runs out; three at most',
+      /const limits = paid \? null : provider === 'google' \? 'providers\.about\.google' : fact\?\.limitsNote;/.test(guideSource) && /const own = provider === 'google' \? 'keys\.googleBills' : fact\?\.note \|\| fact\?\.pickNote \|\| null;/.test(guideSource) && /return \[limits && t\(limits\), own && sentence\(own\), t\('onb\.3\.fallback'\)\]\.filter\(Boolean\);/.test(guideSource) && FACT_OF.get('openrouter').limitsNote === 'onb.3.limits' && ['orcarouter', 'runcrate', 'coarena'].every((id) => FACT_OF.get(id).limitsNote === null),
+    );
+    check('  OpenRouter\'s free limits are its own figures, as the provider table and its docs page have them', /\b20\b/.test(en['onb.3.limits']) && /\b50\b/.test(en['onb.3.limits']) && /1,000/.test(en['onb.3.limits']) && /\b20\b/.test(vi['onb.3.limits']) && /\b50\b/.test(vi['onb.3.limits']) && /1\.000/.test(vi['onb.3.limits']) && openrouter.limits.perMinute === 20 && /20 requests a minute, and 50 a day, or 1,000 a day/.test(read('../public/docs/keys/openrouter.html')));
+    check('  then the one-model line', /\$\{p\('onb\.3\.note', 'hint'\)\}/.test(guideSource) && /One model for the whole account/.test(en['onb.3.note']));
+  }
+
+  // Skipping (owner, 2026-11-30): never past the key and the model; Continue needs no key.
+  check('no Skip and no Escape on steps 1 and 2; both from step 3 on', /skip\.hidden = step <= FIRST;/.test(guideSource) && /skip\.addEventListener\('click', \(\) => \{\s*if \(step > FIRST\) finish\(\);\s*\}\);/.test(guideSource) && /dialog\.addEventListener\('cancel', \(event\) => \{\s*event\.preventDefault\(\);\s*if \(step > FIRST\) finish\(\);/.test(guideSource) && /id="onb-skip" type="button" data-i18n="onb\.skip" hidden>/.test(read('../public/index.html')));
+  check('  Continue and Back work on every step, and Continue asks for no key', !/ownKey|sharedKey|hasKey/.test(/async function forward\(\) \{[\s\S]*?\n {2}\}/.exec(guideSource)?.[0] || 'ownKey') && /back\.addEventListener\('click', \(\) => go\(step - 1\)\);/.test(guideSource));
+
+  // Steps 3 to 7: a sentence each, its clip, and "Read more →" to its page in the docs.
+  {
+    const more = Object.fromEntries([...(/const READ_MORE = \{([^}]*)\}/.exec(guideSource)?.[1] || '').matchAll(/(\d+): '([a-z/]+)'/g)].map((m) => [m[1], m[2]]));
+    check('every "Read more →" lands on a docs page that is there, one for each of steps 3 to 7', JSON.stringify(Object.keys(more)) === '["3","4","5","6","7"]' && Object.values(more).every((p) => fs.existsSync(new URL(`../public/docs/${p}.html`, import.meta.url))) && (guideSource.match(/\$\{readMore\(READ_MORE\[step\]\)\}/g) || []).length === 5, JSON.stringify(more));
+    check('  in the reader\'s language, in a new tab, by the docs\' own address', /const docsHref = \(path\) => `\/docs\/\$\{path\}\.html\$\{currentLanguage\(\) === 'en' \? '#en' : ''\}`;/.test(guideSource) && /<a href="\$\{docsHref\(path\)\}" target="_blank" rel="noopener" data-read-more="\$\{path\}">/.test(guideSource) && /→$/.test(en['onb.readMore']) && /→$/.test(vi['onb.readMore']));
+    const { POLICIES } = { POLICIES: /const POLICIES = \[([^\]]+)\];/.exec(appSource)?.[1].match(/'([a-z]+)'/g)?.map((s) => s.slice(1, -1)) || [] };
+    check('the levels step counts the levels the button beside Send offers, and names the default as that menu does', POLICIES.length === 5 && /toolPolicy: 'guarded'/.test(settingsSource) && /p\('onb\.5\.body', '', \{ n: policies\(\)\.length, level: level\?\.label \|\| '' \}\)/.test(guideSource) && [en, vi].every((dict) => /\{n\}/.test(dict['onb.5.body']) && /\{level\}/.test(dict['onb.5.body'])));
+    const computerPage = read('../public/docs/features/computer.html').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    check('the cloud computer step says what its docs page says, word for word, in both languages (pinned there to sandbox_run)', [en, vi].every((dict) => computerPage.includes(dict['onb.4.body'])), vi['onb.4.body']);
+    check('the Automations and Bot step names both pages by the menu\'s own labels', [en, vi].every((dict) => dict['onb.6.body'].includes(dict['nav.automations']) && dict['onb.6.body'].includes(dict['nav.bot'])) && /id="open-automations"/.test(read('../public/index.html')) && /id="open-bots"/.test(read('../public/index.html')));
+    check('a first task is put in the box, not sent: the person sends it', /finish\(\);\s*onTryPrompt\(t\(/.test(guideSource) && /onTryPrompt: \(text\) => setComposerText\(text\),/.test(appSource));
+  }
+
+  // Opened again from the account menu ("Quick start") and from Settings; dismissed once, dismissed (app.js markOnboarded).
+  {
+    const menu = read('../public/js/account-menu.js');
+    check('the account menu\'s "Quick start" opens it again, by the wiring "Get help" had', /\{ id: 'quickstart', label: t\('account\.quickStart'\), icon: ICON\.help, run: \(\) => deps\.openGuide\(\) \}/.test(menu) && /openGuide: \(\) => onboarding\.open\(\),/.test(appSource) && en['account.quickStart'] === 'Quick start' && vi['account.quickStart'] === 'Bắt đầu nhanh' && !('account.help' in en) && !('account.help' in vi) && en['onb.title'] === en['account.quickStart'] && vi['onb.title'] === vi['account.quickStart']);
+    check('  and so does Settings\' row, by the same name', /\$\('open-onboarding'\)\.addEventListener\('click', \(\) => \{\s*\$\('settings'\)\.close\(\);\s*onboarding\.open\(\);/.test(appSource) && en['settings.help.label'] === en['account.quickStart'] && vi['settings.help.label'] === vi['account.quickStart']);
+    check('  seen once: marked the moment it opens, on the account', /if \(!state\.boot\.prefs\.onboarded\) \{\s*onboarding\.open\(\);[\s\S]{0,200}markOnboarded\(\);/.test(appSource) && /api\.savePrefs\(\{ onboarded: true \}\)/.test(appSource));
+    check('  and focus goes back to what opened it', /returnTo = \/\*\* @type \{HTMLElement \| null\} \*\/ \(document\.activeElement\);/.test(guideSource) && /if \(to\?\.isConnected && to !== document\.body\) to\.focus\(\{ preventScroll: true \}\);/.test(guideSource));
+  }
   {
     // The provider videos replace the drawings: recorded on the real sites, one file for both languages.
-    const keysSource = fs.readFileSync(new URL('../public/js/onboarding-keys.js', import.meta.url), 'utf8');
     for (const id of ['openrouter', 'google', 'orcarouter']) {
       const clip = new URL(`../public/onboarding/keys/${id}.webm`, import.meta.url);
       const still = new URL(`../public/onboarding/keys/${id}.jpg`, import.meta.url);
@@ -2256,7 +2302,7 @@ section('the getting-started guide says only what is true');
     // Which clip each watched step plays, named for what it shows, and the recorder's scenes.
     const clips = Object.fromEntries([...(/const CLIPS = \{([^}]*)\}/.exec(guideSource)?.[1] || '').matchAll(/(\d+): '([a-z-]+)'/g)].map((m) => [m[1], m[2]]));
     const scenes = Object.fromEntries([...recorder.matchAll(/^ {2}'?([a-z-]+)'?: \{\r?\n {4}step: (\d+),/gm)].map((m) => [m[2], m[1]]));
-    check('the guide plays a clip on steps 1, 4, 5, 6 and 7, each named for what it shows', JSON.stringify(clips) === JSON.stringify({ 1: 'search', 4: 'computer', 5: 'autonomy', 6: 'automations', 7: 'first-task' }), JSON.stringify(clips));
+    check('the guide plays a clip on steps 3 to 7, the introductions, each named for what it shows (the key and the model are done, not watched)', JSON.stringify(clips) === JSON.stringify({ 3: 'search', 4: 'computer', 5: 'autonomy', 6: 'automations', 7: 'first-task' }), JSON.stringify(clips));
     check('  and the recorder records exactly those scenes, for those steps', JSON.stringify(scenes) === JSON.stringify(clips), JSON.stringify(scenes));
 
     const root = new URL('../public/onboarding/', import.meta.url);
@@ -3981,7 +4027,7 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     check('  every clip has a source that is there: each step clip\'s MP4, and a key clip\'s WebM while its MP4 is not recorded yet', sourceGaps.length === 0, sourceGaps.slice(0, 4).join(' | '));
     // A step clip is named as the guide names its own: "Illustration: <the page's heading>", in that half's words.
     const misnamed = FEATURES.flatMap((f) => ['vi', 'en'].flatMap((lang) => [...HALF[`features/${f}`][lang].matchAll(/<video\b[^>]*\saria-label="([^"]+)"/g)].filter((m) => m[1] !== say(lang, 'onb.video.label', { title: h1s(`features/${f}`, lang)[0] })).map((m) => `${f} ${lang}: ${m[1]}`)));
-    check('  every step clip is named as the guide names its clips, for its own page and language', misnamed.length === 0 && /video\.setAttribute\('aria-label', t\('onb\.video\.label', \{ title: t\(`onb\.\$\{step\}\.title`\) \}\)\);/.test(read('public/js/onboarding.js')), misnamed.join(' | '));
+    check('  every step clip is named as the guide names its clips, for its own page and language', misnamed.length === 0 && /video\.setAttribute\('aria-label', t\('onb\.video\.label', \{ title: t\(`onb\.\$\{n\}\.title`\) \}\)\);/.test(read('public/js/onboarding.js')), misnamed.join(' | '));
   }
 
   // ── the links: every one lands, and stays in the reader's language ──
@@ -4024,11 +4070,13 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
   const listed = ['vi', 'en'].map((lang) => [...HALF['keys/index'][lang].matchAll(/<li><a href="\/docs\/keys\/([a-z]+)\.html[^"]*">/g)].map((m) => m[1]));
   check('the key index lists every provider Settings offers, in the order the guide offers them when nothing is suggested, each with its line from Settings', listed.every((ids) => JSON.stringify(ids.slice(0, KEY_IDS.length)) === JSON.stringify(order)) && JSON.stringify([...order].sort()) === JSON.stringify([...KEY_IDS].sort()) && KEY_IDS.every((id) => lacking('keys/index', { vi: say('vi', `providers.about.${id}`), en: say('en', `providers.about.${id}`) }).length === 0), listed.map((ids) => ids.join(',')).join(' / '));
   says('  every one has free models, as the guide says of each', 'keys/index', { vi: 'Nhà cung cấp nào dưới đây cũng có model miễn phí', en: 'Every provider below has free models' }, KEY_IDS.every((id) => /free|miễn phí/i.test(say('en', `onb.keys.about.${id}`)) && /miễn phí/.test(say('vi', `onb.keys.about.${id}`))));
-  // Review fix 3: the guide's rule ("a second key only helps when it comes from another account") is not true of
-  // OrcaRouter, whose limits are a workspace's (registry: "Per workspace"; its rate-limits page). Until the guide's
-  // strings settle it, no page carries it: each provider's page says how its keys share limits, where that is known.
-  const ruled = PAGES.filter((p) => ['vi', 'en'].some((lang) => W(p, lang).includes(flat(say(lang, 'onb.keys.rule')))));
-  check('  the guide\'s one-key rule, which OrcaRouter\'s workspace limits contradict, is on no page', ruled.length === 0, ruled.join(' '));
+  // Review fix 3: the old guide's rule ("a second key only helps when it comes from another account") is not true of
+  // OrcaRouter, whose limits are a workspace's (registry: "Per workspace"; its rate-limits page). The guide dropped it
+  // (1.36.0) and no page carries it: each provider's page says how its keys share limits, where that is known.
+  const RULE = { vi: 'Key thứ hai chỉ có ích khi đến từ tài khoản khác', en: 'A second key only helps when it comes from another account' };
+  const ruled = PAGES.filter((p) => ['vi', 'en'].some((lang) => W(p, lang).includes(RULE[lang])));
+  const kept = [...Object.values(vi), ...Object.values(en)].filter((text) => String(text).includes(RULE.vi) || String(text).includes(RULE.en));
+  check('  the old guide\'s one-key rule, which OrcaRouter\'s workspace limits contradict, is on no page and in neither locale', ruled.length === 0 && kept.length === 0 && !('onb.keys.rule' in vi) && !('onb.keys.rule' in en), [...ruled, ...kept].join(' | '));
   {
     const once = (p, key) => ['vi', 'en'].every((lang) => W(p, lang).split(flat(`${cap(say(lang, key))}.`)).length === 2);
     check('  OpenRouter\'s page says once that one account takes one key here, as the provider table has it', once('keys/openrouter', 'keys.oneAccountOneKey') && providerEntry('openrouter').oneAccountOneKey === true);

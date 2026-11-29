@@ -189,12 +189,13 @@ section('every step reads as a sentence');
 
 section('the onboarding steps are all present');
 {
-  // Six steps, and each one has a title. A step that renders an empty panel is
-  // the kind of thing only a real reader notices.
-  for (let step = 1; step <= 6; step += 1) {
-    check(`step ${step} has a title in both languages`, !!vi[`onb.${step}.title`] && !!en[`onb.${step}.title`]);
+  // Seven steps (the key first since 2026-11-30), and each one has a title and a short name
+  // for its tab. A step that renders an empty panel is the kind of thing only a real reader notices.
+  for (let step = 1; step <= 7; step += 1) {
+    check(`step ${step} has a title and a tab name in both languages`, !!vi[`onb.${step}.title`] && !!en[`onb.${step}.title`] && !!vi[`onb.${step}.tab`] && !!en[`onb.${step}.tab`]);
   }
-  check('the step counter names both numbers', /\{n\}/.test(vi['onb.step']) && /\{total\}/.test(vi['onb.step']), vi['onb.step']);
+  check('the step counter names both numbers', [vi, en].every((dict) => /\{n\}/.test(dict['onb.step']) && /\{total\}/.test(dict['onb.step'])), vi['onb.step']);
+  check('the levels step names the count and the default, the no-key line where a key goes, the model step Continue', [vi, en].every((dict) => /\{n\}/.test(dict['onb.5.body']) && /\{level\}/.test(dict['onb.5.body']) && /\{where\}/.test(dict['onb.2.noKeyNone']) && /\{next\}/.test(dict['onb.3.body']) && /\{provider\}/.test(dict['onb.3.spends'])));
 }
 
 /**

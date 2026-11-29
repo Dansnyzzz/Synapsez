@@ -1419,8 +1419,18 @@ spent does not stop it. The administrators see the deployment's OpenRouter balan
   (typed, after a pause or Enter) with "Checking the key…" while it runs. A good key shows ✓ Added, the box
   locks and a new empty box appears; another provider's key is moved by the shape rule above and says so; a
   refused one turns red with its provider's reason and no new box appears. The guide has seven steps, the
-  new one being Automations & Bot, and its tabs scroll sideways when they do not fit. Settings → Providers is
-  unchanged.
+  key first (1.36.0) and its tabs scroll sideways when they do not fit. Settings → Providers is unchanged.
+- **The guide (the account menu's "Quick start", 1.36.0): the key, then the model picked for it.** Step 1 opens
+  on the provider the administrators' suggestion runs on, with a "Suggested" tag beside its name, its numbered
+  steps, its recording where one is made, the box that checks a key as it is pasted, and "Other providers →" to `/docs/keys/index.html`.
+  Getting the key is the button to press until one checks out; then Continue is. Step 2 opens with the model
+  suggested for the account's keys already chosen (`recommend.js` `suggestionFor`: the administrators' own
+  free and paid choices, a paid one only through a provider whose key says it has credit, never CoArena), the
+  facts of the provider it runs on, and the one-model line; the pick is taken only on Continue. A CoArena key
+  kept on step 1 lists CoArena's free models to pick by hand, with what CoArena keeps. Steps 3 to 7 (what
+  Ephapse does, the cloud computer, the levels, Automations and Bot, a first task) are a sentence each, a clip
+  and "Read more →" to their docs page. No Skip and no Escape on steps 1 and 2; Continue needs no key, and step
+  1 says what happens without one (the deployment's shared key, or nothing).
 - **Checked with its provider** before it is kept (`KEY_CHECKS=off` skips it): a refused key is said to be
   refused now, not on the first message; an outage never refuses one.
 - **One OpenRouter account, one key.** OpenRouter's `GET /api/v1/key` says whose key it is
@@ -3003,18 +3013,18 @@ npm run gate                  # lint, hook tests, eval, type-check, npm test —
 npm run test:deploy           # just the Vercel paths
 npm run test:ui               # the real app in a real browser: layout, theme, filtering
 npm run test:ui-chat          # just the conversation screen's part of that, about a minute
-npm run onboarding:record     # re-record the getting-started guide's clips (vi + en; FFMPEG = a full ffmpeg)
+npm run onboarding:record     # re-record the guide's step clips (vi + en; FFMPEG = a full ffmpeg)
 npm run test:record-keys      # the key clips' recorder, its fast tier (in npm test): seconds
 npm run test:record-keys:full # and its slow tier: the recordings, the deletion matrix, the by-hand run (minutes;
                               # Chrome, FFMPEG, Windows OCR). npm test does not run it: run it before you report, and
                               # whenever record-keys.mjs, clip-pacing.mjs or ocr-frames.ps1 change
 ```
 
-The getting-started guide has seven steps and shows a short clip on those that are watched rather than done (1, 4, 5, 6 and 7):
+The guide has seven steps and shows a short clip on those that are watched rather than done (3 to 7; the key and the model are done):
 `public/onboarding/{vi,en}/<scene>.mp4` with its still frame (`.jpg`), each scene named for what it shows: `search` (a question
 typed and sent, a web search, the answer citing it, a Word report), `computer` (Python draws a chart, the browser adds an item
 to a demo shop's cart), `autonomy` (the mode menu's five levels), `automations` (a scheduled task, then the Bot page) and
-`first-task` (a suggestion from the guide, sent). A press on a clip opens it full size in the lightbox. The key step plays the
+`first-task` (a suggestion from the guide's last step, sent). The docs' feature pages play the same files. A press on a clip opens it full size in the lightbox. The key step plays the
 real provider pages instead, recorded 2026-11-16 with everything personal blurred:
 `public/onboarding/keys/{openrouter,google,orcarouter}.webm`, one file for both languages, listed after an `.mp4` of the same
 name until they are recorded again. The step clips are recorded from the app itself — a throwaway database, one demo account,

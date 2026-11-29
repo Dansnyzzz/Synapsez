@@ -1497,23 +1497,20 @@ export const vi = {
   'model.retiredUnnamed': 'Model bạn đã chọn',
 
   /* ── onboarding ────────────────────────────────────────────────── */
-  'onb.title': 'Bắt đầu với Ephapse',
+  'onb.title': 'Bắt đầu nhanh',
   'onb.step': 'Bước {n}/{total}',
-  'onb.reopen': 'Xem lại hướng dẫn ban đầu',
+  'onb.suggested': 'Gợi ý',
+  'onb.readMore': 'Đọc thêm →',
+  'onb.skip': 'Bỏ qua hướng dẫn',
   // Every sentence below is held to the code or an official page — see
   // docs/superpowers/specs/2026-10-20-onboarding-videos-design.md and the
-  // "getting-started guide says only what is true" checks in test/features.
+  // "the guide says only what is true" checks in test/features.
 
   'onb.1.title': 'Ephapse làm được gì cho bạn',
   'onb.1.body': 'Bạn giao việc bằng lời bình thường; trợ lý tự làm từng bước và cho bạn thấy từng bước.',
-  'onb.1.a': 'Tìm và đọc trên web, trả lời có dẫn nguồn.',
-  'onb.1.b': 'Viết tài liệu Word, Excel và PowerPoint để bạn xem trước và tải về — cần PDF thì bấm In trong trình xem rồi lưu thành PDF.',
-  'onb.1.c': 'Có một máy tính cloud riêng: chạy Python, chạy lệnh, xử lý tệp, và một trình duyệt bạn xem trực tiếp.',
-  'onb.1.d': 'Dùng được từ điện thoại, máy tính bảng hay bất kỳ máy nào có trình duyệt.',
-  'onb.1.note': 'Ở mức mặc định, việc có thể làm mất dữ liệu sẽ dừng lại hỏi bạn trước — bước 5 nói rõ.',
 
   'onb.keys.which': 'Chọn nhà cung cấp',
-  'onb.keys.suggested': 'Gợi ý: model miễn phí tốt nhất lúc này chạy ở đây',
+  'onb.keys.suggested': 'Model miễn phí tốt nhất lúc này chạy ở đây',
   'onb.keys.about.openrouter': 'Một key cho rất nhiều model, có model miễn phí',
   'onb.keys.about.orcarouter': 'Một key cho rất nhiều model, có model miễn phí',
   'onb.keys.about.google': 'Key của Google, có gói miễn phí',
@@ -1554,62 +1551,45 @@ export const vi = {
   'onb.keys.movedA': 'Đây là key của {where} — đã thêm vào {where}',
   'onb.keys.movedAn': 'Đây là key của {where} — đã thêm vào {where}',
   'onb.keys.onlyFirst': 'Chỉ lấy key đầu tiên. Hãy dán các key còn lại từng cái một.',
-  'onb.keys.rule': 'Mỗi tài khoản chỉ cần một key: nhiều key của cùng một tài khoản dùng chung hạn mức. Key thứ hai chỉ có ích khi đến từ tài khoản khác.',
   'onb.3.needKey': 'Thêm một key trước đã: model gợi ý tuỳ vào key bạn có.',
   'onb.3.toKeys': 'Quay lại bước thêm key',
   'onb.3.role.first': 'Model chính, miễn phí',
   'onb.3.role.second': 'Model dự phòng, miễn phí',
   'onb.3.role.paid': 'Model trả phí tốt nhất',
+  'onb.3.role.inUse': 'Model đang dùng',
   'onb.3.why.first': 'Trả lời mọi tin nhắn của bạn.',
   'onb.3.why.second': 'Tự thay model chính trong lượt đó khi model chính hết lượt hoặc không trả lời.',
-  'onb.3.why.paid': 'Tài khoản của bạn đã nạp tiền nên có thể dùng. Chỉ đổi khi bạn bấm, và tính tiền vào key của bạn.',
-  'onb.3.use': 'Dùng model này',
+  'onb.3.why.paid': 'Một key của bạn đã nạp tiền, nên model trả phí tốt nhất được đưa ra.',
   'onb.3.inUse': 'Đang dùng',
+  'onb.3.spends': 'Model này tiêu credit trên key {provider} của bạn.',
+  'onb.3.coarena': 'Ephapse không bao giờ tự chọn CoArena cho bạn. Model miễn phí của CoArena, nếu bạn muốn chọn:',
+  'onb.3.other': 'Không model gợi ý nào chạy trên {provider}. Model miễn phí của nhà cung cấp này, nếu bạn muốn chọn:',
   'onb.2.title': 'Thêm API key',
   'onb.2.body':
     'API key giống mật khẩu để Ephapse gọi model AI thay bạn. Chọn nhà cung cấp, lấy key trên trang của họ rồi dán vào đây.',
-  'onb.2.many':
-    'Hỗ trợ Google Gemini, OpenRouter, OrcaRouter, Runcrate và CoArena — model Claude và GPT có qua OpenRouter và OrcaRouter. Mỗi nhà cung cấp giữ được nhiều key; Ephapse dùng lần lượt theo thứ tự trong danh sách.',
   'onb.2.done': 'Xong — tài khoản của bạn đã có key.',
-  'onb.2.pending': 'Chưa có key nào. Chưa có key thì trợ lý chưa trả lời được.',
   'onb.2.safety': 'Key được mã hoá trên máy chủ và không bao giờ gửi ngược về trình duyệt — trong cài đặt chỉ hiện 4 ký tự cuối.',
+  'onb.2.noKeyShared': 'Chưa có key? Cứ tiếp tục: model miễn phí trả lời bằng key Ephapse dùng chung cho tới khi bạn thêm key của mình.',
+  'onb.2.noKeyNone': 'Chưa có key? Bạn vẫn tiếp tục được, nhưng chưa có gì trả lời được cho tới khi bạn thêm một key, ở đây hoặc ở {where}.',
+  'onb.2.other': 'Nhà cung cấp khác →',
 
   'onb.3.title': 'Model gợi ý cho bạn',
-  'onb.3.free': 'Bạn đang dùng model MIỄN PHÍ — đủ tốt cho hỏi đáp, viết lách và việc thường ngày.',
-  'onb.3.paid': 'Bạn đang dùng model trả phí — tính vào key của chính bạn.',
+  'onb.3.body': 'Một model đã được chọn cho key của bạn: bấm {next} để dùng, hoặc bấm model khác trước.',
   'onb.3.limits':
     'Giới hạn của OpenRouter cho model miễn phí: 20 yêu cầu mỗi phút và 50 yêu cầu mỗi ngày — thành 1.000 mỗi ngày nếu tài khoản OpenRouter đã từng mua từ 10 USD credit. Một tin nhắn có thể tốn nhiều yêu cầu, vì mỗi bước trợ lý làm là một lần gọi model.',
-  'onb.3.keys': 'Theo OpenRouter, tạo thêm key hay thêm tài khoản không làm tăng giới hạn này.',
   'onb.3.fallback':
     'Khi một key hết lượt, Ephapse tự chuyển sang key kế tiếp của bạn, và chờ nếu lượt sắp mở lại. Nếu model không trả lời được ở mọi key, hoặc mọi key đều hết lượt, lượt đó tự chuyển sang model dự phòng, hoặc sang Auto nếu chưa có.',
-  'onb.3.gemini':
-    'Chọn một model Gemini thì tính theo key Google Gemini của bạn — Google có hạn mức miễn phí riêng cho một số model, không phải tất cả.',
   'onb.3.note': 'Một model dùng cho cả tài khoản: đổi ở đâu cũng là đổi ở mọi nơi, kể cả các cuộc trò chuyện đang mở.',
 
   'onb.4.title': 'Máy tính cloud của bạn',
-  'onb.4.body': 'Mỗi tài khoản có một máy Linux riêng trên cloud, để trợ lý làm những việc cần một cái máy thật.',
-  'onb.4.a': 'Chạy Python, Node, git và các lệnh; cài thêm phần mềm khi cần.',
-  'onb.4.b': 'Giữ lại tệp và phần mềm đã cài giữa các cuộc trò chuyện.',
-  'onb.4.c': 'Có trình duyệt riêng: trợ lý mở web, bấm, điền — bạn xem trực tiếp ở khung bên cạnh.',
-  'onb.4.limit':
-    'Để không vượt gói miễn phí của máy chủ, mỗi tài khoản dùng tối đa 60 lượt máy cloud mỗi ngày, cả ứng dụng 400 lượt — mức mặc định, người quản trị chỉnh được.',
+  'onb.4.body': 'Mỗi tài khoản có một máy Linux riêng trên đám mây, cho những việc cần một máy tính thật.',
 
   'onb.5.title': 'Mức độ tự do của trợ lý',
-  'onb.5.body': 'Nút cạnh ô gửi tin quyết định việc gì trợ lý tự làm, việc gì phải hỏi bạn. Có 5 mức:',
-  'onb.5.default': 'mặc định',
-  'onb.5.honest':
-    'Nói thẳng: phép kiểm tra ở mức Có kiểm soát dựa trên danh sách các mẫu nguy hiểm đã biết, không phải một cái lồng kín — việc phá hoại theo cách lạ vẫn có thể chạy. Cần chắc chắn thì chọn "Hỏi trước".',
+  'onb.5.body': 'Nút cạnh ô gửi tin quyết định việc gì trợ lý tự làm, việc gì phải hỏi bạn trước: {n} mức, mặc định là {level}.',
 
   'onb.6.title': 'Việc chạy tiếp mà không cần bạn',
   'onb.6.tab': 'Tự động & Bot',
   'onb.6.body': 'Hai trang trong menu: Tự động hoá, cho việc tự chạy, và Bot, một đội trợ lý để bạn trò chuyện.',
-  'onb.6.a': 'Tự động hoá có hai thẻ: Chuỗi việc và Chạy theo giờ. Một chuỗi việc chạy nhiều bước theo thứ tự, mỗi bước thấy được kết quả của bước trước. Một việc chạy theo giờ chạy theo lịch bạn chọn, hoặc chỉ khi bạn bấm Chạy ngay.',
-  'onb.6.b': 'Mỗi lần việc chạy theo giờ chạy xong nằm trong một cuộc trò chuyện riêng, để bạn đọc kết quả sau và nói tiếp từ đó.',
-  'onb.6.c': 'Mục Tự động hoá trong menu hiện một con số cho việc cần bạn, việc bị lỗi và việc trễ giờ (việc lỗi mà bạn đã tạm dừng thì không đếm).',
-  'onb.6.d': 'Bot là một đội trợ lý. Mỗi bot là một cuộc trò chuyện dài riêng, có vai trò, hướng dẫn và trí nhớ riêng. Chief, bot chính của bạn, có sẵn từ đầu.',
-  'onb.6.e': 'Nhờ Chief lập bot và nhóm chat cho bạn, hoặc tự bấm "Tạo bot hoặc nhóm chat".',
-  'onb.6.f': 'Trong nhóm chat, quản trị trả lời trước; gõ @ rồi tên để tự gọi một bot.',
-  'onb.6.model': 'Mọi bot trả lời bằng mô hình chọn ở thanh trên.',
   'onb.7.title': 'Thử việc đầu tiên',
   'onb.1.tab': 'Ephapse là gì',
   'onb.2.tab': 'API key',
@@ -1621,10 +1601,6 @@ export const vi = {
   'onb.7.try1': 'Tìm 5 tin AI nổi bật tuần này, mỗi tin tóm tắt 2 câu, kèm nguồn',
   'onb.7.try2': 'Viết 3 mẫu bài đăng Facebook giới thiệu sản phẩm mới cho shop online, giọng thân thiện',
   'onb.7.try3': 'Lập kế hoạch nội dung 2 tuần cho fanpage quán cà phê, xuất ra file Excel',
-  'onb.7.try4': 'So sánh 3 phần mềm quản lý bán hàng phổ biến ở Việt Nam: giá, tính năng, ưu nhược — làm thành bảng',
-  'onb.7.try5': 'Soạn email chào hàng gửi khách doanh nghiệp, kèm bản tiếng Anh',
-  'onb.7.try6': 'Tạo dữ liệu bán hàng mẫu 12 tháng, phân tích bằng Python và vẽ biểu đồ doanh thu',
-  'onb.7.note': 'Cứ nói bằng tiếng Việt bình thường — không cần câu lệnh đặc biệt.',
   'onb.7.finish': 'Xong. Bắt đầu làm việc.',
 
   'onb.video.pause': 'Tạm dừng video',
@@ -1644,8 +1620,8 @@ export const vi = {
   'settings.eventMailHint': 'Nhận email khi có theme sự kiện mới: nhiệm vụ là gì và có bao nhiêu suất.',
   'settings.language.label': 'Ngôn ngữ',
   'settings.language.hint': 'Áp dụng ngay, và theo tài khoản của bạn trên mọi thiết bị.',
-  'settings.help.label': 'Hướng dẫn',
-  'settings.help.hint': 'Xem lại hướng dẫn 6 bước dành cho người mới bắt đầu.',
+  'settings.help.label': 'Bắt đầu nhanh',
+  'settings.help.hint': 'Xem lại hướng dẫn: key của bạn, model của bạn, rồi những gì Ephapse làm được.',
 /* ── MCP ───────────────────────────────────────────────────────── */
   'mcp.lede':
     'MCP server bổ sung công cụ từ bên ngoài ứng dụng — Figma, Jira, Sentry, cơ sở dữ liệu, và hàng trăm thứ khác. Cắm vào là trợ lý dùng được. Không có gì ở đây do trợ lý tự chọn: bạn tự gõ lệnh, và mọi công cụ từ server đều dừng lại hỏi bạn trước khi chạy.',
@@ -2787,7 +2763,7 @@ export const vi = {
   'account.menuFor': 'Tài khoản: {name}',
   'account.settings': 'Cài đặt',
   'account.language': 'Ngôn ngữ',
-  'account.help': 'Hướng dẫn sử dụng',
+  'account.quickStart': 'Bắt đầu nhanh',
   'account.learnMore': 'Tìm hiểu thêm',
   'learn.about': 'Giới thiệu Ephapse',
   'learn.usage': 'Chính sách sử dụng',

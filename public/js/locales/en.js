@@ -1512,23 +1512,20 @@ export const en = {
   'model.retiredUnnamed': 'The model you had chosen',
 
   /* ── onboarding ────────────────────────────────────────────────── */
-  'onb.title': 'Getting started with Ephapse',
+  'onb.title': 'Quick start',
   'onb.step': 'Step {n} of {total}',
-  'onb.reopen': 'Show the getting-started guide again',
+  'onb.suggested': 'Suggested',
+  'onb.readMore': 'Read more →',
+  'onb.skip': 'Skip the guide',
   // Every sentence below is held to the code or an official page — see
   // docs/superpowers/specs/2026-10-20-onboarding-videos-design.md and the
-  // "getting-started guide says only what is true" checks in test/features.
+  // "the guide says only what is true" checks in test/features.
 
   'onb.1.title': 'What Ephapse does for you',
   'onb.1.body': 'You ask in plain words; the assistant works through it step by step and shows you every step.',
-  'onb.1.a': 'Searches and reads the web, and answers with its sources.',
-  'onb.1.b': 'Writes Word, Excel and PowerPoint documents for you to preview and download — for a PDF, use Print in the viewer and save as PDF.',
-  'onb.1.c': 'Has a cloud computer of its own: runs Python and commands, works with files, and has a browser you watch live.',
-  'onb.1.d': 'Works from a phone, a tablet or any machine with a browser.',
-  'onb.1.note': 'At the default level, anything that could lose data stops and asks you first — step 5 says exactly what.',
 
   'onb.keys.which': 'Choose a provider',
-  'onb.keys.suggested': 'Suggested: the best free model right now runs here',
+  'onb.keys.suggested': 'The best free model right now runs here',
   'onb.keys.about.openrouter': 'One key for a great many models, some of them free',
   'onb.keys.about.orcarouter': 'One key for a great many models, some of them free',
   'onb.keys.about.google': 'Google\'s own key, with a free tier',
@@ -1569,62 +1566,45 @@ export const en = {
   'onb.keys.movedA': 'That is a {where} key — added to {where}',
   'onb.keys.movedAn': 'That is an {where} key — added to {where}',
   'onb.keys.onlyFirst': 'Only the first key was taken. Paste the others one at a time.',
-  'onb.keys.rule': 'One key per account is enough: several keys from one account share its limit. A second key only helps when it comes from another account.',
   'onb.3.needKey': 'Add a key first: what is suggested depends on the keys you have.',
   'onb.3.toKeys': 'Back to adding a key',
   'onb.3.role.first': 'Main model, free',
   'onb.3.role.second': 'Fallback model, free',
   'onb.3.role.paid': 'Best paid model',
+  'onb.3.role.inUse': 'The model in use',
   'onb.3.why.first': 'Answers all your messages.',
   'onb.3.why.second': 'Steps in for that turn when the main model runs out or stops answering.',
-  'onb.3.why.paid': 'Your account has paid for credit, so it can use this. It only changes if you press, and is charged to your key.',
-  'onb.3.use': 'Use this model',
+  'onb.3.why.paid': 'A key of yours has paid for credit, so the best paid model is offered.',
   'onb.3.inUse': 'In use',
+  'onb.3.spends': 'This one spends the credit on your {provider} key.',
+  'onb.3.coarena': 'Ephapse never picks CoArena for you. Its free models, if you want one:',
+  'onb.3.other': 'None of the suggested models runs on {provider}. Its free models, if you want one:',
   'onb.2.title': 'Add an API key',
   'onb.2.body':
     'An API key is like a password that lets Ephapse call an AI model for you. Choose a provider, get a key from its page and paste it here.',
-  'onb.2.many':
-    'Google Gemini, OpenRouter, OrcaRouter, Runcrate and CoArena are supported — Claude and GPT models come through OpenRouter and OrcaRouter. Each provider holds several keys; Ephapse uses them in the order they are listed.',
   'onb.2.done': 'Done — your account has a key.',
-  'onb.2.pending': 'No key yet. Until there is one, the assistant cannot answer.',
   'onb.2.safety': 'Keys are encrypted on the server and never sent back to the browser — settings show only the last 4 characters.',
+  'onb.2.noKeyShared': 'No key yet? Continue anyway: free models answer on the key Ephapse shares until you add yours.',
+  'onb.2.noKeyNone': 'No key yet? You can continue, but nothing can answer until you add one, here or in {where}.',
+  'onb.2.other': 'Other providers →',
 
   'onb.3.title': 'The models suggested for you',
-  'onb.3.free': 'You are on a FREE model — good enough for questions, writing and everyday work.',
-  'onb.3.paid': 'You are on a paid model — billed to your own key.',
+  'onb.3.body': 'One is picked for your keys: {next} uses it, or press another first.',
   'onb.3.limits':
     "OpenRouter's limits for free models: 20 requests a minute and 50 a day — 1,000 a day once the OpenRouter account has bought at least 10 USD of credit. One message can take several requests, because every step the assistant takes is a call to the model.",
-  'onb.3.keys': 'OpenRouter says more keys or more accounts do not raise these limits.',
   'onb.3.fallback':
     'When a key is out of requests, Ephapse moves on to your next key, and waits if it opens again soon. If the model cannot be reached on any key, or every key is out, that turn moves to the fallback model, or to Auto if there is none.',
-  'onb.3.gemini':
-    'Picking a Gemini model goes on your Google Gemini key — Google has a free allowance for some of its models, not all of them.',
   'onb.3.note': 'One model for the whole account: change it anywhere and it changes everywhere, open conversations included.',
 
   'onb.4.title': 'Your cloud computer',
   'onb.4.body': 'Every account has a Linux machine of its own in the cloud, for the work that needs a real computer.',
-  'onb.4.a': 'Runs Python, Node, git and commands; installs more software when it needs to.',
-  'onb.4.b': 'Keeps its files and installed software between conversations.',
-  'onb.4.c': 'Has a browser of its own: the assistant opens pages, clicks and types — you watch it live in the side panel.',
-  'onb.4.limit':
-    "To stay inside the host's free allowance, each account gets up to 60 cloud-computer actions a day and the whole app 400 — the defaults, which an administrator can change.",
 
   'onb.5.title': 'How free the assistant is',
-  'onb.5.body': 'The button beside Send decides what the assistant does on its own and what it asks you first. There are 5 levels:',
-  'onb.5.default': 'default',
-  'onb.5.honest':
-    'Plainly: the check at Guarded is a list of known-dangerous patterns, not a sealed cage — something destructive done in an unfamiliar way can still run. When you need to be sure, choose "Ask first".',
+  'onb.5.body': 'The button beside Send decides what the assistant does on its own and what it asks you first: {n} levels, {level} by default.',
 
   'onb.6.title': 'Work that carries on without you',
   'onb.6.tab': 'Automations & Bot',
   'onb.6.body': 'Two pages in the menu: Automations, for work that runs on its own, and Bot, a team of assistants you talk to.',
-  'onb.6.a': 'Automations has two tabs, Workflows and Scheduled. A workflow runs several steps in order, and each step sees what the last one produced. A scheduled task runs on a clock you choose, or only when you press Run now.',
-  'onb.6.b': 'Each scheduled run lands in a conversation of its own, so you can read the result later and carry on from it.',
-  'onb.6.c': 'The Automations item in the menu shows a count of what needs you, what failed and what is overdue (a failed one you have paused is not counted).',
-  'onb.6.d': 'Bot is a team of assistants. Each is its own long conversation, with its own role, instructions and memory. Chief, your main bot, is there from the start.',
-  'onb.6.e': 'Ask Chief to set up bots and group chats for you, or press "New bot or group chat" yourself.',
-  'onb.6.f': 'In a group chat, its admin answers first; type @ and a name to call a bot yourself.',
-  'onb.6.model': 'Every bot answers on the model chosen in the top bar.',
   'onb.7.title': 'Try a first task',
   'onb.1.tab': 'What it does',
   'onb.2.tab': 'API key',
@@ -1636,10 +1616,6 @@ export const en = {
   'onb.7.try1': 'Find 5 notable AI news stories this week, summarise each in 2 sentences, with sources',
   'onb.7.try2': 'Write 3 Facebook posts introducing a new product for an online shop, in a friendly voice',
   'onb.7.try3': "Plan 2 weeks of content for a café's fanpage and export it as an Excel file",
-  'onb.7.try4': 'Compare 3 popular sales-management apps in Vietnam — price, features, pros and cons — as a table',
-  'onb.7.try5': 'Draft a sales email to business customers, with a Vietnamese version',
-  'onb.7.try6': 'Generate 12 months of sample sales data, analyse it with Python and chart the revenue',
-  'onb.7.note': 'Just write the way you talk — no special commands needed.',
   'onb.7.finish': 'Done. Start working.',
 
   'onb.video.pause': 'Pause video',
@@ -1659,8 +1635,8 @@ export const en = {
   'settings.eventMailHint': 'An email when a new event theme comes out: what it asks and how many places there are.',
   'settings.language.label': 'Language',
   'settings.language.hint': 'Applies immediately, and follows your account onto every device.',
-  'settings.help.label': 'Guide',
-  'settings.help.hint': 'Show the six-step guide for people just starting out.',
+  'settings.help.label': 'Quick start',
+  'settings.help.hint': 'Show the guide again: your key, your model, then what Ephapse can do.',
 /* ── MCP ───────────────────────────────────────────────────────── */
   'mcp.lede':
     'MCP servers add tools from outside this app — Figma, Jira, Sentry, a database, hundreds of others. Plug one in and the assistant can use it. Nothing here is chosen by the assistant: you type the command, and every tool from a server stops and asks before it runs.',
@@ -2804,7 +2780,7 @@ export const en = {
   'account.menuFor': 'Account: {name}',
   'account.settings': 'Settings',
   'account.language': 'Language',
-  'account.help': 'Get help',
+  'account.quickStart': 'Quick start',
   'account.learnMore': 'Learn more',
   'learn.about': 'About Ephapse',
   'learn.usage': 'Usage policy',

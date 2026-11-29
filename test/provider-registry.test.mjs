@@ -50,7 +50,7 @@ const orca = () => entry('orcarouter') || {};
 const { PROVIDERS, OFFERED_KEY_PROVIDERS, keyProviderMeta } = await import('../server/providers/catalog.js');
 const { PROVIDER_SHAPES } = await import('../public/js/key-shapes.js');
 // Tolerant too: before Task 2 the browser had no facts module of its own.
-const { PROVIDER_FACTS = [], POSTER = '' } = await import('../public/js/provider-facts.js').catch(() => ({}));
+const { PROVIDER_FACTS = [] } = await import('../public/js/provider-facts.js').catch(() => ({}));
 
 section('the table: the two routers, then Runcrate and CoArena (Task 2)');
 {
@@ -579,9 +579,9 @@ section('the browser\'s lists follow the table');
     const e = entry(id);
     const guide = keys.GUIDES?.[id];
     check(`${id}: the guide's hint, page, steps and name are the entry's`, !!guide && guide.hint === e.keyHint && guide.url === e.guide.page && same(guide.steps, e.guide.steps) && keys.NAMES?.[id] === e.label && guide.clip === e.guide.clip, JSON.stringify(guide));
-    // A recorded clip is held as before; one not recorded yet says so (`clip: null`) and shows the still.
+    // A recorded clip is held as before; one not recorded yet says so (`clip: null`), and the key card draws no frame for it (1.36.0).
     if (e.guide.clip === null) {
-      check(`${id}:   no recording yet: its slot shows the still, and there is one`, !keys.GUIDES[id].clip && fs.existsSync(new URL(`../public${POSTER}`, import.meta.url)) && /if \(!guide\.clip\)/.test(read('../public/js/onboarding-keys.js')));
+      check(`${id}:   no recording yet: the key card draws no frame for it, not even a still`, !keys.GUIDES[id].clip && /if \(!guide\.clip\) return '';/.test(read('../public/js/onboarding-keys.js')) && !/POSTER|<img/.test(read('../public/js/onboarding-keys.js')));
     } else {
       check(`${id}:   its clip and still are where the entry says`, fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.webm`, import.meta.url)) && fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.jpg`, import.meta.url)) && /\/onboarding\/keys\/\$\{guide\.id\}/.test(read('../public/js/onboarding-keys.js')));
     }
