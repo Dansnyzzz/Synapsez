@@ -370,8 +370,15 @@ export const markKeys = ({ starts, mask = '', controls = '', sharp = 'data-clip-
     mark(from);
     for (const el of marks) mark(el);
   };
-  // Every key's start found, settled again at each change to the document: the rest of a key may
-  // come after its start, and a piece of it bare.
+  // Every key's start found, settled again at a change near it: the rest of a key may come after
+  // its start, and a piece of it bare. Near is inside the block around it and that block's parent,
+  // where its rest would be found (a row and its table, a box and what holds it), so a busy page
+  // elsewhere (a clock, a toast) does not weigh every key again, nor force a layout for each.
+  const area = (from) => {
+    let at = from.parentElement;
+    while (at && at !== document.body && !block(at)) at = at.parentElement;
+    return at && at !== document.body && at.parentElement ? at.parentElement : document.body;
+  };
   const begun = new Set();
   const begin = (el) => {
     begun.add(el);
@@ -410,8 +417,11 @@ export const markKeys = ({ starts, mask = '', controls = '', sharp = 'data-clip-
         else if (record.type === 'childList') for (const node of record.addedNodes) sweep(node);
       }
       for (const from of begun) {
-        if (from.isConnected) settle(from);
-        else begun.delete(from);
+        if (!from.isConnected) begun.delete(from);
+        else {
+          const near = area(from);
+          if (records.some((record) => near.contains(record.target))) settle(from);
+        }
       }
       boxes();
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['value'] });

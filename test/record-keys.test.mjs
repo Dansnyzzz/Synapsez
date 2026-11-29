@@ -616,6 +616,31 @@ else {
         // the OCR needs after rc_live_).
         check('a key split over elements is blurred whole, never half: from its start, piece by piece, behind a label ("Key: …"), in a passage, arriving late, in stacked blocks or with a gap, a space or words after its body; a bare piece beside it takes the short element around it, or, with a control or a passage there, nothing of the key is blurred', Object.entries(splitWant).every(([id, v]) => split[id] === v), JSON.stringify(Object.fromEntries(Object.keys(splitWant).map((id) => [id, split[id]]))));
         check("  and what sits beside the key stays sharp: its Copy, a row's Delete and other words, a label, the passage around it", Object.keys(sharp).every((id) => split[`${id} keeps "${sharp[id]}" sharp`] === true), JSON.stringify(Object.fromEntries(Object.entries(split).filter(([k]) => k.includes('keeps')))));
+        {
+          // A busy page with several keys: a clock ticking elsewhere weighs none of them again, so
+          // forces no layout for them (each weighing of a hint measures the cell after it); a change
+          // in their own table does.
+          const busy = await browser.newPage();
+          await busy.addInitScript(R.markKeys, R.MARKS);
+          const rows = Array.from({ length: 6 }, (_, i) => `<tr><td>sk-…ab1${i}</td><td id="n${i}">ephapse-guide</td><td>2026-11-27</td></tr>`).join('');
+          await busy.goto(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><body><table><tbody>${rows}</tbody></table><div id="clock">12:00</div><script>window.measured = 0; const real = Range.prototype.getBoundingClientRect; Range.prototype.getBoundingClientRect = function measure() { window.measured += 1; return real.call(this); };</script></body>`)}`);
+          await busy.waitForTimeout(300);
+          const counts = await busy.evaluate(async () => {
+            const pause = () => new Promise((r) => setTimeout(r, 10));
+            const from = window.measured;
+            for (let i = 0; i < 20; i += 1) {
+              document.getElementById('clock').textContent = `12:${String(i).padStart(2, '0')}`;
+              await pause();
+            }
+            const elsewhere = window.measured - from;
+            const before = window.measured;
+            document.getElementById('n3').textContent = 'ephapse-guide-2';
+            await pause();
+            return { elsewhere, near: window.measured - before };
+          });
+          await busy.close();
+          check('a busy page elsewhere weighs no key again: twenty ticks of a clock beside six keys force no layout; a change in their own table weighs them again', counts.elsewhere === 0 && counts.near >= 1, JSON.stringify(counts));
+        }
         // Rows as React writes them, with no whitespace between cells: a hint, the key's name and a
         // date. Only the hint is blurred; the name and the date stay sharp (the owner's ruling), in a
         // table and in a row of divs alike.
