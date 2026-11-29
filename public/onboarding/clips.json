@@ -34,15 +34,15 @@
       "recorded": "2026-11-26"
     },
     "en/first-task": {
-      "raw": 19.42,
-      "paced": 12.23,
-      "fast": 2.16,
+      "raw": 19.25,
+      "paced": 12.07,
+      "fast": 2.14,
       "stretches": [
         1.02,
-        1.69
+        1.68
       ],
-      "bytes": 1526098,
-      "recorded": "2026-11-26"
+      "bytes": 1350328,
+      "recorded": "2026-11-29"
     },
     "en/search": {
       "raw": 18.27,
@@ -90,15 +90,15 @@
       "recorded": "2026-11-26"
     },
     "vi/first-task": {
-      "raw": 20.72,
-      "paced": 12.7,
-      "fast": 2.43,
+      "raw": 20.47,
+      "paced": 12.37,
+      "fast": 2.46,
       "stretches": [
         1.02,
-        1.97
+        1.99
       ],
-      "bytes": 1478195,
-      "recorded": "2026-11-26"
+      "bytes": 1402068,
+      "recorded": "2026-11-29"
     },
     "vi/search": {
       "raw": 17.49,
