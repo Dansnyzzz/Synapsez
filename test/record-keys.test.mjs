@@ -417,7 +417,7 @@ else {
         if (typeof R.markKeys === 'function') await marking.addInitScript(R.markKeys, R.MARKS || { starts: R.KEY_TEXT });
         await marking.goto(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><body>
           <div id="plain">sk-or-v1-0123abcd4567</div><p id="hint">rc_live_…ab12</p><p id="dots">sk-…ab12</p><p id="bullets">coa_••••ab12</p><p id="stars">sk-****ab12</p><p id="sentence">Key: sk-or-v1-0123abcd</p>
-          <button id="copy">Copy</button><button id="keybtn">sk-orca-0123abcd</button><input id="box"><span id="later"></span><input id="box2">
+          <button id="copy">Copy</button><button id="keybtn">sk-orca-0123abcd</button><input id="box"><span id="later"></span><input id="box2"><input id="box3"><textarea id="area"></textarea>
           <script>setTimeout(() => { document.getElementById('box').value = 'AIzaSyD0123456789'; document.getElementById('later').textContent = 'coa_Zx81QwErTy'; }, 200)</script></body>`)}`);
         await marking.waitForTimeout(700);
         const marks = await marking.evaluate(() => Object.fromEntries([...document.querySelectorAll('[id]')].map((el) => [el.id, el.getAttribute('data-clip-key')])));
@@ -429,6 +429,23 @@ else {
           div.textContent = 'rc_live_K3Y0abcdEFGH';
           document.body.append(div);
           requestAnimationFrame(() => done([document.getElementById('box2').hasAttribute('data-clip-key'), div.hasAttribute('data-clip-key')]));
+        }));
+        // Set in a later callback of the same frame (another animation-frame callback, a resize
+        // observer's), after the marker's own: marked as it is set, in the same task, so no frame
+        // paints it unmarked.
+        const asSet = await marking.evaluate(() => new Promise((done) => {
+          const out = {};
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.getElementById('box3').value = 'sk-or-v1-0123abcd4567';
+            out.frame = document.getElementById('box3').hasAttribute('data-clip-key');
+            const watch = new ResizeObserver(() => {
+              watch.disconnect();
+              document.getElementById('area').value = 'AIzaSyD0123456789';
+              out.resize = document.getElementById('area').hasAttribute('data-clip-key');
+              done(out);
+            });
+            watch.observe(document.body);
+          }));
         }));
         // A key split over elements (<span>sk-or-v1-</span><span>…</span>): the element that holds it
         // whole is marked, when its whole text is a key's (short, 200 characters at most, no space
@@ -453,6 +470,7 @@ else {
         const want = { plain: '', hint: '', dots: '', bullets: '', stars: '', sentence: null, copy: null, keybtn: '', box: '', later: '' };
         check("a key in a plain element or a box filled by script is marked by what it holds, and so is a list's masked hint (sk-…ab12, coa_••••ab12); a sentence and a Copy button are not; the mark holds no text", Object.entries(want).every(([id, v]) => marks[id] === v), JSON.stringify(marks));
         check('  and one set by script is marked before the frame that would show it is painted', JSON.stringify(sameFrame) === '[true,true]', JSON.stringify(sameFrame));
+        check('  and one set in a later animation-frame or resize-observer callback is marked as it is set: an input and a textarea', asSet.frame === true && asSet.resize === true, JSON.stringify(asSet));
         check('  the mark is in the shared blur list, so the cover blurs it and check() holds it', R.BASE_BLUR.includes('[data-clip-key]'));
       }
 

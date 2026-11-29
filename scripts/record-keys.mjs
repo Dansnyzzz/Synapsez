@@ -131,8 +131,11 @@ export const BASE_BLUR = [
 // key's own pieces), and any text box whose current value does, gets
 // data-clip-key, which BASE_BLUR names, so the cover blurs it and check() holds it to that as it
 // does any named element. Run before the page's own scripts, on every change to the document
-// (its observer's callback runs before the next paint) and on every animation frame (a value a
-// script sets makes no change to the document; the frame's callbacks run before it paints). The
+// (its observer's callback runs before the next paint), on every animation frame (a value a
+// person types makes no change to the document; the frame's callbacks run before it paints), and
+// as a script sets a box's value: the value setter of every input and textarea is wrapped, pinned
+// before the page's own scripts as NO_CLIPBOARD is, so the mark lands in the same task (a value
+// set in a later animation-frame or resize-observer callback would paint once unmarked). The
 // mark is a presence and no more: nothing of the text is kept, shown, sent or handed to the
 // recorder, and nothing leaves the page.
 export const markKeys = ({ starts, mask = '', controls = '' }) => {
@@ -225,6 +228,23 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
     };
     w.requestAnimationFrame(each);
   };
+  // A value set by script, marked as it is set. A page's own wrapper of it (React's) calls
+  // through this one, which it finds on the prototype.
+  for (const kind of [w.HTMLInputElement, w.HTMLTextAreaElement]) {
+    const real = kind && Object.getOwnPropertyDescriptor(kind.prototype, 'value');
+    if (!real?.set || !real.configurable) continue;
+    Object.defineProperty(kind.prototype, 'value', {
+      configurable: false,
+      enumerable: real.enumerable,
+      get() {
+        return real.get.call(this);
+      },
+      set(value) {
+        real.set.call(this, value);
+        if (!this.hasAttribute('data-clip-key') && key.test(real.get.call(this) || '')) mark(this);
+      },
+    });
+  }
   if (document.documentElement) start();
   else {
     new MutationObserver((_, watch) => {
