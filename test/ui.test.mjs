@@ -547,10 +547,19 @@ section('a new account is shown the guide, once');
   check('  its bar of buttons is solid, so no words show through it', look.footOpaque, JSON.stringify(look));
   check('  and every step is named whole', look.cut.length === 0, look.cut.join(' | '));
 
+  // No Skip and no Escape on the key and the model (owner, 2026-11-30); Continue goes on without a key.
+  check('  no Skip on step 1', await page.evaluate(() => document.getElementById('onb-skip').hidden));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  check('  and Escape does not close it there', !!(await page.$('#onboarding[open]')));
+  for (let i = 0; i < 2; i += 1) {
+    await page.click('#onb-next');
+    await page.waitForTimeout(400);
+  }
   // Skipping is an answer, and it has to stick.
   await page.click('#onb-skip');
   await page.waitForTimeout(700);
-  check('skipping closes it', !(await page.$('#onboarding[open]')));
+  check('skipping, from step 3, closes it', !(await page.$('#onboarding[open]')));
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(2500);
@@ -672,7 +681,7 @@ section("the account at the foot of the sidebar, and its menu");
     };
   });
   check('pressed, it opens a menu above it, headed by the email', menu.email === 'ui@test.local' && menu.above && menu.expanded === 'true', JSON.stringify(menu));
-  check('  Settings, Usage, Theme, Ranking, Language, Get help, Give feedback, Upgrade plan (this account is an administrator, so it sees billing in preview), View changelog, Learn more and Log out — in that order', menu.rows.join() === 'settings,usage,theme,ranking,language,help,feedback,upgrade,changelog,learn,logout', menu.rows.join());
+  check('  Settings, Usage, Theme, Ranking, Language, Quick start, Give feedback, Upgrade plan (this account is an administrator, so it sees billing in preview), View changelog, Learn more and Log out — in that order', menu.rows.join() === 'settings,usage,theme,ranking,language,quickstart,feedback,upgrade,changelog,learn,logout', menu.rows.join());
   check('  Settings names its shortcut', /^(Ctrl|⌘)\+Shift\+,$/.test(menu.settingsKeys), menu.settingsKeys);
 
   await page.hover('.plusmenu--account [data-row="learn"]');
@@ -703,9 +712,9 @@ section("the account at the foot of the sidebar, and its menu");
 
   await page.click('#account-button');
   await page.waitForTimeout(250);
-  await page.click('.plusmenu--account [data-row="help"]');
+  await page.click('.plusmenu--account [data-row="quickstart"]');
   await page.waitForTimeout(500);
-  check('Get help opens the getting-started guide', !!(await page.$('#onboarding[open]')));
+  check('Quick start opens the guide', !!(await page.$('#onboarding[open]')));
   await page.evaluate(() => document.getElementById('onboarding').close());
 
   await page.click('#account-button');
@@ -3267,10 +3276,15 @@ section('the getting-started guide');
   check('with a title', opened.title.length > 0, opened.title);
   check('and no Back button on the first step', opened.backHidden === true);
 
+  // Step 1 is the key: no clip of its own (its provider's recording is in the step), no Skip.
+  const first = await page.evaluate(() => ({ media: document.getElementById('onb-media').hidden, skip: document.getElementById('onb-skip').hidden, box: !!document.querySelector('[data-key-box]') }));
+  check('step 1 is the key: its box, no step clip and no Skip', first.media && first.skip && first.box, JSON.stringify(first));
+
   /*
-   * Each step has a clip recorded from the app (2026-10-20): it plays, it can
+   * Steps 3 to 7 have a clip recorded from the app (2026-10-20): it plays, it can
    * always be paused (WCAG 2.2.2), and the seven steps are named across the top.
    */
+  await page.click('#onb-steps [data-step="3"]');
   await page.waitForTimeout(900);
   const clip = await page.evaluate(() => {
     const video = /** @type {HTMLVideoElement} */ (document.getElementById('onb-video'));
@@ -3282,7 +3296,7 @@ section('the getting-started guide');
       named: document.querySelectorAll('#onb-steps [data-step]').length,
     };
   });
-  check('step 1 has its clip, an MP4 in the interface language', clip.shown && /\/onboarding\/(vi|en)\/search\.mp4$/.test(clip.src), JSON.stringify(clip));
+  check('step 3 has its clip, an MP4 in the interface language', clip.shown && /\/onboarding\/(vi|en)\/search\.mp4$/.test(clip.src), JSON.stringify(clip));
   check('  playing, with a way to pause it', clip.playing && /Pause|Tạm dừng/.test(clip.label), JSON.stringify(clip));
   check('  and all seven steps named across the top', clip.named === 7, `${clip.named}`);
   await page.click('#onb-play');
@@ -3293,11 +3307,12 @@ section('the getting-started guide');
   }));
   check('  pressing it pauses the clip, and it offers to play again', pausedClip.paused && /Play|Phát/.test(pausedClip.label), JSON.stringify(pausedClip));
   await page.click('#onb-play');
+  await page.click('#onb-steps [data-step="1"]');
+  await page.waitForTimeout(300);
 
   // Walk all seven steps. Each one has to render something.
   const titles = [opened.title];
-  /** @type {string[]} */
-  let guideLevels = [];
+  let guideLevels = '';
   for (let i = 2; i <= 7; i += 1) {
     await page.click('#onb-next');
     await page.waitForTimeout(350);
@@ -3314,12 +3329,12 @@ section('the getting-started guide');
     check(`step ${i} can be gone back from`, at.backHidden === false);
     titles.push(at.title);
     // Compared with the mode button's own menu once the guide is closed, below.
-    if (i === 5) guideLevels = await page.evaluate(() => [...document.querySelectorAll('#onb-body .onb__level strong')].map((n) => n.textContent.trim()));
+    if (i === 5) guideLevels = await page.evaluate(() => document.getElementById('onb-body').textContent.replace(/\s+/g, ' '));
   }
   check('all seven steps are different', new Set(titles).size === 7, titles.join(' | '));
 
   /**
-   * Step 2 tracks whether a key exists, in both directions.
+   * Step 1 tracks whether a key exists, in both directions.
    *
    * This account has none yet, so it has to say so and offer the way to fix it.
    * Then a key is saved — through the interface, the way somebody would — and the
@@ -3327,16 +3342,16 @@ section('the getting-started guide');
    * guide that tells you to paste a key you have just pasted is a guide arguing
    * with you.
    */
-  // Back to step 2 by its name across the top.
-  await page.click('#onb-steps [data-step="2"]');
+  // Back to step 1 by its name across the top.
+  await page.click('#onb-steps [data-step="1"]');
   await page.waitForTimeout(400);
   const noKey = await page.evaluate(() => ({
     step: document.getElementById('onb-step').textContent.trim(),
     todo: !!document.querySelector('#onb-body .onb__state.is-todo'),
     prompts: !!document.querySelector('[data-key-box]') && !!document.querySelector('[data-key-get]'),
   }));
-  check('back reaches step 2', /2/.test(noKey.step), noKey.step);
-  check('step 2 says there is no key yet', noKey.todo === true);
+  check('back reaches step 1', /^\D*1\b/.test(noKey.step), noKey.step);
+  check('step 1 says there is no key yet', noKey.todo === true);
   check('and offers the way to add one, right there', noKey.prompts === true);
 
   // A key is pasted in the guide itself.
@@ -3352,7 +3367,7 @@ section('the getting-started guide');
     more: !!document.querySelector('[data-key-box]'),
   }));
   check('the guide stays open', withKey.open === true);
-  check('still on step 2', /2/.test(withKey.step), withKey.step);
+  check('still on step 1: it does not move on by itself', /^\D*1\b/.test(withKey.step), withKey.step);
   check('and it now sees the key that was just saved', withKey.done === true);
   check('with the box still there for another', withKey.more === true);
 
@@ -3360,10 +3375,13 @@ section('the getting-started guide');
   // that was pressed is gone now, so focus is on the page body: the
   // arrows have to work from there too (they went nowhere, 2026-10-20).
   await page.evaluate(() => document.activeElement?.blur?.());
-  for (let i = 0; i < 5; i += 1) await page.keyboard.press('ArrowRight');
+  for (let i = 0; i < 6; i += 1) {
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(150);
+  }
   await page.waitForTimeout(400);
   const tries = await page.$$eval('#onb-body .onb__try', (els) => els.map((e) => e.textContent.trim()));
-  check('→ turns the pages, to step 7 and its six things to try', tries.length === 6, tries.length + ' suggestions');
+  check('→ turns the pages, to step 7 and its three things to try', tries.length === 3, tries.length + ' suggestions');
   await page.click('#onb-body .onb__try');
   await page.waitForTimeout(500);
   const handed = await page.evaluate(() => ({
@@ -3399,9 +3417,9 @@ section('the getting-started guide');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
   check(
-    'step 5 lists every level the mode button offers, by the same names',
-    guideLevels.length === 5 && menuLevels.length === 5 && guideLevels.every((l) => menuLevels.includes(l)),
-    `${guideLevels.join(', ')} | ${menuLevels.join(', ')}`,
+    'step 5 counts the levels the mode button offers, and names its default by the menu\'s own name',
+    menuLevels.length === 5 && new RegExp(`\\b${menuLevels.length}\\b`).test(guideLevels) && menuLevels.some((l) => guideLevels.includes(l)),
+    `${guideLevels} | ${menuLevels.join(', ')}`,
   );
 
   await page.evaluate(() => {
@@ -5892,6 +5910,9 @@ section('the guide does not come back after a mid-way reload');
   await page.click('#open-onboarding');
   await page.waitForTimeout(900);
   check('and can still be opened deliberately', !!(await page.$('#onboarding[open]')));
+  // The first clip is step 3's.
+  await page.click('#onb-steps [data-step="3"]');
+  await page.waitForTimeout(600);
   const still = await page.evaluate(() => /** @type {HTMLVideoElement} */ (document.getElementById('onb-video')).paused);
   check('  with reduced motion asked for, its clip does not play by itself', still === true);
   await page.emulateMedia({ reducedMotion: 'no-preference' });

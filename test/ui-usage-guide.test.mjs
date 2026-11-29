@@ -1,7 +1,8 @@
 /**
  * The Usage page and the getting-started guide, in a real browser (owner, 2026-11-06):
  * one line for all the free requests, what each provider without a usage API can still
- * tell, the day under the pointer, and a key got and a model chosen inside the guide.
+ * tell, the day under the pointer, and a key got and a model chosen inside the guide —
+ * the key first, then the model picked for it, no Skip before both (owner, 2026-11-30).
  *
  *   node test/ui-usage-guide.test.mjs
  *   USAGE_SHOTS=folder node test/ui-usage-guide.test.mjs   pictures of what it saw
@@ -78,11 +79,11 @@ await page.waitForSelector('#model-chip');
 await page.waitForTimeout(500);
 await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
 
-section('the guide: a key, step by step');
+section('the guide: a key, step by step, first');
 {
   await page.evaluate(() => document.getElementById('open-onboarding')?.click());
   await page.waitForSelector('#onboarding[open]');
-  await page.click('#onb-steps [data-step="2"]');
+  // It opens on the key: step 1, nothing to press first.
   await page.waitForSelector('.onbk__card');
   await page.waitForTimeout(150);
   const seen = await page.evaluate(() => ({
@@ -98,11 +99,30 @@ section('the guide: a key, step by step');
       return v && { sources: [...v.querySelectorAll('source')].map((x) => `${x.getAttribute('src')} ${x.getAttribute('type')}`), poster: v.getAttribute('poster'), muted: v.muted, loop: v.loop, inline: v.hasAttribute('playsinline'), name: v.getAttribute('aria-label'), playing: !v.paused, caption: !!document.querySelector('.onbk__sample, .onbk__clip figcaption') };
     })(),
     box: document.querySelector('[data-key-box]')?.tagName,
+    step: document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step,
+    tags: [...document.querySelectorAll('.onbk__card')].map((card) => card.querySelector('.onb__tag')?.textContent || ''),
+    tagSeen: (() => {
+      const tag = document.querySelector('.onbk__card .onb__tag');
+      const name = tag?.closest('.onbk__card')?.querySelector('strong');
+      if (!tag || !name) return null;
+      const style = getComputedStyle(tag);
+      const t = tag.getBoundingClientRect();
+      const n = name.getBoundingClientRect();
+      return { right: t.left >= n.right, sameRow: Math.abs((t.top + t.bottom) / 2 - (n.top + n.bottom) / 2) < 8, filled: style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== getComputedStyle(tag.closest('.onbk__card')).backgroundColor, bold: Number(style.fontWeight) >= 600 };
+    })(),
+    others: document.querySelector('[data-key-others]')?.getAttribute('href'),
+    othersTab: document.querySelector('[data-key-others]')?.target,
+    skip: !document.getElementById('onb-skip').hidden,
+    next: document.getElementById('onb-next').className,
+    get: document.querySelector('[data-key-get]')?.className,
   }));
   // Google, and every provider in the table (provider-facts.js): the next one is offered without an edit here.
   const { PROVIDER_FACTS } = await import('../public/js/provider-facts.js');
   check('it offers every provider, Google and the table\'s', seen.cards.slice().sort().join() === ['google', ...PROVIDER_FACTS.map((fact) => fact.id)].sort().join(), seen.cards.join());
-  check('starting from the one the best free model runs on', seen.cards[0] === 'openrouter' && seen.on === 'openrouter', JSON.stringify(seen));
+  check('step 1, starting from the one the best free model runs on', seen.step === '1' && seen.cards[0] === 'openrouter' && seen.on === 'openrouter', JSON.stringify(seen));
+  check('  the suggested provider, and only it, carries the "Suggested" tag, at the right of its name, filled and bold', seen.tags[0] === 'Suggested' && seen.tags.slice(1).every((tag) => tag === '') && seen.tagSeen?.right && seen.tagSeen.sameRow && seen.tagSeen.filled && seen.tagSeen.bold, JSON.stringify([seen.tags, seen.tagSeen]));
+  check('  "Other providers →" opens the docs\' page of every provider, by its file, in a new tab', seen.others === '/docs/keys/index.html#en' && seen.othersTab === '_blank' && (await (await fetch(`http://127.0.0.1:${PORT}/docs/keys/index.html`)).status) === 200, String(seen.others));
+  check('  no Skip on step 1, and getting the key is the button to press, not Continue', !seen.skip && /btn--primary/.test(seen.get || '') && /btn--ghost/.test(seen.next) && !/btn--primary/.test(seen.next), JSON.stringify([seen.get, seen.next]));
   check('five steps from its page to the key pasted back', seen.steps === 5, String(seen.steps));
   check('a real link, opening in a new tab', /^https:\/\/openrouter\.ai\/settings\/keys/.test(seen.link) && seen.newTab === '_blank', seen.link);
   check('no clip of somebody typing a key', !seen.video);
@@ -179,7 +199,7 @@ section('the guide: a key, step by step');
     }));
   const first = await rows();
   check('one empty box and no Add button or multi-line field', first.boxes === 1 && !first.add && !first.textarea && first.done.length === 0, JSON.stringify(first));
-  check('  the box has a label, and the one-key-per-account line is under it', await page.evaluate(() => { const box = document.querySelector('[data-key-box]'); const rule = document.querySelector('.onbk__rule'); return !!box.labels?.[0]?.textContent.trim() && !!rule && /one key per account/i.test(rule.textContent) && /limit/i.test(rule.textContent) && !!(box.compareDocumentPosition(rule) & Node.DOCUMENT_POSITION_FOLLOWING); }));
+  check('  the box has a label, and the line on how keys are kept is under it, no one-key rule', await page.evaluate(() => { const box = document.querySelector('[data-key-box]'); const safe = document.querySelector('.onbk__safe'); return !!box.labels?.[0]?.textContent.trim() && !!safe && /encrypted/i.test(safe.textContent) && !!(box.compareDocumentPosition(safe) & Node.DOCUMENT_POSITION_FOLLOWING) && !/one key per account/i.test(document.getElementById('onboarding').textContent); }));
   await paste('sk-or-v1-good-0001');
   await page.waitForFunction(() => /Checking the key/.test(document.querySelector('.onbk__keys')?.textContent || ''), null, { timeout: 3000 });
   check('a pasted key is checked at once, with no press: "Checking the key…"', asks.length === 1 && asks[0] === 'sk-or-v1-good-0001', asks.join());
@@ -188,6 +208,11 @@ section('the guide: a key, step by step');
   const added = await rows();
   check('  good: ✓ Added, the box locks (showing only the end of the key) and a new empty box appears', /✓ Added/.test(added.text) && added.done.length === 1 && added.done[0] === '…0001' && added.boxes === 1, JSON.stringify(added));
   check('  focus is in the new box, and the result is announced politely', added.focused && added.liveRole === 'polite' && /Added/.test(added.live), JSON.stringify(added));
+  {
+    // A key kept: Continue is the button to press now, and the guide has not moved on by itself.
+    const after = await page.evaluate(() => ({ next: document.getElementById('onb-next').className, get: document.querySelector('[data-key-get]')?.className, step: document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step, done: !!document.querySelector('#onb-body .onb__state.is-done') }));
+    check('  once a key checks out, Continue becomes the highlighted button; it stays on step 1', /btn--primary/.test(after.next) && /btn--ghost/.test(after.get || '') && after.step === '1' && after.done, JSON.stringify(after));
+  }
   await shot('guide-keys-one');
   await paste('sk-orca-moved-0004');
   await page.waitForFunction(() => document.querySelectorAll('[data-key-done]').length === 2, null, { timeout: 5000 });
@@ -233,7 +258,7 @@ section('the guide: a key, step by step');
   const many = await rows();
   check('several keys pasted: only the first is sent, the second is not in the box, and the line says so', asks.join() === 'sk-or-v1-multi-0008' && /Only the first key/.test(many.text) && (await page.evaluate(() => !document.querySelector('[data-key-box]').value.includes('0009'))), JSON.stringify({ asks, text: many.text }));
   check('  and a kept key shows on the provider card count', await page.evaluate(() => /1 key/i.test(document.querySelector('.onbk__card[data-key-provider="openrouter"]').textContent)));
-  check('  the announcer lives outside the redrawn step, and each box points at the one-key-per-account line', await page.evaluate(() => { const live = document.querySelector('[data-key-live]'); return !!live && !document.getElementById('onb-key-guide').contains(live) && live.getAttribute('aria-live') === 'polite' && (document.querySelector('[data-key-box]').getAttribute('aria-describedby') || '').split(' ').includes('onbk-rule'); }));
+  check('  the announcer lives outside the redrawn step, and each box points at the line on how keys are kept', await page.evaluate(() => { const live = document.querySelector('[data-key-live]'); return !!live && !document.getElementById('onb-key-guide').contains(live) && live.getAttribute('aria-live') === 'polite' && (document.querySelector('[data-key-box]').getAttribute('aria-describedby') || '').split(' ').includes('onbk-safe'); }));
   // Typing on during a held check keeps the characters, and the stale answer is ignored.
   asks.length = 0;
   await paste('sk-or-v1-held-0007');
@@ -273,7 +298,6 @@ section('the guide: seven steps, and the tabs scroll sideways when they do not f
     await page.setViewportSize({ width, height: 800 });
     await page.evaluate(() => document.getElementById('open-onboarding')?.click());
     await page.waitForSelector('#onboarding[open]');
-    await page.click('#onb-steps [data-step="1"]');
     await page.waitForTimeout(400);
     const row = await page.evaluate(() => {
       const steps = document.getElementById('onb-steps');
@@ -285,12 +309,13 @@ section('the guide: seven steps, and the tabs scroll sideways when they do not f
         track: style.scrollbarColor,
         pageSideways: document.documentElement.scrollWidth > window.innerWidth + 1,
         dialogSideways: document.getElementById('onboarding').scrollWidth > document.getElementById('onboarding').clientWidth + 1,
+        first: steps.querySelector('[data-step="1"] .onb__dot-label')?.textContent,
         sixth: steps.querySelector('[data-step="6"] .onb__dot-label')?.textContent,
         seventh: steps.querySelector('[data-step="7"] .onb__dot-label')?.textContent,
       };
     });
     rows[width] = row;
-    check(`${width}px: seven tabs, Automations & Bot sixth, First task last`, row.tabs === 7 && /Automations/.test(row.sixth) && /First task/.test(row.seventh), JSON.stringify(row));
+    check(`${width}px: seven tabs, API key first, Automations & Bot sixth, First task last`, row.tabs === 7 && /API key/.test(row.first) && /Automations/.test(row.sixth) && /First task/.test(row.seventh), JSON.stringify(row));
     check(`${width}px: the row scrolls inside itself, on a transparent track`, row.overflow && /auto|scroll/.test(row.overflowX) && /(rgba\(0, 0, 0, 0\)|transparent)$/.test(row.track), JSON.stringify(row));
     check(`${width}px: the page itself never scrolls sideways`, !row.pageSideways && !row.dialogSideways, JSON.stringify(row));
     // Forward to the end and back: the current tab is whole in the row after each press.
@@ -315,15 +340,20 @@ section('the guide: seven steps, and the tabs scroll sideways when they do not f
     await page.evaluate(() => document.getElementById('onboarding').close());
   }
   await page.setViewportSize({ width: 1280, height: 900 });
-  // The new step says what is true of the Automations and Bot pages, and plays no provider video.
+  // Steps 3 to 7 (owner, 2026-11-30): a sentence each, its clip, and "Read more →" to a docs page that is there.
   await page.evaluate(() => document.getElementById('open-onboarding')?.click());
   await page.waitForSelector('#onboarding[open]');
-  await page.click('#onb-steps [data-step="6"]');
-  await page.waitForTimeout(150);
-  const six = await page.evaluate(() => ({ title: document.querySelector('#onb-body .onb__title')?.textContent, items: document.querySelectorAll('#onb-body .onb__list li').length }));
-  check('step 6 is Automations & Bot: six things said, under two headings', /carries on/.test(six.title) && six.items === 6, JSON.stringify(six));
-  await page.click('#onb-steps [data-step="7"]');
-  check('step 7 is the first task, and the last button finishes', await page.evaluate(() => document.querySelectorAll('.onb__try').length === 6 && /Done/.test(document.getElementById('onb-next').textContent)));
+  const intros = [];
+  for (const n of [3, 4, 5, 6, 7]) {
+    await page.click(`#onb-steps [data-step="${n}"]`);
+    await page.waitForTimeout(150);
+    intros.push(await page.evaluate(() => ({ title: document.querySelector('#onb-body .onb__title')?.textContent, paragraphs: document.querySelectorAll('#onb-body > p:not(.onb__more)').length, lists: document.querySelectorAll('#onb-body ul, #onb-body ol').length, more: document.querySelector('#onb-body [data-read-more]')?.getAttribute('href'), tab: document.querySelector('#onb-body [data-read-more]')?.target, clip: !document.getElementById('onb-media').hidden, skip: !document.getElementById('onb-skip').hidden })));
+  }
+  const landed = await Promise.all(intros.map(async (one) => (one.more ? (await fetch(`http://127.0.0.1:${PORT}${one.more.split('#')[0]}`)).status : 0)));
+  check('steps 3 to 7: a sentence each, no list, its clip, and Skip', intros.every((one) => one.paragraphs === 1 && one.lists === 0 && one.clip && one.skip), JSON.stringify(intros));
+  check('  each with "Read more →" to its docs page, in a new tab, in the reader\'s language, and every one of them is there', intros.every((one) => /^\/docs\/[a-z/]+\.html#en$/.test(one.more || '') && one.tab === '_blank') && landed.every((status) => status === 200), JSON.stringify([intros.map((one) => one.more), landed]));
+  check('  step 6 is Automations & Bot', /carries on/.test(intros[3].title), intros[3].title);
+  check('step 7 is the first task: three to try, and the last button finishes', await page.evaluate(() => document.querySelectorAll('.onb__try').length === 3 && /Done/.test(document.getElementById('onb-next').textContent)));
   await page.evaluate(() => document.getElementById('onboarding').close());
 }
 
@@ -361,10 +391,10 @@ section('the guide\'s clips: sharp MP4s, bigger, beside the words, full size on 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(() => document.getElementById('open-onboarding')?.click());
   await page.waitForSelector('#onboarding[open]');
-  await page.click('#onb-steps [data-step="1"]');
+  await page.click('#onb-steps [data-step="3"]');
   await page.waitForTimeout(900);
   const one = await clipState();
-  check('step 1 plays its clip as an MP4 named for what it shows, poster first, in the interface language', one.src === '/onboarding/en/search.mp4' && one.poster === '/onboarding/en/search.jpg' && !one.hidden, JSON.stringify(one));
+  check('step 3 plays its clip as an MP4 named for what it shows, poster first, in the interface language', one.src === '/onboarding/en/search.mp4' && one.poster === '/onboarding/en/search.jpg' && !one.hidden, JSON.stringify(one));
   check('  muted, looping, inline, playing, with its accessible name and no caption', one.muted && one.loop && one.inline && one.playing && /^Illustration: /.test(one.name || '') && !one.caption, JSON.stringify(one));
   check('  bigger than before (up to 720 px), beside the words, the buttons in view', one.width >= 680 && one.width <= 720 && one.beside && one.words && one.buttons, JSON.stringify(one));
   for (const [step, name] of [[4, 'computer'], [5, 'autonomy'], [6, 'automations'], [7, 'first-task']]) {
@@ -372,7 +402,7 @@ section('the guide\'s clips: sharp MP4s, bigger, beside the words, full size on 
     await page.waitForTimeout(120);
     check(`  step ${step} plays ${name}.mp4`, (await clipState()).src === `/onboarding/en/${name}.mp4`);
   }
-  await page.click('#onb-steps [data-step="1"]');
+  await page.click('#onb-steps [data-step="3"]');
   await page.waitForTimeout(400);
 
   // A press on the full-size button opens the clip in the lightbox, over the guide, with controls.
@@ -415,7 +445,7 @@ section('the guide\'s clips: sharp MP4s, bigger, beside the words, full size on 
     playing: !(/** @type {HTMLVideoElement} */ (document.getElementById('onb-video')).paused),
     step: document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step,
   }));
-  check('  Escape closes the lightbox only: the guide stays on its step, focus back on the button, the clip playing again', !back.gallery && back.guide && back.step === '1' && /onb__full/.test(back.focus) && back.playing, JSON.stringify(back));
+  check('  Escape closes the lightbox only: the guide stays on its step, focus back on the button, the clip playing again', !back.gallery && back.guide && back.step === '3' && /onb__full/.test(back.focus) && back.playing, JSON.stringify(back));
   // A press on the clip itself opens it too; Close closes it.
   await page.click('#onb-video');
   await page.waitForSelector('.gallery.is-video');
@@ -441,11 +471,11 @@ section('the guide\'s clips: sharp MP4s, bigger, beside the words, full size on 
   check('  a browser without popovers has it inside the guide, over the guide\'s box, and it works', bare.inGuide && !bare.popover && bare.reachable && bare.width > 200, JSON.stringify(bare));
   await page.keyboard.press('Escape');
   await page.waitForTimeout(250);
-  // The sheet is widened only for a step with a clip: steps 2 and 3 keep lines that read.
-  await page.click('#onb-steps [data-step="3"]');
+  // The sheet is widened only for a step with a clip: the key and the model keep lines that read.
+  await page.click('#onb-steps [data-step="2"]');
   await page.waitForTimeout(200);
   const narrow = await page.evaluate(() => Math.round(document.getElementById('onboarding').getBoundingClientRect().width));
-  await page.click('#onb-steps [data-step="1"]');
+  await page.click('#onb-steps [data-step="3"]');
   await page.waitForTimeout(200);
   const wide = await page.evaluate(() => Math.round(document.getElementById('onboarding').getBoundingClientRect().width));
   check('  the sheet is wide for a step with a clip, and 860 px for one without', narrow === 860 && wide > 1000, `${narrow} / ${wide}`);
@@ -499,23 +529,184 @@ section('the guide\'s clips: sharp MP4s, bigger, beside the words, full size on 
   await page.waitForTimeout(200);
 }
 
-section('the guide: the models suggested, and nothing else to choose between');
+section('the guide, step 2: the model picked for the keys, taken only on Continue');
+{
+  // A key of the account's own, and two free models the administrators suggest, so there is another to press:
+  // the bootstrap sends the suggestion for these keys (recommend.js), as it does for anybody.
+  const { setApiKey } = await import('../server/settings.js');
+  const rec = await import('../server/recommend.js');
+  await store.setSetting('model_library_shape', 2);
+  await store.upsertModels([{ id: 'openrouter/vendor/second:free', provider: 'openrouter', model: 'vendor/second:free', family: 'other', label: 'Second Free', context: 100_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: new Date().toISOString() }]);
+  await rec.setRecommended({ free: 'auto', freeSecond: 'openrouter/vendor/second:free' });
+  await setApiKey('u-usage', 'openrouter', 'sk-or-v1-' + 'a'.repeat(64));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  const saves = [];
+  const listen = (request) => {
+    if (request.url().endsWith('/api/prefs') && request.method() !== 'GET' && /defaultModel/.test(request.postData() || '')) saves.push(JSON.parse(request.postData() || '{}').defaultModel);
+  };
+  page.on('request', listen);
+  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+  await page.waitForSelector('#onboarding[open]');
+  await page.click('#onb-steps [data-step="2"]');
+  await page.waitForSelector('.onb__model');
+  const seen = await page.evaluate(() => ({
+    models: [...document.querySelectorAll('.onb__model')].map((row) => ({ id: row.dataset.useModel, on: row.getAttribute('aria-pressed') === 'true', tag: row.querySelector('.onb__tag')?.textContent || '', role: row.querySelector('.onb__model-role')?.textContent })),
+    facts: [...document.querySelectorAll('#onb-body .onb__facts li')].map((li) => li.textContent),
+    note: document.querySelector('#onb-body .onb__facts + .hint')?.textContent || '',
+    video: !document.getElementById('onb-media').hidden,
+    skip: !document.getElementById('onb-skip').hidden,
+    list: /Choose a model/.test(document.getElementById('onb-body').textContent),
+  }));
+  const picked = seen.models.filter((m) => m.on);
+  check('it opens with one model already chosen, the one marked "Suggested"', picked.length === 1 && picked[0].tag === 'Suggested' && seen.models.filter((m) => m.tag).length === 1, JSON.stringify(seen.models));
+  check('  no paid one for an account that has not paid', !seen.models.some((m) => /paid/i.test(m.role || '')), JSON.stringify(seen.models));
+  check('  the provider\'s facts, three at most, then the one-model line; no Skip, no clip, no list of every model', seen.facts.length >= 1 && seen.facts.length <= 3 && /One model for the whole account/.test(seen.note) && !seen.skip && !seen.video && !seen.list, JSON.stringify(seen));
+  check('  the facts are OpenRouter\'s, where Auto runs: its free limits, its one-account-one-key line, and what happens when a key runs out', seen.facts.length === 3 && /20 requests a minute/.test(seen.facts[0]) && /One OpenRouter account, one key/.test(seen.facts[1]) && /out of requests/.test(seen.facts[2]), JSON.stringify(seen.facts));
+  check('  nothing is taken when the step opens', saves.length === 0, saves.join());
+  await shot('guide-models');
+  // Pressing another chooses it here and takes nothing yet; Continue takes it.
+  const other = seen.models.find((m) => !m.on);
+  if (other) {
+    await page.click(`.onb__model[data-use-model="${other.id}"]`);
+    await page.waitForTimeout(300);
+    const after = await page.evaluate((id) => ({ on: document.querySelector(`.onb__model[data-use-model="${id}"]`)?.getAttribute('aria-pressed'), focus: document.activeElement?.getAttribute('data-use-model') }), other.id);
+    check('  pressing another chooses it, focus staying on it, and takes nothing yet', after.on === 'true' && after.focus === other.id && saves.length === 0, JSON.stringify([after, saves]));
+    await page.click('#onb-next');
+    await page.waitForFunction(() => document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step === '3', null, { timeout: 5000 });
+    await page.waitForTimeout(400);
+    check('  Continue takes it, once, and moves on', saves.length === 1 && saves[0] === other.id, saves.join());
+  } else {
+    check('  (one model offered: nothing else to press)', false, JSON.stringify(seen.models));
+  }
+  page.off('request', listen);
+  await page.evaluate(() => document.getElementById('onboarding').close());
+
+  // The key's provider says it has paid for credit: the administrators' paid model is the pick, with its price,
+  // saying it spends that credit, and the free models' limits are left out of the facts.
+  await store.upsertModels([{ id: 'openrouter/vendor/best-paid', provider: 'openrouter', model: 'vendor/best-paid', family: 'other', label: 'Best Paid', context: 200_000, priceIn: 3, priceOut: 15, isFree: false, vision: false, releasedAt: new Date().toISOString() }]);
+  await rec.setRecommended({ free: 'auto', freeSecond: 'openrouter/vendor/second:free', paid: 'openrouter/vendor/best-paid' });
+  await setApiKey('u-usage', 'openrouter', 'sk-or-v1-' + 'b'.repeat(64), { paid: true });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+  await page.waitForSelector('#onboarding[open]');
+  await page.click('#onb-steps [data-step="2"]');
+  await page.waitForFunction(() => /\$/.test(document.querySelector('.onb__model.is-on .onb__model-price')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  const paidSeen = await page.evaluate(() => ({
+    on: document.querySelector('.onb__model.is-on')?.getAttribute('data-use-model'),
+    tag: document.querySelector('.onb__model.is-on .onb__tag')?.textContent || '',
+    price: document.querySelector('.onb__model.is-on .onb__model-price')?.textContent || '',
+    facts: [...document.querySelectorAll('#onb-body .onb__facts li')].map((li) => li.textContent),
+  }));
+  check('a key with credit: the paid model is the pick, marked Suggested, with its price and that it spends the credit on the key', paidSeen.on === 'openrouter/vendor/best-paid' && paidSeen.tag === 'Suggested' && /\$/.test(paidSeen.price) && /spends the credit on your OpenRouter key/.test(paidSeen.price), JSON.stringify(paidSeen));
+  check('  and its facts leave out the free models\' limits', paidSeen.facts.length >= 1 && !paidSeen.facts.some((f) => /requests a minute/.test(f)), JSON.stringify(paidSeen.facts));
+  await shot('guide-models-paid');
+  await page.evaluate(() => document.getElementById('onboarding').close());
+  // Back as it was: no key, and no model chosen, which the sections after this one start from.
+  const stored = (await store.getUserSetting('u-usage', 'prefs')) || {};
+  delete stored.defaultModel;
+  await store.setUserSetting('u-usage', 'prefs', stored);
+  await setApiKey('u-usage', 'openrouter', '');
+  await rec.setRecommended({ free: 'auto' });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+}
+
+section('the guide: no Skip and no Escape before the key and the model; Continue needs no key');
 {
   await page.evaluate(() => document.getElementById('open-onboarding')?.click());
   await page.waitForSelector('#onboarding[open]');
-  await page.click('#onb-steps [data-step="3"]');
-  await page.waitForSelector('.onb__model');
-  const seen = await page.evaluate(() => ({
-    models: [...document.querySelectorAll('.onb__model')].map((row) => row.dataset.kind),
-    onOne: document.querySelectorAll('.onb__model.is-on').length,
-    list: /Choose a model/.test(document.getElementById('onb-body').textContent),
-    video: !document.getElementById('onb-media').hidden,
-  }));
-  check('the main model is there', seen.models.includes('first'), seen.models.join());
-  check('no paid one for an account that has not paid', !seen.models.includes('paid'), seen.models.join());
-  check('and no list of every model to work through', !seen.list && !seen.video);
-  await shot('guide-models');
-  await page.evaluate(() => document.getElementById('onboarding').close());
+  const at = () => page.evaluate(() => ({ open: /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).open, step: document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step, skip: !document.getElementById('onb-skip').hidden }));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  const one = await at();
+  await page.click('#onb-next');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+  const two = await at();
+  check('Escape on steps 1 and 2 leaves the guide open, with no Skip on either; Continue moves on from 1 with or without a key', one.open && one.step === '1' && !one.skip && two.open && two.step === '2' && !two.skip, JSON.stringify([one, two]));
+  await page.click('#onb-next');
+  await page.waitForTimeout(400);
+  const three = await at();
+  check('  from step 3, Skip is there', three.step === '3' && three.skip, JSON.stringify(three));
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  check('  and Escape closes it', !(await at()).open);
+}
+
+section('the guide, from the account menu: "Quick start", and focus back on the account when it closes');
+{
+  await page.click('#account-button');
+  await page.waitForSelector('.plusmenu--account [data-row="quickstart"]');
+  const label = await page.textContent('.plusmenu--account [data-row="quickstart"]');
+  await page.click('.plusmenu--account [data-row="quickstart"]');
+  await page.waitForSelector('#onboarding[open]');
+  for (let i = 0; i < 2; i += 1) {
+    await page.click('#onb-next');
+    await page.waitForTimeout(350);
+  }
+  await page.click('#onb-skip');
+  await page.waitForTimeout(300);
+  const focus = await page.evaluate(() => document.activeElement?.id);
+  check('the entry reads "Quick start", opens the guide on step 1, and closing it puts focus back on the account button', /Quick start/.test(label || '') && focus === 'account-button', JSON.stringify([label, focus]));
+}
+
+section('the guide\'s height, step by step, on a laptop and a phone (owner, 2026-11-30: report the figures)');
+{
+  const sizes = [{ width: 1366, height: 768 }, { width: 390, height: 844 }];
+  const heights = {};
+  const { setApiKey } = await import('../server/settings.js');
+  const rec = await import('../server/recommend.js');
+  // As a new account first meets it (no key), and once a key is kept (step 2 then lists the two suggested models).
+  for (const keyed of [false, true]) {
+    if (keyed) {
+      await rec.setRecommended({ free: 'auto', freeSecond: 'openrouter/vendor/second:free' });
+      await setApiKey('u-usage', 'openrouter', 'sk-or-v1-' + 'c'.repeat(64));
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#model-chip');
+      await page.waitForTimeout(600);
+      await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+    }
+    for (const size of sizes) {
+      await page.setViewportSize(size);
+      await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+      await page.waitForSelector('#onboarding[open]');
+      const row = [];
+      for (let n = 1; n <= 7; n += 1) {
+        await page.click(`#onb-steps [data-step="${n}"]`);
+        await page.waitForTimeout(350);
+        row.push(await page.evaluate(() => {
+          const sheet = document.querySelector('#onboarding .onb');
+          const box = document.getElementById('onboarding').getBoundingClientRect();
+          const inView = (el) => { const r = el?.getBoundingClientRect(); return !!r && r.top >= box.top && r.bottom <= Math.min(box.bottom, innerHeight); };
+          return { content: sheet.scrollHeight, shown: Math.round(box.height), scrolls: sheet.scrollHeight > sheet.clientHeight + 1, box: inView(document.querySelector('[data-key-box]')), next: inView(document.getElementById('onb-next')), sideways: document.documentElement.scrollWidth > innerWidth + 1 };
+        }));
+        if (n <= 3) await shot(`guide-step${n}-${size.width}x${size.height}${keyed ? '-keyed' : ''}`);
+      }
+      heights[`${size.width}×${size.height}${keyed ? ', with a key' : ', no key'}`] = row;
+      await page.evaluate(() => document.getElementById('onboarding').close());
+    }
+  }
+  await setApiKey('u-usage', 'openrouter', '');
+  await rec.setRecommended({ free: 'auto' });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  realLog(`  heights (content px / sheet px, per step 1 to 7; ↕ scrolls): ${JSON.stringify(Object.fromEntries(Object.entries(heights).map(([k, row]) => [k, row.map((r) => `${r.content}/${r.shown}${r.scrolls ? '↕' : ''}`)])))}`);
+  const laptop = heights['1366×768, no key'];
+  check('1366×768: on step 1 the key box and Continue are in view without scrolling', laptop[0].box && laptop[0].next, JSON.stringify(laptop[0]));
+  check('  and Continue is in view on every step, at both sizes, and the page never scrolls sideways', Object.values(heights).every((row) => row.every((r) => r.next && !r.sideways)), JSON.stringify(heights));
+  await page.setViewportSize({ width: 1280, height: 900 });
 }
 
 section('choosing a model: what CoArena keeps, and what goes there with the default, before the press');
@@ -553,7 +744,6 @@ section('a key kept without its provider having answered for it: said in the gui
   await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
   await page.evaluate(() => document.getElementById('open-onboarding')?.click());
   await page.waitForSelector('#onboarding[open]');
-  await page.click('#onb-steps [data-step="2"]');
   await page.click('.onbk__card[data-key-provider="coarena"]');
   await page.fill('[data-key-box]', KEY);
   const said = await page.waitForFunction(() => /could not be checked/.test(document.getElementById('onboarding').innerText), null, { timeout: 8_000 }).then(() => page.evaluate(() => document.getElementById('onboarding').innerText.split('\n').find((line) => /could not be checked/.test(line))), () => null);
