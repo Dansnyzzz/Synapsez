@@ -128,7 +128,7 @@ section('which providers: the five, and nothing else');
   const markerAt = whole.indexOf('export const markKeys = ');
   const marker = markerAt >= 0 ? whole.slice(markerAt, whole.indexOf('\n};\n', markerAt) + 4) : '';
   const source = marker ? whole.replace(marker, '') : whole;
-  check('the in-page marker hands nothing out: no binding, no console, no message, no request, and a mark that holds no text', marker.length > 200 && !/__\w+\(|console\.|postMessage|fetch\(|sendBeacon|XMLHttpRequest/.test(marker) && [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].every((m) => m[1] === "'data-clip-key', ''"), marker ? [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].map((m) => m[1]).join(' | ') : 'no markKeys');
+  check('the in-page marker hands nothing out: no binding, no console, no message, no request, and a mark that holds no text (the mark of a key, or a start left sharp so the OCR reads it)', marker.length > 200 && !/__\w+\(|console\.|postMessage|fetch\(|sendBeacon|XMLHttpRequest/.test(marker) && [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].every((m) => ["'data-clip-key', ''", "'data-clip-sharp', ''"].includes(m[1])), marker ? [...marker.matchAll(/setAttribute\(([^)]*)\)/g)].map((m) => m[1]).join(' | ') : 'no markKeys');
   const reads = source.match(/navigator\.clipboard|clipboard-read|\.(textContent|innerText|innerHTML|outerHTML|inputValue|allTextContents|allInnerTexts|textContents)\b|\.cookies\(|storageState|localStorage|sessionStorage|indexedDB|\bfetch\(|https?\.request|\.value\b/g) || [];
   check('the recorder reads no clipboard, no text of a field, no cookie or storage, and calls nothing', reads.length === 0, reads.join(' '));
   check('  the key is named ephapse-guide, with no date (owner, 2026-11-27); the day is the one on this machine, for clips.json', R.KEY_NAME === 'ephapse-guide' && R.keyName() === 'ephapse-guide' && R.today(new Date(2026, 0, 5)) === '2026-01-05', `${R.KEY_NAME} ${R.keyName?.()}`);
@@ -545,11 +545,13 @@ else {
             watch.observe(document.body);
           }));
         }));
-        // A key split over elements (<span>sk-or-v1-</span><span>…</span>): the element that holds it
-        // whole is marked, when its whole text is a key's (short, 200 characters at most, no space
-        // and no control in it). Where a control or other words sit beside the key, only the key's
-        // pieces are marked, so the control and a row's other words stay sharp (only the key is
-        // hidden); a long passage that only starts with a key is left to the OCR.
+        // A key split over elements (<span>sk-or-v1-</span><span>…</span>) is blurred whole or not at
+        // all, never half: its start hidden alone would hide what the OCR looks for, and a sharp body
+        // would pass both checks. From its start, each next piece is marked; a piece no element of
+        // its own holds (a bare text node beside the start) takes the smallest short element without
+        // a control that holds the whole key, a label with it; where there is none, nothing of the key
+        // is blurred, so the OCR reads it and the clip is not kept. A control, a row's other words and
+        // a passage around the key stay sharp.
         const prose = 'and this is a passage about keys, long enough that it is not one: '.repeat(4);
         await marking.goto(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><body>
           <div id="split"><span id="s1">sk-or-v1-</span><span id="s2">0123abcd4567</span></div>
@@ -559,11 +561,37 @@ else {
           <table><tr id="row"><td id="cell">sk-or-v1-abc…123</td><td><button id="del">Delete</button></td></tr></table>
           <div id="rowlike"><code id="rh">sk-…ab12</code><span id="when">Created 2 days ago</span></div>
           <div id="late"><span id="late1"></span><span id="late2"></span></div>
-          <script>setTimeout(() => { document.getElementById('late2').textContent = '9f8e7d6c5b4a'; document.getElementById('late1').textContent = 'rc_live_'; }, 100)</script></body>`)}`);
+          <div id="lab">Key: <span id="lp">sk-or-v1-</span><span id="lb">9f8e7d6c5b4a</span></div>
+          <div id="bare">Key: <span id="bp">sk-or-v1-</span>8e7d6c5b4a9f</div>
+          <div id="barec">Key: <span id="bcp">sk-or-v1-</span>7d6c5b4a9f8e<button id="bcb">Copy</button></div>
+          <div id="barecode"><code id="bcode">sk-or-v1-</code>6c5b4a9f8e7d<button>Copy</button></div>
+          <p id="barel">${prose}<span>sk-or-v1-</span>5b4a9f8e7d6c ${prose}</p>
+          <div id="lab2">Key: <span id="l2p"></span><span id="l2b"></span></div>
+          <script>setTimeout(() => { document.getElementById('late2').textContent = '9f8e7d6c5b4a'; document.getElementById('late1').textContent = 'rc_live_'; }, 100);
+            setTimeout(() => { document.getElementById('l2p').textContent = 'sk-or-v1-'; }, 120);
+            setTimeout(() => { document.getElementById('l2b').textContent = '4a9f8e7d6c5b'; }, 240);</script></body>`)}`);
         await marking.waitForTimeout(500);
-        const split = await marking.evaluate(() => Object.fromEntries([...document.querySelectorAll('[id]')].map((el) => [el.id, el.getAttribute('data-clip-key')])));
-        const splitWant = { split: '', s1: '', splitc: null, c1: '', c2: '', c3: null, splitb: '', long: null, l2: null, row: null, cell: '', del: null, rowlike: null, rh: '', when: null, late: '' };
-        check("a key split over elements is marked whole: its parent, when the parent's whole text is a key's and short; with a control or words beside it, only the key's pieces; a long passage, a table row with its Delete and a row's other words are not", Object.entries(splitWant).every(([id, v]) => split[id] === v), JSON.stringify(Object.fromEntries(Object.keys(splitWant).map((id) => [id, split[id]]))));
+        // Each case: the pieces of its key, by their words, and whether each is under a blur (its own
+        // element's, or one around it): "whole", "none", or "half" with which.
+        const cases = { split: ['sk-or-v1-', '0123abcd4567'], splitc: ['sk-or-v1-', '0123abcd'], splitb: ['sk-orca-', '0123abcd'], long: ['sk-or-v1-', 'abcd'], row: ['sk-or-v1-abc…123'], rowlike: ['sk-…ab12'], late: ['rc_live_', '9f8e7d6c5b4a'], lab: ['sk-or-v1-', '9f8e7d6c5b4a'], bare: ['sk-or-v1-', '8e7d6c5b4a9f'], barec: ['sk-or-v1-', '7d6c5b4a9f8e'], barecode: ['sk-or-v1-', '6c5b4a9f8e7d'], barel: ['sk-or-v1-', '5b4a9f8e7d6c'], lab2: ['sk-or-v1-', '4a9f8e7d6c5b'] };
+        const sharp = { splitc: 'Copy', long: 'and this is a passage', row: 'Delete', rowlike: 'Created 2 days ago', lab: 'Key:', barec: 'Copy', barel: 'and this is a passage', lab2: 'Key:' };
+        const split = await marking.evaluate(({ list, cases: all, sharp: kept }) => {
+          const under = (root, words) => {
+            const walker = document.createTreeWalker(root, 4);
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.data.includes(words)) return !!n.parentElement.closest(list.join(','));
+            return 'missing';
+          };
+          const out = {};
+          for (const [id, pieces] of Object.entries(all)) {
+            const each = pieces.map((p) => under(document.getElementById(id), p));
+            out[id] = each.every((u) => u === true) ? 'whole' : each.every((u) => u === false) ? 'none' : `half ${JSON.stringify(each)}`;
+          }
+          for (const [id, words] of Object.entries(kept)) out[`${id} keeps "${words}" sharp`] = under(document.getElementById(id), words) === false;
+          return out;
+        }, { list: R.BASE_BLUR, cases, sharp });
+        const splitWant = { split: 'whole', splitc: 'whole', splitb: 'whole', long: 'whole', row: 'whole', rowlike: 'whole', late: 'whole', lab: 'whole', bare: 'whole', barec: 'none', barecode: 'none', barel: 'none', lab2: 'whole' };
+        check('a key split over elements is blurred whole, never half: from its start, piece by piece, behind a label ("Key: …"), in a passage, arriving late; a bare piece beside it takes the short element around it, or, with a control or a passage there, nothing of the key is blurred', Object.entries(splitWant).every(([id, v]) => split[id] === v), JSON.stringify(Object.fromEntries(Object.keys(splitWant).map((id) => [id, split[id]]))));
+        check("  and what sits beside the key stays sharp: its Copy, a row's Delete and other words, a label, the passage around it", Object.keys(sharp).every((id) => split[`${id} keeps "${sharp[id]}" sharp`] === true), JSON.stringify(Object.fromEntries(Object.entries(split).filter(([k]) => k.includes('keeps')))));
         // Rows as React writes them, with no whitespace between cells: a hint, the key's name and a
         // date. Only the hint is blurred; the name and the date stay sharp (the owner's ruling), in a
         // table and in a row of divs alike.
@@ -581,7 +609,7 @@ else {
         check("a key in a plain element or a box filled by script is marked by what it holds, and so is a list's masked hint (sk-…ab12, coa_••••ab12); a sentence and a Copy button are not; the mark holds no text", Object.entries(want).every(([id, v]) => marks[id] === v), JSON.stringify(marks));
         check('  and one set by script is marked before the frame that would show it is painted', JSON.stringify(sameFrame) === '[true,true]', JSON.stringify(sameFrame));
         check('  and one set in a later animation-frame or resize-observer callback is marked as it is set: an input and a textarea', asSet.frame === true && asSet.resize === true, JSON.stringify(asSet));
-        check('  the mark is in the shared blur list, so the cover blurs it and check() holds it', R.BASE_BLUR.includes('[data-clip-key]'));
+        check('  the mark is in the shared blur list, so the cover blurs it and check() holds it', R.BASE_BLUR.includes('[data-clip-key]:not([data-clip-sharp])') && R.BASE_BLUR.every((sel) => sel.endsWith(':not([data-clip-sharp])')), JSON.stringify(R.BASE_BLUR.filter((sel) => !sel.endsWith(':not([data-clip-sharp])'))));
       }
 
       // On a real account a loose match does harm: a cookie banner's "Accept" is not a page
