@@ -206,7 +206,11 @@ section('what may not be read in a kept frame: an API key, and words of the owne
   // What Windows OCR made of Chrome's text, measured 2026-11-26 (see the recorder).
   const keys = ['sk-or-vl -3f9a0c2d7e', 'rc live K3YOabcdEFGH', 'AlzaSyD3xampleKey00', 'Sk-orca-AbCd1234', 'coa_Zx81 QwErTy', 'AQ.Ab8RN6exampleKey', 'sk-ant-api03-xyzw', 'sk-or-v1-9b2c,.e41d', 'rc_live_K3Y0'];
   check('a key start with four of its characters after it, as OCR reads it', keys.every((k) => kinds(k) === 'a key prefix'), keys.filter((k) => kinds(k) !== 'a key prefix').join(' · '));
-  const words = ['Create key', 'API keys', 'CoArena', 'risk-free', 'desk-top', 'sk-or', 'Ask-me', 'coa', 'AIza', 'Copy', 'by @lan', '2026', 'Nov 2', 'guide'];
+  // A list's masked hint (the owner's ruling: the list's hints are hidden), as a page writes it and
+  // as OCR reads it: a key's start, then its mask. sk-…ab12 has no four of a key's characters.
+  const hints = ['sk-…ab12', 'rc_live_…ab12', 'coa_••••ab12', 'sk-****ab12', 'AIza…Xy12', 'AQ.…ab12', 'rc live …ab12', 'coa ....ab12', 'sk - ·· ab12', 'Sk-•••• 1a2b'];
+  check("  and a list's masked hint: a key's start, then a mask (…, •, *, ., ·)", hints.every((k) => kinds(k) === 'a key prefix'), hints.filter((k) => kinds(k) !== 'a key prefix').join(' · '));
+  const words = ['Create key', 'API keys', 'CoArena', 'risk-free', 'desk-top', 'sk-or', 'Ask-me', 'coa', 'AIza', 'Copy', 'by @lan', '2026', 'Nov 2', 'guide', 'Ask-…', 'risk-*', 'Task-.', 'coa…', 'Loading…', '• Keys', '*'];
   check('  and none in a page\'s own words', words.every((w) => kinds(w) === ''), words.filter((w) => kinds(w)).map((w) => `${w}: ${kinds(w)}`).join(' · '));
   // The owner, 2026-11-27: only the API key is hidden; an email, a name, the key's name or a
   // date on screen no longer fails a clip.
@@ -410,9 +414,9 @@ else {
         // text starts as a key does, a text box whose value does, before the frame that would
         // show it is painted; and the mark is only a mark.
         const marking = await browser.newPage();
-        if (typeof R.markKeys === 'function') await marking.addInitScript(R.markKeys, { starts: R.KEY_TEXT });
+        if (typeof R.markKeys === 'function') await marking.addInitScript(R.markKeys, R.MARKS || { starts: R.KEY_TEXT });
         await marking.goto(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><body>
-          <div id="plain">sk-or-v1-0123abcd4567</div><p id="hint">rc_live_…ab12</p><p id="sentence">Key: sk-or-v1-0123abcd</p>
+          <div id="plain">sk-or-v1-0123abcd4567</div><p id="hint">rc_live_…ab12</p><p id="dots">sk-…ab12</p><p id="bullets">coa_••••ab12</p><p id="stars">sk-****ab12</p><p id="sentence">Key: sk-or-v1-0123abcd</p>
           <button id="copy">Copy</button><button id="keybtn">sk-orca-0123abcd</button><input id="box"><span id="later"></span><input id="box2">
           <script>setTimeout(() => { document.getElementById('box').value = 'AIzaSyD0123456789'; document.getElementById('later').textContent = 'coa_Zx81QwErTy'; }, 200)</script></body>`)}`);
         await marking.waitForTimeout(700);
@@ -427,8 +431,8 @@ else {
           requestAnimationFrame(() => done([document.getElementById('box2').hasAttribute('data-clip-key'), div.hasAttribute('data-clip-key')]));
         }));
         await marking.close();
-        const want = { plain: '', hint: null, sentence: null, copy: null, keybtn: '', box: '', later: '' };
-        check('a key in a plain element or a box filled by script is marked by what it holds; a masked hint, a sentence and a Copy button are not; the mark holds no text', Object.entries(want).every(([id, v]) => marks[id] === v), JSON.stringify(marks));
+        const want = { plain: '', hint: '', dots: '', bullets: '', stars: '', sentence: null, copy: null, keybtn: '', box: '', later: '' };
+        check("a key in a plain element or a box filled by script is marked by what it holds, and so is a list's masked hint (sk-…ab12, coa_••••ab12); a sentence and a Copy button are not; the mark holds no text", Object.entries(want).every(([id, v]) => marks[id] === v), JSON.stringify(marks));
         check('  and one set by script is marked before the frame that would show it is painted', JSON.stringify(sameFrame) === '[true,true]', JSON.stringify(sameFrame));
         check('  the mark is in the shared blur list, so the cover blurs it and check() holds it', R.BASE_BLUR.includes('[data-clip-key]'));
       }

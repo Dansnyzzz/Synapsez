@@ -22,8 +22,9 @@
 //     said to be so, and left out; the window is not disguised.
 //   - Each page is covered before a frame of it is taken (clip-pacing.mjs: one coverPage with
 //     every selector and rectangle, then a personal startCapture): what shows an API key is
-//     blurred by name (BASE_BLUR: the new key wherever it is shown, the keys list's masked
-//     hints), a fixed box where a site gives no handle, and no frame reaches the disk until the
+//     blurred by name (BASE_BLUR: the new key wherever it is shown, and the keys list's masked
+//     hints where they are written in code or start as a key does, sk-…ab12), a fixed box where
+//     a site gives no handle, and no frame reaches the disk until the
 //     page has said its cover held while it was drawn. The frames wait in a temporary folder
 //     that is deleted at the end, on a throw too. A recording whose check() fails is not
 //     encoded.
@@ -34,8 +35,9 @@
 //   - Its questions are printed whole, each saying whether it needs a hand in the window or
 //     only Enter, and its answers may come through a pipe: the controller can run it while the
 //     owner only signs in. Each step and outcome is said as it happens.
-//   - The clip and its poster are then read back, every frame, by OCR. An API key's start with
-//     four more of its characters (sk-, rc_live_, coa_, AIza, AQ.), or a word of the owner's own
+//   - The clip and its poster are then read back, every frame, by OCR. An API key's start (sk-,
+//     rc_live_, coa_, AIza, AQ.) with four more of its characters, or with a mask after it as a
+//     list's hint is written (sk-…ab12, coa_••••ab12), or a word of the owner's own
 //     (.recordings/forbid.txt, one a line, optional, never printed), anywhere in them, and
 //     nothing is kept. Since the owner's ruling of 2026-11-27 ("tôi chỉ cần che api key thôi
 //     được rồi - các providers đều vậy": only the API key needs hiding, on every provider), an
@@ -94,6 +96,9 @@ export const TIMING = Object.freeze({ settle: 1200, absent: 2000, afterClick: 15
 // in a box, tip or label that starts as a key does, in code or a code font, or in an element
 // named for one. What this misses, the OCR check after it catches, and the clip is not kept.
 export const KEY_TEXT = ['sk-', 'rc_live_', 'coa_', 'AIza', 'AQ.'];
+// What a keys list writes for the rest of a key it hides: sk-…ab12, coa_••••ab12, sk-****ab12.
+// After a key's start, it is a key's hint, to the marker and to the OCR alike.
+export const MASK = '…•*.·';
 // An element named for a key, but not a whole section that holds the controls too.
 const LEAF = ':not(:has(button, a, input, select, textarea, [role=button]))';
 // What a person presses or fills is never blurred by a rule for how a key is shown, whatever its
@@ -120,19 +125,21 @@ export const BASE_BLUR = [
 // A key shown where no selector can know it: a plain <div> with no class and no code font, a text
 // box a script fills (the owner's OrcaRouter run, 2026-11-27: the new key sharp on screen). It is
 // marked by what it holds, in the page: any element whose own text starts as a key does
-// (KEY_TEXT, then a key's character), and any text box whose current value does, gets
+// (KEY_TEXT, then a key's character or a mask: sk-…ab12 too), and any text box whose current
+// value does, gets
 // data-clip-key, which BASE_BLUR names, so the cover blurs it and check() holds it to that as it
 // does any named element. Run before the page's own scripts, on every change to the document
 // (its observer's callback runs before the next paint) and on every animation frame (a value a
 // script sets makes no change to the document; the frame's callbacks run before it paints). The
 // mark is a presence and no more: nothing of the text is kept, shown, sent or handed to the
 // recorder, and nothing leaves the page.
-export const markKeys = ({ starts }) => {
+export const markKeys = ({ starts, mask = '' }) => {
   const w = /** @type {any} */ (window);
   if (Object.getOwnPropertyDescriptor(w, '__clipKeyMarks')) return;
   Object.defineProperty(w, '__clipKeyMarks', { value: true });
   const quote = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const key = new RegExp(`^\\s*(?:${starts.map(quote).join('|')})[A-Za-z0-9_-]`);
+  const masked = mask.replace(/[\]\\^-]/g, '\\$&');
+  const key = new RegExp(`^\\s*(?:${starts.map(quote).join('|')})[A-Za-z0-9_${masked}-]`);
   const mark = (el) => {
     if (!el || el.hasAttribute('data-clip-key')) return;
     // At once into the blur: a filter a page eases in would show the key while it eased.
@@ -182,6 +189,8 @@ export const markKeys = ({ starts }) => {
     }).observe(document, { childList: true });
   }
 };
+// What the marker is handed, in the recorder's window and in the tests alike.
+export const MARKS = Object.freeze({ starts: KEY_TEXT, mask: MASK });
 
 // ── finding what to press ────────────────────────────────────────────
 //
@@ -403,14 +412,17 @@ export const keyName = () => KEY_NAME;
 // Windows OCR on Chrome's text at the clips' sizes: `_` read as a space, `v1` as `vl`, `AIza`
 // as `Alza`, a capital `Sk-` at the start of a line). The key starts are the plan's: sk- (and
 // so sk-or-, sk-orca-, sk-ant-), rc_live_, coa_, AIza; and AQ., Google's newer keys
-// (onb.keys.step.copy.google). Each with four or more of a key's characters after it.
+// (onb.keys.step.copy.google). Each with four or more of a key's characters after it, or with a
+// mask, as a keys list writes the rest of a key it hides (MASK: sk-…ab12, coa_••••ab12), which
+// the owner's ruling hides as the key is hidden.
 const DASH = '\\s?[-\u2010-\u2015\u2212]\\s?';
+const HIDDEN = `\\s?[${MASK}]`;
 const KEY_STARTS = [
-  new RegExp(`(?<![A-Za-z0-9])sk${DASH}[A-Za-z0-9_-]{4,}`, 'i'),
-  /(?<![A-Za-z0-9])rc[\s_]?live[\s_]?[A-Za-z0-9]{4,}/i,
-  /(?<![A-Za-z0-9])coa(?:_|\s)[A-Za-z0-9]{4,}/,
-  /(?<![A-Za-z0-9])A[Il1|]za[A-Za-z0-9_-]{4,}/,
-  /(?<![A-Za-z0-9])AQ\s?[.,]\s?[A-Za-z0-9_-]{4,}/,
+  new RegExp(`(?<![A-Za-z0-9])sk${DASH}(?:[A-Za-z0-9_-]{4,}|${HIDDEN})`, 'i'),
+  new RegExp(`(?<![A-Za-z0-9])rc[\\s_]?live[\\s_]?(?:[A-Za-z0-9]{4,}|${HIDDEN})`, 'i'),
+  new RegExp(`(?<![A-Za-z0-9])coa(?:_|\\s)(?:[A-Za-z0-9]{4,}|${HIDDEN})`),
+  new RegExp(`(?<![A-Za-z0-9])A[Il1|]za(?:[A-Za-z0-9_-]{4,}|${HIDDEN})`),
+  new RegExp(`(?<![A-Za-z0-9])AQ\\s?[.,]\\s?(?:[A-Za-z0-9_-]{4,}|${HIDDEN})`),
 ];
 // Words compared without accents, case or extra spaces: OCR in English reads "Nguyễn" as "Nguyen".
 const plain = (text) => String(text).normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -1114,7 +1126,7 @@ export async function recordProvider(context, provider, { out = OUT, ffmpeg = fi
   const page = await context.newPage();
   await page.addInitScript(NO_CLIPBOARD);
   // Before the cover and the page's own scripts, in every document: a key marked where it shows.
-  await page.addInitScript(markKeys, { starts: KEY_TEXT });
+  await page.addInitScript(markKeys, MARKS);
   const walk = { page, provider, name, ask, say, size, rec: recorder(size, box), readyMs, findMs, timing: { ...TIMING, ...timing }, mouse: null, made: false, listening: false };
   let capture = null;
   let unguard = null;
@@ -1368,11 +1380,11 @@ async function main() {
   const labels = ids.map((id) => PROVIDERS[id].label);
   console.log(`Recording the key clips for ${labels.join(', ')}${byHand ? ', by hand' : ''}.`);
   console.log(`Sign in first with npm run keys:signin, if you have not: it opens an ordinary Chrome on the recording's profile, where Google lets you sign in; the recording's own window is one a script runs, and Google refuses it.`);
-  console.log('Only what shows an API key is blurred (your ruling of 2026-11-27): the new key, and the keys list\'s masked hints. Your email, name and picture stay as they are.');
+  console.log('Only what shows an API key is blurred (your ruling of 2026-11-27): the new key, and the keys list\'s masked hints where they are written in code or start as a key does (sk-…ab12). Your email, name and picture stay as they are.');
   console.log(byHand
     ? `Chrome opens in a window of its own (its profile: .recordings/chrome-profile/), on each provider's keys page in turn, and records while you make the key there yourself, named ${keyName()}: each press of yours is a moment of the clip. Press Enter here when the key is shown and copied. Copy is shown, but nothing reaches your clipboard.`
     : `Chrome opens in a window of its own (its profile: .recordings/chrome-profile/). If a provider is not signed in, you are asked to sign in there by hand: nothing is typed for you but each new key's name, ${keyName()}. Keep your hands off the mouse while it presses things; it asks here when it needs you. A Copy press is shown, but nothing reaches your clipboard: the window answers the page's copy without writing it.`);
-  console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
+  console.log(`Every kept frame is read back by Windows OCR (${ocr.languages.join(', ')}) for an API key's start (sk-, rc_live_, coa_, AIza, AQ.) with four more of its characters, or with a mask after it (sk-…ab12)${forbid.length ? `, and for ${forbid.length} word${forbid.length > 1 ? 's' : ''} of your own from .recordings/forbid.txt` : ''}: one there, and the clip is not kept.`);
 
   const prompt = terminal();
   // Ctrl+C: the frames deleted now, the keys made so far named, then out.
