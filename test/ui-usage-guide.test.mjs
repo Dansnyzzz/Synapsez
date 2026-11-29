@@ -128,7 +128,7 @@ section('the guide: a key, step by step, first');
   check('no clip of somebody typing a key', !seen.video);
   check('the real page as a video, not a drawing, and one box to paste into', !seen.drawing && seen.box === 'INPUT');
   // MP4 first (iOS Safari plays it); the WebM recorded before stays as the fallback until the key clips are recorded again.
-  check('  OpenRouter\'s video: its own files, MP4 first, muted, looping, inline, still frame first, named', seen.clip?.sources.join() === '/onboarding/keys/openrouter.mp4 video/mp4,/onboarding/keys/openrouter.webm video/webm' && seen.clip.poster === '/onboarding/keys/openrouter.jpg' && seen.clip.muted && seen.clip.loop && seen.clip.inline && /OpenRouter/.test(seen.clip.name || ''), JSON.stringify(seen.clip));
+  check('  OpenRouter\'s video: its own MP4, muted, looping, inline, still frame first, named', seen.clip?.sources.join() === '/onboarding/keys/openrouter.mp4 video/mp4' && seen.clip.poster === '/onboarding/keys/openrouter.jpg' && seen.clip.muted && seen.clip.loop && seen.clip.inline && /OpenRouter/.test(seen.clip.name || ''), JSON.stringify(seen.clip));
   check('  and carries no visible caption under the video', seen.clip?.caption === false, String(seen.clip?.caption));
   await shot('guide-keys');
   await page.click('.onbk__card[data-key-provider="google"]');
@@ -138,7 +138,7 @@ section('the guide: a key, step by step, first');
   await page.waitForFunction(() => /\.(mp4|webm)$/.test(document.querySelector('.onbk__video video')?.currentSrc || ''), null, { timeout: 5000 }).catch(() => {});
   const fallback = await page.evaluate(() => ({ playing: document.querySelector('.onbk__video video')?.currentSrc || '', hidden: !!document.querySelector('.onbk__clip[hidden]') }));
   check('  with no MP4 yet, the WebM plays and the clip is not hidden', /\/onboarding\/keys\/google\.webm$/.test(fallback.playing) && !fallback.hidden, JSON.stringify(fallback));
-  check('  Google\'s video, and the new key\'s first letters in the step', await page.evaluate(() => /keys\/google\.mp4$/.test(document.querySelector('.onbk__video video source').getAttribute('src')) && /AQ\./.test(document.querySelector('.onbk__steps').textContent) && !/AIza/.test(document.querySelector('.onbk__steps').textContent)));
+  check('  Google\'s video (its one file, the WebM: its page refuses a script-driven window), and the new key\'s first letters in the step', await page.evaluate(() => document.querySelectorAll('.onbk__video video source').length === 1 && /keys\/google\.webm$/.test(document.querySelector('.onbk__video video source').getAttribute('src')) && /AQ\./.test(document.querySelector('.onbk__steps').textContent) && !/AIza/.test(document.querySelector('.onbk__steps').textContent)));
   await page.click('.onbk__card[data-key-provider="orcarouter"]');
   await page.waitForTimeout(100);
   check('  OrcaRouter\'s video, and what to do at the free plan\'s key limit', await page.evaluate(() => /keys\/orcarouter\.mp4$/.test(document.querySelector('.onbk__video video source').getAttribute('src')) && /delete a key you no longer use/.test(document.querySelector('.onbk__steps').textContent)));

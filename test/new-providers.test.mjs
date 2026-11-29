@@ -1067,7 +1067,7 @@ section('the guide: a key card for each, with no clip until it is recorded');
   const keys = await import('../public/js/onboarding-keys.js');
   for (const id of NEW) {
     const guide = keys.GUIDES?.[id];
-    check(`${id}: its guide, with no recording yet, has no clip`, !!guide && guide.clip === null && entry(id)?.guide.clip === null && keys.NAMES?.[id] === LABEL[id], JSON.stringify(guide));
+    check(`${id}: its guide plays its recording, the MP4 recorded on 2026-11-30`, !!guide && guide.clip === `keys/${id}` && entry(id)?.guide.clip === `keys/${id}` && guide.format === 'mp4' && keys.NAMES?.[id] === LABEL[id], JSON.stringify(guide));
   }
   check('  and the card draws no frame for a clip that is not there (1.36.0: no still in its place)', /if \(!guide\.clip\) return '';/.test(fs.readFileSync(new URL('../public/js/onboarding-keys.js', import.meta.url), 'utf8')));
   check('every step of theirs has words in both languages', await (async () => {

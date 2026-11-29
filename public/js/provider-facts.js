@@ -24,7 +24,7 @@ export const PROVIDER_FACTS = [
     site: 'openrouter.ai',
     note: 'keys.oneAccountOneKey',
     limitsNote: 'onb.3.limits',
-    guide: { clip: 'keys/openrouter', page: 'openrouter.ai/settings/keys', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
+    guide: { clip: 'keys/openrouter', page: 'openrouter.ai/settings/keys', width: 1472, height: 920, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
     id: 'orcarouter',
@@ -37,7 +37,7 @@ export const PROVIDER_FACTS = [
     site: 'orcarouter.ai',
     note: 'keys.oneWorkspace',
     limitsNote: null,
-    guide: { clip: 'keys/orcarouter', page: 'www.orcarouter.ai/console', width: 1280, height: 712, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
+    guide: { clip: 'keys/orcarouter', page: 'www.orcarouter.ai/console', width: 1472, height: 920, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
     id: 'runcrate',
@@ -51,7 +51,7 @@ export const PROVIDER_FACTS = [
     // Past the week's free allowance its free models bill an account with credit or a card.
     note: 'keys.runcrateBills',
     limitsNote: null,
-    guide: { clip: null, page: 'runcrate.ai/dashboard', width: 1280, height: 720, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
+    guide: { clip: 'keys/runcrate', page: 'runcrate.ai/dashboard', width: 1472, height: 920, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
     id: 'coarena',
@@ -66,7 +66,7 @@ export const PROVIDER_FACTS = [
     limitsNote: null,
     // Its terms, read 2026-11-23: it stores every prompt and reply, may license them on, and "You cannot withdraw what you send."
     pickNote: 'models.pickNote.coarena',
-    guide: { clip: null, page: 'coarena.ai/account/api', width: 1280, height: 720, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
+    guide: { clip: 'keys/coarena', page: 'coarena.ai/account/api', width: 1472, height: 920, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
 ];
 

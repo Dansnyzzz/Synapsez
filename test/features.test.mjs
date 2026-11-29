@@ -2266,12 +2266,17 @@ section('the guide says only what is true: the key first, then the model picked 
   }
   {
     // The provider videos replace the drawings: recorded on the real sites, one file for both languages.
-    for (const id of ['openrouter', 'google', 'orcarouter']) {
-      const clip = new URL(`../public/onboarding/keys/${id}.webm`, import.meta.url);
+    // Each is the guide's MP4 (recorded again by the owner, 2026-11-30), except Google's: its sign-in
+    // refuses a window a script drives, so the WebM recorded on 2026-11-23 stays (owner, 2026-11-30).
+    const { GUIDES } = await import('../public/js/onboarding-keys.js');
+    const MAGIC = { mp4: (b) => b.subarray(4, 8).toString('latin1') === 'ftyp', webm: (b) => b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) };
+    for (const id of ['openrouter', 'orcarouter', 'runcrate', 'coarena', 'google']) {
+      const format = id === 'google' ? 'webm' : 'mp4';
+      const clip = new URL(`../public/onboarding/keys/${id}.${format}`, import.meta.url);
       const still = new URL(`../public/onboarding/keys/${id}.jpg`, import.meta.url);
       const video = fs.existsSync(clip) ? fs.readFileSync(clip) : null;
       const picture = fs.existsSync(still) ? fs.readFileSync(still) : null;
-      check(`${id}: its real video and still are there`, !!video && video.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && !!picture && picture[0] === 0xff && picture[1] === 0xd8, video ? `${Math.round(video.length / 1024)} KB` : 'missing');
+      check(`${id}: its real video (${format}) and still are there, and the guide plays that one`, !!video && MAGIC[format](video) && !!picture && picture[0] === 0xff && picture[1] === 0xd8 && GUIDES[id]?.clip === `keys/${id}` && GUIDES[id]?.format === format, video ? `${Math.round(video.length / 1024)} KB` : 'missing');
     }
     check('the key step plays them (muted, looping, inline, poster first) and no longer draws', /\/onboarding\/keys\/\$\{/.test(keysSource) && /muted/.test(keysSource) && /loop/.test(keysSource) && /playsinline/.test(keysSource) && /poster=/.test(keysSource) && !/function picture\(/.test(keysSource));
   }
@@ -2283,6 +2288,7 @@ section('the guide says only what is true: the key first, then the model picked 
   // nothing else would notice one going missing.
   {
     const nodePath = await import('node:path');
+    const { GUIDES } = await import('../public/js/onboarding-keys.js');
     const { fileURLToPath } = await import('node:url');
     const { mp4Facts, jpegSize } = await import('../scripts/clip-pacing.mjs');
     const text = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
@@ -2315,10 +2321,23 @@ section('the guide says only what is true: the key first, then the model picked 
       const left = files.filter((p) => p.startsWith(`${lang}/`) && !Object.values(clips).some((name) => p === `${lang}/${name}.mp4` || p === `${lang}/${name}.jpg`));
       check(`${lang}: nothing else is kept there (the old WebM step clips are gone)`, left.length === 0, left.join(' '));
     }
-    // The provider key clips are WebM until they are recorded again as MP4 (scripts/record-keys.mjs);
-    // nowhere else is a WebM kept.
+    // Every clip is MP4 but Google's key clip, whose page will not let a script record it again.
     const webm = files.filter((p) => p.endsWith('.webm'));
-    check('no WebM clip outside the key step\'s, which wait to be recorded again', webm.every((p) => /^keys\/[a-z]+\.webm$/.test(p)), webm.join(' '));
+    check('no WebM clip but Google\'s key clip', webm.length === 1 && webm[0] === 'keys/google.webm', webm.join(' '));
+    // The key clips' log (scripts/record-keys.mjs) is of these files: every key MP4 and only those,
+    // each as long as its file, and each the size its file is and the guide gives its player.
+    const keyLog = JSON.parse(fs.readFileSync(new URL('keys/clips.json', root), 'utf8')).clips || {};
+    const keyMp4 = files.filter((p) => /^keys\/[a-z]+\.mp4$/.test(p)).map((p) => p.slice(5, -4)).sort();
+    check('keys/clips.json logs every key MP4, and only those', JSON.stringify(Object.keys(keyLog).sort()) === JSON.stringify(keyMp4) && keyMp4.length === 4, Object.keys(keyLog).join(' '));
+    for (const id of keyMp4) {
+      const facts = mp4Facts(fs.readFileSync(new URL(`keys/${id}.mp4`, root)));
+      const entry = keyLog[id];
+      check(
+        `  keys/${id}: logged as this file, recorded on a day it names, and the guide's player is its size`,
+        !!entry && entry.id === id && Math.abs(entry.seconds - facts.duration) <= 0.15 && entry.width === facts.width && entry.height === facts.height && /^\d{4}-\d{2}-\d{2}$/.test(entry.recordedAt || '') && GUIDES[id]?.width === facts.width && GUIDES[id]?.height === facts.height,
+        entry ? `${entry.seconds} s logged, ${facts.duration.toFixed(2)} s in the file; ${entry.width}×${entry.height} logged, ${facts.width}×${facts.height} in the file, ${GUIDES[id]?.width}×${GUIDES[id]?.height} in the guide` : 'not logged',
+      );
+    }
     for (const clip of files.filter((p) => p.endsWith('.mp4'))) {
       const facts = mp4Facts(fs.readFileSync(new URL(clip, root)));
       const wide = clip.startsWith('keys/') ? keysAt : shownAt;
@@ -2367,7 +2386,7 @@ section('the guide says only what is true: the key first, then the model picked 
 
     // The players list MP4, and a press opens the clip full size, with its controls.
     check('the guide\'s <video> plays the MP4, muted, looping and inline, its still frame first', /video\.src = `\$\{clip\}\.mp4`/.test(guideSource) && /video\.poster = `\$\{clip\}\.jpg`/.test(guideSource) && !/\.webm/.test(guideSource) && /id="onb-video" muted loop playsinline/.test(text('../public/index.html')));
-    check('the key step\'s <video> lists the MP4 first, the WebM after it', /<source src="\$\{base\}\.mp4" type="video\/mp4" \/><source src="\$\{base\}\.webm" type="video\/webm" \/>/.test(keysSource));
+    check('the key step\'s <video> lists the one file its provider has, MP4 for all but Google', /<source src="\$\{base\}\.\$\{guide\.format\}" type="video\/\$\{guide\.format\}" \/><\/video>/.test(keysSource) && Object.values(GUIDES).every((g) => g.format === (g.id === 'google' ? 'webm' : 'mp4')));
     check('a press on either clip, or its full-size button, opens it in the lightbox', /video\.addEventListener\('click', enlarge\)/.test(guideSource) && /full\.addEventListener\('click', enlarge\)/.test(guideSource) && /openClip\(video, full,/.test(guideSource) && /video\.addEventListener\('click', enlarge\)/.test(keysSource) && /\[data-key-full\]'\)\?\.addEventListener\('click', enlarge\)/.test(keysSource));
     // Inside the dialog the button pressed is in (the topmost: the others are inert), as a
     // popover where the browser has them and a plain child where it does not (review 7, 8).
@@ -4004,8 +4023,7 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
   check('  every clip is muted, inline, its still frame first, named for a screen reader, and plays only when pressed (so it never moves for someone who asked for less motion)', videos.length > 0 && badVideo.length === 0, badVideo.map(([p]) => p).join(' '));
   check('  with no caption under any clip', PAGES.every((p) => !/<figcaption|<video\b[^>]*>[\s\S]*?<\/video>\s*<p class="(?:dim|caption)"/.test(page(p))));
   // Review fix 6: what a page loads is there, not only the site's own address. Asked of the file system and
-  // nothing more (the owner's key recordings are never opened here). A key clip lists the guide's MP4 before
-  // its WebM; until that provider's MP4 is recorded, the WebM is what plays, so only the MP4 may be missing.
+  // nothing more (the owner's key recordings are never opened here). Every source a page lists is there.
   {
     const isFile = (src) => {
       const file = fileURLToPath(new URL(`public${src}`, root));
@@ -4020,11 +4038,9 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     check('every picture, still frame, stylesheet and icon a page loads is a file in public/', loads.length >= 3 * PAGES.length && absent.length === 0, absent.slice(0, 4).join(' | '));
     const sourceGaps = PAGES.flatMap((p) => [...page(p).matchAll(/<video\b[^>]*>([\s\S]*?)<\/video>/g)].flatMap((m) => {
       const srcs = [...m[1].matchAll(/<source src="([^"]+)" type="video\/(mp4|webm)" \/>/g)].map((s) => s[1]);
-      const missing = srcs.filter((src) => !isFile(src));
-      const waitingOnRecording = (src) => /^\/onboarding\/keys\/[a-z]+\.mp4$/.test(src) && srcs.includes(src.replace(/\.mp4$/, '.webm')) && isFile(src.replace(/\.mp4$/, '.webm'));
-      return srcs.length === 0 || missing.length === srcs.length ? [`${p}: no source there`] : missing.filter((src) => !waitingOnRecording(src)).map((src) => `${p}: ${src}`);
+      return srcs.length === 0 ? [`${p}: no source`] : srcs.filter((src) => !isFile(src)).map((src) => `${p}: ${src}`);
     }));
-    check('  every clip has a source that is there: each step clip\'s MP4, and a key clip\'s WebM while its MP4 is not recorded yet', sourceGaps.length === 0, sourceGaps.slice(0, 4).join(' | '));
+    check('  every source a clip lists is a file that is there', sourceGaps.length === 0, sourceGaps.slice(0, 4).join(' | '));
     // A step clip is named as the guide names its own: "Illustration: <the page's heading>", in that half's words.
     const misnamed = FEATURES.flatMap((f) => ['vi', 'en'].flatMap((lang) => [...HALF[`features/${f}`][lang].matchAll(/<video\b[^>]*\saria-label="([^"]+)"/g)].filter((m) => m[1] !== say(lang, 'onb.video.label', { title: h1s(`features/${f}`, lang)[0] })).map((m) => `${f} ${lang}: ${m[1]}`)));
     check('  every step clip is named as the guide names its clips, for its own page and language', misnamed.length === 0 && /video\.setAttribute\('aria-label', t\('onb\.video\.label', \{ title: t\(`onb\.\$\{n\}\.title`\) \}\)\);/.test(read('public/js/onboarding.js')), misnamed.join(' | '));
@@ -4116,10 +4132,10 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     const clipOk = guide.clip
       ? clips.every((list, i) => {
           const lang = ['vi', 'en'][i];
-          return list.length === 1 && list[0].includes(`poster="/onboarding/${guide.clip}.jpg" width="${guide.width}" height="${guide.height}" aria-label="${say(lang, 'onb.keys.clipLabel', { provider: name })}"><source src="/onboarding/${guide.clip}.mp4" type="video/mp4" /><source src="/onboarding/${guide.clip}.webm" type="video/webm" /></video>`);
+          return list.length === 1 && list[0].includes(`poster="/onboarding/${guide.clip}.jpg" width="${guide.width}" height="${guide.height}" aria-label="${say(lang, 'onb.keys.clipLabel', { provider: name })}"><source src="/onboarding/${guide.clip}.${guide.format}" type="video/${guide.format}" /></video>`);
         })
       : clips.every((list) => list.length === 0);
-    check(`  ${guide.clip ? 'its clip, as the guide plays it: the MP4 first, then the WebM, its still frame, the guide\'s name for it' : 'no clip, as its facts carry none yet: the steps in words, and no broken video'}`, clipOk, clips.map((l) => l.length).join('/'));
+    check(`  ${guide.clip ? 'its clip, as the guide plays it: the one file its provider has, its still frame, the guide\'s name for it' : 'no clip, as its facts carry none yet: the steps in words, and no broken video'}`, clipOk, clips.map((l) => l.length).join('/'));
     // What to know before signing up there, in the words Settings and the model picker use.
     const fact = FACT_OF.get(id);
     const notes = [fact?.note, id === 'google' ? 'keys.googleBills' : null].filter(Boolean);

@@ -583,11 +583,11 @@ section('the browser\'s lists follow the table');
     if (e.guide.clip === null) {
       check(`${id}:   no recording yet: the key card draws no frame for it, not even a still`, !keys.GUIDES[id].clip && /if \(!guide\.clip\) return '';/.test(read('../public/js/onboarding-keys.js')) && !/POSTER|<img/.test(read('../public/js/onboarding-keys.js')));
     } else {
-      check(`${id}:   its clip and still are where the entry says`, fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.webm`, import.meta.url)) && fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.jpg`, import.meta.url)) && /\/onboarding\/keys\/\$\{guide\.id\}/.test(read('../public/js/onboarding-keys.js')));
+      check(`${id}:   its clip and still are where the entry says`, fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.${guide.format}`, import.meta.url)) && fs.existsSync(new URL(`../public/onboarding/${e.guide.clip}.jpg`, import.meta.url)) && /\/onboarding\/keys\/\$\{guide\.id\}/.test(read('../public/js/onboarding-keys.js')));
     }
     check(`${id}:   a model of its own is its guide's`, keys.providerOfModel(`${id}/lab/x`) === id);
   }
-  check('the recorded ones are the three that had clips: no recording went missing on the way', ['openrouter', 'orcarouter'].every((id) => entry(id).guide.clip === `keys/${id}`) && keys.GUIDES.google?.clip === 'keys/google' && fs.existsSync(new URL('../public/onboarding/keys/google.webm', import.meta.url)));
+  check('every key guide has its recording: the four MP4s of 2026-11-30, and Google\'s WebM', ['openrouter', 'orcarouter', 'runcrate', 'coarena'].every((id) => entry(id).guide.clip === `keys/${id}` && keys.GUIDES[id]?.format === 'mp4') && keys.GUIDES.google?.clip === 'keys/google' && keys.GUIDES.google?.format === 'webm' && fs.existsSync(new URL('../public/onboarding/keys/google.webm', import.meta.url)));
   const browser = await import('../public/js/models.js');
   check('the model browser\'s library is the table', !!browser.LIBRARY && same([...browser.LIBRARY], ids()), JSON.stringify([...(browser.LIBRARY || [])]));
   const html = read('../public/index.html');

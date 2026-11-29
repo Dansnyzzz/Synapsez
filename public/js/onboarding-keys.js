@@ -30,16 +30,18 @@ const PAUSE_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden=
  * matches. One file serves both languages.
  *
  * @typedef {{ id: number, key: string, state: 'idle' | 'checking' | 'ok' | 'bad', tail: string, text: string, extra: string, timer: ReturnType<typeof setTimeout> | null }} KeyRow
- * @typedef {{ id: string, url: string, hint: string, clip: string | null, width: number, height: number, steps: string[] }} ProviderGuide
+ * @typedef {{ id: string, url: string, hint: string, clip: string | null, format: 'mp4' | 'webm', width: number, height: number, steps: string[] }} ProviderGuide
  */
 
 // Each provider's guide and name. The OpenAI-compatible ones are their facts
 // (provider-facts.js), which the server's provider table reads too; Google is its own.
 // `clip` is null for a provider whose recording is not made yet: its card shows no clip.
+// `format` is the one file it has: the MP4 recorded on 2026-11-30 (scripts/record-keys.mjs), except
+// Google's, whose sign-in refuses a window a script drives, so its WebM from 2026-11-23 stays.
 /** @type {Record<string, ProviderGuide>} */
 export const GUIDES = {
-  ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, { id: fact.id, url: fact.guide.page, hint: fact.keyHint, clip: fact.guide.clip, width: fact.guide.width, height: fact.guide.height, steps: [...fact.guide.steps] }])),
-  google: { id: 'google', url: 'aistudio.google.com/apikey', hint: 'AIza… or AQ.…', clip: 'keys/google', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
+  ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, { id: fact.id, url: fact.guide.page, hint: fact.keyHint, clip: fact.guide.clip, format: 'mp4', width: fact.guide.width, height: fact.guide.height, steps: [...fact.guide.steps] }])),
+  google: { id: 'google', url: 'aistudio.google.com/apikey', hint: 'AIza… or AQ.…', clip: 'keys/google', format: 'webm', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
 };
 /** How long a typed key may sit before it is checked: long enough to type a few more characters. */
 const TYPING_PAUSE = 900;
@@ -117,11 +119,10 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
     // No recording yet: no frame at all. The steps in words say everything.
     if (!guide.clip) return '';
     const base = `/onboarding/keys/${guide.id}`;
-    // MP4 first (it plays on iOS Safari); the WebM recorded before it stays as the fallback
-    // until every provider's clip is recorded again as MP4 (scripts/record-keys.mjs).
+    // One file: the MP4 (it plays on iOS Safari too), or Google's older WebM (see GUIDES).
     return `<div class="onbk__clip">
         <div class="onbk__video">
-          <video muted loop playsinline preload="metadata" poster="${base}.jpg" width="${guide.width}" height="${guide.height}" aria-label="${escapeHtml(t('onb.keys.clipLabel', { provider: name }))}"><source src="${base}.mp4" type="video/mp4" /><source src="${base}.webm" type="video/webm" /></video>
+          <video muted loop playsinline preload="metadata" poster="${base}.jpg" width="${guide.width}" height="${guide.height}" aria-label="${escapeHtml(t('onb.keys.clipLabel', { provider: name }))}"><source src="${base}.${guide.format}" type="video/${guide.format}" /></video>
           <button type="button" class="onb__full" data-key-full aria-label="${escapeHtml(t('onb.video.full'))}" title="${escapeHtml(t('onb.video.full'))}">${FULL_ICON}</button>
           <button type="button" class="onb__play" data-key-play></button>
         </div>
