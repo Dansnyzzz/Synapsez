@@ -430,6 +430,25 @@ else {
           document.body.append(div);
           requestAnimationFrame(() => done([document.getElementById('box2').hasAttribute('data-clip-key'), div.hasAttribute('data-clip-key')]));
         }));
+        // A key split over elements (<span>sk-or-v1-</span><span>…</span>): the element that holds it
+        // whole is marked, when its whole text is a key's (short, 200 characters at most, no space
+        // and no control in it). Where a control or other words sit beside the key, only the key's
+        // pieces are marked, so the control and a row's other words stay sharp (only the key is
+        // hidden); a long passage that only starts with a key is left to the OCR.
+        const prose = 'and this is a passage about keys, long enough that it is not one: '.repeat(4);
+        await marking.goto(`data:text/html;charset=utf-8,${encodeURIComponent(`<!doctype html><body>
+          <div id="split"><span id="s1">sk-or-v1-</span><span id="s2">0123abcd4567</span></div>
+          <div id="splitc"><span id="c1">sk-or-v1-</span><span id="c2">0123abcd</span><button id="c3">Copy</button></div>
+          <button id="splitb"><span>sk-orca-</span><span>0123abcd</span></button>
+          <div id="long"><span>sk-or-v1-</span><span id="l2">abcd</span> ${prose}</div>
+          <table><tr id="row"><td id="cell">sk-or-v1-abc…123</td><td><button id="del">Delete</button></td></tr></table>
+          <div id="rowlike"><code id="rh">sk-…ab12</code><span id="when">Created 2 days ago</span></div>
+          <div id="late"><span id="late1"></span><span id="late2"></span></div>
+          <script>setTimeout(() => { document.getElementById('late2').textContent = '9f8e7d6c5b4a'; document.getElementById('late1').textContent = 'rc_live_'; }, 100)</script></body>`)}`);
+        await marking.waitForTimeout(500);
+        const split = await marking.evaluate(() => Object.fromEntries([...document.querySelectorAll('[id]')].map((el) => [el.id, el.getAttribute('data-clip-key')])));
+        const splitWant = { split: '', s1: '', splitc: null, c1: '', c2: '', c3: null, splitb: '', long: null, l2: null, row: null, cell: '', del: null, rowlike: null, rh: '', when: null, late: '' };
+        check("a key split over elements is marked whole: its parent, when the parent's whole text is a key's and short; with a control or words beside it, only the key's pieces; a long passage, a table row with its Delete and a row's other words are not", Object.entries(splitWant).every(([id, v]) => split[id] === v), JSON.stringify(Object.fromEntries(Object.keys(splitWant).map((id) => [id, split[id]]))));
         await marking.close();
         const want = { plain: '', hint: '', dots: '', bullets: '', stars: '', sentence: null, copy: null, keybtn: '', box: '', later: '' };
         check("a key in a plain element or a box filled by script is marked by what it holds, and so is a list's masked hint (sk-…ab12, coa_••••ab12); a sentence and a Copy button are not; the mark holds no text", Object.entries(want).every(([id, v]) => marks[id] === v), JSON.stringify(marks));

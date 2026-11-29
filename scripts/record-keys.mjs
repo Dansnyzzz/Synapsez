@@ -125,15 +125,17 @@ export const BASE_BLUR = [
 // A key shown where no selector can know it: a plain <div> with no class and no code font, a text
 // box a script fills (the owner's OrcaRouter run, 2026-11-27: the new key sharp on screen). It is
 // marked by what it holds, in the page: any element whose own text starts as a key does
-// (KEY_TEXT, then a key's character or a mask: sk-…ab12 too), and any text box whose current
-// value does, gets
+// (KEY_TEXT, then a key's character or a mask: sk-…ab12 too), any element whose whole text is a
+// key split over its parts (<span>sk-or-v1-</span><span>…</span>: short, 200 characters at most,
+// with no space and no control in it; where a control or other words sit beside the key, only the
+// key's own pieces), and any text box whose current value does, gets
 // data-clip-key, which BASE_BLUR names, so the cover blurs it and check() holds it to that as it
 // does any named element. Run before the page's own scripts, on every change to the document
 // (its observer's callback runs before the next paint) and on every animation frame (a value a
 // script sets makes no change to the document; the frame's callbacks run before it paints). The
 // mark is a presence and no more: nothing of the text is kept, shown, sent or handed to the
 // recorder, and nothing leaves the page.
-export const markKeys = ({ starts, mask = '' }) => {
+export const markKeys = ({ starts, mask = '', controls = '' }) => {
   const w = /** @type {any} */ (window);
   if (Object.getOwnPropertyDescriptor(w, '__clipKeyMarks')) return;
   Object.defineProperty(w, '__clipKeyMarks', { value: true });
@@ -151,8 +153,51 @@ export const markKeys = ({ starts, mask = '' }) => {
     for (const node of el.childNodes) if (node.nodeType === 3) text += node.data;
     return text;
   };
+  // An element's whole text, or null past 200 characters: a key's place is short, a passage is not.
+  const short = (el) => {
+    let text = '';
+    const walker = document.createTreeWalker(el, 4);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      text += node.data;
+      if (text.length > 200) return null;
+    }
+    return text;
+  };
+  const holds = (el) => !!controls && (el.matches(controls) || !!el.querySelector(controls));
+  // The pieces of a key among an element's parts, from where it starts: each part with no control
+  // and no space in it, until a space or a control ends the key (a key has neither).
+  const pieces = (at) => {
+    let first = true;
+    for (const part of at.childNodes) {
+      const text = part.nodeType === 3 ? part.data : part.nodeType === 1 ? short(part) : '';
+      if (text === null) return;
+      if (first && !text.trim()) continue;
+      if (!first && (/^\s/.test(text) || /\s/.test(text.trim()))) return;
+      if (part.nodeType === 1) {
+        if (holds(part)) return;
+        mark(part);
+      }
+      if (/\s$/.test(text) || (first && /\s/.test(text.trim()))) return;
+      first = false;
+    }
+  };
+  // From a piece of a key up to four elements out, while the text stays short: one whose whole
+  // text is a key (it starts as one, with no space and no control in it) is marked whole; one that
+  // only starts with a key has the key's pieces marked, and the rest of it, a control or a key's
+  // name beside it, stays sharp.
+  const whole = (from) => {
+    for (let at = from, up = 0; at && up < 4 && at !== document.body && at !== document.documentElement; at = at.parentElement, up += 1) {
+      const text = short(at);
+      if (text === null) return;
+      if (!key.test(text)) continue;
+      if (!/\s/.test(text.trim()) && !(controls && at.querySelector(controls))) mark(at);
+      else pieces(at);
+    }
+  };
   const look = (el) => {
-    if (el instanceof w.Element && key.test(own(el))) mark(el);
+    if (!(el instanceof w.Element)) return;
+    if (key.test(own(el))) mark(el);
+    whole(el);
   };
   const sweep = (root) => {
     if (root.nodeType === 3) return look(root.parentElement);
@@ -190,7 +235,7 @@ export const markKeys = ({ starts, mask = '' }) => {
   }
 };
 // What the marker is handed, in the recorder's window and in the tests alike.
-export const MARKS = Object.freeze({ starts: KEY_TEXT, mask: MASK });
+export const MARKS = Object.freeze({ starts: KEY_TEXT, mask: MASK, controls: CONTROL });
 
 // ── finding what to press ────────────────────────────────────────────
 //
