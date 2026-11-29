@@ -159,11 +159,21 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
     for (const node of el.childNodes) if (node.nodeType === 3) text += node.data;
     return text;
   };
-  // An element's whole text, or null past 200 characters: a key's place is short, a passage is not.
+  // Where a key cannot run on: a cell, a row, a block, a break. React writes no space between
+  // cells, so a row whose first cell is a hint read as one word with the key's name and the date
+  // beside it, and was blurred whole (the review of round 4): each of these counts as a space.
+  const BLOCKS = 'td, th, tr, li, p, div, dt, dd, h1, h2, h3, h4, h5, h6, table, thead, tbody, tfoot, ul, ol, dl, section, article, header, footer, nav, aside, main, form, fieldset, blockquote, figure, figcaption, [role=cell], [role=gridcell], [role=row], [role=columnheader], [role=rowheader], [role=listitem]';
+  const block = (el) => el.matches(BLOCKS);
+  // An element's whole text, a space at each block or break inside it, or null past 200
+  // characters: a key's place is short, a passage is not.
   const short = (el) => {
     let text = '';
-    const walker = document.createTreeWalker(el, 4);
+    const walker = document.createTreeWalker(el, 5);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === 1) {
+        if (block(node) || node.localName === 'br') text += ' ';
+        continue;
+      }
       text += node.data;
       if (text.length > 200) return null;
     }
@@ -180,7 +190,9 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
       if (first && !text.trim()) continue;
       if (!first && (/^\s/.test(text) || /\s/.test(text.trim()))) return;
       if (part.nodeType === 1) {
-        if (holds(part)) return;
+        // A cell after the key's is not the key's; a block that holds more than the key (a row) is
+        // left whole to the levels inside it, which have marked the key's own pieces already.
+        if (holds(part) || (block(part) && (!first || /\s/.test(text.trim())))) return;
         mark(part);
       }
       if (/\s$/.test(text) || (first && /\s/.test(text.trim()))) return;

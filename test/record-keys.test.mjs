@@ -564,6 +564,18 @@ else {
         const split = await marking.evaluate(() => Object.fromEntries([...document.querySelectorAll('[id]')].map((el) => [el.id, el.getAttribute('data-clip-key')])));
         const splitWant = { split: '', s1: '', splitc: null, c1: '', c2: '', c3: null, splitb: '', long: null, l2: null, row: null, cell: '', del: null, rowlike: null, rh: '', when: null, late: '' };
         check("a key split over elements is marked whole: its parent, when the parent's whole text is a key's and short; with a control or words beside it, only the key's pieces; a long passage, a table row with its Delete and a row's other words are not", Object.entries(splitWant).every(([id, v]) => split[id] === v), JSON.stringify(Object.fromEntries(Object.keys(splitWant).map((id) => [id, split[id]]))));
+        // Rows as React writes them, with no whitespace between cells: a hint, the key's name and a
+        // date. Only the hint is blurred; the name and the date stay sharp (the owner's ruling), in a
+        // table and in a row of divs alike.
+        await marking.goto(`data:text/html;charset=utf-8,${encodeURIComponent('<!doctype html><body><table><tbody><tr id="tr1"><td id="t1hint"><code>sk-…ab12</code></td><td id="t1name">ephapse-guide</td><td id="t1date">2026-11-27</td></tr><tr id="tr2"><td id="t2hint">rc_live_…ab12</td><td id="t2name">ephapse-guide</td><td id="t2date">2026-11-27</td></tr></tbody></table><div role="table"><div role="row" id="dr" style="display:flex;gap:16px"><div role="cell" id="dhint">coa_••••ab12</div><div role="cell" id="dname">ephapse-guide</div><div role="cell" id="ddate">2026-11-27</div></div></div></body>')}`);
+        await marking.waitForTimeout(300);
+        // Whether each cell's words are under a blur: its own, or an element's around it.
+        const cells = await marking.evaluate((list) => Object.fromEntries(['t1hint', 't1name', 't1date', 't2hint', 't2name', 't2date', 'dhint', 'dname', 'ddate'].map((id) => {
+          const words = document.createTreeWalker(document.getElementById(id), 4).nextNode();
+          return [id, !!words.parentElement.closest(list.join(','))];
+        })), R.BASE_BLUR);
+        const cellsWant = { t1hint: true, t1name: false, t1date: false, t2hint: true, t2name: false, t2date: false, dhint: true, dname: false, ddate: false };
+        check("a row as React writes it, no space between its cells: only the hint is blurred; the key's name and the date beside it stay sharp, in a table and in a row of divs", Object.entries(cellsWant).every(([id, v]) => cells[id] === v), JSON.stringify(cells));
         await marking.close();
         const want = { plain: '', hint: '', dots: '', bullets: '', stars: '', sentence: null, copy: null, keybtn: '', box: '', later: '' };
         check("a key in a plain element or a box filled by script is marked by what it holds, and so is a list's masked hint (sk-…ab12, coa_••••ab12); a sentence and a Copy button are not; the mark holds no text", Object.entries(want).every(([id, v]) => marks[id] === v), JSON.stringify(marks));
