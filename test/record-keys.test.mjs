@@ -253,8 +253,12 @@ section('which providers: the five, and nothing else');
     "process.stdin.on('data', (d) => { const signal = String(d).trim(); process.emit(signal, signal); });",
     'setInterval(() => {}, 1000);',
   ].join('\n');
+  // In a temporary folder of its own, for the children and the start alike (TEMP, TMP, TMPDIR):
+  // the sweep never sees this machine's own, and what it deletes can be counted exactly.
+  const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'record-keys-sweep-'));
+  const inSandbox = { ...process.env, TEMP: sandbox, TMP: sandbox, TMPDIR: sandbox };
   const stopped = (signal, how) => new Promise((done) => {
-    const kid = spawn(process.execPath, ['--input-type=module', '-e', child, 'stop-test', pathToFileURL(script).href], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const kid = spawn(process.execPath, ['--input-type=module', '-e', child, 'stop-test', pathToFileURL(script).href], { stdio: ['pipe', 'pipe', 'pipe'], env: inSandbox });
     let out = '';
     let err = '';
     let dirs = null;
@@ -270,7 +274,7 @@ section('which providers: the five, and nothing else');
     const timer = setTimeout(() => kid.kill('SIGKILL'), 20000);
     kid.on('exit', (code) => {
       clearTimeout(timer);
-      done({ code, out, err: err.trim().split('\n')[0], dirs: dirs || [], left: (dirs || []).filter((d) => fs.existsSync(d)) });
+      done({ code, pid: kid.pid, out, err: err.trim().split('\n')[0], dirs: dirs || [], left: (dirs || []).filter((d) => fs.existsSync(d)) });
     });
   });
   const stops = typeof R.STOPS === 'object' ? R.STOPS : [];
@@ -278,22 +282,26 @@ section('which providers: the five, and nothing else');
   for (const signal of stops) {
     const how = process.platform === 'win32' || !os.constants.signals[signal] ? 'raise' : 'send';
     const got = await stopped(signal, how);
-    each[signal] = { code: got.code, made: got.dirs.length, left: got.left.length, said: /Stopped\. No frame was kept\.\nDelete the key named ephapse-guide on OpenRouter by hand\./.test(got.out), err: got.err };
+    each[signal] = { code: got.code, made: got.dirs.filter((d) => path.dirname(d) === sandbox).length, left: got.left.length, said: /Stopped\. No frame was kept\.\nDelete the key named ephapse-guide on OpenRouter by hand\./.test(got.out), err: got.err };
   }
-  const want = (signal) => 128 + (os.constants.signals[signal] ?? 2);
-  check('a run stopped by Ctrl+C, Ctrl+Break, its window closed or SIGTERM deletes its folders of frames, names its keys, and exits with the signal\'s code', JSON.stringify(stops) === '["SIGINT","SIGTERM","SIGHUP","SIGBREAK"]' && stops.every((signal) => each[signal].code === want(signal) && each[signal].made === 2 && each[signal].left === 0 && each[signal].said), JSON.stringify(each));
-  // A hard kill: its folders stay; the next start deletes them, and an old one whose number is
-  // taken again, but not one in use.
+  const code = (signal) => 128 + (os.constants.signals[signal] ?? 2);
+  check('a run stopped by Ctrl+C, Ctrl+Break, its window closed or SIGTERM deletes its folders of frames, names its keys, and exits with the signal\'s code', JSON.stringify(stops) === '["SIGINT","SIGTERM","SIGHUP","SIGBREAK"]' && stops.every((signal) => each[signal].code === code(signal) && each[signal].made === 2 && each[signal].left === 0 && each[signal].said), JSON.stringify(each));
+  // A hard kill: its two folders stay; the next start deletes them, and an old one whose number is
+  // taken again: exactly those three. One in use stays, and so do folders not the recorder's own:
+  // one named as clip-pacing names its frames, and one of another kind under keys-.
   const killed = await stopped('SIGKILL', 'kill');
-  const inUse = fs.mkdtempSync(path.join(os.tmpdir(), `keys-frames-${process.pid}-`));
-  const old = fs.mkdtempSync(path.join(os.tmpdir(), `keys-ocr-${process.pid}-`));
+  const inUse = fs.mkdtempSync(path.join(sandbox, `keys-frames-${process.pid}-`));
+  const old = fs.mkdtempSync(path.join(sandbox, `keys-ocr-${process.pid}-`));
+  const notOurs = [fs.mkdtempSync(path.join(sandbox, `clip-frames-${killed.pid}-`)), fs.mkdtempSync(path.join(sandbox, `keys-notes-${killed.pid}-`)), fs.mkdtempSync(path.join(sandbox, 'clip-frames-'))];
   const hoursAgo = (Date.now() - 3 * 3600_000) / 1000;
-  fs.utimesSync(old, hoursAgo, hoursAgo);
-  const start = spawnSync(process.execPath, [script, '--provider=google'], { cwd: root, encoding: 'utf8', timeout: 60000, env: { ...process.env, FFMPEG: path.join(os.tmpdir(), 'no-such-ffmpeg.exe') } });
+  for (const dir of [old, ...notOurs]) fs.utimesSync(dir, hoursAgo, hoursAgo);
+  const before = fs.readdirSync(sandbox).length;
+  const start = spawnSync(process.execPath, [script, '--provider=google'], { cwd: root, encoding: 'utf8', timeout: 60000, env: { ...inSandbox, FFMPEG: path.join(sandbox, 'no-such-ffmpeg.exe') } });
   const removed = Number(/^Deleted (\d+) folders? of frames that an earlier run, stopped, left behind\.$/m.exec(start.stdout)?.[1] || 0);
-  check('a hard kill leaves its folders; the next start deletes them and an old one, unopened, keeps one in use, and says only how many', killed.left.length === 2 && killed.dirs.every((d) => !fs.existsSync(d)) && !fs.existsSync(old) && fs.existsSync(inUse) && removed >= 3 && start.status === 1 && !/keys-(frames|ocr)-/.test(start.stdout + start.stderr), JSON.stringify({ killedLeft: killed.left.length, gone: killed.dirs.filter((d) => !fs.existsSync(d)).length, old: fs.existsSync(old), inUse: fs.existsSync(inUse), removed, status: start.status, out: start.stdout.trim().split('\n')[0] }));
-  fs.rmSync(inUse, { recursive: true, force: true });
-  fs.rmSync(old, { recursive: true, force: true });
+  const left = fs.readdirSync(sandbox).sort();
+  const want = [inUse, ...notOurs].map((d) => path.basename(d)).sort();
+  check('a hard kill leaves its folders; the next start deletes exactly them and an old one, unopened, keeps one in use and every folder not its own, and says only how many', killed.left.length === 2 && killed.dirs.every((d) => path.dirname(d) === sandbox) && before === 7 && removed === 3 && JSON.stringify(left) === JSON.stringify(want) && start.status === 1 && !/keys-(frames|ocr)-/.test(start.stdout + start.stderr), JSON.stringify({ killedLeft: killed.left.length, before, removed, left, status: start.status, out: start.stdout.trim().split('\n')[0] }));
+  fs.rmSync(sandbox, { recursive: true, force: true });
   const source = fs.readFileSync(script, 'utf8');
   check('  the recorder names its own folders, each listed for the clean-up as it is made: the frames and the decoded frames', /startCapture\(page, \{[^}]*dir: framesDir/.test(source) && (source.match(/ownFolder\('ocr'\)/g) || []).length === 2 && !/mkdtempSync\(path\.join\(os\.tmpdir\(\), 'clip-/.test(source) && /^\s*stopsOn\(\);/m.test(source) && /sweepLeftovers\(\)/.test(source));
 }
