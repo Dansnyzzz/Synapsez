@@ -315,12 +315,23 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
     }
     return done();
   };
-  // The key left sharp: no mark on it, and no rule's blur, so the OCR reads it whole.
-  const sharpen = (from, upto) => {
-    for (let at = from; at && at !== upto && at !== document.body; at = at.parentElement) {
-      at.removeAttribute('data-clip-key');
-      at.setAttribute('data-clip-sharp', '');
+  // The key left sharp whole: its start and the elements around it out to `upto`, every piece of
+  // it found, and everything inside them, with no mark (a mark of an earlier pass included) and no
+  // rule's blur, so the OCR reads every character of it. One piece left blurred (a <code> of it)
+  // would break the run of characters the OCR needs after the key's start.
+  const sharpen = (from, upto, pieces = []) => {
+    const all = [...pieces];
+    for (let at = from; at && at !== upto && at !== document.body; at = at.parentElement) all.push(at);
+    for (const piece of [from, ...pieces]) all.push(...piece.querySelectorAll('*'));
+    for (const el of all) {
+      el.removeAttribute('data-clip-key');
+      el.setAttribute('data-clip-sharp', '');
     }
+  };
+  // A key blurred after all (its page changed): no piece of it left sharp from an earlier pass.
+  const unsharpen = (from, pieces) => {
+    for (const piece of [from, ...pieces]) for (const el of [piece, ...piece.querySelectorAll('[data-clip-sharp]')]) el.removeAttribute('data-clip-sharp');
+    for (let at = from.parentElement; at?.hasAttribute('data-clip-sharp'); at = at.parentElement) at.removeAttribute('data-clip-sharp');
   };
   // A key's start, and so its whole key: marked with every piece of it; where a piece of it is a
   // bare text node, the smallest short element without a control that holds it all is marked; where
@@ -341,18 +352,18 @@ export const markKeys = ({ starts, mask = '', controls = '' }) => {
       if (keyRun(words) && (unfinished(walk.soFar) || touch(walk.last, next.nodeType === 3 ? next : texts(next)[0]) === true)) {
         if (next.nodeType === 3) loose.push(next);
         else if (!ends(next) && !holds(next) && short(next) !== null) marks.push(next);
-        else return sharpen(from, walk.level);
+        else return sharpen(from, walk.level, [...marks, next]);
       }
     }
     if (loose.length) {
       const around = loose.at(-1).parentElement;
       const fits = around && around !== document.body && around !== document.documentElement && around.contains(from) && short(around) !== null && !holds(around);
-      if (!fits) return sharpen(from, around);
+      if (!fits) return sharpen(from, around, marks);
       marks.push(around);
     }
     // Only a key's start, with nothing that could be its rest: nothing to hide.
     if (walk && !marks.length && startOnly.test(walk.soFar)) return;
-    for (let at = from; at?.hasAttribute('data-clip-sharp'); at = at.parentElement) at.removeAttribute('data-clip-sharp');
+    unsharpen(from, marks);
     mark(from);
     for (const el of marks) mark(el);
   };
