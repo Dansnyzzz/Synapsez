@@ -6,6 +6,7 @@ import { resolveForUser, PICK_A_MODEL } from '../autoPick.js';
 import { getPrefs, usesSharedKey } from '../settings.js';
 import { botPersona } from './prompt.js';
 import { BotError } from './team.js';
+import { clientError } from '../util/clientError.js';
 
 /*
  * "Ask aside" (spec B.6, after DS Bot's side question): one question to a bot about
@@ -70,7 +71,8 @@ export async function askAside({ user, botId, question, model = null, signal = A
       else if (ev.type === 'retry') said = '';
     }
   } catch (err) {
-    throw new BotError(`The model did not answer: ${String(err?.message || err).slice(0, 160)}`, 502, 'model_failed');
+    // In words a person may read: a model with no key never names its provider here (Task 5c).
+    throw new BotError(`The model did not answer: ${clientError(err).slice(0, 160)}`, 502, 'model_failed');
   }
   const answer = said.trim();
   if (!answer) throw new BotError('The model gave no answer. Try again, or another model.', 502, 'empty_answer');

@@ -933,6 +933,21 @@ section('"No API key for {provider}" never reaches a person (Task 5c, the bug cl
   const { readableFailure, failureEvent } = await import('../server/app.js');
   const raw = Object.assign(new Error('No API key for Anthropic. Add one in Settings → Providers.'), { code: 'no_key' });
   check('  each funnel says it without the provider: the stop card, the carry-on reason, a route, a schedule, a workflow', [clientError(raw), readableFailure(raw), failureEvent(raw).message].every((said) => said === NO_KEY_SAID) && !/Anthropic|No API key/.test(NO_KEY_SAID), NO_KEY_SAID);
+  // Models a turn or a page uses on the side (fix round 1, C). Compaction, the quality and figure checks, the action monitor,
+  // the vision reader, a bot's memory review and the monthly tidy keep a failure to the log, or ask the person in their own
+  // words; titles use no model. The one that told a person was the Bot page's question aside: its card read "The model
+  // did not answer: " and the raw refusal.
+  const { askAside } = await import('../server/bots/aside.js');
+  await store.createBot(USER, { id: 'bot-conf-aside', name: 'Aside', role: 'Answers', avatar: 'cosmic-whale', isMain: false });
+  const refusing = async function* () {
+    yield* [];
+    throw raw;
+  };
+  const aside = await askAside({ user, botId: 'bot-conf-aside', question: 'What did we decide?', model: 'anthropic/claude-opus-5', stream: refusing, resolve: async () => ({ id: 'anthropic/claude-opus-5', provider: 'anthropic', model: 'claude-opus-5', label: 'Claude Opus 5' }) }).then(
+    () => 'answered',
+    (err) => String(err?.message || err),
+  );
+  check('  the Bot page\'s question aside says a model with no key without its provider', /^The model did not answer: /.test(aside) && aside.includes(NO_KEY_SAID) && !/Anthropic|No API key/.test(aside), aside);
 }
 
 site.close();
