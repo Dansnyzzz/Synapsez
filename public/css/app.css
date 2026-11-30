@@ -6711,6 +6711,57 @@ body.sharepage { min-height: 100dvh; overflow: auto; background: var(--bg); }
 .stopnote__go:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
 
 /* ─────────────────────────────────────────────────────────────
+   A model that could not run (Task 5c)
+
+   The line above a reply another model wrote in its place: quiet,
+   one line where it fits, with the way to keep that model. And the
+   key card where nothing could answer: why, another provider's key
+   to get, its steps, a box to paste it in, and Continue. Both wrap
+   at a phone's width; nothing in them is wider than the column.
+   ───────────────────────────────────────────────────────────── */
+.fallback-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.fallback-note__line { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.fallback-note__use {
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.fallback-note__use:hover { border-color: var(--text-dim); }
+.fallback-note__use:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+.keycard {
+  display: grid;
+  gap: 10px;
+  max-width: 780px;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 10px auto 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+.keycard__title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.keycard__add { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.keycard__do { display: flex; flex-wrap: wrap; gap: 8px; }
+.keycard__do .btn { text-decoration: none; }
+.keycard__keys .onbk__box { min-width: 0; box-sizing: border-box; }
+.keycard__go { display: flex; justify-content: flex-end; }
+
+/* ─────────────────────────────────────────────────────────────
    Documents: the cards, and the viewer that opens them
 
    A Word file, a spreadsheet and a deck cannot be drawn by a

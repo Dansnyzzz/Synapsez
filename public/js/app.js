@@ -35,6 +35,7 @@ import { createProjectPage } from './project-page.js';
 import { t, applyI18n, adoptLanguage, setLanguage, currentLanguage, LANGUAGES, localeTag } from './i18n.js';
 import { createOnboarding } from './onboarding.js';
 import { GUIDES } from './onboarding-keys.js';
+import { keyCard, CANT_RUN_REASONS } from './key-card.js';
 import { hintText } from './key-hint.js';
 import { uncheckedNote } from './key-saved.js';
 import { humanSize, localMoment, localTimes, turnCost } from './format.js';
@@ -2300,12 +2301,16 @@ function drawTranscript(host, messages, { live = false, open = live } = {}) {
     else if (m.role === 'summary') return;
     // Placed before it is filled, so a step that only read pages can join the
     // web card the step before it ended on — see `webCard` in render.js.
+    // Nothing could answer (Task 5c): the key card, whole only as the conversation's last word, else its first line.
+    else if (m.role === 'assistant' && m.needKey) into.append(needKeyCard(m.needKey, !live && m === messages.at(-1)));
     else if (m.role === 'assistant') {
       const turn = assistantMessage();
       into.append(turn.node);
       // The turn ends where the next thing said is the person's, or nothing.
       const next = messages.slice(i + 1).find((x) => x.role === 'user' || x.role === 'assistant');
       turn.hydrate(m, resultsByCallId, { pending: live && i === newest, endsTurn: !next || next.role === 'user' });
+      // Another model answered in place of the one chosen (Task 5c): the same line as when it happened.
+      if (m.fallback) turn.node.prepend(fallbackNote(m.fallback));
       for (const [id, handle] of turn.waiting) state.waitingCalls.set(id, handle);
       if (i === newest) newestTurn = { turn, id: m.id };
       // Its provider broke off, and nothing has been said since: not finished, and one press carries on from here (Task 2c).
@@ -4231,7 +4236,7 @@ const MAX_CARRY_ON = 40;
  * it is not answering a question, it is catching up — and everything below, the
  * resume loop included, behaves exactly as it does for a turn started here.
  */
-async function stream(decision, answers, { rejoin = null, chatId: target = null, handoff = false } = {}) {
+async function stream(decision, answers, { rejoin = null, chatId: target = null, handoff = false, follow = null } = {}) {
   // Named by the caller where it can have changed since the caller began.
   const chatId = target || state.chatId;
   if (!chatId) return;
@@ -4285,7 +4290,7 @@ async function stream(decision, answers, { rejoin = null, chatId: target = null,
     for (let attempt = 0; ; attempt += 1) {
       // A decision and an answer both belong to the batch that was paused, so
       // neither is resent on a reconnect — the server already has them.
-      const outcome = await streamOnce(run, attempt === 0 ? decision : undefined, attempt === 0 ? answers : undefined, attempt === 0 && handoff);
+      const outcome = await streamOnce(run, attempt === 0 ? decision : undefined, attempt === 0 ? answers : undefined, attempt === 0 && handoff, attempt === 0 ? follow : null);
       ended = outcome;
 
       // Stopped near the host's time limit and carrying on (owner, 2026-11-12): asked again at
@@ -4424,7 +4429,7 @@ async function stream(decision, answers, { rejoin = null, chatId: target = null,
  * @returns 'done' · 'waiting' (approval needed) · 'cut' (connection dropped mid-run)
  *   · 'continue' (stopped for time and carrying on — asked again at once)
  */
-async function streamOnce(run, decision, answers, handoff = false) {
+async function streamOnce(run, decision, answers, handoff = false, follow = null) {
   let outcome = 'cut';
   // Every handler below is scoped to `run`, not to whatever is on screen: this
   // stream keeps arriving after the person has navigated to another
@@ -4448,6 +4453,8 @@ async function streamOnce(run, decision, answers, handoff = false) {
       chatId: run.chatId,
       model: state.model,
       handoff: handoff || undefined,
+      // The provider of a key just kept on the key card: the turn follows it (Task 5c).
+      follow: follow || undefined,
       decision,
       // The calls the prompt named. Only sent with a decision, because only a
       // decision is about a specific batch. See `approvalFor`.
@@ -4672,6 +4679,16 @@ async function streamOnce(run, decision, answers, handoff = false) {
         // The account's model was withdrawn; the server moved it to Auto and
         // carries on there. The chip follows whichever conversation is on screen.
         model_switched: ({ from }) => noteModelRetired(from),
+        // The chosen model could not run, and another answers this reply (Task 5c): one line above it, with the way to keep it.
+        model_fallback: (payload) => {
+          block().node.prepend(fallbackNote(payload));
+          maybeScroll(run);
+        },
+        // Nothing could answer: the key card, where the reply would have been. Focus stays where it is.
+        need_key: (payload) => {
+          run.stage.append(needKeyCard(payload, true));
+          maybeScroll(run);
+        },
         message: (/** @type {{ message?: { id?: string } }} */ data) => {
           run.turn.finishThinking();
           run.sealed = true;
@@ -4831,6 +4848,58 @@ function noteInterrupted(run, reason) {
   run.interruptedNoted = true;
   run.stage.append(stopNote('interrupted', t('stop.interrupted', { reason: String(reason || '').slice(0, 200) }), continueHere));
   maybeScroll(run);
+}
+
+/**
+ * The line above a reply another model wrote because the one chosen could not run (Task 5c): why, in the reason's own words,
+ * and the model that answered by its label, never the one that failed. "Use X from now on" makes it the account's model, as
+ * an explicit choice, and says so the way picking one does; it is not offered for the model already in use.
+ *
+ * @param {{ reason?: string, to?: { id?: string, label?: string } }} fallback
+ */
+function fallbackNote({ reason, to } = {}) {
+  const id = String(to?.id || '');
+  const name = id === 'auto' ? t('models.autoName') : to?.label || id;
+  const note = document.createElement('div');
+  note.className = 'fallback-note';
+  note.setAttribute('role', 'note');
+  const line = document.createElement('span');
+  line.className = 'fallback-note__line';
+  line.textContent = t(`fallback.${CANT_RUN_REASONS.has(String(reason)) ? reason : 'down'}`, { model: name });
+  note.append(line);
+  if (id && state.model !== id) {
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'fallback-note__use';
+    use.textContent = t('fallback.use', { model: name });
+    use.addEventListener('click', () => {
+      use.remove();
+      // Kept from now on, not handed a reply it is already writing.
+      void chooseModel(id, { handoff: false });
+    });
+    note.append(use);
+  }
+  return note;
+}
+
+/**
+ * The key card (Task 5c, key-card.js), its key kept through the same intake as the guide's (`takeKey`), and its Continue the
+ * conversation's own, following the provider of the key kept.
+ *
+ * @param {{ reason?: string, provider?: string | null }} needKey  @param {boolean} active  its controls are drawn
+ */
+function needKeyCard({ reason, provider } = {}, active) {
+  return keyCard({
+    reason: String(reason || ''),
+    provider: provider || null,
+    active,
+    addKey: (id, key) => takeKey(id, key),
+    onContinue: (follow) => {
+      if (runHere()) return false;
+      void stream(undefined, undefined, { follow });
+      return true;
+    },
+  });
 }
 
 /** The block new prose should go into, starting a fresh one after a save. */
@@ -7537,8 +7606,12 @@ async function takeKey(provider, value) {
   return result;
 }
 
-/** The account's model, from whichever place offered it. */
-async function chooseModel(modelId) {
+/**
+ * The account's model, from whichever place offered it.
+ *
+ * @param {string} modelId @param {{ handoff?: boolean }} [options]  `handoff: false`: a reply being written is left to finish
+ */
+async function chooseModel(modelId, { handoff: handOver = true } = {}) {
     // Repaint first: the press should feel immediate, and this is a preference
     // rather than something that can be refused halfway.
     const previous = state.model;
@@ -7555,7 +7628,7 @@ async function chooseModel(modelId) {
      * for now, and the new one carries on from where it stopped once that is safely
      * written. See `stream`. A run this tab only watches is another tab's to hand over.
      */
-    const writing = previous !== modelId ? runHere() : null;
+    const writing = previous !== modelId && handOver ? runHere() : null;
     const handing = !!writing && !writing.following;
     if (handing) {
       writing.handoff = true;

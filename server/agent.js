@@ -1991,7 +1991,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   let firstFailed = null;
   /** @type {{ reason: string, to: { id: string, label: string } } | null} */
   let pendingFallback = null;
-  /** @param {string} reason */
+  /** @param {'no_key' | 'no_credit' | 'out' | 'down'} reason */
   const giveWay = async (reason) => {
     firstReason ??= reason;
     firstFailed ??= entry.id;

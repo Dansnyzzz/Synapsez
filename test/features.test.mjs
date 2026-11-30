@@ -2211,7 +2211,7 @@ section('the guide says only what is true: the key first, then the model picked 
         !rec.runnable('auto', {}) && /\{where\}/.test(en['onb.2.noKeyNone']) && /\{where\}/.test(vi['onb.2.noKeyNone']),
     );
     check('  "done" is a key of the account\'s own: the shared one is not', /const ownKey = \(\) => Object\.values\(status\(\)\)\.some\(\(p\) => p\?\.own\);/.test(guideSource) && /own: list\.length > 0,/.test(settingsSource));
-    check('  and the line under the box, which each box points to, is how keys are kept', /<p class="onbk__safe" id="onbk-safe">\$\{escapeHtml\(t\('onb\.2\.safety'\)\)\}<\/p>/.test(keysSource) && /aria-describedby="onbk-note-\$\{row\.id\} onbk-safe"/.test(keysSource) && /const hintFor = \(value\) => `…\$\{String\(value\)\.slice\(-4\)\}`;/.test(settingsSource));
+    check('  and the line under the box, which each box points to, is how keys are kept', /<p class="onbk__safe" id="onbk-safe">\$\{escapeHtml\(t\('onb\.2\.safety'\)\)\}<\/p>/.test(keysSource) && /aria-describedby="\$\{prefix\}-note-\$\{row\.id\} \$\{describedBy\}"/.test(keysSource) && /prefix = 'onbk', describedBy = 'onbk-safe'/.test(keysSource) && /const hintFor = \(value\) => `…\$\{String\(value\)\.slice\(-4\)\}`;/.test(settingsSource));
   }
 
   // Step 2: the model, picked for the keys step 1 left.
@@ -4230,6 +4230,47 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
  * to give it to. Guests and paid plans are not described yet: they ship later, and a page must
  * not promise what does not ship.
  */
+section('the chat when a model cannot run: the line above the reply, and the key card (Task 5c)');
+{
+  const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const has = (p) => fs.existsSync(new URL(p, import.meta.url));
+  const appJs = read('../public/js/app.js');
+  const card = has('../public/js/key-card.js') ? read('../public/js/key-card.js') : '';
+  const keys = read('../public/js/onboarding-keys.js');
+  const apiJs = read('../public/js/api.js');
+  const serverApp = read('../server/app.js');
+  const guides = await import('../public/js/key-guides.js');
+  // The line: drawn from the structured event as it happens, and from what the reply keeps when the chat is opened again.
+  check(
+    'the line is drawn from model_fallback as it happens, above the reply, and again from the reply it is kept with',
+    /model_fallback: \(payload\) => \{\s*block\(\)\.node\.prepend\(fallbackNote\(payload\)\);/.test(appJs) && /if \(m\.fallback\) turn\.node\.prepend\(fallbackNote\(m\.fallback\)\);/.test(appJs),
+  );
+  check(
+    '  in the reader\'s language, by its reason, naming the model that answers (Auto by its own name), never the one that failed',
+    /line\.textContent = t\(`fallback\.\$\{CANT_RUN_REASONS\.has\(String\(reason\)\) \? reason : 'down'\}`, \{ model: name \}\);/.test(appJs) && /const name = id === 'auto' \? t\('models\.autoName'\) : to\?\.label \|\| id;/.test(appJs) && /function fallbackNote\(\{ reason, to \} = \{\}\) \{/.test(appJs),
+  );
+  check(
+    '  "Use X from now on" stores X as the account\'s own choice, through the prefs route, said as a switch is, and is not offered for the model in use',
+    /if \(id && state\.model !== id\) \{/.test(appJs) && /use\.textContent = t\('fallback\.use', \{ model: name \}\);/.test(appJs) && /void chooseModel\(id, \{ handoff: false \}\);/.test(appJs) && /state\.boot\.prefs = await api\.savePrefs\(\{ defaultModel: modelId \}\);\s*toast\(t\(handing \? 'model\.handoff' : 'model\.switched'/.test(appJs),
+  );
+  // The card.
+  check('the card is drawn from need_key where the reply would have been, and again from the turn it is kept with: whole only as the last word', /need_key: \(payload\) => \{\s*run\.stage\.append\(needKeyCard\(payload, true\)\);/.test(appJs) && /else if \(m\.role === 'assistant' && m\.needKey\) into\.append\(needKeyCard\(m\.needKey, !live && m === messages\.at\(-1\)\)\);/.test(appJs));
+  check('  a labelled group, its first line the reason as its title, no provider named in it', /card\.setAttribute\('role', 'group'\);\s*card\.setAttribute\('aria-labelledby', `\$\{id\}-title`\);/.test(card) && /<p class="keycard__title" id="\$\{id\}-title">\$\{escapeHtml\(t\(`needKey\.title\.\$\{CANT_RUN_REASONS\.has\(reason\) \? reason : 'down'\}`\)\)\}<\/p>/.test(card));
+  check('  "Get a X key ↗" opens the provider\'s key page in a new tab, with rel="noopener"; "Step by step" its docs page', /href="https:\/\/\$\{escapeHtml\(guide\.url\)\}" target="_blank" rel="noopener" data-keycard-get>/.test(card) && /href="\/docs\/keys\/\$\{escapeHtml\(provider\)\}\.html\$\{currentLanguage\(\) === 'en' \? '#en' : ''\}" target="_blank" rel="noopener" data-keycard-steps>/.test(card));
+  check('  "(free, about a minute)" only where the provider\'s facts say its key gives free models', /const add = guide\.free \? \(an \? 'needKey\.addAn' : 'needKey\.add'\) : an \? 'needKey\.addPlainAn' : 'needKey\.addPlain';/.test(card) && Object.values(guides.GUIDES).every((g) => typeof g.free === 'boolean') && guides.GUIDES.google.free === true && (await import('../public/js/provider-facts.js')).PROVIDER_FACTS.every((f) => f.freeModels === true && guides.GUIDES[f.id].free === true));
+  check(
+    '  the paste box is the guide\'s own (createKeyRows): one copy of the shape check, the server check and the move out of the wrong box',
+    /const keys = createKeyRows\(\{/.test(card) && /const keys = createKeyRows\(\{/.test(keys) && (keys.match(/async function check\(row\)/g) || []).length === 1 && !/addEventListener\('paste'|keysIn\(|looksLikeKey|intakeKey/.test(card) && /addKey: \(id, key\) => takeKey\(id, key\),/.test(appJs),
+  );
+  check('  Continue waits, quiet, until a key checks out; then it is the button to press, and nothing runs on its own', /<button type="button" class="btn btn--ghost" data-keycard-continue>/.test(card) && /if \(follow\) \{\s*card\.querySelector\('\[data-keycard-continue\]'\)\?\.classList\.replace\('btn--ghost', 'btn--primary'\);/.test(card) && !/onContinue\(follow\)[\s\S]{0,40}onSaved/.test(card) && /if \(saved\?\.kind === 'provider' && saved\.id\) follow = saved\.id;/.test(card));
+  check(
+    '  Continue runs the turn again, as Continue does, sending the new key\'s provider, which the turn follows',
+    /onContinue: \(follow\) => \{\s*if \(runHere\(\)\) return false;\s*void stream\(undefined, undefined, \{ follow \}\);/.test(appJs) && /follow: follow \|\| undefined,/.test(appJs) && /body: JSON\.stringify\(\{ model, handoff, follow, decision/.test(apiJs) && /follow: typeof req\.body\?\.follow === 'string' && req\.body\.follow\.length <= 40 \? req\.body\.follow : null,/.test(serverApp),
+  );
+  check('  never moves focus when it appears, and announces what becomes of a key politely, in its own region', !/\.focus\(\)/.test(card) && /<p class="sr-only" role="status" aria-live="polite" data-keycard-live><\/p>/.test(card));
+  check('the guide\'s boxes point at its line on how keys are kept, the card\'s at its line on what to add', /aria-describedby="\$\{prefix\}-note-\$\{row\.id\} \$\{describedBy\}"/.test(keys) && /prefix = 'onbk', describedBy = 'onbk-safe'/.test(keys) && /describedBy: `\$\{id\}-add`,/.test(card));
+}
+
 section('the user docs at /docs/ say only what is true, in both languages (1.36.0)');
 {
   const nodePath = await import('node:path');

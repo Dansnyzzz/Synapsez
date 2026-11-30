@@ -1,0 +1,85 @@
+import { t, currentLanguage } from './i18n.js';
+import { escapeHtml } from './markdown.js';
+import { GUIDES, NAMES } from './key-guides.js';
+import { createKeyRows } from './onboarding-keys.js';
+
+// The chat's key card (Task 5c, owner 2026-11-30): nothing the account can run is left to answer, so the card says why in
+// one line that never names the provider that failed, and offers another provider's key: a button to its page, its steps
+// in the docs, a box to paste it into (the guide's own boxes, `createKeyRows`), and Continue. Nothing runs on its own: a
+// key that checks out makes Continue the button to press. A card that is not the conversation's last word, or that a turn
+// nobody can paste into ended on, is its first line alone.
+
+// The reasons a card is drawn for; anything else reads as the provider not answering.
+export const CANT_RUN_REASONS = new Set(['no_key', 'no_credit', 'out', 'down']);
+let drawn = 0;
+
+/**
+ * @param {{ reason: string, provider: string | null, active: boolean, addKey: (provider: string, key: string) => Promise<any>,
+ *   onContinue: (follow: string | null) => boolean | void }} about
+ *   `active`: the controls are drawn (the conversation's last word, and a page to paste in); `onContinue` gets the provider of
+ *   the key kept here, or null, and returns false when nothing could start.
+ * @returns {HTMLElement}
+ */
+export function keyCard({ reason, provider, active, addKey, onContinue }) {
+  drawn += 1;
+  const id = `keycard-${drawn}`;
+  const card = document.createElement('div');
+  card.className = 'keycard';
+  card.setAttribute('role', 'group');
+  card.setAttribute('aria-labelledby', `${id}-title`);
+  card.dataset.reason = reason;
+  const title = `<p class="keycard__title" id="${id}-title">${escapeHtml(t(`needKey.title.${CANT_RUN_REASONS.has(reason) ? reason : 'down'}`))}</p>`;
+  const guide = provider && Object.hasOwn(GUIDES, provider) ? GUIDES[provider] : null;
+  if (!guide || !active) {
+    card.innerHTML = title;
+    return card;
+  }
+  const name = NAMES[provider];
+  // "an OpenRouter key", "a Runcrate key": the article goes with the name.
+  const an = /^[AEIOU]/i.test(name);
+  // "(free, about a minute)" only where the provider's facts say its key gives free models (key-guides.js `free`).
+  const add = guide.free ? (an ? 'needKey.addAn' : 'needKey.add') : an ? 'needKey.addPlainAn' : 'needKey.addPlain';
+  card.innerHTML = `${title}
+    <p class="keycard__add" id="${id}-add">${escapeHtml(t(add, { provider: name }))}</p>
+    <div class="keycard__do">
+      <a class="btn btn--primary" href="https://${escapeHtml(guide.url)}" target="_blank" rel="noopener" data-keycard-get>${escapeHtml(t(an ? 'needKey.getAn' : 'needKey.get', { provider: name }))}</a>
+      <a class="btn btn--ghost" href="/docs/keys/${escapeHtml(provider)}.html${currentLanguage() === 'en' ? '#en' : ''}" target="_blank" rel="noopener" data-keycard-steps>${escapeHtml(t('needKey.steps'))}</a>
+    </div>
+    <ul class="onbk__keys keycard__keys" data-key-rows></ul>
+    <div class="keycard__go"><button type="button" class="btn btn--ghost" data-keycard-continue>${escapeHtml(t('chat.continue'))}</button></div>
+    <p class="sr-only" role="status" aria-live="polite" data-keycard-live></p>`;
+  /** The provider of the key kept here, which Continue follows. @type {string | null} */
+  let follow = null;
+  const live = /** @type {HTMLElement} */ (card.querySelector('[data-keycard-live]'));
+  const keys = createKeyRows({
+    provider: () => provider,
+    addKey,
+    prefix: id,
+    describedBy: `${id}-add`,
+    label: () => t('needKey.paste'),
+    announce: (text) => {
+      live.textContent = '';
+      setTimeout(() => {
+        live.textContent = text;
+      }, 60);
+    },
+    onSaved: (saved) => {
+      if (saved?.kind === 'provider' && saved.id) follow = saved.id;
+      // A key that checks out: Continue is the thing to press now, and getting a key no longer is.
+      if (follow) {
+        card.querySelector('[data-keycard-continue]')?.classList.replace('btn--ghost', 'btn--primary');
+        card.querySelector('[data-keycard-get]')?.classList.replace('btn--primary', 'btn--ghost');
+      }
+      keys.paint();
+    },
+  });
+  keys.attach(card);
+  keys.paint();
+  card.querySelector('[data-keycard-continue]')?.addEventListener('click', () => {
+    if (onContinue(follow) === false) return;
+    // Pressed once: what it offered is done with, and its first line stays as the record of why.
+    keys.detach();
+    for (const done of card.querySelectorAll('.keycard__add, .keycard__do, .keycard__keys, .keycard__go')) done.remove();
+  });
+  return card;
+}

@@ -786,7 +786,7 @@ export async function runBotChat({ chatId, runId, signal, onEvent, decision = un
   await readEvents(res, onEvent);
 }
 
-export async function runAgent({ chatId, model, handoff, decision, decisionFor, answers, runId, signal, handlers }) {
+export async function runAgent({ chatId, model, handoff, follow, decision, decisionFor, answers, runId, signal, handlers }) {
   const deviceHint = await localDeviceId().catch(() => null);
 
   const res = await fetch(`/api/chats/${chatId}/run`, {
@@ -795,7 +795,8 @@ export async function runAgent({ chatId, model, handoff, decision, decisionFor, 
     // `runId` stays the same across every reconnect of one run, so resuming a
     // turn the host cut short re-enters its own lock instead of being refused by
     // it. A different tab generates a different id and is still kept out.
-    body: JSON.stringify({ model, handoff, decision, decisionFor, answers, runId, deviceHint }),
+    // `follow`: the provider of a key just kept on the chat's key card (Task 5c).
+    body: JSON.stringify({ model, handoff, follow, decision, decisionFor, answers, runId, deviceHint }),
     signal,
   });
 

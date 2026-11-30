@@ -224,6 +224,50 @@ section('every way a reply can stop short has a sentence');
   check('running out of tokens is another', shown.includes('token_limit'));
 }
 
+/*
+ * A model that cannot run (Task 5c): the notice above the reply that answers in its place, and the key card. Their keys are
+ * built from the reason (`fallback.${reason}`, `needKey.title.${reason}`), which the section above cannot read, so they are
+ * named here: every reason, in both languages, in the owner's words. None names the model that failed or its provider; the
+ * card's other lines name only the provider whose key it offers, the person's own.
+ */
+section('a model that cannot run: the notice and the key card, in both languages, naming no provider that failed');
+{
+  const REASONS = ['no_key', 'no_credit', 'out', 'down'];
+  const NOTICE = {
+    vi: {
+      no_key: 'Model bạn chọn chưa có key để chạy, nên câu này dùng {model} (gợi ý). Model của bạn vẫn giữ nguyên.',
+      no_credit: 'Model bạn chọn cần key đã nạp tiền, nên câu này dùng {model} (miễn phí, gợi ý). Model của bạn vẫn giữ nguyên.',
+      out: 'Model bạn chọn đang hết lượt, nên câu này dùng {model} (gợi ý). Model của bạn vẫn giữ nguyên.',
+      down: 'Model bạn chọn đang không trả lời, nên câu này dùng {model} (gợi ý). Model của bạn vẫn giữ nguyên.',
+    },
+    en: {
+      no_key: 'The model you chose has no key to run on yet, so this reply uses {model} (suggested). Your model stays as it is.',
+      no_credit: 'The model you chose needs a key with credit, so this reply uses {model} (free, suggested). Your model stays as it is.',
+      out: 'The model you chose is out of requests for now, so this reply uses {model} (suggested). Your model stays as it is.',
+      down: 'The model you chose is not answering right now, so this reply uses {model} (suggested). Your model stays as it is.',
+    },
+  };
+  const TITLE = {
+    vi: { no_key: 'Model bạn chọn chưa có key để chạy.', no_credit: 'Model bạn chọn cần key đã nạp tiền.', out: 'Model bạn chọn đang hết lượt.', down: 'Model bạn chọn đang không trả lời.' },
+    en: { no_key: 'The model you chose has no key to run on yet.', no_credit: 'The model you chose needs a key with credit.', out: 'The model you chose is out of requests for now.', down: 'The model you chose is not answering right now.' },
+  };
+  const DICT = { vi, en };
+  const off = ['vi', 'en'].flatMap((lang) => REASONS.filter((r) => DICT[lang][`fallback.${r}`] !== NOTICE[lang][r] || DICT[lang][`needKey.title.${r}`] !== TITLE[lang][r]).map((r) => `${lang}:${r}`));
+  check('every reason has its notice and its card title, word for word, in both languages', off.length === 0, off.join(', '));
+  const lines = {
+    vi: { 'fallback.use': 'Dùng {model} từ giờ', 'needKey.add': 'Để trả lời tiếp, thêm key {provider} (miễn phí, khoảng 1 phút).', 'needKey.get': 'Lấy key {provider} ↗', 'needKey.steps': 'Xem từng bước', 'needKey.paste': 'Dán key vào đây', 'chat.continue': 'Tiếp tục' },
+    en: { 'fallback.use': 'Use {model} from now on', 'needKey.add': 'To carry on, add a {provider} key (free, about a minute).', 'needKey.addAn': 'To carry on, add an {provider} key (free, about a minute).', 'needKey.get': 'Get a {provider} key ↗', 'needKey.getAn': 'Get an {provider} key ↗', 'needKey.steps': 'Step by step', 'needKey.paste': 'Paste the key here', 'chat.continue': 'Continue' },
+  };
+  const wrong = ['vi', 'en'].flatMap((lang) => Object.entries(lines[lang]).filter(([key, text]) => DICT[lang][key] !== text).map(([key]) => `${lang}:${key}`));
+  check('  the button, the line, the links, the box and Continue, in the owner\'s words ("a"/"an" before the name in English)', wrong.length === 0, wrong.join(', '));
+  check('  without "(free, about a minute)" where a key gives no free models', !/miễn phí|free/i.test(vi['needKey.addPlain'] + en['needKey.addPlain'] + en['needKey.addPlainAn']) && /\{provider\}/.test(vi['needKey.addPlain']) && /\{provider\}/.test(en['needKey.addPlain']));
+  const PROVIDERS = /openrouter|orcarouter|anthropic|claude|openai|gpt|google|gemini|runcrate|coarena/i;
+  const named = ['vi', 'en'].flatMap((lang) => Object.entries(DICT[lang]).filter(([key, text]) => /^(fallback|needKey)\./.test(key) && PROVIDERS.test(text)).map(([key]) => `${lang}:${key}`));
+  check('  none names a provider: the model answering is {model}, the key offered {provider}', named.length === 0, named.join(', '));
+  const every = ['vi', 'en'].map((lang) => Object.keys(DICT[lang]).filter((key) => /^(fallback|needKey)\./.test(key)).sort().join());
+  check('  and both languages hold the same of them', every[0] === every[1] && every[0].split(',').length === 17, every[1]);
+}
+
 console.log(
   failures === 0
     ? '\n\x1b[32mAll i18n checks passed.\x1b[0m\n'

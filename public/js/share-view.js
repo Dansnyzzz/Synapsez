@@ -84,7 +84,8 @@ async function show() {
   thread.replaceChildren();
   for (const m of data.messages) {
     if (m.role === 'user') thread.append(userMessage(m.text, m.attachments || [], m.id, m.createdAt));
-    else if (m.role === 'assistant') {
+    // A key card (Task 5c) is the owner's to act on, and nothing to read in a shared copy.
+    else if (m.role === 'assistant' && !m.needKey) {
       const turn = assistantMessage();
       thread.append(turn.node);
       turn.hydrate(m, results);

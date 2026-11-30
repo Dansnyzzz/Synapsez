@@ -44,13 +44,15 @@ export const keysIn = (text) => [...new Set(String(text || '').split(/[\s,;]+/).
 const OTHERS = () => `/docs/keys/index.html${currentLanguage() === 'en' ? '#en' : ''}`;
 
 /**
- * @param {{ providers: () => Record<string, any>, recommended: () => any,
- *   addKey: (provider: string, key: string) => Promise<any>, onSaved: (saved: { kind: string, id: string }) => void }} deps
+ * The boxes a key is pasted into, one key to a box, and what becomes of each (Task 5c: the guide's first step and the chat's
+ * key card both draw these, so a key is shape-checked, checked with the server and moved out of the wrong box one way).
+ *
+ * @param {{ provider: () => string, addKey: (provider: string, key: string) => Promise<any>, onSaved: (saved: { kind: string, id: string }) => void,
+ *   announce: (text: string) => void, prefix?: string, describedBy?: string, label?: (n: number) => string, onPaste?: () => void }} deps
+ *   `prefix`: what each box's id starts with, so two sets on one page never share one; `describedBy`: the line every box
+ *   points at besides its own note; `label`: each box's name; `onPaste`: a key arrived by pasting.
  */
-export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
-  /** The provider chosen. Null until somebody presses one: then it follows the suggestion. */
-  let picked = null;
-  let at = 0;
+export function createKeyRows({ provider, addKey, onSaved, announce, prefix = 'onbk', describedBy = 'onbk-safe', label = (n) => t('onb.keys.boxLabel', { n }), onPaste = () => {} }) {
   /** @type {HTMLElement | null} */
   let host = null;
   let rowIds = 0;
@@ -64,11 +66,6 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
 
   /** Counts the boxes drawn afresh (another provider, leaving the step): an answer from before is no longer wanted. */
   let epoch = 0;
-  /**
-   * One announcer for the whole step, outside what is redrawn, so a result is heard however the step repaints.
-   * @type {HTMLElement | null}
-   */
-  let live = null;
 
   /** @returns {KeyRow} */
   function blankRow() {
@@ -82,10 +79,202 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
     rows = [blankRow()];
   }
 
+  /** The line under a box: what is happening to its key, or what became of it. */
+  function noteHtml(row) {
+    const extra = row.extra ? ` ${escapeHtml(row.extra)}` : '';
+    if (row.state === 'checking') return escapeHtml(t('onb.keys.checking'));
+    if (row.state === 'ok') return `<span aria-hidden="true">✓</span> ${escapeHtml(row.text)}${extra}`;
+    if (row.state === 'bad') return `${escapeHtml(row.text)}${extra}`;
+    return extra.trim();
+  }
+
+  function rowHtml(row, n) {
+    const locked = row.state === 'ok';
+    const mode = locked ? 'data-key-done readonly' : `data-key-box placeholder="${escapeHtml(hintText(GUIDES[provider()].hint))}"`;
+    // Never read-only while it checks: a person typing on keeps their keystrokes.
+    const flags = (row.state === 'bad' ? ' aria-invalid="true"' : '') + (row.state === 'checking' ? ' aria-busy="true"' : '');
+    return `<li class="onbk__row is-${row.state}" data-key-row="${row.id}">
+        <label for="${prefix}-key-${row.id}">${escapeHtml(label(n))}</label>
+        <input id="${prefix}-key-${row.id}" class="onbk__box" type="text" spellcheck="false" autocomplete="off" ${mode} aria-describedby="${prefix}-note-${row.id} ${describedBy}"${flags} />
+        <p class="onbk__note" id="${prefix}-note-${row.id}">${noteHtml(row)}</p>
+      </li>`;
+  }
+
+  /** Values go in as properties, never into the markup: a key does not belong in the page's HTML. */
+  function paintRows() {
+    const list = host?.querySelector('[data-key-rows]');
+    if (!list) return;
+    list.innerHTML = rows.map((row, i) => rowHtml(row, i + 1)).join('');
+    for (const row of rows) {
+      const input = /** @type {HTMLInputElement | null} */ (list.querySelector(`[data-key-row="${row.id}"] input`));
+      if (input) input.value = row.state === 'ok' ? `…${row.tail}` : row.key;
+    }
+  }
+
+  /** Redraw one row's state around its input, without replacing the input the person is typing in. */
+  function paintRow(row) {
+    const item = host?.querySelector(`[data-key-row="${row.id}"]`);
+    const input = /** @type {HTMLInputElement | null | undefined} */ (item?.querySelector('input'));
+    if (!item || !input) return;
+    item.className = `onbk__row is-${row.state}`;
+    if (row.state === 'bad') input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+    if (row.state === 'checking') input.setAttribute('aria-busy', 'true');
+    else input.removeAttribute('aria-busy');
+    const note = item.querySelector('.onbk__note');
+    if (note) note.innerHTML = noteHtml(row);
+  }
+
+  const focusBox = () => /** @type {HTMLInputElement | null | undefined} */ (host?.querySelector('[data-key-box]:not([readonly])'))?.focus();
+
+  /** Check one box's key with the server, which also moves it to its own provider by its shape. */
+  async function check(row) {
+    clearTimeout(row.timer);
+    const key = row.key.trim();
+    if (!key || row.state === 'checking' || row.state === 'ok') return;
+    const asked = provider();
+    row.state = 'checking';
+    row.text = '';
+    paintRow(row);
+    announce(t('onb.keys.checking'));
+    const turn = epoch;
+    try {
+      const { saved } = await addKey(asked, key);
+      // Another provider chosen, or the step left, or the box changed since: this answer is about
+      // something no longer on screen. A changed box is looked at again as it now stands.
+      if (turn !== epoch) return;
+      if (row.key.trim() !== key) return settle(row);
+      const where = saved.kind === 'service' ? CONNECTOR_BY_ID.get(saved.id)?.name || saved.id : NAMES[saved.id] || saved.id;
+      row.state = 'ok';
+      row.tail = key.slice(-4);
+      row.key = '';
+      const note = uncheckedNote(saved, where);
+      row.text = [saved.moved ? t(/^[AEIOU]/i.test(where) ? 'onb.keys.movedAn' : 'onb.keys.movedA', { where }) : t('onb.keys.added'), note].filter(Boolean).join('. ');
+      if (row === rows[rows.length - 1]) rows.push(blankRow());
+      // Keeping a key redraws what holds the boxes (the guide's step, the chat's card); the rows come back from here.
+      onSaved(saved);
+      focusBox();
+      announce(row.extra ? `${row.text.replace(/\.$/, '')}. ${row.extra}` : row.text);
+    } catch (err) {
+      if (turn !== epoch) return;
+      if (row.key.trim() !== key) return settle(row);
+      row.state = 'bad';
+      row.text = err.message;
+      paintRow(row);
+      announce(row.extra ? `${err.message} ${row.extra}` : err.message);
+    }
+  }
+
+  /** A check whose key was edited meanwhile: back to idle, and the edit checked when it looks whole. */
+  function settle(row) {
+    row.state = 'idle';
+    paintRow(row);
+    if (looksWhole(row.key)) void check(row);
+  }
+
+  /** Whatever the boxes listen with goes with the host they are drawn into. */
+  function listen() {
+    const rowOf = (target) => rows.find((row) => String(row.id) === target.closest?.('[data-key-row]')?.dataset.keyRow);
+    host.addEventListener('paste', (event) => {
+      const target = /** @type {HTMLInputElement} */ (event.target);
+      const row = target.matches?.('[data-key-box]') ? rowOf(target) : null;
+      if (!row) return;
+      onPaste();
+      // A paste is a finished key: checked now, with no button to press.
+      const parts = keysIn(/** @type {ClipboardEvent} */ (event).clipboardData?.getData('text'));
+      if (!parts.length || row.state === 'checking') return;
+      event.preventDefault();
+      // "Key: sk-or-..." is a label and a key: the first part that looks like one, else the first.
+      const keyLike = parts.filter(looksLikeKey);
+      const taken = keyLike[0] || parts[0];
+      target.value = row.key = taken;
+      row.extra = keyLike.length > 1 || (!keyLike.length && parts.length > 1) ? t('onb.keys.onlyFirst') : '';
+      void check(row);
+    });
+    host.addEventListener('input', (event) => {
+      const target = /** @type {HTMLInputElement} */ (event.target);
+      const row = target.matches?.('[data-key-box]') ? rowOf(target) : null;
+      if (!row || row.state === 'ok') return;
+      row.key = target.value;
+      row.extra = '';
+      // Typing again clears the red: it is a new key. Checked after a pause, in case more is coming.
+      if (row.state === 'bad') {
+        row.state = 'idle';
+        row.text = '';
+        paintRow(row);
+      }
+      clearTimeout(row.timer);
+      // Only a key that looks whole is worth a check on a pause; Enter checks anything.
+      if (looksWhole(row.key)) row.timer = setTimeout(() => void check(row), TYPING_PAUSE);
+    });
+    host.addEventListener('keydown', (event) => {
+      const target = /** @type {HTMLInputElement} */ (event.target);
+      if (event.key !== 'Enter' || !target.matches?.('[data-key-box]')) return;
+      const row = rowOf(target);
+      if (!row) return;
+      event.preventDefault();
+      row.key = target.value;
+      void check(row);
+    });
+  }
+
+  return {
+    /** Listen in this element, which holds the list (`[data-key-rows]`) however often it is redrawn. @param {HTMLElement} element */
+    attach(element) {
+      host = element;
+      listen();
+    },
+    paint: paintRows,
+    reset: resetRows,
+    detach() {
+      host = null;
+      resetRows();
+    },
+  };
+}
+
+/**
+ * @param {{ providers: () => Record<string, any>, recommended: () => any,
+ *   addKey: (provider: string, key: string) => Promise<any>, onSaved: (saved: { kind: string, id: string }) => void }} deps
+ */
+export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
+  /** The provider chosen. Null until somebody presses one: then it follows the suggestion. */
+  let picked = null;
+  let at = 0;
+  /** @type {HTMLElement | null} */
+  let host = null;
+  /**
+   * One announcer for the whole step, outside what is redrawn, so a result is heard however the step repaints.
+   * @type {HTMLElement | null}
+   */
+  let live = null;
+
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   /** The person paused the clip: it stays paused until they play it, whichever provider is shown. */
   let paused = false;
   const current = () => picked || providerOrder(recommended())[0];
+
+  /** Said once, politely: the region is emptied first so the same words twice are still heard. */
+  function announce(text) {
+    if (!live) return;
+    const region = live;
+    region.textContent = '';
+    setTimeout(() => {
+      region.textContent = text;
+    }, 60);
+  }
+
+  // The boxes, shared with the chat's key card (Task 5c). A key pasted is the last step of the provider's list.
+  const keys = createKeyRows({
+    provider: current,
+    addKey,
+    onSaved,
+    announce,
+    onPaste: () => {
+      at = GUIDES[current()].steps.length - 1;
+      paintStep();
+    },
+  });
 
   /** The recording of this provider's page, its still frame first; the video has its accessible name and no visible caption. */
   function clipHtml(guide) {
@@ -154,109 +343,6 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
     paintPlay();
   }
 
-  /** The line under a box: what is happening to its key, or what became of it. */
-  function noteHtml(row) {
-    const extra = row.extra ? ` ${escapeHtml(row.extra)}` : '';
-    if (row.state === 'checking') return escapeHtml(t('onb.keys.checking'));
-    if (row.state === 'ok') return `<span aria-hidden="true">✓</span> ${escapeHtml(row.text)}${extra}`;
-    if (row.state === 'bad') return `${escapeHtml(row.text)}${extra}`;
-    return extra.trim();
-  }
-
-  function rowHtml(row, n) {
-    const locked = row.state === 'ok';
-    const mode = locked ? 'data-key-done readonly' : `data-key-box placeholder="${escapeHtml(hintText(GUIDES[current()].hint))}"`;
-    // Never read-only while it checks: a person typing on keeps their keystrokes.
-    const flags = (row.state === 'bad' ? ' aria-invalid="true"' : '') + (row.state === 'checking' ? ' aria-busy="true"' : '');
-    return `<li class="onbk__row is-${row.state}" data-key-row="${row.id}">
-        <label for="onbk-key-${row.id}">${escapeHtml(t('onb.keys.boxLabel', { n }))}</label>
-        <input id="onbk-key-${row.id}" class="onbk__box" type="text" spellcheck="false" autocomplete="off" ${mode} aria-describedby="onbk-note-${row.id} onbk-safe"${flags} />
-        <p class="onbk__note" id="onbk-note-${row.id}">${noteHtml(row)}</p>
-      </li>`;
-  }
-
-  /** Values go in as properties, never into the markup: a key does not belong in the page's HTML. */
-  function paintRows() {
-    const list = host?.querySelector('[data-key-rows]');
-    if (!list) return;
-    list.innerHTML = rows.map((row, i) => rowHtml(row, i + 1)).join('');
-    for (const row of rows) {
-      const input = /** @type {HTMLInputElement | null} */ (list.querySelector(`[data-key-row="${row.id}"] input`));
-      if (input) input.value = row.state === 'ok' ? `…${row.tail}` : row.key;
-    }
-  }
-
-  /** Redraw one row's state around its input, without replacing the input the person is typing in. */
-  function paintRow(row) {
-    const item = host?.querySelector(`[data-key-row="${row.id}"]`);
-    const input = /** @type {HTMLInputElement | null | undefined} */ (item?.querySelector('input'));
-    if (!item || !input) return;
-    item.className = `onbk__row is-${row.state}`;
-    if (row.state === 'bad') input.setAttribute('aria-invalid', 'true');
-    else input.removeAttribute('aria-invalid');
-    if (row.state === 'checking') input.setAttribute('aria-busy', 'true');
-    else input.removeAttribute('aria-busy');
-    const note = item.querySelector('.onbk__note');
-    if (note) note.innerHTML = noteHtml(row);
-  }
-
-  /** Said once, politely: the region is emptied first so the same words twice are still heard. */
-  function announce(text) {
-    if (!live) return;
-    const region = live;
-    region.textContent = '';
-    setTimeout(() => {
-      region.textContent = text;
-    }, 60);
-  }
-
-  const focusBox = () => /** @type {HTMLInputElement | null | undefined} */ (host?.querySelector('[data-key-box]:not([readonly])'))?.focus();
-
-  /** Check one box's key with the server, which also moves it to its own provider by its shape. */
-  async function check(row) {
-    clearTimeout(row.timer);
-    const key = row.key.trim();
-    if (!key || row.state === 'checking' || row.state === 'ok') return;
-    const provider = current();
-    row.state = 'checking';
-    row.text = '';
-    paintRow(row);
-    announce(t('onb.keys.checking'));
-    const turn = epoch;
-    try {
-      const { saved } = await addKey(provider, key);
-      // Another provider chosen, or the step left, or the box changed since: this answer is about
-      // something no longer on screen. A changed box is looked at again as it now stands.
-      if (turn !== epoch) return;
-      if (row.key.trim() !== key) return settle(row);
-      const where = saved.kind === 'service' ? CONNECTOR_BY_ID.get(saved.id)?.name || saved.id : NAMES[saved.id] || saved.id;
-      row.state = 'ok';
-      row.tail = key.slice(-4);
-      row.key = '';
-      const note = uncheckedNote(saved, where);
-      row.text = [saved.moved ? t(/^[AEIOU]/i.test(where) ? 'onb.keys.movedAn' : 'onb.keys.movedA', { where }) : t('onb.keys.added'), note].filter(Boolean).join('. ');
-      if (row === rows[rows.length - 1]) rows.push(blankRow());
-      // Keeping a key redraws the step (its "done" line, the card's count, the model step after it); the rows come back from here.
-      onSaved(saved);
-      focusBox();
-      announce(row.extra ? `${row.text.replace(/\.$/, '')}. ${row.extra}` : row.text);
-    } catch (err) {
-      if (turn !== epoch) return;
-      if (row.key.trim() !== key) return settle(row);
-      row.state = 'bad';
-      row.text = err.message;
-      paintRow(row);
-      announce(row.extra ? `${err.message} ${row.extra}` : err.message);
-    }
-  }
-
-  /** A check whose key was edited meanwhile: back to idle, and the edit checked when it looks whole. */
-  function settle(row) {
-    row.state = 'idle';
-    paintRow(row);
-    if (looksWhole(row.key)) void check(row);
-  }
-
   function paint() {
     if (!host) return;
     const order = providerOrder(recommended());
@@ -295,7 +381,7 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
         <ul class="onbk__keys" data-key-rows></ul>
         <p class="onbk__safe" id="onbk-safe">${escapeHtml(t('onb.2.safety'))}</p>
       </div>`;
-    paintRows();
+    keys.paint();
     paintStep();
     startClip();
   }
@@ -308,7 +394,7 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
       if (card) {
         picked = card.dataset.keyProvider;
         at = 0;
-        resetRows();
+        keys.reset();
         paint();
         return;
       }
@@ -333,49 +419,7 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
         return;
       }
     });
-    const rowOf = (target) => rows.find((row) => String(row.id) === target.closest?.('[data-key-row]')?.dataset.keyRow);
-    host.addEventListener('paste', (event) => {
-      const target = /** @type {HTMLInputElement} */ (event.target);
-      const row = target.matches?.('[data-key-box]') ? rowOf(target) : null;
-      if (!row) return;
-      at = GUIDES[current()].steps.length - 1;
-      paintStep();
-      // A paste is a finished key: checked now, with no button to press.
-      const parts = keysIn(/** @type {ClipboardEvent} */ (event).clipboardData?.getData('text'));
-      if (!parts.length || row.state === 'checking') return;
-      event.preventDefault();
-      // "Key: sk-or-..." is a label and a key: the first part that looks like one, else the first.
-      const keyLike = parts.filter(looksLikeKey);
-      const taken = keyLike[0] || parts[0];
-      target.value = row.key = taken;
-      row.extra = keyLike.length > 1 || (!keyLike.length && parts.length > 1) ? t('onb.keys.onlyFirst') : '';
-      void check(row);
-    });
-    host.addEventListener('input', (event) => {
-      const target = /** @type {HTMLInputElement} */ (event.target);
-      const row = target.matches?.('[data-key-box]') ? rowOf(target) : null;
-      if (!row || row.state === 'ok') return;
-      row.key = target.value;
-      row.extra = '';
-      // Typing again clears the red: it is a new key. Checked after a pause, in case more is coming.
-      if (row.state === 'bad') {
-        row.state = 'idle';
-        row.text = '';
-        paintRow(row);
-      }
-      clearTimeout(row.timer);
-      // Only a key that looks whole is worth a check on a pause; Enter checks anything.
-      if (looksWhole(row.key)) row.timer = setTimeout(() => void check(row), TYPING_PAUSE);
-    });
-    host.addEventListener('keydown', (event) => {
-      const target = /** @type {HTMLInputElement} */ (event.target);
-      if (event.key !== 'Enter' || !target.matches?.('[data-key-box]')) return;
-      const row = rowOf(target);
-      if (!row) return;
-      event.preventDefault();
-      row.key = target.value;
-      void check(row);
-    });
+    keys.attach(host);
   }
 
   return {
@@ -398,7 +442,7 @@ export function createKeyGuide({ providers, recommended, addKey, onSaved }) {
     leave() {
       /** @type {HTMLVideoElement | null | undefined} */ (host?.querySelector('.onbk__video video'))?.pause();
       host = null;
-      resetRows();
+      keys.detach();
     },
   };
 }
