@@ -354,7 +354,7 @@ export async function suggestionFor(status, recommended = null, options = {}) {
  * 2. The deployment's free choices (`free`, `freeSecond`), routed as `pickRoute` routes a suggestion today.
  * 3. Auto, when the account can run it.
  *
- * Only the picks of step 1 leave the failed provider out (the brief's rule sits there): the deployment's second free model
+ * Only the picks of step 1 leave the failed provider out (the task's rule is written for them): the deployment's second free model
  * is what takes over when the first is out (owner, 2026-11-06; on OrcaRouter, hy4-preview has a free allowance of its own,
  * seen LIVE), and Auto is what a free model on OpenRouter whose host failed moves to. Each is free (`freeness`; a Gemini
  * pick by `pickFreeness`), may be chosen for somebody (`mayBeChosenFor`: never CoArena) and runs on the keys this account

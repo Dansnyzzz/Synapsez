@@ -2299,10 +2299,10 @@ function drawTranscript(host, messages, { live = false, open = live } = {}) {
     // A summary is what the model reads in place of the older turns; the
     // person still has those turns, so it is not drawn among them.
     else if (m.role === 'summary') return;
-    // Placed before it is filled, so a step that only read pages can join the
-    // web card the step before it ended on — see `webCard` in render.js.
     // Nothing could answer (Task 5c): the key card, whole only as the conversation's last word, else its first line.
     else if (m.role === 'assistant' && m.needKey) into.append(needKeyCard(m.needKey, !live && m === messages.at(-1)));
+    // Placed before it is filled, so a step that only read pages can join the
+    // web card the step before it ended on — see `webCard` in render.js.
     else if (m.role === 'assistant') {
       const turn = assistantMessage();
       into.append(turn.node);
