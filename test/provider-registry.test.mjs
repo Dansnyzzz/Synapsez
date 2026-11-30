@@ -606,7 +606,8 @@ section('the browser\'s lists follow the table');
   }
   // Each list that named providers one by one now reads the facts; none lists a table provider by hand.
   const handListed = (text) => ids().filter((id) => new RegExp(`[{,]\\s*${id}\\s*:\\s*'`).test(text));
-  for (const file of ['public/js/app.js', 'public/js/customize.js', 'public/js/models.js', 'public/js/onboarding-keys.js', 'public/js/key-shapes.js']) {
+  // The guides live in key-guides.js since Task 5c, which the server reads too; onboarding-keys.js takes them from there.
+  for (const file of ['public/js/app.js', 'public/js/customize.js', 'public/js/models.js', 'public/js/key-guides.js', 'public/js/key-shapes.js']) {
     const text = read(`../${file}`);
     check(`${file} reads the facts, and lists no provider of the table by hand`, /from '\.\/provider-facts\.js'/.test(text) && handListed(text).length === 0, handListed(text).join(', '));
   }

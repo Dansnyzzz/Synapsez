@@ -2231,7 +2231,7 @@ section('the guide says only what is true: the key first, then the model picked 
     // Review B2 (fix round 1): "funded" is "some provider pays"; a paid row is offered only where its own provider's key said it has credit.
     check('  a paid row only where that model\'s own provider\'s key said it has credit, never because some other key did', /const hasCredit = \(id\) => \{\s*const held = status\(\)\[providerOfModel\(id\) \|\| ''\];\s*return !!held\?\.own && \(held\.keys \|\| \[\]\)\.some\(\(k\) => k\.paid === true\);\s*\};/.test(guideSource) && /if \(pick\.kind === 'free' && rec\.paid\?\.id && hasCredit\(rec\.paid\.id\)\) add\(rec\.paid, 'paid'\);/.test(guideSource) && !/funded/.test(guideSource));
     // Review B3: the pick is the main model whatever the administrators numbered it; the others only where their provider is configured; "fallback" only relative to the pick.
-    check('  the pick is labelled the main model (or the paid one), the others listed only where this account can run them, the fallback the one the server falls back to', /const list = \[\{ id: pick\.id, label: pick\.label, role: pick\.kind === 'paid' \? 'paid' : 'first' \}\];/.test(guideSource) && /if \(model\?\.id && runsHere\(model\.id\) && !list\.some\(\(o\) => o\.id === model\.id\)\)/.test(guideSource) && /const runsHere = \(id\) => !!status\(\)\[providerOfModel\(id\) \|\| ''\]\?\.configured;/.test(guideSource) && /const second = \[rec\.free, rec\.freeSecond\]\.find\(\(m\) => m\?\.id && m\.id !== pick\.id && runsHere\(m\.id\)\);/.test(guideSource) && /add\(second, pick\.kind === 'paid' \? 'first' : 'second'\);/.test(guideSource) && /for \(const id of \[rec\.free, rec\.freeSecond\]\) \{[\s\S]{0,200}if \(!route \|\| route === currentId\) continue;/.test(read('../server/recommend.js')));
+    check('  the pick is labelled the main model (or the paid one), the others listed only where this account can run them, the fallback the one the server falls back to', /const list = \[\{ id: pick\.id, label: pick\.label, role: pick\.kind === 'paid' \? 'paid' : 'first' \}\];/.test(guideSource) && /if \(model\?\.id && runsHere\(model\.id\) && !list\.some\(\(o\) => o\.id === model\.id\)\)/.test(guideSource) && /const runsHere = \(id\) => !!status\(\)\[providerOfModel\(id\) \|\| ''\]\?\.configured;/.test(guideSource) && /const second = \[rec\.free, rec\.freeSecond\]\.find\(\(m\) => m\?\.id && m\.id !== pick\.id && runsHere\(m\.id\)\);/.test(guideSource) && /add\(second, pick\.kind === 'paid' \? 'first' : 'second'\);/.test(guideSource) && /for \(const choice of \[rec\.free, rec\.freeSecond\]\) \{[\s\S]{0,200}const id = await pickRoute\(choice, 'free', reach, new Set\(\)\);/.test(read('../server/recommend.js')));
     // Review B4: no runnable pick, so "add a key first", and no model claimed as picked or in use; a kept key's own models still listed.
     // Fix round 2, item 2: "One is picked for your keys" only where one is. With none and a kept key's own list
     // (CoArena alone), the person chooses one themselves, told that nothing is chosen for them with these keys;
@@ -2867,14 +2867,77 @@ section('keys: recognised wherever pasted, checked with their provider, one Open
   check('  nothing known yet gets the benefit of the doubt', (await rec.suggestionFor(held({ orcarouter: [{ paid: null, freeTier: null }] })))?.id === 'orcarouter/lab/free-only-here-free');
   check('  neither choice runnable: no suggestion', (await rec.suggestionFor(held({ google: [{ paid: null }] }))) === null);
 
-  // The guide's second free model is the one a turn moves to when the first stops answering (owner, 2026-11-06).
-  const pair = { free: 'orcarouter/lab/free-only-here-free', freeSecond: 'openrouter/nvidia/nemotron:free' };
-  const bothHeld = held({ orcarouter: [{ paid: null, freeTier: null }], openrouter: [{ paid: false }] });
-  check('when the first free model fails, the turn moves to the second', (await rec.freeFallbackFor(bothHeld, pair.free, pair)) === pair.freeSecond);
-  check('  when it was on the second, to the first', (await rec.freeFallbackFor(bothHeld, pair.freeSecond, pair)) === pair.free);
-  check('  on anything else, the first choice', (await rec.freeFallbackFor(bothHeld, 'openrouter/lab/other:free', pair)) === pair.free);
-  check('  with no key for the other one, nothing to move to', (await rec.freeFallbackFor(held({ orcarouter: [{ paid: null, freeTier: null }] }), pair.free, pair)) === null);
-  check('  with no second named, nothing to move to', (await rec.freeFallbackFor(bothHeld, pair.free, { free: pair.free })) === null);
+  // A model that cannot run gives way to the administrators' free suggestion the account can run (Task 5c, owner 2026-11-30):
+  // one function chooses, and the agent loop asks it. Each provider's free pick first, own keys first, in route order; then
+  // the deployment's free choices; then Auto. Free only, never CoArena, never in incognito.
+  {
+    await store.upsertModels([row('runcrate/lab/rc-free', 'RC Free', true), row('coarena/lab/co-free', 'Co Free', true)]);
+    const picks = {
+      orcarouter: { free: 'orcarouter/lab/free-only-here-free', paid: null },
+      openrouter: { free: 'openrouter/nvidia/nemotron:free', paid: null },
+      runcrate: { free: 'runcrate/lab/rc-free', paid: null },
+      google: { free: 'google/gemini-flash-latest', paid: null },
+    };
+    const deployment = { free: 'openrouter/deepseek/deepseek-v4.1-flash:free', freeSecond: null, paid: null, byProvider: picks };
+    const both = held({ orcarouter: [{ paid: null, freeTier: null }], openrouter: [{ paid: false }] });
+    const ids = async (status, about, recommended = deployment) => (typeof rec.fallbackFor === 'function' ? (await rec.fallbackFor(status, about, recommended)).map((c) => c.id) : ['(no fallbackFor)']);
+    check('freeFallbackFor is gone: one function chooses the fallback', typeof rec.fallbackFor === 'function' && !('freeFallbackFor' in rec));
+    const noKey = await ids(both, { failed: 'anthropic/claude-opus-5', reason: 'no_key' });
+    check(
+      'no_key: each provider\'s free pick in route order, then the deployment\'s free choice as pickRoute routes it, then Auto',
+      JSON.stringify(noKey) === JSON.stringify(['orcarouter/lab/free-only-here-free', 'openrouter/nvidia/nemotron:free', 'orcarouter/deepseek/deepseek-v4.1-flash-free', 'auto']),
+      JSON.stringify(noKey),
+    );
+    const own = await ids({ ...both, orcarouter: { configured: true, own: false, shared: true, keys: [] } }, { failed: 'anthropic/claude-opus-5', reason: 'no_key' });
+    check('  own keys before a shared one', own[0] === 'openrouter/nvidia/nemotron:free' && own[1] === 'orcarouter/lab/free-only-here-free', JSON.stringify(own));
+    for (const reason of ['out', 'down', 'no_key']) {
+      const left = await ids(both, { failed: 'orcarouter/lab/free-only-here-free', reason });
+      check(`  ${reason}: the failed provider is left out, every candidate of it`, JSON.stringify(left) === JSON.stringify(['openrouter/nvidia/nemotron:free', 'openrouter/deepseek/deepseek-v4.1-flash:free', 'auto']), JSON.stringify(left));
+    }
+    const credit = await ids(both, { failed: 'orcarouter/anthropic/claude-best', reason: 'no_credit' });
+    check('  no_credit: the same provider\'s free pick is allowed, and comes first', credit[0] === 'orcarouter/lab/free-only-here-free' && credit.includes('openrouter/nvidia/nemotron:free'), JSON.stringify(credit));
+    const autoGone = await ids(both, { failed: 'openrouter/anthropic/claude-best', reason: 'down' });
+    check('  Auto is OpenRouter\'s: left out with it', !autoGone.includes('auto') && !autoGone.some((id) => id.startsWith('openrouter/')), JSON.stringify(autoGone));
+    check('  the failed model itself never, even for no_credit', !(await ids(both, { failed: 'orcarouter/lab/free-only-here-free', reason: 'no_credit' })).includes('orcarouter/lab/free-only-here-free'));
+    const misfiled = { ...deployment, free: 'openrouter/anthropic/claude-best', byProvider: { ...picks, openrouter: { free: 'openrouter/anthropic/claude-best', paid: null } } };
+    const freeOnly = await ids(both, { failed: 'anthropic/claude-opus-5', reason: 'no_key' }, misfiled);
+    const prices = await Promise.all(freeOnly.filter((id) => id !== 'auto').map((id) => store.getSharedModel(id)));
+    check('free only: a pick or a choice that is not free is passed over, and nothing returned is priced', !freeOnly.includes('openrouter/anthropic/claude-best') && prices.every((m) => m?.is_free === true), JSON.stringify(freeOnly));
+    const withCoarena = held({ coarena: [{ paid: null }], openrouter: [{ paid: false }] });
+    const coarena = await ids(withCoarena, { failed: 'anthropic/claude-opus-5', reason: 'no_key' }, { ...deployment, free: 'coarena/lab/co-free', byProvider: { ...picks, coarena: { free: 'coarena/lab/co-free', paid: null } } });
+    check('CoArena never, whatever is stored or held', !coarena.some((id) => id.startsWith('coarena/')) && (await ids(held({ coarena: [{ paid: null }] }), { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).length === 0, JSON.stringify(coarena));
+    check('incognito never', (await ids(both, { failed: 'anthropic/claude-opus-5', reason: 'no_key', incognito: true })).length === 0);
+    const google = held({ orcarouter: [{ paid: null, freeTier: null }], openrouter: [{ paid: false }], google: [{ paid: null }], runcrate: [{ paid: null }] });
+    const all = await ids(google, { failed: 'anthropic/claude-opus-5', reason: 'no_key' });
+    check('  a Gemini key\'s free pick is a candidate (free is every Gemini model but Pro), in its place after the routers', all.indexOf('google/gemini-flash-latest') > all.indexOf('openrouter/nvidia/nemotron:free') && all.indexOf('google/gemini-flash-latest') < all.indexOf('runcrate/lab/rc-free'), JSON.stringify(all));
+    const pro = await ids(google, { failed: 'anthropic/claude-opus-5', reason: 'no_key' }, { ...deployment, byProvider: { ...picks, google: { free: 'google/gemini-pro-latest', paid: null } } });
+    check('  a Pro one is not free, and is passed over', !pro.includes('google/gemini-pro-latest'), JSON.stringify(pro));
+    const googleData = await ids(google, { failed: 'anthropic/claude-opus-5', reason: 'no_key', googleData: true });
+    check('the Google-data rule: a conversation holding Google data falls back only to providers that may receive it', googleData.length > 0 && googleData.every((id) => id === 'auto' || id.startsWith('openrouter/')), JSON.stringify(googleData));
+    const followed = await ids(both, { failed: 'anthropic/claude-opus-5', reason: 'no_key', follow: 'openrouter' });
+    check('the provider of a key just kept on the key card is followed: its pick first', followed[0] === 'openrouter/nvidia/nemotron:free', JSON.stringify(followed));
+    const second = await ids(both, { failed: 'openrouter/nvidia/nemotron:free', reason: 'down', tried: ['anthropic/claude-opus-5'], avoid: ['orcarouter'] });
+    check('a second move leaves out what was tried and the providers that did not answer this turn', JSON.stringify(second) === '[]', JSON.stringify(second));
+    const labelled = typeof rec.fallbackFor === 'function' ? (await rec.fallbackFor(google, { failed: 'anthropic/claude-opus-5', reason: 'no_key' }, deployment)) : [];
+    check('  each candidate comes with the label the notice names it by', labelled.find((c) => c.id === 'openrouter/nvidia/nemotron:free')?.label === 'Nemotron (free)' && labelled.find((c) => c.id === 'google/gemini-flash-latest')?.label && labelled.find((c) => c.id === 'auto')?.label === 'Auto', JSON.stringify(labelled.slice(0, 3)));
+    check('nothing to run: no candidates', (await ids({}, { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).length === 0);
+  }
+  // The provider the chat's key card offers (Task 5c): one rule, in the module the guide's order lives in, which the server reads too.
+  {
+    const guides = await import('../public/js/key-guides.js').catch(() => ({}));
+    const keysModule = await import('../public/js/onboarding-keys.js');
+    const registry = await import('../server/providers/registry.js');
+    const onlyWhenPicked = (id) => !!registry.providerEntry(id)?.onlyWhenPicked;
+    const offer = (about) => (typeof guides.keyToOffer === 'function' ? guides.keyToOffer({ mayOffer: (id) => !onlyWhenPicked(id), ...about }) : '(no keyToOffer)');
+    const sources = ['onboarding-keys.js', 'onboarding.js', 'app.js', 'key-guides.js'].map((f) => [f, fs.existsSync(new URL(`../public/js/${f}`, import.meta.url)) ? fs.readFileSync(new URL(`../public/js/${f}`, import.meta.url), 'utf8') : '']);
+    const defining = sources.filter(([, s]) => /function providerOrder\(|const providerOrder =/.test(s)).map(([f]) => f);
+    check('the guide\'s order is one rule, in key-guides.js, which the guide and the server both import', JSON.stringify(defining) === '["key-guides.js"]' && keysModule.providerOrder === guides.providerOrder && keysModule.GUIDES === guides.GUIDES && /from '\.\.\/public\/js\/key-guides\.js'/.test(fs.readFileSync(new URL('../server/recommend.js', import.meta.url), 'utf8')), defining.join());
+    check('the first in the guide\'s order whose key the account does not hold', offer({ recommended: { free: { id: 'auto' } }, held: [], failed: 'anthropic' }) === 'openrouter' && offer({ recommended: { free: { id: 'auto' } }, held: ['openrouter'], failed: 'anthropic' }) === 'orcarouter' && offer({ recommended: { free: { id: 'google/gemini-x' } }, held: [], failed: 'anthropic' }) === 'google');
+    check('  never the failed one', offer({ recommended: { free: { id: 'auto' } }, held: [], failed: 'openrouter' }) === 'orcarouter');
+    check('  never CoArena, and only a provider with a key guide: none left is none', offer({ recommended: { free: { id: 'auto' } }, held: ['openrouter', 'orcarouter', 'google', 'runcrate'], failed: 'anthropic' }) === null && offer({ recommended: { free: { id: 'anthropic/x' } }, held: [], failed: 'openai' }) === 'openrouter');
+    const said = typeof rec.keyToOfferFor === 'function' ? await rec.keyToOfferFor(held({ openrouter: [{ paid: false }] }), 'anthropic/claude-opus-5') : '(no keyToOfferFor)';
+    check('  the server asks the same rule, with the suggestion as the guide gets it', said === 'orcarouter', String(said));
+  }
 
   await rec.setRecommended({ free: 'auto', paid: 'orcarouter/anthropic/claude-best' });
   const payingBoth = held({ openrouter: [{ paid: true }], orcarouter: [{ paid: true }] });

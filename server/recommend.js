@@ -2,6 +2,8 @@ import { getStore } from './store/index.js';
 import { CATALOG } from './providers/catalog.js';
 import { ROUTERS, routesOf } from './modelRoutes.js';
 import { providerEntry, mayBeChosenFor, offeredKeyProviders } from './providers/registry.js';
+import { mayReceiveGoogleData } from './googleData.js';
+import { keyToOffer } from '../public/js/key-guides.js';
 
 /** Auto's id (autoPick.js), said here too: settings.js reads this module, and autoPick reads settings. */
 const AUTO_ID = 'auto';
@@ -341,27 +343,71 @@ export async function suggestionFor(status, recommended = null, options = {}) {
 }
 
 /**
- * The free model to fall back on when `currentId` has run out or stopped answering:
- * the first of the administrators' two this account's keys can run and that is not
- * the one that just failed (owner, 2026-11-06). Null when neither qualifies, and then
- * it is Auto's turn. Only ever a free one: a free model running out must not start
- * billing anybody.
+ * The models a turn whose model cannot run gives way to, best first (Task 5c, owner 2026-11-30, "Tự đổi sang gợi ý"):
+ * the administrators' suggestion the account can run, for that turn only. The one rule the agent loop asks; nothing else
+ * works it out again.
+ *
+ * 1. Each provider's free pick (`byProvider.<id>.free`), for the providers this account can reach: its own keys first,
+ *    then the rest, each in route order. The key just kept on the chat's key card is followed: its provider first.
+ * 2. The deployment's free choices (`free`, `freeSecond`), routed as `pickRoute` routes a suggestion.
+ * 3. Auto, when the account can run it.
+ *
+ * Each is free (`freeness`; a Gemini pick by `pickFreeness`), may be chosen for somebody (`mayBeChosenFor`: never CoArena)
+ * and runs on the keys this account may use (`providerStatus`). Never the model that failed, nor one already tried this
+ * turn. The failed provider is left out, and so is any that did not answer this turn (`avoid`), unless the reason is
+ * credit: a key without credit still runs its provider's free models. A conversation holding Google data gives way only to
+ * a provider that may receive it (googleData.js). An incognito one never gives way (PRV-022).
  *
  * @param {Record<string, any>} status  providerStatus(userId)
- * @param {string} currentId
+ * @param {{ failed?: string | null, reason?: 'no_key' | 'no_credit' | 'out' | 'down' | null, follow?: string | null, incognito?: boolean, googleData?: boolean, tried?: string[], avoid?: string[] }} [about]
+ * @param {any} [recommended]  the administrators' choices, when the caller has them already
+ * @returns {Promise<{ id: string, label: string }[]>}
+ */
+export async function fallbackFor(status, { failed = null, reason = null, follow = null, incognito = false, googleData = false, tried = [], avoid = [] } = {}, recommended = null) {
+  if (incognito) return [];
+  const rec = { freeSecond: null, byProvider: {}, ...(recommended || (await getRecommended())) };
+  const away = new Set(avoid);
+  if (failed && reason !== 'no_credit') away.add(providerOf(failed));
+  const reach = Object.fromEntries(Object.entries(status || {}).filter(([id]) => !away.has(id)));
+  const skip = new Set([failed, ...tried].filter(Boolean));
+  const allowed = (id) => mayBeChosenFor(id) && runnable(id, reach) && (!googleData || mayReceiveGoogleData(providerOf(id)));
+  /** @type {{ id: string, label: string }[]} */
+  const out = [];
+  const add = (id, label) => {
+    if (!skip.has(id) && !out.some((one) => one.id === id)) out.push({ id, label });
+  };
+  const inOrder = [...new Set([...routerOrder('free'), ...PICK_PROVIDERS])].filter((id) => PICK_PROVIDERS.includes(id) && reach[id]?.configured);
+  const followed = follow && reach[follow]?.own && inOrder.includes(follow) ? [follow] : [];
+  for (const provider of new Set([...followed, ...inOrder.filter((id) => reach[id].own), ...inOrder])) {
+    const id = rec.byProvider?.[provider]?.free;
+    if (!id || providerOf(id) !== provider || !allowed(id) || !routeWorks(provider, 'free', reach)) continue;
+    const about = await pickFreeness(provider, id);
+    if (about.known && about.free) add(id, about.label);
+  }
+  for (const choice of [rec.free, rec.freeSecond]) {
+    if (!choice) continue;
+    const id = await pickRoute(choice, 'free', reach, new Set());
+    if (!id || !allowed(id)) continue;
+    // Free when an administrator chose it, and prices change: looked at again here.
+    const about = await freeness(id);
+    if (about.known && about.free) add(id, about.label);
+  }
+  if (allowed(AUTO_ID)) add(AUTO_ID, 'Auto');
+  return out;
+}
+
+/**
+ * The provider whose key the chat's key card offers when nothing can answer (Task 5c): the guide's own rule
+ * (public/js/key-guides.js `keyToOffer`), on the suggestion as the guide is given it.
+ *
+ * @param {Record<string, any>} status  providerStatus(userId)
+ * @param {string | null} failed  the model that could not run
  * @returns {Promise<string | null>}
  */
-export async function freeFallbackFor(status, currentId, recommended = null) {
-  const rec = { freeSecond: null, ...(recommended || (await getRecommended())) };
-  for (const id of [rec.free, rec.freeSecond]) {
-    if (!id) continue;
-    const route = await pickRoute(id, 'free', status, new Set());
-    if (!route || route === currentId) continue;
-    // Free when an administrator chose it, and prices change: looked at again here.
-    const about = await freeness(route);
-    if (about.known && about.free) return route;
-  }
-  return null;
+export async function keyToOfferFor(status, failed) {
+  const recommended = await recommendedWithLabels(status).catch(() => null);
+  const held = Object.keys(status || {}).filter((id) => status[id]?.own);
+  return keyToOffer({ recommended, held, failed: failed ? providerOf(failed) : null, mayOffer: (id) => !providerEntry(id)?.onlyWhenPicked });
 }
 
 /**

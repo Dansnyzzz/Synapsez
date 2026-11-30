@@ -13,6 +13,8 @@
 // goes there with the account's default model (the owner, 2026-11-25: "Everything, with a notice").
 // `limitsNote` is the locale key of the provider's own published limits for its free models, which the
 // guide's model step shows for a free pick on it (the docs' key page states the same figures), or null.
+// `freeModels`: a key of it gives free models, as its line in Settings and the guide says (`providers.about.*`, `onb.keys.about.*`);
+// the chat's key card says "free" of it only then (key-guides.js).
 export const PROVIDER_FACTS = [
   {
     id: 'openrouter',
@@ -24,6 +26,7 @@ export const PROVIDER_FACTS = [
     site: 'openrouter.ai',
     note: 'keys.oneAccountOneKey',
     limitsNote: 'onb.3.limits',
+    freeModels: true,
     guide: { clip: 'keys/openrouter', page: 'openrouter.ai/settings/keys', width: 1472, height: 920, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
@@ -37,6 +40,7 @@ export const PROVIDER_FACTS = [
     site: 'orcarouter.ai',
     note: 'keys.oneWorkspace',
     limitsNote: null,
+    freeModels: true,
     guide: { clip: 'keys/orcarouter', page: 'www.orcarouter.ai/console', width: 1472, height: 920, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
@@ -51,6 +55,7 @@ export const PROVIDER_FACTS = [
     // Past the week's free allowance its free models bill an account with credit or a card.
     note: 'keys.runcrateBills',
     limitsNote: null,
+    freeModels: true,
     guide: { clip: 'keys/runcrate', page: 'runcrate.ai/dashboard', width: 1472, height: 920, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
   },
   {
@@ -64,6 +69,7 @@ export const PROVIDER_FACTS = [
     site: 'coarena.ai',
     note: null,
     limitsNote: null,
+    freeModels: true,
     // Its terms, read 2026-11-23: it stores every prompt and reply, may license them on, and "You cannot withdraw what you send."
     pickNote: 'models.pickNote.coarena',
     guide: { clip: 'keys/coarena', page: 'coarena.ai/account/api', width: 1472, height: 920, steps: ['open', 'signin', 'create', 'copy', 'paste'] },

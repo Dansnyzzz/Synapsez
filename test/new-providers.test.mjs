@@ -1023,7 +1023,7 @@ section('Settings offers them, and an administrator\'s suggestion may land on Ru
   const { PROVIDERS, OFFERED_KEY_PROVIDERS, keyProviderMeta } = await import('../server/providers/catalog.js');
   check('each is a provider with its name, hint and keys page', NEW.every((id) => same(PROVIDERS[id], { label: LABEL[id], keyHint: entry(id)?.keyHint, console: entry(id)?.console })), JSON.stringify(NEW.map((id) => PROVIDERS[id])));
   check('  offered in Settings to an account that holds no key', NEW.every((id) => OFFERED_KEY_PROVIDERS.includes(id)) && same(Object.keys(keyProviderMeta({})), ['google', 'openrouter', 'orcarouter', ...NEW]), Object.keys(keyProviderMeta({})).join());
-  const { setRecommended, suggestionFor, freeFallbackFor } = await import('../server/recommend.js');
+  const { setRecommended, suggestionFor, fallbackFor } = await import('../server/recommend.js');
   // The owner, 2026-11-23: CoArena only when a person picks it (test/provider-surfaces holds every chooser to it).
   const COARENA_ONE = 'coarena/gpt-6-luna';
   const FIRST = 'runcrate/GLM-5.3-Flash';
@@ -1035,7 +1035,11 @@ section('Settings offers them, and an administrator\'s suggestion may land on Ru
   check('  an account with a CoArena key alone is suggested nothing', (await suggestionFor(await providerStatus(await newUser({ coarena: KEYS.coarena })))) === null);
   const withRuncrate = await suggestionFor(await providerStatus(await newUser({ runcrate: KEYS.runcrate })));
   check('  one with a Runcrate key, Runcrate\'s first choice', withRuncrate?.id === FIRST && withRuncrate?.kind === 'free', JSON.stringify(withRuncrate));
-  check('  and the second is the free fallback when the first stops answering', (await freeFallbackFor(await providerStatus(await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate })), FIRST)) === SECOND);
+  // Task 5c: a model that cannot run gives way to Runcrate's free choices where the account holds its key, never to CoArena's.
+  const both = await providerStatus(await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate }));
+  const givesWay = (await fallbackFor(both, { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).map((c) => c.id);
+  check('  and both are what a model that cannot run gives way to, CoArena never', same(givesWay, [FIRST, SECOND]), JSON.stringify(givesWay));
+  check('  out of requests on Runcrate, its provider is left out: nothing, rather than CoArena', (await fallbackFor(both, { failed: FIRST, reason: 'out' })).length === 0);
   const refusedPaid = await setRecommended({ free: 'runcrate/DeepSeek-V4.1' }).then(() => 'set', (err) => err.message);
   check('  while a model its list prices is never a free suggestion', refusedPaid === 'The free suggestion has to be a free model.', refusedPaid);
   await setRecommended({ free: 'auto' });

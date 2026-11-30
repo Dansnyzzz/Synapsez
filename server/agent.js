@@ -28,7 +28,7 @@ import { mcpTools } from './mcp/registry.js';
 import { isFreeEntry, addCost, costSaid } from './providers/catalog.js';
 import { loadForTranscript, pdfTextsOf, toParts } from './attachments.js';
 import { projectPrompt } from './projects.js';
-import { freeFallbackFor } from './recommend.js';
+import { fallbackFor } from './recommend.js';
 import { compact, shouldCompact, measure, activeTranscript, transcriptTokens, viewToSend, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS, foldSaid } from './compact.js';
 import { promptParts, contextBreakdown, fixedPart } from './contextParts.js';
 import { log, annotate, currentTrace, withTrace } from './util/trace.js';
@@ -3022,7 +3022,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         (err?.upstream || err?.code === 'rate_limited') && movedThisTurn < 2 && !assistant.text && isLibraryModel(entry) && !isAuto(entry.id) &&
         isFreeEntry(entry) && !chat?.incognito
       ) {
-        const second = movedThisTurn === 0 ? await freeFallbackFor(await providerStatus(userId), entry.id).catch(() => null) : null;
+        const second = movedThisTurn === 0 ? ((await fallbackFor(await providerStatus(userId), { failed: entry.id, reason: 'down' }).catch(() => []))[0]?.id ?? null) : null;
         const auto = second && !isAuto(second) ? await resolveModelId(second) : await pickAutoModel(userId);
         if (auto && auto.id !== entry.id && isFreeEntry(auto)) {
           movedThisTurn += 1;

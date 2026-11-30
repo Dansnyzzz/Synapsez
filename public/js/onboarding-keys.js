@@ -4,7 +4,7 @@ import { looksLikeKey, looksWhole } from './key-shapes.js';
 import { hintText } from './key-hint.js';
 import { uncheckedNote } from './key-saved.js';
 import { CONNECTOR_BY_ID } from './connector-catalog.js';
-import { PROVIDER_FACTS } from './provider-facts.js';
+import { GUIDES, NAMES, providerOfModel, providerOrder } from './key-guides.js';
 import { openClip, FULL_ICON } from './gallery.js';
 
 const PLAY_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M6 4.5v11l9-5.5z" fill="currentColor"/></svg>';
@@ -30,41 +30,15 @@ const PAUSE_ICON = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden=
  * matches. One file serves both languages.
  *
  * @typedef {{ id: number, key: string, state: 'idle' | 'checking' | 'ok' | 'bad', tail: string, text: string, extra: string, timer: ReturnType<typeof setTimeout> | null }} KeyRow
- * @typedef {{ id: string, url: string, hint: string, clip: string | null, format: 'mp4' | 'webm', width: number, height: number, steps: string[] }} ProviderGuide
  */
 
-// Each provider's guide and name. The OpenAI-compatible ones are their facts
-// (provider-facts.js), which the server's provider table reads too; Google is its own.
-// `clip` is null for a provider whose recording is not made yet: its card shows no clip.
-// `format` is the one file it has: the MP4 recorded on 2026-11-30 (scripts/record-keys.mjs), except
-// Google's, whose sign-in refuses a window a script drives, so its WebM from 2026-11-23 stays.
-/** @type {Record<string, ProviderGuide>} */
-export const GUIDES = {
-  ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, { id: fact.id, url: fact.guide.page, hint: fact.keyHint, clip: fact.guide.clip, format: 'mp4', width: fact.guide.width, height: fact.guide.height, steps: [...fact.guide.steps] }])),
-  google: { id: 'google', url: 'aistudio.google.com/apikey', hint: 'AIza… or AQ.…', clip: 'keys/google', format: 'webm', width: 1280, height: 656, steps: ['open', 'signin', 'create', 'copy', 'paste'] },
-};
+// The guides, the order they are offered in and their names: in key-guides.js, which the server reads too (Task 5c).
+export { GUIDES, NAMES, providerOfModel, providerOrder };
 /** How long a typed key may sit before it is checked: long enough to type a few more characters. */
 const TYPING_PAUSE = 900;
-// The three it offered first, then any other in the table's order.
-const ORDER = [...new Set(['openrouter', 'orcarouter', 'google', ...PROVIDER_FACTS.map((fact) => fact.id)])];
-export const NAMES = { ...Object.fromEntries(PROVIDER_FACTS.map((fact) => [fact.id, fact.label])), google: 'Google Gemini' };
 
 /** Every key in what was pasted: one a line, or separated by spaces or commas. */
 export const keysIn = (text) => [...new Set(String(text || '').split(/[\s,;]+/).map((key) => key.trim()).filter(Boolean))];
-
-/** Which provider the top free suggestion runs on. Auto is OpenRouter's router. */
-export function providerOfModel(id) {
-  if (!id) return null;
-  if (id === 'auto') return 'openrouter';
-  const provider = String(id).split('/')[0];
-  return Object.hasOwn(GUIDES, provider) ? provider : null;
-}
-
-/** The providers in the order offered: the suggested one first. */
-export function providerOrder(recommended) {
-  const first = providerOfModel(recommended?.free?.id) || 'openrouter';
-  return [first, ...ORDER.filter((id) => id !== first)];
-}
 
 // The docs' page of every provider, each with its steps, in the interface's language.
 const OTHERS = () => `/docs/keys/index.html${currentLanguage() === 'en' ? '#en' : ''}`;

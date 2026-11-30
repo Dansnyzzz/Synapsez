@@ -988,7 +988,9 @@ section('CoArena is used only when a person picks it: one check for every choose
   check('  and the picker marks none of it as suggested', marks.free === null && marks.paid === null && marks.freeSecond?.id === FLASH, JSON.stringify(marks));
 
   // 4. The free fallback when a model stops answering.
-  check('the free fallback: never CoArena, whatever was chosen first', (await recommend.freeFallbackFor(await status(both), 'openrouter/lab/model:free')) === FLASH && (await recommend.freeFallbackFor(await status(only), FLASH)) === null);
+  // Task 5c: one function chooses what a model that cannot run gives way to.
+  const gaveWay = (await recommend.fallbackFor(await status(both), { failed: 'openrouter/lab/model:free', reason: 'no_key' })).map((c) => c.id);
+  check('the fallback: never CoArena, whatever was chosen first', same(gaveWay, [FLASH]) && (await recommend.fallbackFor(await status(only), { failed: FLASH, reason: 'no_credit' })).length === 0, JSON.stringify(gaveWay));
 
   // 5. The default model of somebody who has chosen none.
   await store.setSetting('recommended_models', { free: 'auto', freeSecond: null, paid: null, version: 'after' });
