@@ -1423,14 +1423,17 @@ spent does not stop it. The administrators see the deployment's OpenRouter balan
 - **The guide (the account menu's "Quick start", 1.36.0): the key, then the model picked for it.** Step 1 opens
   on the provider the administrators' suggestion runs on, with a "Suggested" tag beside its name, its numbered
   steps, its recording where one is made, the box that checks a key as it is pasted, and "Other providers →" to `/docs/keys/index.html`.
-  Getting the key is the button to press until one checks out; then Continue is. Step 2 opens with the model
-  suggested for the account's keys already chosen (`recommend.js` `suggestionFor`: the administrators' own
-  free and paid choices, a paid one only through a provider whose key says it has credit, never CoArena), the
-  facts of the provider it runs on, and the one-model line; the pick is taken only on Continue. A CoArena key
-  kept on step 1 lists CoArena's free models to pick by hand, with what CoArena keeps. Steps 3 to 7 (what
-  Ephapse does, the cloud computer, the levels, Automations and Bot, a first task) are a sentence each, a clip
-  and "Read more →" to their docs page. No Skip and no Escape on steps 1 and 2; Continue needs no key, and step
-  1 says what happens without one (the deployment's shared key, or nothing).
+  Getting the key is the button to press until one checks out; then Continue is. Step 2 follows the key just
+  kept in step 1 (`recommend.js` `suggestionFor`, the rule below under "The models suggested to everyone": that
+  provider's pick, else the deployment's choices; never CoArena) and opens on that pick only for an account that
+  has not chosen a model; one that has opens on its own model, with the pick marked "Suggested" one press away.
+  Then the facts of the provider the chosen model runs on, and the one-model line; the pick is taken only on
+  Continue. With nothing picked it says so: "Add a key first", or, with only a CoArena key kept, CoArena's free
+  models to choose from yourself, with what CoArena keeps. The tabs past step 2 stay shut until step 2 has been
+  passed with Continue once (remembered on the account, `prefs.guidePassed`). Steps 3 to 7 (what Ephapse does,
+  the cloud computer, the levels, Automations and Bot, a first task) are a sentence each, a clip and "Read
+  more →" to their docs page. No Skip and no Escape on steps 1 and 2; Continue needs no key, and step 1 says
+  what happens without one (free models on the deployment's shared key where one is suggested, or nothing).
 - **Checked with its provider** before it is kept (`KEY_CHECKS=off` skips it): a refused key is said to be
   refused now, not on the first message; an outage never refuses one.
 - **One OpenRouter account, one key.** OpenRouter's `GET /api/v1/key` says whose key it is
@@ -1450,6 +1453,18 @@ through the paid model's provider is suggested the paid one; everyone else the f
 the account's keys can run. An account that never chose a model uses the suggestion at once (`getPrefs`);
 one that did sees it above the provider cards with **Use this model**. The model picker marks both and
 shows them first.
+
+**And a pick for each provider** (owner, 2026-11-30). In the same place, OpenRouter, OrcaRouter, Google Gemini and
+Runcrate each get a free pick and, except Google, whose keys never say whether they have credit, an optional paid
+pick, each chosen from that provider's own models (`PUT /api/admin/recommended/providers/:provider`, for
+administrators with the "models" permission; kept in the same `recommended_models` setting). The server refuses
+another provider's model, a paid model as the free pick and the other way round, and CoArena: CoArena is never one.
+Someone whose key is that provider's (the key just kept, else the first of their own keys in route order) gets its
+paid pick where the key says it has credit, else its free pick; a provider with no pick is served by the
+deployment's choices above, through the account's own keys first. That one rule gives the guide's step 2, the
+suggestion above the provider cards with what its **Use this model** applies, and the model of an account that never
+chose one. Saving a provider's pick does not announce a change to everyone: the notice shows the deployment's
+choices, which it leaves as they were.
 
 The key itself never comes back out. What the screen shows is a position, the last four characters
 and a date, which is enough to tell one key from another and not enough to use one.

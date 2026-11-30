@@ -3004,6 +3004,20 @@ section('the administrators\' pick for each provider: what the guide picks and w
   const appSource = fs.readFileSync(new URL('../server/app.js', import.meta.url), 'utf8');
   check('  and a key kept is followed: the intake answers with the pick for that key\'s provider, and whether it is not what the account would run', /const followed = saved\.kind === 'provider' \? saved\.id : null;/.test(appSource) && /suggestionFor\(providers, null, \{ follow: followed \}\)/.test(appSource) && /differs: !!followed && suggestion\.id !== plain\?\.id/.test(appSource));
   check('the route is the administrators\': it checks the "models" permission, and says why it refuses', /admin\.put\(\s*'\/recommended\/providers\/:provider',\s*requirePermission\('models'\),/.test(appSource) && /await setProviderPick\(String\(req\.params\.provider\), \{ free: req\.body\?\.free \?\? null, paid: req\.body\?\.paid \?\? null \}\)/.test(appSource));
+  // Fix round 2, item 6: the README says what the code does, for the picks and for the guide that uses them.
+  {
+    const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+    const said = {
+      route: readme.includes('`PUT /api/admin/recommended/providers/:provider`'),
+      providers: /OpenRouter, OrcaRouter, Google Gemini and Runcrate each get a free pick/.test(readme) && /Google, whose keys never say whether they have credit/.test(readme),
+      never: /CoArena is never one/.test(readme),
+      followed: /the key just kept, else the first of their own keys in route order/.test(readme),
+      notice: /Saving a provider's pick does not announce a change to everyone/.test(readme),
+      guideOpens: /opens on that pick only for an account that has not chosen a model/.test(readme),
+      tabs: /The tabs past step 2 stay shut until step 2 has been passed with Continue once/.test(readme) && /`prefs\.guidePassed`/.test(readme),
+    };
+    check('the README says it: the per-provider picks, their route, CoArena never one, which key is followed, no notice; the guide\'s step 2 and its tabs', Object.values(said).every(Boolean), JSON.stringify(said));
+  }
   if (hadKey === undefined) delete process.env.ENCRYPTION_KEY;
 }
 
