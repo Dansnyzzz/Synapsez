@@ -286,10 +286,12 @@ const ownOrder = (status, kind) => [...new Set([...routerOrder(kind), ...PICK_PR
  * Never CoArena (`mayBeChosenFor`), whichever key is followed.
  *
  * @param {Record<string, any>} status  providerStatus(userId)
- * @param {{ follow?: string | null }} [options]  the provider of the key just kept, if one was
+ * @param {any} [recommended]  the administrators' choices, when the caller has them already
+ * @param {{ follow?: string | null }} [options]  `follow`: the provider of the key just kept, if one was
  * @returns {Promise<{ id: string, kind: 'free' | 'paid', label: string, funded: boolean } | null>}
  */
-export async function suggestionFor(status, recommended = null, { follow = null } = {}) {
+export async function suggestionFor(status, recommended = null, options = {}) {
+  const follow = options.follow || null;
   const rec = { freeSecond: null, byProvider: {}, ...(recommended || (await getRecommended())) };
   const paying = paidProviders(status);
   const funded = paying.size > 0;
