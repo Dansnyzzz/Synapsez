@@ -620,12 +620,25 @@ section('the owner decides who administers, and what each may do');
 
   // What they were given, and nothing else.
   check('they can read feedback', (await bob.call('GET', '/api/admin/feedback')).status === 200);
+  // A provider's pick (owner, 2026-11-30): the owner may set one; an account that is no administrator is refused, and CoArena is refused to anybody.
+  {
+    const set = await alice.call('PUT', '/api/admin/recommended/providers/openrouter', { free: 'auto' });
+    const plain = await carol.call('PUT', '/api/admin/recommended/providers/openrouter', { free: 'auto' });
+    const coarena = await alice.call('PUT', '/api/admin/recommended/providers/coarena', { free: 'coarena/lab/x' });
+    const listed = await alice.call('GET', '/api/admin/recommended');
+    check("a provider's pick: the owner sets it, and it is read back", set.status === 200 && set.json?.current?.byProvider?.openrouter?.free === 'auto' && listed.json?.current?.byProvider?.openrouter?.free === 'auto' && Array.isArray(listed.json?.options?.byProvider?.openrouter?.free), `${set.status} ${JSON.stringify(set.json)}`);
+    check('  an ordinary account is refused with 403', plain.status === 403, `${plain.status}`);
+    check('  and CoArena with 400, saying why', coarena.status === 400 && /only when a person picks one/.test(coarena.json?.error || ''), `${coarena.status} ${coarena.json?.error}`);
+    const cleared = await alice.call('PUT', '/api/admin/recommended/providers/openrouter', { free: null, paid: null });
+    check('  and cleared, the provider has no pick again', cleared.status === 200 && !cleared.json?.current?.byProvider?.openrouter, JSON.stringify(cleared.json?.current?.byProvider));
+  }
   for (const [method, url, what, body] of [
     ['GET', '/api/admin/users', 'list people'],
     ['PATCH', `/api/admin/users/${carolId}`, 'suspend someone', { suspended: true }],
     ['DELETE', `/api/admin/users/${carolId}`, 'delete someone'],
     ['GET', '/api/admin/recommended', 'see the model suggestions'],
     ['PUT', '/api/admin/recommended', 'set the model suggestions', { free: 'auto' }],
+    ['PUT', '/api/admin/recommended/providers/openrouter', 'set a provider\'s pick (owner, 2026-11-30)', { free: 'auto' }],
     ['GET', '/api/admin/free-tier', 'see the free allowances'],
     ['GET', '/api/admin/activity', 'see security activity'],
     ['PUT', `/api/admin/admins/${carolId}`, 'make another administrator', { permissions: ['users'] }],

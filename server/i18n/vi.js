@@ -718,6 +718,12 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     '{0} Ephapse sẽ hỏi lại sau {1}, hoặc ngay khi khoá này được gỡ rồi thêm lại trong Cài đặt → Nhà cung cấp.',
   "{0}'s models are used only when a person picks one, so they cannot be suggested to everyone.":
     'Model của {0} chỉ được dùng khi một người tự chọn, nên không thể gợi ý cho mọi người.',
+  // Settings → People: a model picked for each provider (owner, 2026-11-30; recommend.js setProviderPick).
+  'A model is picked only for the providers Settings → People lists.': 'Chỉ chọn model cho các nhà cung cấp có trong Cài đặt → Người dùng.',
+  "That is not one of {0}'s models: pick one it offers itself.": 'Đó không phải model của {0}: hãy chọn một model chính nhà cung cấp này có.',
+  'That model is not one {0} lists.': 'Model đó không có trong danh sách của {0}.',
+  "{0}'s free pick has to be a free model.": 'Model miễn phí chọn cho {0} phải là model miễn phí.',
+  "{0}'s paid pick has to be a paid model — the free one is chosen beside it.": 'Model trả phí chọn cho {0} phải là model trả phí — model miễn phí được chọn bên cạnh.',
   "This model's free allowance for the week is used, and it comes back later. Do not try it again before then; tell the user, or use another model.":
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại sau. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
   "This model's free allowance for today is used, and it comes back after 00:00 UTC. Do not try it again before then; tell the user, or use another model.":

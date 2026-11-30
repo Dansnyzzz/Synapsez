@@ -456,6 +456,7 @@ export const api = {
   // The two models an administrator suggests to everyone.
   adminRecommended: () => request('GET', '/api/admin/recommended'),
   setRecommended: (body) => request('PUT', '/api/admin/recommended', body),
+  setProviderPick: (provider, body) => request('PUT', `/api/admin/recommended/providers/${encodeURIComponent(provider)}`, body),
   removeKey: (provider, position) => request('DELETE', `/api/providers/${provider}/keys/${position}`),
 
   chats: () => request('GET', '/api/chats'),

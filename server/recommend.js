@@ -1,7 +1,7 @@
 import { getStore } from './store/index.js';
 import { CATALOG } from './providers/catalog.js';
 import { ROUTERS, routesOf } from './modelRoutes.js';
-import { providerEntry, mayBeChosenFor } from './providers/registry.js';
+import { providerEntry, mayBeChosenFor, offeredKeyProviders } from './providers/registry.js';
 
 /** Auto's id (autoPick.js), said here too: settings.js reads this module, and autoPick reads settings. */
 const AUTO_ID = 'auto';
@@ -30,6 +30,12 @@ const AUTO_ID = 'auto';
  *
  * A provider used only when a person picks it (registry.js `onlyWhenPicked`: CoArena, owner
  * 2026-11-23) is never suggested, whatever is stored here from before that rule.
+ *
+ * And one pick for each provider (owner, 2026-11-30, "Admin chọn theo nhà cung cấp"): a free
+ * model, and a paid one if they like, chosen from that provider's own models. Somebody whose
+ * key is that provider's gets its pick: the paid one when the key says it has credit, the free
+ * one otherwise. The deployment's three above are for a provider with no pick. Kept in the same
+ * setting as `byProvider`, so nothing about the database changes. See `suggestionFor`.
  */
 
 const SETTING = 'recommended_models';
@@ -40,14 +46,30 @@ export const DEFAULT_RECOMMENDED = Object.freeze({ free: AUTO_ID, freeSecond: nu
 /** @param {'free' | 'paid'} kind */
 export const routerOrder = (kind) => [...ROUTERS].sort((a, b) => providerEntry(a).routeRank[kind] - providerEntry(b).routeRank[kind]);
 
+// The providers an administrator picks a model for: every one Settings offers a key for, but
+// one a person has to pick for themselves (CoArena), in the order Settings → People shows them.
+export const PICK_PROVIDERS = ['openrouter', 'orcarouter', 'google', 'runcrate'].filter((id) => offeredKeyProviders().includes(id) && !providerEntry(id)?.onlyWhenPicked);
+
+// Which provider a model is: Auto is OpenRouter's router.
+const providerOf = (id) => (id === AUTO_ID ? 'openrouter' : String(id || '').split('/')[0]);
+
 /** The administrator's choices, or the defaults. */
 export async function getRecommended() {
   const stored = await getStore().getSetting(SETTING).catch(() => null);
   const named = (value, fallback) => (typeof value === 'string' && value ? value : fallback);
+  // Each provider's pick, as stored, for the providers that take one: nothing else is read back.
+  const byProvider = {};
+  for (const provider of PICK_PROVIDERS) {
+    const pick = stored?.byProvider?.[provider];
+    const free = named(pick?.free, null);
+    const paid = named(pick?.paid, null);
+    if (free || paid) byProvider[provider] = { free, paid };
+  }
   return {
     free: named(stored?.free, DEFAULT_RECOMMENDED.free),
     freeSecond: named(stored?.freeSecond, DEFAULT_RECOMMENDED.freeSecond),
     paid: named(stored?.paid, DEFAULT_RECOMMENDED.paid),
+    byProvider,
     // When the choice last changed: what everyone is told about once (suggestionNotice.js).
     version: named(stored?.version, null),
   };
@@ -55,6 +77,17 @@ export async function getRecommended() {
 
 /** The models of a list an administrator may suggest to everyone: none a person has to pick themselves. */
 export const suggestable = (rows) => rows.filter((row) => mayBeChosenFor(row.id));
+
+// Whether a model of a provider's is on its free tier, for that provider's pick. Google's models are
+// built in and carry no price: its free tier is every Gemini model but the Pro ones ("a key without
+// billing has Google's free tier, which leaves out the Pro models": providers.about.google, from its
+// docs read 2026-11-23). Every other provider's is as `freeness` says.
+async function pickFreeness(provider, id) {
+  if (provider !== 'google') return freeness(id);
+  const builtIn = CATALOG.find((m) => m.id === id && m.provider === 'google');
+  if (!builtIn) return { known: false };
+  return { known: true, free: !/(^|-)pro(-|$)/.test(builtIn.model), label: builtIn.label };
+}
 
 /** Whether a model is free: Auto, or a library model priced at nothing. Built-ins never are. */
 async function freeness(id) {
@@ -100,8 +133,50 @@ export async function setRecommended({ free, freeSecond, paid }) {
   const before = await getStore().getSetting(SETTING).catch(() => null);
   const same = !!before && before.free === value.free && (before.freeSecond || null) === value.freeSecond && (before.paid || null) === value.paid;
   const version = same && before.version ? before.version : new Date().toISOString();
-  await getStore().setSetting(SETTING, { ...value, version });
+  // Each provider's pick stays as it was: it is set on its own (`setProviderPick`).
+  await getStore().setSetting(SETTING, { ...(before || {}), ...value, version });
   return { ...value, version };
+}
+
+/**
+ * Set one provider's pick, checked: the provider is one that takes a pick (not CoArena), each model
+ * is that provider's own and one it lists, the free pick is free and the paid pick is not. An empty
+ * one clears it; with neither, the provider has no pick and the deployment's three serve it.
+ *
+ * @param {string} provider
+ * @param {{ free?: string | null, paid?: string | null }} picks
+ */
+export async function setProviderPick(provider, { free = null, paid = null } = {}) {
+  const id = String(provider || '');
+  if (!PICK_PROVIDERS.includes(id)) {
+    if (providerEntry(id)?.onlyWhenPicked) throw Object.assign(new Error(`${providerEntry(id).label}'s models are used only when a person picks one, so they cannot be suggested to everyone.`), { status: 400 });
+    throw Object.assign(new Error('A model is picked only for the providers Settings → People lists.'), { status: 400 });
+  }
+  const label = id === 'google' ? 'Google Gemini' : providerEntry(id)?.label || id;
+  const freeId = String(free || '').trim() || null;
+  const paidId = String(paid || '').trim() || null;
+  for (const [model, kind] of [[freeId, 'free'], [paidId, 'paid']]) {
+    if (!model) continue;
+    if (!mayBeChosenFor(model)) {
+      const theirs = providerEntry(providerOf(model))?.label || providerOf(model);
+      throw Object.assign(new Error(`${theirs}'s models are used only when a person picks one, so they cannot be suggested to everyone.`), { status: 400 });
+    }
+    if (providerOf(model) !== id) throw Object.assign(new Error(`That is not one of ${label}'s models: pick one it offers itself.`), { status: 400 });
+    const about = await pickFreeness(id, model);
+    if (!about.known) throw Object.assign(new Error(`That model is not one ${label} lists.`), { status: 400 });
+    if (kind === 'free' && !about.free) throw Object.assign(new Error(`${label}'s free pick has to be a free model.`), { status: 400 });
+    if (kind === 'paid' && about.free) throw Object.assign(new Error(`${label}'s paid pick has to be a paid model — the free one is chosen beside it.`), { status: 400 });
+  }
+  const before = (await getStore().getSetting(SETTING).catch(() => null)) || {};
+  const picks = { ...(before.byProvider || {}) };
+  const was = picks[id] || {};
+  if (freeId || paidId) picks[id] = { free: freeId, paid: paidId };
+  else delete picks[id];
+  // A new version only when the pick changed: what everyone is told about once (suggestionNotice.js).
+  const same = (was.free || null) === freeId && (was.paid || null) === paidId;
+  const version = same && before.version ? before.version : new Date().toISOString();
+  await getStore().setSetting(SETTING, { ...before, byProvider: picks, version });
+  return getRecommended();
 }
 
 /** Whether this account's keys can run a model: Auto needs OpenRouter; anything else, its own provider. */
@@ -184,16 +259,46 @@ export async function pickRoute(id, kind, status, paying, { showing = false } = 
   return null;
 }
 
+// One provider's pick for this account, of one kind, or null: set, its own, runnable on the account's
+// own key (a paid one only where that key says it has credit), and still the kind it was picked as.
+async function providerPick(provider, kind, status, paying, rec) {
+  const id = rec.byProvider?.[provider]?.[kind];
+  if (!id || !mayBeChosenFor(id) || providerOf(id) !== provider || !status[provider]?.own) return null;
+  if (kind === 'paid' ? !paying.has(provider) : !routeWorks(provider, kind, status)) return null;
+  const about = await pickFreeness(provider, id);
+  return about.known && about.free === (kind === 'free') ? { id, kind, label: about.label } : null;
+}
+
+// The providers of the account's own keys, in route order: the routers by their rank, then the
+// others as Settings → People lists them.
+const ownOrder = (status, kind) => [...new Set([...routerOrder(kind), ...PICK_PROVIDERS])].filter((id) => PICK_PROVIDERS.includes(id) && status[id]?.own);
+
 /**
- * The model to suggest to this account, or null.
+ * The model to suggest to this account, or null: the one rule step 2 of the guide and the model an
+ * account that never chose runs (settings.js `usableDefaultModel`) both follow, so the two agree.
+ *
+ * 1. The administrators' pick for a provider of the account's own (owner, 2026-11-30): the provider
+ *    of the key just kept (`follow`), else each of its own in route order. Its paid pick where its
+ *    key says it has credit, else its free pick.
+ * 2. With no pick for those, the deployment's three, through the account's own keys before a
+ *    shared one (`pickRoute`).
+ *
+ * Never CoArena (`mayBeChosenFor`), whichever key is followed.
  *
  * @param {Record<string, any>} status  providerStatus(userId)
+ * @param {{ follow?: string | null }} [options]  the provider of the key just kept, if one was
  * @returns {Promise<{ id: string, kind: 'free' | 'paid', label: string, funded: boolean } | null>}
  */
-export async function suggestionFor(status, recommended = null) {
-  const rec = { freeSecond: null, ...(recommended || (await getRecommended())) };
+export async function suggestionFor(status, recommended = null, { follow = null } = {}) {
+  const rec = { freeSecond: null, byProvider: {}, ...(recommended || (await getRecommended())) };
   const paying = paidProviders(status);
   const funded = paying.size > 0;
+  for (const kind of /** @type {const} */ (['paid', 'free'])) {
+    for (const provider of follow ? [follow] : ownOrder(status, kind)) {
+      const pick = await providerPick(provider, kind, status, paying, rec);
+      if (pick) return { ...pick, funded };
+    }
+  }
   // The paid one only through a provider this account pays through: an Anthropic
   // key that pays says nothing about an OpenRouter key that never has.
   /** @type {{ id: string, kind: 'free' | 'paid' }[]} */

@@ -7129,6 +7129,21 @@ async function loadRecommended() {
   const host = $('admin-recommended');
   try {
     const { current, options } = await api.adminRecommended();
+    // Each provider's pick (owner, 2026-11-30): its own free models for the free pick, its paid ones for the
+    // paid pick, in the order the server lists the providers. Each select is named with its provider.
+    const providers = Object.keys(options.byProvider || {});
+    const pickSelect = (provider, kind) => {
+      const id = `rec-p-${provider}-${kind}`;
+      const chosen = current.byProvider?.[provider]?.[kind] || '';
+      const list = options.byProvider[provider][kind] || [];
+      return `<div class="rec__pick"><span class="rec__kind" id="${id}-label">${escapeHtml(t(kind === 'free' ? 'recommend.pickFree' : 'recommend.pickPaid'))}</span>
+        <select id="${id}" class="sselect sselect--wide" aria-labelledby="rec-p-${provider} ${id}-label"><option value="">${escapeHtml(t('recommend.noPick'))}</option>${list.map((m) => `<option value="${escapeHtml(m.id)}"${m.id === chosen ? ' selected' : ''}>${escapeHtml(m.id === 'auto' ? t('recommend.autoOption') : m.label)}</option>`).join('')}</select>
+        <p class="rec__note" id="${id}-status" role="status" aria-live="polite"></p><p class="rec__note rec__note--error" id="${id}-error" role="alert"></p></div>`;
+    };
+    const pickRow = (provider) => `<div class="rec__row rec__row--pick">
+          <div class="rec__label"><span class="rec__provider" id="rec-p-${provider}">${escapeHtml(state.boot.providerMeta?.[provider]?.label || provider)}</span></div>
+          <div class="rec__field rec__pair">${pickSelect(provider, 'free')}${pickSelect(provider, 'paid')}</div>
+        </div>`;
     const grouped = (list, chosen) => {
       const groups = new Map();
       for (const m of list) {
@@ -7161,8 +7176,11 @@ async function loadRecommended() {
           <p class="rec__note" id="rec-paid-status" role="status" aria-live="polite"></p><p class="rec__note rec__note--error" id="rec-paid-error" role="alert"></p>
           </div>
         </div>
+        <h4 class="rec__sub">${escapeHtml(t('recommend.byProvider'))}</h4>
+        <p class="rec__lede">${escapeHtml(t('recommend.byProviderHint'))}</p>
+        ${providers.map(pickRow).join('')}
       </div>`;
-    wireRecommended(host);
+    wireRecommended(host, providers);
   } catch (err) {
     host.textContent = err.message;
   }
@@ -7175,8 +7193,8 @@ async function loadRecommended() {
  * server has confirmed for the others, never a choice still on its way. A refusal puts the confirmed choice back and
  * says why under the select, unless a newer choice for it is already waiting.
  */
-function wireRecommended(host) {
-  const ids = ['rec-free', 'rec-free-second', 'rec-paid'];
+function wireRecommended(host, providers = []) {
+  const ids = ['rec-free', 'rec-free-second', 'rec-paid', ...providers.flatMap((provider) => [`rec-p-${provider}-free`, `rec-p-${provider}-paid`])];
   const select = (id) => /** @type {HTMLSelectElement} */ ($(id));
   /** What the server holds for each, as last confirmed. */
   const known = Object.fromEntries(ids.map((id) => [id, select(id).value]));
@@ -7202,7 +7220,10 @@ function wireRecommended(host) {
     const next = { ...known, [id]: chosen };
     let saved = false;
     try {
-      await api.setRecommended({ free: next['rec-free'], freeSecond: next['rec-free-second'] || null, paid: next['rec-paid'] || null });
+      // A provider's pick is saved as its pair, with the other half as the server confirmed it.
+      const provider = id.startsWith('rec-p-') ? id.slice('rec-p-'.length, id.lastIndexOf('-')) : null;
+      if (provider) await api.setProviderPick(provider, { free: next[`rec-p-${provider}-free`] || null, paid: next[`rec-p-${provider}-paid`] || null });
+      else await api.setRecommended({ free: next['rec-free'], freeSecond: next['rec-free-second'] || null, paid: next['rec-paid'] || null });
       known[id] = chosen;
       saved = true;
     } catch (err) {
@@ -7470,8 +7491,10 @@ async function takeKey(provider, value) {
   if (result.providerMeta) state.boot.providerMeta = result.providerMeta;
   state.boot.suggestion = result.suggestion;
   if (result.recommended) state.boot.recommended = result.recommended;
-  // An account that never chose a model is on the suggestion from now on.
-  if (result.suggestion?.inUse && result.suggestion.id !== before) {
+  // An account that never chose a model is on the suggestion from now on: unless it is the pick for
+  // the key just kept and not the one the server runs without it (`differs`), which is the account's
+  // only once it is taken (the guide's Continue).
+  if (result.suggestion?.inUse && !result.suggestion.differs && result.suggestion.id !== before) {
     state.boot.prefs.defaultModel = result.suggestion.id;
     state.boot.prefs.pickNeeded = false;
     state.model = result.suggestion.id;

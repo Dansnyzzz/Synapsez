@@ -2828,6 +2828,72 @@ section('keys: recognised wherever pasted, checked with their provider, one Open
   void asked;
 }
 
+section('the administrators\' pick for each provider: what the guide picks and what an account that never chose runs (owner, 2026-11-30)');
+{
+  const db = await PGlite.create();
+  const { initStore } = await import('../server/store/index.js');
+  const store = await initStore({ driver: { query: async (text, params = []) => (await db.query(text, params)).rows } });
+  const hadKey = process.env.ENCRYPTION_KEY;
+  process.env.ENCRYPTION_KEY ||= 'features-suite-encryption-key';
+  const rec = await import('../server/recommend.js');
+  const { setApiKey, getPrefs } = await import('../server/settings.js');
+  const at = new Date().toISOString();
+  const row = (id, isFree) => ({ id, provider: id.split('/')[0], model: id.split('/').slice(1).join('/'), family: 'lab', label: id.split('/').pop(), context: 100_000, maxOutput: 8000, priceIn: isFree ? 0 : 2, priceOut: isFree ? 0 : 8, isFree, releasedAt: at, vision: false });
+  const PICK = {
+    openrouter: { free: 'openrouter/lab/or-pick:free', paid: 'openrouter/lab/or-paid' },
+    orcarouter: { free: 'orcarouter/lab/orca-pick-free', paid: 'orcarouter/lab/orca-paid' },
+    google: { free: 'google/gemini-flash-latest', paid: 'google/gemini-pro-latest' },
+    runcrate: { free: 'runcrate/lab/rc-pick', paid: 'runcrate/lab/rc-paid' },
+  };
+  await store.upsertModels([row(PICK.openrouter.free, true), row(PICK.openrouter.paid, false), row(PICK.orcarouter.free, true), row(PICK.orcarouter.paid, false), row(PICK.runcrate.free, true), row(PICK.runcrate.paid, false), row('coarena/lab/co-free', true)]);
+  await rec.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+  const refusal = async (run) => {
+    try {
+      await run();
+      return '';
+    } catch (err) {
+      return `${err.status} ${err.message}`;
+    }
+  };
+  check('the providers an administrator picks for: OpenRouter, OrcaRouter, Google Gemini and Runcrate, and never CoArena', JSON.stringify(rec.PICK_PROVIDERS) === '["openrouter","orcarouter","google","runcrate"]', JSON.stringify(rec.PICK_PROVIDERS));
+  check('  CoArena is refused, as setRecommended refuses its models', /^400 CoArena's models are used only when a person picks one/.test(await refusal(() => rec.setProviderPick('coarena', { free: 'coarena/lab/co-free' }))));
+  check('  so is a provider there is no such thing as', /^400 /.test(await refusal(() => rec.setProviderPick('nobody', { free: 'auto' }))));
+  check('  a pick of another provider\'s model is refused', /^400 That is not one of OpenRouter's models/.test(await refusal(() => rec.setProviderPick('openrouter', { free: PICK.orcarouter.free }))), await refusal(() => rec.setProviderPick('openrouter', { free: PICK.orcarouter.free })));
+  check('  a free pick has to be free, and a paid pick paid', /^400 /.test(await refusal(() => rec.setProviderPick('openrouter', { free: PICK.openrouter.paid }))) && /^400 /.test(await refusal(() => rec.setProviderPick('openrouter', { paid: PICK.openrouter.free }))));
+  check('  Google\'s free tier leaves out the Pro models: a Pro model is no free pick, and is a paid one', /^400 /.test(await refusal(() => rec.setProviderPick('google', { free: PICK.google.paid }))) && (await refusal(() => rec.setProviderPick('google', { free: PICK.google.free, paid: PICK.google.paid }))) === '');
+  check('  Auto is OpenRouter\'s', (await refusal(() => rec.setProviderPick('openrouter', { free: 'auto' }))) === '' && /^400 /.test(await refusal(() => rec.setProviderPick('orcarouter', { free: 'auto' }))));
+  for (const [provider, picks] of Object.entries(PICK)) await rec.setProviderPick(provider, picks);
+  const stored = (await rec.getRecommended()).byProvider || {};
+  const same = (a, b) => Object.keys(b).every((p) => a?.[p]?.free === b[p].free && a?.[p]?.paid === b[p].paid);
+  check('they are kept in the same setting as the deployment\'s three, which a change to those keeps', same(stored, PICK) && (await rec.setRecommended({ free: 'auto', freeSecond: null, paid: null })) && same((await rec.getRecommended()).byProvider, PICK), JSON.stringify(stored));
+  const held = (extra) => Object.fromEntries(Object.entries(extra).map(([p, keys]) => [p, keys === 'shared' ? { configured: true, own: false, shared: true, keys: [] } : { configured: true, own: true, keys }]));
+  for (const provider of Object.keys(PICK)) {
+    // A key it said nothing about: OrcaRouter's free tier refuses one that said it never paid (recommend.js routeWorks).
+    const alone = await rec.suggestionFor(held({ [provider]: [{ paid: provider === 'openrouter' || provider === 'runcrate' ? false : null }] }));
+    check(`${provider}: its key alone gives its free pick`, alone?.id === PICK[provider].free && alone.kind === 'free', JSON.stringify(alone));
+  }
+  for (const provider of ['openrouter', 'orcarouter', 'runcrate']) {
+    const credit = await rec.suggestionFor(held({ [provider]: [{ paid: true }] }));
+    check(`${provider}:   with credit on that key, its paid pick`, credit?.id === PICK[provider].paid && credit.kind === 'paid', JSON.stringify(credit));
+  }
+  check('google:   its key never says it has credit, so never its paid pick', (await rec.suggestionFor(held({ google: [{ paid: null }] })))?.id === PICK.google.free);
+  const both = held({ openrouter: [{ paid: false }], runcrate: [{ paid: false }] });
+  check('the key just kept is the one followed; without one, the account\'s own keys in route order', (await rec.suggestionFor(both, null, { follow: 'runcrate' }))?.id === PICK.runcrate.free && (await rec.suggestionFor(both))?.id === PICK.openrouter.free);
+  check('  followed, a provider that does not pay is not given another\'s paid pick', (await rec.suggestionFor(held({ openrouter: [{ paid: true }], runcrate: [{ paid: false }] }), null, { follow: 'runcrate' }))?.id === PICK.runcrate.free);
+  await rec.setProviderPick('runcrate', { free: null, paid: null });
+  check('a provider with no pick: the deployment\'s choices, through the account\'s own keys before a shared one', (await rec.suggestionFor(held({ runcrate: [{ paid: false }], openrouter: 'shared' }), null, { follow: 'runcrate' }))?.id === 'auto' && (await rec.suggestionFor(held({ runcrate: [{ paid: false }] }), null, { follow: 'runcrate' })) === null);
+  // That the deployment's choices go through an own key before a shared one is pinned above ("its own key comes before a deployment-wide one").
+  check('CoArena is never picked: a CoArena key followed gives the deployment\'s choice, or nothing', (await rec.suggestionFor(held({ coarena: [{ paid: true }], openrouter: 'shared' }), null, { follow: 'coarena' }))?.id === 'auto' && (await rec.suggestionFor(held({ coarena: [{ paid: true }] }), null, { follow: 'coarena' })) === null);
+  // The account's own default, for an account that never chose, is the same rule's.
+  await store.createUser({ id: 'u-picks', email: 'picks@example.com', passwordHash: 'x', name: 'P', role: 'user' });
+  await setApiKey('u-picks', 'google', `AIza${'P'.repeat(35)}`);
+  check('an account that never chose runs the same pick: a Google key alone, Google\'s free pick', (await getPrefs('u-picks')).defaultModel === PICK.google.free, (await getPrefs('u-picks')).defaultModel);
+  const appSource = fs.readFileSync(new URL('../server/app.js', import.meta.url), 'utf8');
+  check('  and a key kept is followed: the intake answers with the pick for that key\'s provider, and whether it is not what the account would run', /const followed = saved\.kind === 'provider' \? saved\.id : null;/.test(appSource) && /suggestionFor\(providers, null, \{ follow: followed \}\)/.test(appSource) && /differs: !!followed && suggestion\.id !== plain\?\.id/.test(appSource));
+  check('the route is the administrators\': it checks the "models" permission, and says why it refuses', /admin\.put\(\s*'\/recommended\/providers\/:provider',\s*requirePermission\('models'\),/.test(appSource) && /await setProviderPick\(String\(req\.params\.provider\), \{ free: req\.body\?\.free \?\? null, paid: req\.body\?\.paid \?\? null \}\)/.test(appSource));
+  if (hadKey === undefined) delete process.env.ENCRYPTION_KEY;
+}
+
 section('free tiers: one allowance per service for the whole deployment, a fair share each, and nothing past them (owner, 2026-11-02)');
 {
   const db = await PGlite.create();

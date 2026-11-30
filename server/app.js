@@ -40,7 +40,7 @@ import { workerStatus, usesInProcessTools, handleIndexPayload } from './localToo
 import { publish, subscribe, poll, forget as forgetScreen } from './screenHub.js';
 import { keyProviderMeta, CATALOG } from './providers/catalog.js';
 import { intakeKey } from './keyIntake.js';
-import { getRecommended, setRecommended, suggestable, suggestionFor, recommendedWithLabels } from './recommend.js';
+import { getRecommended, setRecommended, setProviderPick, PICK_PROVIDERS, suggestable, suggestionFor, recommendedWithLabels } from './recommend.js';
 import { suggestionNotice, markSuggestionSeen, recommendedVersion } from './suggestionNotice.js';
 import { isOwner, permissionsOf, cleanPermissions, mayActOn, requirePermission, requireOwner, can } from './adminRoles.js';
 import {
@@ -1387,13 +1387,16 @@ export function createApp() {
         if (saved.kind === 'provider') await audit(req, req.user.id, 'key_added', { provider: saved.id.slice(0, 40) });
         const providers = await providerStatus(req.user.id);
         const stored = (await getStore().getUserSetting(req.user.id, 'prefs')) || {};
-        const suggestion = await suggestionFor(providers).catch(() => null);
+        // The pick for the key just kept (owner, 2026-11-30), and the one the account runs without it:
+        // when they differ, the account is not on the pick until it is taken (the guide's Continue).
+        const followed = saved.kind === 'provider' ? saved.id : null;
+        const [suggestion, plain] = await Promise.all([suggestionFor(providers, null, { follow: followed }).catch(() => null), suggestionFor(providers).catch(() => null)]);
         res.status(201).json({
           providers,
           // A key of a provider not offered before (Anthropic, say) brings its row.
           providerMeta: keyProviderMeta(providers),
           saved,
-          suggestion: suggestion ? { ...suggestion, inUse: !stored.defaultModel || stored.defaultModel === suggestion.id } : null,
+          suggestion: suggestion ? { ...suggestion, inUse: !stored.defaultModel || stored.defaultModel === suggestion.id, differs: !!followed && suggestion.id !== plain?.id } : null,
           // Each is named through the router these keys now reach it by.
           recommended: await recommendedWithLabels(providers).catch(() => null),
         });
@@ -2856,13 +2859,44 @@ export function createApp() {
       ]);
       // Which router it is through: the same model is often listed by both.
       const option = (m) => ({ id: m.id, label: m.label || m.model, family: m.family || null, provider: m.provider });
+      // Each provider's own models for its pick (owner, 2026-11-30): free ones for the free pick, paid
+      // ones for the paid one. Google's are built in: its free tier is every Gemini model but the Pro ones.
+      const byProvider = Object.fromEntries(
+        PICK_PROVIDERS.map((provider) => {
+          if (provider === 'google') {
+            const gemini = CATALOG.filter((m) => m.provider === 'google').map((m) => ({ id: m.id, label: m.label, family: null, provider: 'google', pro: /(^|-)pro(-|$)/.test(m.model) }));
+            return [provider, { free: gemini.filter((m) => !m.pro).map(({ pro, ...m }) => m), paid: gemini.filter((m) => m.pro).map(({ pro, ...m }) => m) }];
+          }
+          const own = (rows) => suggestable(rows.filter((m) => m.provider === provider)).map(option);
+          return [provider, { free: [...(provider === 'openrouter' ? [{ id: 'auto', label: 'Auto', family: null, provider }] : []), ...own(free)], paid: own(paid) }];
+        }),
+      );
       res.json({
         current,
         options: {
           free: [{ id: 'auto', label: 'Auto', family: null }, ...suggestable(free).map(option)],
           paid: [...CATALOG.map((m) => ({ id: m.id, label: m.label, family: m.provider })), ...suggestable(paid).map(option)],
+          byProvider,
         },
       });
+    }),
+  );
+
+  // One provider's pick: its free model, and its paid one if any (owner, 2026-11-30). Administrators with
+  // the "models" permission only; the checks are the server's own (recommend.js setProviderPick): the
+  // provider takes a pick (never CoArena), each model is its own, free for the free pick and paid for the paid.
+  admin.put(
+    '/recommended/providers/:provider',
+    requirePermission('models'),
+    wrap(async (req, res) => {
+      try {
+        const current = await setProviderPick(String(req.params.provider), { free: req.body?.free ?? null, paid: req.body?.paid ?? null });
+        // Whoever made the change has nothing to hear about it.
+        await markSuggestionSeen(req.user.id, current.version).catch(() => {});
+        res.json({ current });
+      } catch (err) {
+        res.status(err.status || 400).json({ error: translateMessage(clientError(err), languageOf(req)) });
+      }
     }),
   );
 
