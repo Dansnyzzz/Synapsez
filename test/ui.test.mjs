@@ -9870,6 +9870,11 @@ section('a stale Continue button does not outlive the note it belongs to');
     document
       .getElementById('messages')
       .append(stopNote('max_steps', 'Dừng ở đây vì hết bước.', () => {}));
+    // And a key card left as it was (Task 5c, fix round 1): its Continue, its links and its box are as stale as that button.
+    const { keyCard } = await import('/js/key-card.js');
+    const card = keyCard({ reason: 'no_key', provider: 'openrouter', active: true, addKey: async () => ({ saved: { kind: 'provider', id: 'openrouter' } }), onContinue: () => true });
+    card.dataset.standIn = 'true';
+    document.getElementById('messages').append(card);
   });
 
   await page.fill('#input', 'keep going anyway');
@@ -9883,13 +9888,19 @@ section('a stale Continue button does not outlive the note it belongs to');
     // The old note's button, not any button: the new run may leave a way on of
     // its own (here it has no key to run on: the key card), and that one rightly has one.
     buttonGone: ![...document.querySelectorAll('.stopnote')].find((n) => n.textContent.includes('Dừng ở đây vì hết bước.'))?.querySelector('.stopnote__go'),
+    card: (() => {
+      const old = document.querySelector('.keycard[data-stand-in]');
+      return old && { title: !!old.querySelector('.keycard__title'), go: !!old.querySelector('[data-keycard-continue]'), box: !!old.querySelector('[data-key-box]'), links: !!old.querySelector('[data-keycard-get], [data-keycard-steps]') };
+    })(),
   }));
 
   check('the note itself is kept — it is still a true record of what happened', after.lineStillThere);
   check('but its Continue button is cleared the moment a new run starts', after.buttonGone);
+  check('  and a key card left as it was keeps its title, with no Continue, no links and no box', !!after.card && after.card.title && !after.card.go && !after.card.box && !after.card.links, JSON.stringify(after.card));
   // The run that just ended with no key to run on (none in the suite) leaves a way on of its own: the key card, with its
   // Continue, in place of the "Stopped partway" note (Task 5c).
   check('a run nothing could answer offers the key card and its Continue, not "Stopped partway"', await page.evaluate(() => !!document.querySelector('.keycard [data-keycard-continue]') && !document.querySelector('.stopnote--interrupted')));
+  check('  and only the newest card can run', await page.evaluate(() => document.querySelectorAll('[data-keycard-continue]').length === 1 && !![...document.querySelectorAll('.keycard')].at(-1)?.querySelector('[data-keycard-continue]')));
 }
 
 section('the Ctrl+C path itself produces a clean payload, not just cleanHtml in isolation');

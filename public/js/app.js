@@ -35,7 +35,7 @@ import { createProjectPage } from './project-page.js';
 import { t, applyI18n, adoptLanguage, setLanguage, currentLanguage, LANGUAGES, localeTag } from './i18n.js';
 import { createOnboarding } from './onboarding.js';
 import { GUIDES } from './onboarding-keys.js';
-import { keyCard, CANT_RUN_REASONS } from './key-card.js';
+import { keyCard, retire as retireKeyCard, CANT_RUN_REASONS } from './key-card.js';
 import { hintText } from './key-hint.js';
 import { uncheckedNote } from './key-saved.js';
 import { humanSize, localMoment, localTimes, turnCost } from './format.js';
@@ -4268,6 +4268,8 @@ async function stream(decision, answers, { rejoin = null, chatId: target = null,
    * left: staying put and simply carrying on.
    */
   for (const stale of $('messages').querySelectorAll('.stopnote__go')) stale.remove();
+  // A key card it passes by too (Task 5c): its title stays, its Continue, links and boxes go (key-card.js `retire`).
+  for (const card of $('messages').querySelectorAll('.keycard')) retireKeyCard(card);
   setRunning(true);
   hideApproval();
   // A new turn earns one automatic preview. Whatever the last one did — opened

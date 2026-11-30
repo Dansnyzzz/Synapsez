@@ -12,6 +12,19 @@ import { createKeyRows } from './onboarding-keys.js';
 // The reasons a card is drawn for; anything else reads as the provider not answering.
 export const CANT_RUN_REASONS = new Set(['no_key', 'no_credit', 'out', 'down']);
 let drawn = 0;
+// Each live card's way to put its controls away (`retire`), by the card.
+const RETIRING = new WeakMap();
+
+/**
+ * A card a later turn has passed by keeps only its title, the reason, as the record of why (fix round 1, item 2): its
+ * Continue would run from the conversation's end, not from where it stands. Its boxes stop listening, and the line, the
+ * links, the boxes and Continue go. A card already retired, or one drawn without controls, is left as it is.
+ *
+ * @param {Element} card
+ */
+export function retire(card) {
+  RETIRING.get(card)?.();
+}
 
 /**
  * @param {{ reason: string, provider: string | null, active: boolean, addKey: (provider: string, key: string) => Promise<any>,
@@ -76,11 +89,15 @@ export function keyCard({ reason, provider, active, addKey, onContinue }) {
   });
   keys.attach(card);
   keys.paint();
+  RETIRING.set(card, () => {
+    RETIRING.delete(card);
+    keys.detach();
+    for (const done of card.querySelectorAll('.keycard__add, .keycard__do, .keycard__keys, .keycard__go')) done.remove();
+  });
   card.querySelector('[data-keycard-continue]')?.addEventListener('click', () => {
     if (onContinue(follow) === false) return;
     // Pressed once: what it offered is done with, and its first line stays as the record of why.
-    keys.detach();
-    for (const done of card.querySelectorAll('.keycard__add, .keycard__do, .keycard__keys, .keycard__go')) done.remove();
+    retire(card);
   });
   return card;
 }

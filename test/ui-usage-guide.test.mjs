@@ -1218,7 +1218,8 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   await kpage.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
   const cardSeen = () =>
     kpage.evaluate(() => {
-      const card = document.querySelector('.keycard');
+      // The newest card: an older one a later turn passed by keeps only its title (fix round 1, item 2).
+      const card = [...document.querySelectorAll('.keycard')].at(-1);
       if (!card) return null;
       const get = /** @type {HTMLAnchorElement | null} */ (card.querySelector('[data-keycard-get]'));
       const steps = /** @type {HTMLAnchorElement | null} */ (card.querySelector('[data-keycard-steps]'));
@@ -1281,12 +1282,19 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   await setPrefs('u-keycard', { language: 'en' });
   await reopen();
   await kpage.waitForSelector('.keycard [data-keycard-continue]', { timeout: 15_000 }).catch(() => {});
+  // Fix round 1, item 2: the card left as it is and another message sent: that turn ends with a card of its own, and the first
+  // keeps only its title. Pressing its Continue now would run from the conversation's end, not from where it stands.
+  await kpage.fill('#input', 'Still there?');
+  await kpage.keyboard.press('Enter');
+  await kpage.waitForFunction(() => document.querySelectorAll('.keycard').length === 2 && document.getElementById('stop')?.hidden !== false, null, { timeout: 20_000 }).catch(() => {});
+  const passedBy = await kpage.evaluate(() => [...document.querySelectorAll('.keycard')].map((c) => ({ title: !!c.querySelector('.keycard__title'), go: !!c.querySelector('[data-keycard-continue]'), box: !!c.querySelector('[data-key-box]'), links: !!c.querySelector('[data-keycard-get], [data-keycard-steps]'), add: !!c.querySelector('.keycard__add') })));
+  check('a card passed by: after another message, the first keeps only its title, and only the newest can run', passedBy.length === 2 && passedBy[0].title && !passedBy[0].go && !passedBy[0].box && !passedBy[0].links && !passedBy[0].add && passedBy[1].go && passedBy[1].box, JSON.stringify(passedBy));
 
   // 2. At a phone's width, nothing overflows.
   await kpage.setViewportSize({ width: 390, height: 844 });
   await kpage.waitForTimeout(250);
   const narrow = await kpage.evaluate(() => {
-    const card = document.querySelector('.keycard');
+    const card = [...document.querySelectorAll('.keycard')].at(-1);
     const parts = card ? [card, ...card.querySelectorAll('a, input, button, p')] : [];
     return { page: document.documentElement.scrollWidth, widest: Math.max(0, ...parts.map((el) => el.getBoundingClientRect().right)), left: Math.min(Infinity, ...parts.map((el) => el.getBoundingClientRect().left)) };
   });
@@ -1320,7 +1328,7 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   const pasteNote = await kpage.evaluate(() => document.querySelector('.keycard .onbk__row.is-ok .onbk__note')?.textContent || '');
   check('a key pasted with its label beside it: the paste is taken, the label left out, the key kept, its box locked to its last four', pasted.taken && pasted.box && lockedValue === '…kkkk' && !pasteNote.includes(WORDS.en['onb.keys.onlyFirst']), JSON.stringify([pasted, lockedValue, pasteNote]));
   const kept = await cardSeen();
-  check('Continue is the quiet button until the key checks out; then it is the one to press, and nothing ran on its own', !!beforeCheck && !beforeCheck.go.primary && !!kept && kept.go.primary && !kept.get.primary && asked.length === 1, JSON.stringify([beforeCheck?.go, kept?.go, kept?.get?.primary, asked.length]));
+  check('Continue is the quiet button until the key checks out; then it is the one to press, and nothing ran on its own', !!beforeCheck && !beforeCheck.go.primary && !!kept && kept.go.primary && !kept.get.primary && asked.length === 2, JSON.stringify([beforeCheck?.go, kept?.go, kept?.get?.primary, asked.length]));
   check('  the key is kept for the account, under OpenRouter', (await store.getUserSetting('u-keycard', 'providerKeys'))?.openrouter?.length === 1);
   // Fix round 1, item 9: the kept box and the new blank one have names of their own, numbered as the guide numbers its boxes.
   const labels = await kpage.evaluate(() => [...document.querySelectorAll('.keycard label')].map((l) => l.textContent));
@@ -1338,7 +1346,7 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   await reopen();
   await kpage.waitForSelector('#input');
   await kpage.waitForTimeout(300);
-  check('  opened again, the card that is no longer the last word is its first line alone', await kpage.evaluate(() => document.querySelectorAll('.keycard').length === 1 && !document.querySelector('.keycard [data-keycard-continue]')));
+  check('  opened again, the cards that are no longer the last word are their first line alone', await kpage.evaluate(() => document.querySelectorAll('.keycard').length === 2 && !document.querySelector('.keycard [data-keycard-continue], .keycard [data-key-box]')));
   await kpage.fill('#input', 'And again');
   await kpage.keyboard.press('Enter');
   await kpage.waitForSelector('.fallback-note', { timeout: 20_000 }).catch(() => {});
