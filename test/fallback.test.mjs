@@ -13,6 +13,7 @@
  *
  *   node test/fallback.test.mjs
  */
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { removeTemp } from './lib/tmp.mjs';
@@ -746,6 +747,53 @@ section('the roles that transcribe get a cheaper model');
   const fallenBack = await modelForRole('u-nobody', 'compaction', unknownProvider, {});
   check('an unknown provider falls back rather than failing', fallenBack.id === 'x/y');
   check('and a missing entry is survivable', (await modelForRole('u-nobody', 'compaction', null, {})) === null);
+}
+
+section('why a model cannot run is said by a code, never read from its words (Task 5c)');
+{
+  const { initStore } = await import('../server/store/index.js');
+  const store = await initStore();
+  const { hashPassword } = await import('../server/crypto.js');
+  const { streamCompletion, cantRunReason } = await import('../server/providers/index.js');
+  const coded = (code, more = {}) => Object.assign(new Error('whatever it says'), { code, ...more });
+  check('cantRunReason is exported', typeof cantRunReason === 'function');
+  const why = (error) => (typeof cantRunReason === 'function' ? cantRunReason(error) : undefined);
+  check('no key the account may use for the provider: no_key', why(coded('no_key')) === 'no_key');
+  check(
+    'a paid model refused for credit: no_credit (no credit, a 402 with no cause, a free model asked to be paid, billing off, not free, a request past the credit, the shared key free-only)',
+    ['refused_credits', 'refused_unpaid', 'refused_payment', 'refused_billing', 'model_refused', 'too_costly', 'shared_free_only'].every((code) => why(coded(code)) === 'no_credit') && why(coded('shared_key', { sharedWhy: 'unpaid' })) === 'no_credit',
+  );
+  check(
+    'out of requests: rate limited, every key resting, the free allowance spent or held, a cap or a budget, the shared key over this account\'s month or its share',
+    ['rate_limited', 'capped', 'shared_quota', 'shared_share'].every((code) => why(coded(code)) === 'out') && why(coded('shared_key', { sharedWhy: 'capped' })) === 'out',
+  );
+  check('the provider failed on every key before a word: down', why(Object.assign(new Error('x'), { upstream: true })) === 'down' && why(coded('overloaded', { upstream: true })) === 'down' && why(coded('free_tier_refused', { upstream: true })) === 'down');
+  check(
+    'anything else is none of the four: words already shown, a message declined, a request not taken, an account step, a dead key',
+    ['cut_off', 'declined', 'not_taken', 'refused_card', 'refused_github', 'refused_terms', 'model_not_yet'].every((code) => why(coded(code)) === null) && why(coded('cut_off', { upstream: true })) === null && why(new Error('boom')) === null && why(null) === null,
+  );
+  check('never the English: the old sentence without its code is none of them', why(new Error('No API key for Anthropic. Add one in Settings → Providers.')) === null);
+
+  // The real throw, with no key anywhere: no network is reached, and the code says so.
+  await store.createUser({ id: 'u-nokey-5c', email: 'nokey5c@example.com', name: 'No key', passwordHash: await hashPassword('a-sufficiently-long-password'), role: 'user' });
+  const saved = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  let thrown = null;
+  try {
+    for await (const _event of streamCompletion({ userId: 'u-nokey-5c', entry: { id: 'anthropic/claude-opus-5', provider: 'anthropic', model: 'claude-opus-5', context: 200_000, maxOutput: 32_000 }, messages: [], streamOne: async function* () { yield* []; throw new Error('never asked'); } })) {
+      /* nothing comes */
+    }
+  } catch (error) {
+    thrown = error;
+  } finally {
+    if (saved !== undefined) process.env.ANTHROPIC_API_KEY = saved;
+  }
+  check('with no key at all, the throw carries code no_key and reads as no_key', thrown?.code === 'no_key' && why(thrown) === 'no_key', `${thrown?.code} ${thrown?.message}`);
+  const source = fs.readFileSync(new URL('../server/providers/index.js', import.meta.url), 'utf8');
+  check(
+    'the code-less throws that say why a key was not asked now carry their code: the shared key over the month, free models only, its share spent',
+    /refusedCode = 'shared_quota';/.test(source) && /refusedCode = 'shared_free_only';/.test(source) && /refusedCode = 'shared_share';/.test(source) && /sharedWhy: sharedRefusal/.test(source),
+  );
 }
 
 console.log(

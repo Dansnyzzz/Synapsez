@@ -506,6 +506,8 @@ async function* streamAny(opts) {
   const wait = sleep || pause;
 
   let refused = null;
+  // Why the deployment's key was not asked, by code, for the sentence that says `refused` (Task 5c: `cantRunReason`).
+  let refusedCode = null;
   // Worked out once: the prompt does not change between keys or attempts.
   // `longOutput`: the turn needs a long one (agent.js, a tool call cut off), past a provider's usual figure.
   let maxTokens = opts.maxTokens ?? outputBudget(entry, estimatePromptTokens(opts), { long: !!longOutput });
@@ -645,7 +647,7 @@ async function* streamAny(opts) {
     return Object.assign(error, { code: 'capped', ...(at ? { until: at } : {}) });
   };
   // What was said of the deployment's key is not this account's business: only that it cannot answer, and what they can do.
-  const sharedError = () => Object.assign(new Error(`The shared key for ${label} cannot answer this. Add your own key in Settings → Providers, or pick another model.`), { code: 'shared_key' });
+  const sharedError = () => Object.assign(new Error(`The shared key for ${label} cannot answer this. Add your own key in Settings → Providers, or pick another model.`), { code: 'shared_key', sharedWhy: sharedRefusal });
   // A key out of a limit of its own, or a budget: kept, so nobody asks before the hour is up — beside an own key, or for everyone on the deployment's.
   const keepCap = async (key, shared, verdict) => {
     const askAt = Date.now() + verdict.retryAfterMs;
@@ -767,7 +769,8 @@ async function* streamAny(opts) {
       // what there is to say, and getting it wrong sends somebody to Settings
       // to fix a key that was never broken.
       const all = await getApiKeys(userId, provider, { includeResting: true });
-      if (!all.length) throw new Error(`No API key for ${label}. Add one in Settings → Providers.`);
+      // Its code is what a turn reads (`cantRunReason`): this sentence names the provider, and reaches only the model (plainFailure.js).
+      if (!all.length) throw Object.assign(new Error(`No API key for ${label}. Add one in Settings → Providers.`), { code: 'no_key' });
 
       const until = keyRestingUntil(userId, provider, { free: freeModel, model: entry.model, ...pot });
       // A limit set on a key of theirs, or a budget, kept beside it as spent (Task 2c): said as that, unless another comes back sooner.
@@ -807,7 +810,7 @@ async function* streamAny(opts) {
       // Not resting and not refused for an account step: a key of their own its provider will not take, now or found so before.
       if (ownDead) throw deadError(ownDead);
       if (!refused && !otherRefusal && all.some((one) => !one.shared)) throw deadError('');
-      throw new Error(`${label}: every key was refused${refused ? ` (${refused})` : ''}.`);
+      throw Object.assign(new Error(`${label}: every key was refused${refused ? ` (${refused})` : ''}.`), refusedCode ? { code: refusedCode } : {});
     }
 
     for (let position = 0; position < keys.length; position += 1) {
@@ -834,6 +837,7 @@ async function* streamAny(opts) {
         gaveUp.add(key);
         otherRefusal = true;
         refused = 'the deployment key is over this account\'s monthly limit';
+        refusedCode = 'shared_quota';
         continue;
       }
       // The deployment pays for nothing while FREE_TIER_ONLY holds (freeTier.js, the owner's
@@ -845,6 +849,7 @@ async function* streamAny(opts) {
         gaveUp.add(key);
         otherRefusal = true;
         refused = 'the deployment key serves free models only — add your own key in Settings → Providers for this one';
+        refusedCode = 'shared_free_only';
         continue;
       }
       // Out of a limit of its own when it was last asked, within the hour (freeTier.js).
@@ -900,6 +905,7 @@ async function* streamAny(opts) {
             if (share.until) hold(share.until, share.per === 'week' ? 'monday' : share.per === 'day' ? '00:00Z' : null);
             else otherRefusal = true;
             refused = 'the deployment key has used its share of the free requests for now';
+            refusedCode = 'shared_share';
             break;
           }
           release = share.release;
@@ -1124,6 +1130,7 @@ async function* streamAny(opts) {
 
         // What its provider said of it (a balance, a project number) is not repeated: its own words reach nobody (review I-6).
         refused = `${which} was refused`;
+        refusedCode = null;
 
         if (kind === 'RATE_LIMITED') {
           let marked = false;
@@ -1203,7 +1210,27 @@ async function* streamAny(opts) {
   if (held && !otherRefusal) throw heldError();
   if (expiredKey && !otherRefusal) throw expiredError();
   if (ownDead) throw deadError(ownDead);
-  throw new Error(`${label}: every key was refused${refused ? ` (${refused})` : ''}.`);
+  throw Object.assign(new Error(`${label}: every key was refused${refused ? ` (${refused})` : ''}.`), refusedCode ? { code: refusedCode } : {});
+}
+
+// Why a model cannot run, read from the codes the throws above carry (Task 5c), never from their words: what a turn gives way on.
+const NO_CREDIT = new Set(['refused_credits', 'refused_unpaid', 'refused_payment', 'refused_billing', 'model_refused', 'too_costly', 'shared_free_only']);
+const OUT = new Set(['rate_limited', 'capped', 'shared_quota', 'shared_share']);
+const SHARED_WHY = { capped: 'out', unpaid: 'no_credit' };
+
+/**
+ * @param {any} error  what `streamCompletion` threw
+ * @returns {'no_key' | 'no_credit' | 'out' | 'down' | null}  null for anything else: words already shown, a message declined, a
+ *   request not taken, an account step, a dead key
+ */
+export function cantRunReason(error) {
+  const code = error?.code;
+  if (code === 'no_key') return 'no_key';
+  if (NO_CREDIT.has(code)) return 'no_credit';
+  if (OUT.has(code)) return 'out';
+  if (code === 'shared_key' && SHARED_WHY[error.sharedWhy]) return SHARED_WHY[error.sharedWhy];
+  if (code === 'cut_off') return null;
+  return error?.upstream ? 'down' : null;
 }
 
 // `streamAny`, with what each attempt that failed had said it cost: it was paid for, whether or not a later one answered (Task 2c,
