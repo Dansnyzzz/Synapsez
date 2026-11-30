@@ -1039,7 +1039,8 @@ section('Settings offers them, and an administrator\'s suggestion may land on Ru
   const both = await providerStatus(await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate }));
   const givesWay = (await fallbackFor(both, { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).map((c) => c.id);
   check('  and both are what a model that cannot run gives way to, CoArena never', same(givesWay, [FIRST, SECOND]), JSON.stringify(givesWay));
-  check('  out of requests on Runcrate, its provider is left out: nothing, rather than CoArena', (await fallbackFor(both, { failed: FIRST, reason: 'out' })).length === 0);
+  const second = (await fallbackFor(both, { failed: FIRST, reason: 'out' })).map((c) => c.id);
+  check('  the first out of requests: the second free choice takes over, as it did, and CoArena never', same(second, [SECOND]), JSON.stringify(second));
   const refusedPaid = await setRecommended({ free: 'runcrate/DeepSeek-V4.1' }).then(() => 'set', (err) => err.message);
   check('  while a model its list prices is never a free suggestion', refusedPaid === 'The free suggestion has to be a free model.', refusedPaid);
   await setRecommended({ free: 'auto' });
