@@ -147,6 +147,8 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   const readMore = (path) => `<p class="onb__more"><a href="${docsHref(path)}" target="_blank" rel="noopener" data-read-more="${path}">${escapeHtml(t('onb.readMore'))}</a></p>`;
   const tag = () => `<span class="onb__tag">${escapeHtml(t('onb.suggested'))}</span>`;
   const nameOf = (model) => (model.id === 'auto' ? t('models.autoName') : model.label || model.id);
+  // Step 2's button for a model, drawn afresh: focus to it.
+  const focusModel = (id) => [.../** @type {NodeListOf<HTMLElement>} */ (body.querySelectorAll('[data-use-model], .onb__own [data-model]'))].find((b) => (b.dataset.useModel || b.dataset.model) === id)?.focus();
 
   /**
    * The seven steps by name: a way to jump as well as a sense of how far there is to go. A short
@@ -253,7 +255,12 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
         () => looked.set(key, null),
       )
       .then(() => {
-        if (dialog.open && part() === 3 && !document.activeElement?.closest?.('textarea, input')) render();
+        if (!dialog.open || part() !== 3 || document.activeElement?.closest?.('textarea, input')) return;
+        // Drawn again, the button that had focus is a new one: focus goes back to it.
+        const had = /** @type {HTMLElement | null} */ (document.activeElement);
+        const was = had?.dataset?.useModel || had?.dataset?.model || null;
+        render();
+        if (was) focusModel(was);
       });
     return undefined;
   }
@@ -265,34 +272,46 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
       return [...(found.models || []), ...(found.builtin || [])].find((m) => m.id === id) || null;
     });
 
-  /**
-   * The models step 2 offers: the one picked for this account's keys, then the administrators'
-   * other suggestions as these keys reach them, and the model in use when it is none of them.
-   * Nothing here is ever CoArena's unless the person put it in use themselves (registry.js
-   * `mayBeChosenFor`: recommend.js leaves every one of its models out).
-   */
+  // Whether this account can run a model: its provider is configured, by a key of its own or the deployment's.
+  const runsHere = (id) => !!status()[providerOfModel(id) || '']?.configured;
+  // Whether a model's own provider's key, the account's own, said it has credit (recommend.js `paidProviders`).
+  const hasCredit = (id) => {
+    const held = status()[providerOfModel(id) || ''];
+    return !!held?.own && (held.keys || []).some((k) => k.paid === true);
+  };
+
+  // The models step 2 offers (review B2–B4, fix round 1):
+  // - the one picked for this account's keys (recommend.js suggestionFor), as the main model, or the
+  //   paid one, whatever the administrators numbered it;
+  // - the fallback the server moves a turn to when the main model runs out (recommend.js
+  //   freeFallbackFor): the first of the deployment's two free choices this account can run that is
+  //   not the pick;
+  // - the deployment's paid choice, only where its own provider's key said it has credit;
+  // - and the model in use, when it is none of these.
+  // Nothing this account cannot run is listed, and with no pick nothing is: step 2 then asks for a key.
+  // None of them is CoArena's unless the person put it in use themselves (registry.js `mayBeChosenFor`).
   function offered() {
     const rec = recommended() || {};
     const pick = suggestion()?.id ? suggestion() : null;
-    const list = [];
-    const role = (id, kind) => (kind === 'paid' || id === rec.paid?.id ? 'paid' : id === rec.freeSecond?.id ? 'second' : 'first');
-    const add = (model, kind) => {
-      if (model?.id && !list.some((o) => o.id === model.id)) list.push({ id: model.id, label: model.label, role: role(model.id, kind) });
+    if (!pick) return { pick: null, list: [] };
+    const list = [{ id: pick.id, label: pick.label, role: pick.kind === 'paid' ? 'paid' : 'first' }];
+    const add = (model, role) => {
+      if (model?.id && runsHere(model.id) && !list.some((o) => o.id === model.id)) list.push({ id: model.id, label: model.label, role });
     };
-    if (pick) add(pick, pick.kind);
-    add(rec.free, 'free');
-    add(rec.freeSecond, 'free');
-    // The paid one only where a key of the account's own has paid for credit (recommend.js `paidProviders`).
-    if (pick?.funded) add(rec.paid, 'paid');
+    const second = [rec.free, rec.freeSecond].find((m) => m?.id && m.id !== pick.id && runsHere(m.id));
+    add(second, pick.kind === 'paid' ? 'first' : 'second');
+    if (pick.kind === 'free' && rec.paid?.id && hasCredit(rec.paid.id)) add(rec.paid, 'paid');
     const inUse = currentModel();
     if (inUse && !list.some((o) => o.id === inUse)) list.push({ id: inUse, label: inUse.split('/').pop(), role: 'inUse' });
     return { pick, list };
   }
 
-  /** The model step 2 has chosen: the one pressed, else the one picked, else the one in use. */
+  // The model step 2 has chosen (review B1): the one pressed; else the pick, where the account is on
+  // it already (it never chose, or chose this one); else the model the account chose itself, which
+  // Continue must never overwrite (settings.js: "an explicit choice is never second-guessed").
   function selected() {
-    const { pick } = offered();
-    return chosen || pick?.id || currentModel() || null;
+    const pick = suggestion()?.id ? suggestion() : null;
+    return chosen || (pick?.inUse ? pick.id : currentModel()) || pick?.id || null;
   }
 
   /**
@@ -307,10 +326,23 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     return [limits && t(limits), own && sentence(own), t('onb.3.fallback')].filter(Boolean);
   }
 
+  // A key kept on step 1 that none of the models offered runs on (CoArena's, which is never picked for
+  // anybody, or one the administrators have no pick for): its own free models, for the person to pick.
+  function ownModels(list, on) {
+    const last = added.at(-1);
+    if (!last || list.some((m) => providerOfModel(m.id) === last)) return '';
+    const found = lookUp(`free:${last}`, async () => (await models({ provider: last, tier: 'free', limit: 3 })).models || []);
+    if (!found?.length) return '';
+    return `<p class="onb__own-lede">${escapeHtml(last === 'coarena' ? t('onb.3.coarena') : t('onb.3.other', { provider: NAMES[last] || last }))}</p>
+          <div class="onb__own">${found.map((m) => modelCard(m, { current: on })).join('')}</div>`;
+  }
+
   function modelStep() {
     const { pick, list } = offered();
-    if (!pick && !list.length) return `<div class="onb__tip"><p>${escapeHtml(t('onb.3.needKey'))}</p><button class="btn btn--small" type="button" data-to-keys>${escapeHtml(t('onb.3.toKeys'))}</button></div>`;
     const on = selected();
+    // Nothing this account can run is picked (review B4): a key comes first. A key kept that nothing here
+    // runs on still has its own models listed, to pick by hand.
+    if (!pick) return `<div class="onb__tip"><p>${escapeHtml(t('onb.3.needKey'))}</p><button class="btn btn--small" type="button" data-to-keys>${escapeHtml(t('onb.3.toKeys'))}</button></div>${ownModels(list, on)}`;
     const current = currentModel();
     const card = (model) => {
       const isOn = model.id === on;
@@ -331,21 +363,10 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
           ${model.id === current ? `<span class="onb__badge">${escapeHtml(t('onb.3.inUse'))}</span>` : ''}
         </button></li>`;
     };
-    // A key kept on step 1 that none of these runs on (CoArena's, which is never picked for
-    // anybody, or one the administrators' choices do not reach): its own free models, to pick.
-    const last = added.at(-1);
-    let own = '';
-    if (last && !list.some((m) => providerOfModel(m.id) === last)) {
-      const found = lookUp(`free:${last}`, async () => (await models({ provider: last, tier: 'free', limit: 3 })).models || []);
-      if (found?.length) {
-        own = `<p class="onb__own-lede">${escapeHtml(last === 'coarena' ? t('onb.3.coarena') : t('onb.3.other', { provider: NAMES[last] || last }))}</p>
-          <div class="onb__own">${found.map((m) => modelCard(m, { current: on })).join('')}</div>`;
-      }
-    }
     const provider = providerOfModel(on);
     const paid = list.find((m) => m.id === on)?.role === 'paid';
     return `<ul class="onb__models" aria-label="${escapeHtml(t('onb.3.title'))}">${list.map(card).join('')}</ul>
-      ${own}
+      ${ownModels(list, on)}
       <ul class="onb__tip onb__facts">${facts(provider, paid)
         .map((text) => `<li>${escapeHtml(text)}</li>`)
         .join('')}</ul>
@@ -379,8 +400,7 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
           chosen = button.dataset.useModel || button.dataset.model || null;
           render();
           // Drawn again, the button pressed is a new one: focus goes to it, where the person was.
-          const again = [.../** @type {NodeListOf<HTMLElement>} */ (body.querySelectorAll('[data-use-model], .onb__own [data-model]'))].find((b) => (b.dataset.useModel || b.dataset.model) === chosen);
-          again?.focus();
+          if (chosen) focusModel(chosen);
         });
       }
       body.querySelector('[data-to-keys]')?.addEventListener('click', () => go(1));
