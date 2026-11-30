@@ -2265,17 +2265,28 @@ section('the guide says only what is true: the key first, then the model picked 
       const pairs = {
         // The intake shows the pick for the key just kept, and says which provider it followed.
         intake: /suggestion: suggestion \? \{ \.\.\.suggestion, inUse: [^}]*differs: !!followed && suggestion\.id !== plain\?\.id, follow: followed \} : null,/.test(server),
-        // "Use" works it out again from what the press sends: the provider followed, checked, or none.
-        route: /const follow = req\.body\?\.follow \?\? null;/.test(server) && /if \(follow !== null && !followable\(follow, status\)\)/.test(server) && /const suggestion = await suggestionFor\(status, null, \{ follow \}\);/.test(server),
-        api: /useSuggestion: \(follow = null\) => request\('POST', '\/api\/providers\/suggestion\/use', \{ follow \}\),/.test(api),
-        // Settings' card sends the provider the suggestion it drew was worked out for.
-        card: /const \{ prefs: saved, suggestion: used \} = await api\.useSuggestion\(suggestion\?\.follow \?\? null\);/.test(appSource),
-        // The notice and the bootstrap work it out with no key followed, and the notice's "Use it" sends none.
-        notice: /const \{ prefs: saved, suggestion: used \} = await api\.useSuggestion\(null\);/.test(appSource) && unfollowed === 3,
+        // "Use" works it out again from what the press sends: the provider followed, checked, or none; and
+        // applies it only when it is the model the press saw (fix round 3), else answers 409 with the one now.
+        route:
+          /const follow = req\.body\?\.follow \?\? null;/.test(server) &&
+          /if \(follow !== null && !followable\(follow, status\)\)/.test(server) &&
+          /const shown = req\.body\?\.id \?\? null;/.test(server) &&
+          /if \(shown !== null && !\(typeof shown === 'string' && shown\.length > 0 && shown\.length <= 200\)\) \{\s*return res\.status\(400\)/.test(server) &&
+          /const suggestion = await suggestionFor\(status, null, \{ follow \}\);/.test(server) &&
+          /if \(shown !== null && suggestion\.id !== shown\) \{[\s\S]{0,400}const inUse = !stored\.defaultModel \|\| stored\.defaultModel === suggestion\.id;\s*return res\.status\(409\)\.json\(\{ error: translateMessage\('[^']*', languageOf\(req\)\), suggestion: \{ \.\.\.suggestion, inUse, follow \} \}\);/.test(server),
+        api: /useSuggestion: \(follow = null, id = null\) => request\('POST', '\/api\/providers\/suggestion\/use', \{ follow, id \}\),/.test(api) && /if \(json\.suggestion && typeof json\.suggestion === 'object'\) err\.suggestion = json\.suggestion;/.test(api),
+        // Settings' card sends the provider the suggestion it drew was worked out for, and the model it names;
+        // told the suggestion changed, it is drawn again with the one now.
+        card: /const \{ prefs: saved, suggestion: used \} = await api\.useSuggestion\(suggestion\?\.follow \?\? null, suggestion\?\.id \?\? null\);/.test(appSource) && /if \(err\.status === 409 && err\.suggestion\) \{\s*state\.boot\.suggestion = err\.suggestion;\s*fillSettings\(\);/.test(appSource),
+        // The notice and the bootstrap work it out with no key followed, and the notice's "Use it" sends none,
+        // with the model it names; told it changed, the notice offers the one now.
+        notice: /const \{ prefs: saved, suggestion: used \} = await api\.useSuggestion\(null, shown\);/.test(appSource) && /const shown = notice\?\.suggestion\?\.id \?\? null;/.test(appSource) && /if \(err\.status === 409 && err\.suggestion && suggestNotice\) \{\s*suggestNotice = \{ \.\.\.suggestNotice, suggestion: \{ id: err\.suggestion\.id, label: err\.suggestion\.label, inUse: !!err\.suggestion\.inUse \} \};\s*paintSuggestNotice\(\);/.test(appSource) && unfollowed === 3,
         // The guide's step 2 applies the very model it shows, by its id.
         guide: /async function applyPick\(\) \{\s*const id = selected\(\);\s*if \(id && id !== currentModel\(\)\) await useModel\(id\);/.test(guideSource),
       };
-      check('every surface that shows a suggestion is applied from the same inputs: the intake and Settings\' card follow the key just kept, the bootstrap and the notice none, the guide the id it shows', Object.values(pairs).every(Boolean), JSON.stringify(pairs));
+      check('every surface that shows a suggestion is applied from the same inputs: the intake and Settings\' card follow the key just kept, the bootstrap and the notice none, the guide the id it shows; and the card and the notice send the id they show, and are drawn again when it changed', Object.values(pairs).every(Boolean), JSON.stringify(pairs));
+      const said = 'The suggested model changed after it was shown, so nothing was switched. Have a look at the one suggested now.';
+      check('  the 409\'s sentence, in the server\'s Vietnamese too', server.includes(`translateMessage('${said}', languageOf(req))`) && read('../server/i18n/vi.js').includes(`'${said}': '`));
     }
     check('  a paid pick shows its price and says plainly that it spends the key\'s credit', /if \(model\.role === 'paid'\) \{[\s\S]{0,120}const known = libraryModel\(model\.id\);[\s\S]{0,120}priceLine\(known\)[\s\S]{0,200}t\('onb\.3\.spends', \{ provider:/.test(guideSource) && /spends the credit on your \{provider\} key/.test(en['onb.3.spends']) && /tiêu credit trên key \{provider\}/.test(vi['onb.3.spends']));
     // The facts callout: those of the provider the chosen model runs on, as its docs page states them, then the one-model line.

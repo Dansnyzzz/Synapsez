@@ -62,7 +62,7 @@ async function request(method, path, body, options = {}) {
   }
 
   if (!res.ok) {
-    const err = /** @type {Error & { code?: string, status?: number, email?: string, sent?: boolean, findings?: any[] }} */ (new Error(json.error || messageFor(res.status, unparsed)));
+    const err = /** @type {Error & { code?: string, status?: number, email?: string, sent?: boolean, findings?: any[], suggestion?: any }} */ (new Error(json.error || messageFor(res.status, unparsed)));
     // Callers branch on this — e.g. 'totp_required' is a step, not a failure.
     err.code = json.code;
     err.status = res.status;
@@ -72,6 +72,8 @@ async function request(method, path, body, options = {}) {
     if (typeof json.sent === 'boolean') err.sent = json.sent;
     // What a safety scan found, when that is why it was refused (a shared skill).
     if (Array.isArray(json.findings)) err.findings = json.findings;
+    // The suggestion as it is now, when the one a press named had changed (409), so it can be shown instead.
+    if (json.suggestion && typeof json.suggestion === 'object') err.suggestion = json.suggestion;
     throw err;
   }
   if (unparsed) {
@@ -450,7 +452,8 @@ export const api = {
   // A key pasted in Settings → Providers: recognised, checked and kept where it belongs (owner, 2026-11-02).
   intakeKey: (provider, apiKey) => request('POST', '/api/providers/intake', { provider, apiKey }),
   // `follow`: the provider the suggestion shown was worked out for (the key just kept), or null for none.
-  useSuggestion: (follow = null) => request('POST', '/api/providers/suggestion/use', { follow }),
+  // `id`: the model the press saw. When the suggestion is another by now, the answer is 409 with it (`err.suggestion`).
+  useSuggestion: (follow = null, id = null) => request('POST', '/api/providers/suggestion/use', { follow, id }),
   // The suggested models changed: this account's notice, and its answer (owner, 2026-11-10).
   suggestionNotice: () => request('GET', '/api/models/suggestion/notice'),
   suggestionSeen: (version) => request('POST', '/api/models/suggestion/seen', { version }),

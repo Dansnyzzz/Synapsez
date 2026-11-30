@@ -5333,8 +5333,11 @@ $('suggest-use').addEventListener('click', async () => {
   const button = /** @type {HTMLButtonElement} */ ($('suggest-use'));
   button.disabled = true;
   try {
-    // The notice's suggestion is worked out with no key followed, and so is what its "Use it" applies.
-    const { prefs: saved, suggestion: used } = await api.useSuggestion(null);
+    // The notice's suggestion is worked out with no key followed, and so is what its "Use it" applies:
+    // the model it names, and only if it is still that one (fix round 3).
+    const notice = suggestNotice;
+    const shown = notice?.suggestion?.id ?? null;
+    const { prefs: saved, suggestion: used } = await api.useSuggestion(null, shown);
     state.boot.prefs = saved;
     state.model = used.id;
     state.boot.suggestion = { ...used, inUse: true };
@@ -5343,6 +5346,13 @@ $('suggest-use').addEventListener('click', async () => {
     toast(t('model.switched', { model: String(used.id).split('/').pop() }));
     await settleSuggestNotice();
   } catch (err) {
+    // It changed after the notice was drawn: nothing was switched, and the notice offers the one now.
+    if (err.status === 409 && err.suggestion && suggestNotice) {
+      suggestNotice = { ...suggestNotice, suggestion: { id: err.suggestion.id, label: err.suggestion.label, inUse: !!err.suggestion.inUse } };
+      paintSuggestNotice();
+      toast(err.message);
+      return;
+    }
     toast(err.message, 'error');
   } finally {
     button.disabled = false;
@@ -6538,8 +6548,9 @@ function fillSettings() {
 
   $('use-suggestion')?.addEventListener('click', async () => {
     try {
-      // The press applies the model this card names: worked out with what it was drawn from (fix round 2).
-      const { prefs: saved, suggestion: used } = await api.useSuggestion(suggestion?.follow ?? null);
+      // The press applies the model this card names: worked out with what it was drawn from (fix round 2),
+      // and only if it is still that model (fix round 3).
+      const { prefs: saved, suggestion: used } = await api.useSuggestion(suggestion?.follow ?? null, suggestion?.id ?? null);
       state.boot.prefs = saved;
       state.boot.suggestion = { ...used, inUse: true };
       state.model = saved.defaultModel;
@@ -6548,6 +6559,14 @@ function fillSettings() {
       toast(t('suggest.switched', { model: used.id === 'auto' ? t('models.autoName') : used.label }));
       fillSettings();
     } catch (err) {
+      // The suggestion changed after this card was drawn (a pick, or a key's credit): nothing was switched,
+      // and the card is drawn again with the one now, which its next press applies.
+      if (err.status === 409 && err.suggestion) {
+        state.boot.suggestion = err.suggestion;
+        fillSettings();
+        toast(err.message);
+        return;
+      }
       toast(err.message, 'error');
     }
   });

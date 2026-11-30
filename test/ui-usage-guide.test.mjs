@@ -842,6 +842,28 @@ section('Settings → Providers: "Use" applies the model its card names');
   await page.waitForTimeout(800);
   const stored = ((await store.getUserSetting('u-usage', 'prefs')) || {}).defaultModel;
   check('a second provider\'s key pasted: the card names the pick that follows it, and "Use" stores that model', /Gemini Flash/.test(named) && stored === 'google/gemini-flash-latest', JSON.stringify({ named, stored }));
+  // Fix round 3, item 3: the pick the card shows is cleared after it was drawn, so its "Use" is told the suggestion
+  // changed. An explicit choice no suggestion here is, so "nothing switched" can be seen; a spare Google key, so the
+  // card is drawn following Google again, with its button.
+  {
+    const prefs = (await store.getUserSetting('u-usage', 'prefs')) || {};
+    await store.setUserSetting('u-usage', 'prefs', { ...prefs, defaultModel: 'anthropic/claude-opus-5' });
+  }
+  await page.fill('[data-key="google"]', 'AIza' + 'W'.repeat(35));
+  await page.click('[data-save-key="google"]');
+  await page.waitForFunction(() => /Gemini Flash/.test(document.querySelector('.psuggest__title')?.textContent || '') && !!document.getElementById('use-suggestion'), null, { timeout: 8000 }).catch(() => {});
+  const before409 = await page.evaluate(() => document.querySelector('.psuggest__title')?.textContent || '');
+  await rec.setProviderPick('google', { free: null });
+  await page.click('#use-suggestion').catch(() => {});
+  await page.waitForFunction(() => !/Gemini Flash/.test(document.querySelector('.psuggest__title')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  const after409 = await page.evaluate(() => ({ title: document.querySelector('.psuggest__title')?.textContent || '', button: !!document.getElementById('use-suggestion'), toast: [...document.querySelectorAll('.toast')].map((el) => el.textContent || '').join(' | ') }));
+  const kept409 = ((await store.getUserSetting('u-usage', 'prefs')) || {}).defaultModel;
+  check(
+    '  the pick it shows cleared before the press: nothing is switched, it says why, and the card is drawn again with the suggestion now, its button still there',
+    /Gemini Flash/.test(before409) && !!after409.title && !/Gemini Flash/.test(after409.title) && after409.button && /changed after it was shown/.test(after409.toast) && kept409 === 'anthropic/claude-opus-5',
+    JSON.stringify({ before409, after409, kept409 }),
+  );
+  await rec.setProviderPick('google', { free: 'google/gemini-flash-latest' });
   // Fix round 3, item 1: a CoArena key pasted is not followed, so the card's "Use" works and applies what it names.
   // From an explicit choice that no suggestion here is, so the card has its button whatever ran before this.
   {

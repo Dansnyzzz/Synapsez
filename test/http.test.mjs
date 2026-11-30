@@ -1659,6 +1659,35 @@ section('"Use" applies the suggestion its card shows: the one that follows the k
   const coShown = coKept.json?.suggestion;
   const coUsed = await dana.call('POST', '/api/providers/suggestion/use', { follow: coShown?.follow ?? null });
   check('a CoArena key kept is not followed: the suggestion names no provider, and "Use" applies the model it named', coKept.status === 201 && coShown?.follow === null && coShown?.id === 'auto' && coUsed.status === 200 && coUsed.json?.prefs?.defaultModel === coShown.id, `${coKept.status} ${JSON.stringify(coShown)} ${coUsed.status} ${JSON.stringify(coUsed.json?.error || coUsed.json?.prefs?.defaultModel)}`);
+  // Fix round 3, item 3: the press names the model it showed (`id`), and only that model is applied. An explicit
+  // choice first, one that no suggestion here is, so "nothing switched" can be told from "switched to the new one".
+  const storedNow = async () => (await dana.call('GET', '/api/bootstrap')).json?.prefs?.defaultModel;
+  await dana.call('PUT', '/api/prefs', { defaultModel: 'anthropic/claude-opus-5' });
+  const badIds = [7, '', 'x'.repeat(201), { id: 'auto' }, ['auto']];
+  const badAnswers = [];
+  for (const id of badIds) {
+    const answer = await dana.call('POST', '/api/providers/suggestion/use', { follow: 'google', id });
+    if (!(answer.status === 400 && typeof answer.json?.error === 'string' && answer.json.error.length > 0)) badAnswers.push(`${JSON.stringify(id).slice(0, 20)}: ${answer.status} ${JSON.stringify(answer.json).slice(0, 120)}`);
+  }
+  check('"Use" naming something that is not a model\'s id (a number, nothing, 201 characters, an object, a list): 400 with a sentence, and nothing switched', badAnswers.length === 0 && (await storedNow()) === 'anthropic/claude-opus-5', badAnswers.join(' | '));
+  const named = await dana.call('POST', '/api/providers/suggestion/use', { follow: 'google', id: 'google/gemini-flash-latest' });
+  check('  naming the model it showed, still the suggestion: 200, and that model applied', named.status === 200 && named.json?.prefs?.defaultModel === 'google/gemini-flash-latest' && named.json?.suggestion?.id === 'google/gemini-flash-latest', `${named.status} ${JSON.stringify(named.json?.error || named.json?.prefs?.defaultModel)}`);
+  const namedPlain = await dana.call('POST', '/api/providers/suggestion/use', { follow: null, id: 'auto' });
+  check('  and with no provider followed, as the notice sends it: 200 too', namedPlain.status === 200 && namedPlain.json?.prefs?.defaultModel === 'auto', `${namedPlain.status} ${JSON.stringify(namedPlain.json?.error || namedPlain.json?.prefs?.defaultModel)}`);
+  // Between the card being drawn and the press, an administrator clears the pick it showed.
+  await dana.call('PUT', '/api/prefs', { defaultModel: 'anthropic/claude-opus-5' });
+  await rec.setProviderPick('google', { free: null });
+  const stale = await dana.call('POST', '/api/providers/suggestion/use', { follow: 'google', id: 'google/gemini-flash-latest' });
+  const fresh409 = stale.json?.suggestion;
+  check(
+    '  when the suggestion changed after it was shown: 409, a sentence, the suggestion now (for the same provider), and nothing switched',
+    stale.status === 409 && typeof stale.json?.error === 'string' && stale.json.error.length > 0 && !stale.json.prefs && typeof fresh409?.id === 'string' && fresh409.id !== 'google/gemini-flash-latest' && fresh409.follow === 'google' && fresh409.inUse === false && (await storedNow()) === 'anthropic/claude-opus-5',
+    `${stale.status} ${JSON.stringify(stale.json)}`,
+  );
+  const staleVi = await dana.call('POST', '/api/providers/suggestion/use', { follow: 'google', id: 'google/gemini-flash-latest' }, { headers: { 'X-Language': 'vi' } });
+  check('  its sentence in the reader\'s language', staleVi.status === 409 && staleVi.json?.error && staleVi.json.error !== stale.json?.error, `${staleVi.status} ${staleVi.json?.error}`);
+  const retried = await dana.call('POST', '/api/providers/suggestion/use', { follow: 'google', id: fresh409?.id });
+  check('  and the press on the card drawn again with it applies that one', retried.status === 200 && retried.json?.prefs?.defaultModel === fresh409?.id, `${retried.status} ${JSON.stringify(retried.json?.error || retried.json?.prefs?.defaultModel)}`);
   await rec.setProviderPick('openrouter', { free: null });
   await rec.setProviderPick('google', { free: null });
   if (hadChecks === undefined) delete process.env.KEY_CHECKS;

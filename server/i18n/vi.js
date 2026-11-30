@@ -719,6 +719,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   "{0}'s models are used only when a person picks one, so they cannot be suggested to everyone.":
     'Model của {0} chỉ được dùng khi một người tự chọn, nên không thể gợi ý cho mọi người.',
   'A suggestion follows only a provider this account holds a key of its own for, and never one whose models are used only when a person picks them.': 'Gợi ý chỉ theo một nhà cung cấp mà tài khoản này có key riêng, và không bao giờ theo nhà cung cấp mà model chỉ được dùng khi người dùng tự chọn.',
+  'The model a suggestion named is sent as its id, a short piece of text.': 'Model mà gợi ý nêu tên được gửi bằng id của nó, một đoạn chữ ngắn.',
+  'The suggested model changed after it was shown, so nothing was switched. Have a look at the one suggested now.': 'Model được gợi ý đã đổi sau khi hiện ra, nên chưa có gì được chuyển. Hãy xem model được gợi ý bây giờ.',
   // Settings → People: a model picked for each provider (owner, 2026-11-30; recommend.js setProviderPick).
   'A model is picked only for the providers Settings → People lists.': 'Chỉ chọn model cho các nhà cung cấp có trong Cài đặt → Người dùng.',
   "That is not one of {0}'s models: pick one it offers itself.": 'Đó không phải model của {0}: hãy chọn một model chính nhà cung cấp này có.',

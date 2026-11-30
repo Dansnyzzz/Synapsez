@@ -1415,6 +1415,12 @@ export function createApp() {
    * shown for the key just kept was worked out following that key's provider (the intake), so the press
    * sends that provider back (`follow`), and it is worked out the same way again (fix round 2). Checked:
    * a provider of one of this account's own keys, never one a person has to pick for themselves.
+   *
+   * The press also sends the model it named (`id`), and only that model is applied (fix round 3): when the
+   * suggestion worked out now is another (a pick or a key's credit changed after the card was drawn), the
+   * answer is 409 with the suggestion now, so the card can be drawn again with it, and nothing is switched.
+   * `id` is left out only by a page a browser kept from before this (no content hashing here: a returning
+   * browser can still run the old app.js for a while), which is applied as it was then.
    */
   api.post(
     '/providers/suggestion/use',
@@ -1424,8 +1430,18 @@ export function createApp() {
       if (follow !== null && !followable(follow, status)) {
         return res.status(400).json({ error: translateMessage('A suggestion follows only a provider this account holds a key of its own for, and never one whose models are used only when a person picks them.', languageOf(req)) });
       }
+      const shown = req.body?.id ?? null;
+      if (shown !== null && !(typeof shown === 'string' && shown.length > 0 && shown.length <= 200)) {
+        return res.status(400).json({ error: translateMessage('The model a suggestion named is sent as its id, a short piece of text.', languageOf(req)) });
+      }
       const suggestion = await suggestionFor(status, null, { follow });
       if (!suggestion) return res.status(404).json({ error: translateMessage('There is no model to suggest for the keys on this account yet.', languageOf(req)) });
+      if (shown !== null && suggestion.id !== shown) {
+        // `inUse` as the intake and the bootstrap reckon it, so the card drawn again reads the same.
+        const stored = (await getStore().getUserSetting(req.user.id, 'prefs').catch(() => null)) || {};
+        const inUse = !stored.defaultModel || stored.defaultModel === suggestion.id;
+        return res.status(409).json({ error: translateMessage('The suggested model changed after it was shown, so nothing was switched. Have a look at the one suggested now.', languageOf(req)), suggestion: { ...suggestion, inUse, follow } });
+      }
       res.json({ prefs: await setPrefs(req.user.id, { defaultModel: suggestion.id }), suggestion: { ...suggestion, follow } });
     }),
   );
