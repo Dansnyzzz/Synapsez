@@ -224,12 +224,10 @@ section('every way a reply can stop short has a sentence');
   check('running out of tokens is another', shown.includes('token_limit'));
 }
 
-/*
- * A model that cannot run (Task 5c): the notice above the reply that answers in its place, and the key card. Their keys are
- * built from the reason (`fallback.${reason}`, `needKey.title.${reason}`), which the section above cannot read, so they are
- * named here: every reason, in both languages, in the owner's words. None names the model that failed or its provider; the
- * card's other lines name only the provider whose key it offers, the person's own.
- */
+// A model that cannot run (Task 5c): the notice above the reply that answers in its place, and the key card. Their keys are
+// built from the reason (`fallback.${reason}`, `needKey.title.${reason}`), which the section above cannot read, so they are
+// named here: every reason, in both languages, in the owner's words. None names the model that failed or its provider; the
+// card's other lines name only the provider whose key it offers, the person's own.
 section('a model that cannot run: the notice and the key card, in both languages, naming no provider that failed');
 {
   const REASONS = ['no_key', 'no_credit', 'out', 'down'];

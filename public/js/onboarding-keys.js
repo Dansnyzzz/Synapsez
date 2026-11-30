@@ -172,7 +172,7 @@ export function createKeyRows({ provider, addKey, onSaved, announce, prefix = 'o
     if (looksWhole(row.key)) void check(row);
   }
 
-  /** Whatever the boxes listen with goes with the host they are drawn into. */
+  // Whatever the boxes listen with goes with the host they are drawn into.
   function listen() {
     const rowOf = (target) => rows.find((row) => String(row.id) === target.closest?.('[data-key-row]')?.dataset.keyRow);
     host.addEventListener('paste', (event) => {

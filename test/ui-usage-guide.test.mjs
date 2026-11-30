@@ -1177,11 +1177,9 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   const kpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   kpage.on('pageerror', (err) => pageErrors.push(err.message));
   await kpage.route('**/api/models/news*', (route) => (route.request().method() === 'GET' ? route.fulfill({ contentType: 'application/json', body: '{"model":null}' }) : route.continue()));
-  /*
-   * The turn itself is the server's own (agent.js runAgent: the fallback, the card, the followed key), run here in this
-   * process with the provider stood in for: a model with no key fails as the real dispatcher fails it, before any request,
-   * and any other answers with the id it was asked for. What it says goes back to the page as the stream would.
-   */
+  // The turn itself is the server's own (agent.js runAgent: the fallback, the card, the followed key), run here in this
+  // process with the provider stood in for: a model with no key fails as the real dispatcher fails it, before any request,
+  // and any other answers with the id it was asked for. What it says goes back to the page as the stream would.
   const asked = [];
   await kpage.route('**/api/chats/*/run', async (route) => {
     const request = route.request();

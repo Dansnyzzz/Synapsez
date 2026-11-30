@@ -1946,17 +1946,15 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     entry = await resolveModelId(wantModel);
   }
 
-  /*
-   * A model that cannot run gives way (Task 5c, owner 2026-11-30, "Tự đổi sang gợi ý"): no key this account may use for
-   * it, a paid model refused for credit, out of requests, or its provider failing on every key — said by a code
-   * (`cantRunReason`), before a word of the reply. The turn does not stop: it answers on the administrators' free
-   * suggestion this account can run (recommend.js `fallbackFor`, the one rule), from a free model or a paid one, never to
-   * one that is not free and never to CoArena. One line says why, adapted to the reason, naming the model that answers and
-   * never the one that failed. For this turn only: the account's model is not written. At most two moves a turn, and the
-   * model moved to is held to every check a chosen one is: the shared key's quota here, the Google-data rule in the rule
-   * itself (and again at the provider's door), the trifecta gate and the effort in the loop that runs it. An incognito
-   * conversation never gives way (PRV-022). With nothing to move to, the turn ends with the key card (`need_key`).
-   */
+  // A model that cannot run gives way (Task 5c, owner 2026-11-30, "Tự đổi sang gợi ý"): no key this account may use for
+  // it, a paid model refused for credit, out of requests, or its provider failing on every key — said by a code
+  // (`cantRunReason`), before a word of the reply. The turn does not stop: it answers on the administrators' free
+  // suggestion this account can run (recommend.js `fallbackFor`, the one rule), from a free model or a paid one, never to
+  // one that is not free and never to CoArena. One line says why, adapted to the reason, naming the model that answers and
+  // never the one that failed. For this turn only: the account's model is not written. At most two moves a turn, and the
+  // model moved to is held to every check a chosen one is: the shared key's quota here, the Google-data rule in the rule
+  // itself (and again at the provider's door), the trifecta gate and the effort in the loop that runs it. An incognito
+  // conversation never gives way (PRV-022). With nothing to move to, the turn ends with the key card (`need_key`).
   let movedThisTurn = 0;
   const triedThisTurn = new Set();
   const avoidThisTurn = new Set();
@@ -3098,11 +3096,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           continue;
         }
       }
-      /*
-       * The model cannot run (Task 5c; see `giveWay` above): before a word of the reply, the turn gives way to the
-       * administrators' free suggestion, or ends with the key card. A fallback that has gone from its provider gives way too:
-       * moving the account to Auto on its word would write the account's model, which a fallback never does.
-       */
+      // The model cannot run (Task 5c; see `giveWay` above): before a word of the reply, the turn gives way to the
+      // administrators' free suggestion, or ends with the key card. A fallback that has gone from its provider gives way too:
+      // moving the account to Auto on its word would write the account's model, which a fallback never does.
       const reason = !assistant.text ? cantRunReason(err) ?? (movedThisTurn > 0 && isModelGoneError(err) ? 'down' : null) : null;
       if (reason) {
         const moved = await giveWay(reason);
