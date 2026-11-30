@@ -246,6 +246,14 @@ const onboarding = createOnboarding({
   onTryPrompt: (text) => setComposerText(text),
   // The five levels as the menu beside Send names and describes them.
   policies: () => POLICIES.map((id) => ({ id, label: POLICY_LABEL(id), hint: POLICY_HINT(id) })),
+  // Step 2 passed with Continue once, on the account: the tabs past it open from then on (fix round 1, C).
+  passed: () => !!state.boot?.prefs?.guidePassed,
+  onPassed: () => {
+    if (state.boot?.prefs) state.boot.prefs.guidePassed = true;
+    api.savePrefs({ guidePassed: true }).catch(() => {
+      /* the tabs open again once step 2 is passed next time */
+    });
+  },
   // Nothing to persist here: the guide is marked as seen the moment it opens, not
   // when it is finished. See `markOnboarded`.
   onFinish: () => {},

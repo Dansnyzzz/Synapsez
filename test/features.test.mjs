@@ -2234,7 +2234,7 @@ section('the guide says only what is true: the key first, then the model picked 
     // Review B4: no runnable pick, so "add a key first", and no model claimed as picked or in use; a kept key's own models still listed.
     check('  with nothing this account can run picked: "add a key first", no model listed as picked or in use, and a kept key\'s own models still', /if \(!pick\) return \{ pick: null, list: \[\] \};/.test(guideSource) && guideSource.includes("if (!pick) return `<div class=\"onb__tip\"><p>${escapeHtml(t('onb.3.needKey'))}</p><button class=\"btn btn--small\" type=\"button\" data-to-keys>${escapeHtml(t('onb.3.toKeys'))}</button></div>${ownModels(list, on)}`;"));
     check('  a CoArena key kept on step 1 lists its free models for the person to pick, each with what CoArena keeps', /if \(!last \|\| list\.some\(\(m\) => providerOfModel\(m\.id\) === last\)\) return '';/.test(guideSource) && /models\(\{ provider: last, tier: 'free', limit: 3 \}\)/.test(guideSource) && /last === 'coarena' \? t\('onb\.3\.coarena'\)/.test(guideSource) && /modelCard\(m, \{ current: on \}\)/.test(guideSource) && /const note = FACT_OF\.get\(String\(model\?\.provider \|\| ''\)\)\?\.pickNote;/.test(read('../public/js/models.js')) && /never picks CoArena/.test(en['onb.3.coarena']));
-    check('  the pick is taken only on Continue (its button or →), never when the step opens or is pressed', (guideSource.match(/useModel\(/g) || []).length === 1 && /async function applyPick\(\) \{\s*const id = selected\(\);\s*if \(id && id !== currentModel\(\)\) await useModel\(id\);\s*\}/.test(guideSource) && /async function forward\(\) \{\s*if \(step === TOTAL\) return finish\(\);\s*if \(part\(\) === 3\) await applyPick\(\);\s*go\(step \+ 1\);\s*\}/.test(guideSource) && /next\.addEventListener\('click', \(\) => void forward\(\)\);/.test(guideSource) && /event\.key === 'ArrowRight' && step < TOTAL\) \{\s*event\.preventDefault\(\);\s*void forward\(\);/.test(guideSource) && /chosen = button\.dataset\.useModel \|\| button\.dataset\.model \|\| null;\s*render\(\);/.test(guideSource) && /useModel: \(id\) => chooseModel\(id\),/.test(appSource));
+    check('  the pick is taken only on Continue (its button or →), never when the step opens or is pressed', (guideSource.match(/useModel\(/g) || []).length === 1 && /async function applyPick\(\) \{\s*const id = selected\(\);\s*if \(id && id !== currentModel\(\)\) await useModel\(id\);\s*\}/.test(guideSource) && (guideSource.match(/applyPick\(\)/g) || []).length === 2 && /async function forward\(\) \{[\s\S]{0,300}if \(part\(\) === 3\) \{\s*await applyPick\(\);/.test(guideSource) && /next\.addEventListener\('click', \(\) => void forward\(\)\);/.test(guideSource) && /event\.key === 'ArrowRight' && step < TOTAL\) \{\s*event\.preventDefault\(\);\s*void forward\(\);/.test(guideSource) && /chosen = button\.dataset\.useModel \|\| button\.dataset\.model \|\| null;\s*render\(\);/.test(guideSource) && /useModel: \(id\) => chooseModel\(id\),/.test(appSource));
     check('  a paid pick shows its price and says plainly that it spends the key\'s credit', /if \(model\.role === 'paid'\) \{[\s\S]{0,120}const known = libraryModel\(model\.id\);[\s\S]{0,120}priceLine\(known\)[\s\S]{0,200}t\('onb\.3\.spends', \{ provider:/.test(guideSource) && /spends the credit on your \{provider\} key/.test(en['onb.3.spends']) && /tiêu credit trên key \{provider\}/.test(vi['onb.3.spends']));
     // The facts callout: those of the provider the chosen model runs on, as its docs page states them, then the one-model line.
     const openrouter = providerEntry('openrouter');
@@ -2249,6 +2249,23 @@ section('the guide says only what is true: the key first, then the model picked 
   // Skipping (owner, 2026-11-30): never past the key and the model; Continue needs no key.
   check('no Skip and no Escape on steps 1 and 2; both from step 3 on', /skip\.hidden = step <= FIRST;/.test(guideSource) && /skip\.addEventListener\('click', \(\) => \{\s*if \(step > FIRST\) finish\(\);\s*\}\);/.test(guideSource) && /dialog\.addEventListener\('cancel', \(event\) => \{\s*event\.preventDefault\(\);\s*if \(step > FIRST\) finish\(\);/.test(guideSource) && /id="onb-skip" type="button" data-i18n="onb\.skip" hidden>/.test(read('../public/index.html')));
   check('  Continue and Back work on every step, and Continue asks for no key', !/ownKey|sharedKey|hasKey/.test(/async function forward\(\) \{[\s\S]*?\n {2}\}/.exec(guideSource)?.[0] || 'ownKey') && /back\.addEventListener\('click', \(\) => go\(step - 1\)\);/.test(guideSource));
+  // The controller's ruling (fix round 1, C): the tabs reached Skip without passing step 2. Shut past it until step 2
+  // is passed with Continue, in this opening or an earlier one; remembered on the account (prefs.guidePassed).
+  {
+    const settingsServer = read('../server/settings.js');
+    check(
+      'the tabs past step 2 are shut until step 2 is passed with Continue, and a press on a shut one does nothing',
+      /const locked = at > FIRST && !passedModel;/.test(guideSource) && /\$\{locked \? ' disabled' : ''\}/.test(guideSource) && /if \(target && !\(\/\*\* @type \{HTMLButtonElement\} \*\/ \(target\)\)\.disabled\) go\(Number\(/.test(guideSource) && [en, vi].every((dict) => !!dict['onb.locked']),
+    );
+    check(
+      '  passed with Continue (its button or →), they open, and stay open in a later opening: remembered on the account',
+      /if \(part\(\) === 3\) \{\s*await applyPick\(\);[\s\S]{0,200}if \(!passedModel\) \{\s*passedModel = true;\s*onPassed\(\);\s*\}/.test(guideSource) && /passedModel = !!passed\(\);/.test(guideSource) && /passed: \(\) => !!state\.boot\?\.prefs\?\.guidePassed,/.test(appSource) && /api\.savePrefs\(\{ guidePassed: true \}\)/.test(appSource),
+    );
+    check(
+      '  the server keeps it as a preference like any other: allowed by the route, a boolean, false until set',
+      /'guidePassed',/.test(read('../server/app.js')) && /guidePassed: false,/.test(settingsServer) && /'guidePassed'/.test(/for \(const flag of \[([^\]]+)\]\) if \(flag in patch\)/.exec(settingsServer)?.[1] || ''),
+    );
+  }
 
   // Steps 3 to 7: a sentence each, its clip, and "Read more →" to its page in the docs.
   {

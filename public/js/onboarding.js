@@ -84,9 +84,11 @@ const sentence = (key) => {
  *   useModel: (id: string) => Promise<any> | void,
  *   onTryPrompt: (text: string) => void,
  *   onFinish: () => void,
+ *   passed?: () => boolean,
+ *   onPassed?: () => void,
  * }} deps
  */
-export function createOnboarding({ providers, addKey, useModel, recommended, suggestion, currentModel, models, onTryPrompt, onFinish, policies = () => [], defaultPolicy = 'guarded' }) {
+export function createOnboarding({ providers, addKey, useModel, recommended, suggestion, currentModel, models, onTryPrompt, onFinish, policies = () => [], defaultPolicy = 'guarded', passed = () => false, onPassed = () => {} }) {
   const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('onboarding'));
   const stepLabel = document.getElementById('onb-step');
   const steps = document.getElementById('onb-steps');
@@ -122,6 +124,9 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   let chosen = null;
   /** What step 2 asked the library: a paid model's price, a provider's own free models. */
   const looked = new Map();
+  // Step 2 passed with Continue, in this opening or an earlier one (the account's prefs.guidePassed): until
+  // then the tabs past it are shut, so nobody reaches Skip without the key and the model (fix round 1, C).
+  let passedModel = false;
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const part = () => ORDER[step - 1];
 
@@ -160,7 +165,8 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     steps.innerHTML = ORDER.map((n, i) => {
       const at = i + 1;
       const state = at === step ? ' is-current' : at < step ? ' is-done' : '';
-      return `<li class="onb__dot${state}"><button type="button" data-step="${at}"${at === step ? ' aria-current="step"' : ''} title="${escapeHtml(t(`onb.${n}.title`))}">
+      const locked = at > FIRST && !passedModel;
+      return `<li class="onb__dot${state}"><button type="button" data-step="${at}"${at === step ? ' aria-current="step"' : ''}${locked ? ' disabled' : ''} title="${escapeHtml(locked ? t('onb.locked') : t(`onb.${n}.title`))}">
         <span class="onb__dot-n" aria-hidden="true">${at < step ? '✓' : at}</span><span class="onb__dot-label">${escapeHtml(t(`onb.${n}.tab`))}</span></button></li>`;
     }).join('');
     // Repainting the row put it back at the start; the person had it somewhere else.
@@ -473,7 +479,14 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   /** Continue, by its button or by →. */
   async function forward() {
     if (step === TOTAL) return finish();
-    if (part() === 3) await applyPick();
+    if (part() === 3) {
+      await applyPick();
+      // Past step 2: the tabs open, now and in later openings, on this account.
+      if (!passedModel) {
+        passedModel = true;
+        onPassed();
+      }
+    }
     go(step + 1);
   }
 
@@ -508,7 +521,7 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
 
   steps.addEventListener('click', (event) => {
     const target = /** @type {HTMLElement} */ (event.target).closest?.('[data-step]');
-    if (target) go(Number(/** @type {HTMLElement} */ (target).dataset.step));
+    if (target && !(/** @type {HTMLButtonElement} */ (target)).disabled) go(Number(/** @type {HTMLElement} */ (target).dataset.step));
   });
   back.addEventListener('click', () => go(step - 1));
   next.addEventListener('click', () => void forward());
@@ -559,6 +572,7 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
       added = [];
       chosen = null;
       looked.clear();
+      passedModel = !!passed();
       returnTo = /** @type {HTMLElement | null} */ (document.activeElement);
       // Drawn before it opens, so focus lands on the first step's name rather
       // than on the clip's pause button; the clip starts once it is open.

@@ -1517,6 +1517,7 @@ export const en = {
   'onb.suggested': 'Suggested',
   'onb.readMore': 'Read more →',
   'onb.skip': 'Skip the guide',
+  'onb.locked': 'Opens once you have passed step 2 with Continue.',
   // Every sentence below is held to the code or an official page — see
   // docs/superpowers/specs/2026-10-20-onboarding-videos-design.md and the
   // "the guide says only what is true" checks in test/features.

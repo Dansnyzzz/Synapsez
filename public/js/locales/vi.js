@@ -1502,6 +1502,7 @@ export const vi = {
   'onb.suggested': 'Gợi ý',
   'onb.readMore': 'Đọc thêm →',
   'onb.skip': 'Bỏ qua hướng dẫn',
+  'onb.locked': 'Mở sau khi bạn bấm Tiếp tục qua bước 2.',
   // Every sentence below is held to the code or an official page — see
   // docs/superpowers/specs/2026-10-20-onboarding-videos-design.md and the
   // "the guide says only what is true" checks in test/features.

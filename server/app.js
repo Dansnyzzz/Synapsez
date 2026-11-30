@@ -1278,6 +1278,8 @@ export function createApp() {
         'autoPreview',
         'language',
         'onboarded',
+        // The guide's step 2 passed with Continue once: its tabs open from then on.
+        'guidePassed',
         'memory',
         'memorySensitive',
         // Opt-in: the notes go to the free Auto model once a month, for proposals only (memoryTidy.js).
