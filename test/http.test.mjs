@@ -1619,6 +1619,42 @@ section('the default model is one the account can run');
   );
 }
 
+// Fix round 2, item 1: a suggestion shown in one place and applied from another must come from the same inputs.
+// Settings' card showed the pick that follows the key just kept (the intake's), and "Use" applied one worked out
+// without it. Only this account's own keys are used here: no key the deployment shares.
+section('"Use" applies the suggestion its card shows: the one that follows the key just kept');
+{
+  const rec = await import('../server/recommend.js');
+  const hadChecks = process.env.KEY_CHECKS;
+  process.env.KEY_CHECKS = 'off';
+  const dana = jar();
+  // From an address of its own, as the sign-up sections below do: the per-address sign-up limit is not this section's to spend.
+  await dana.call('POST', '/api/register', { email: 'follows-keys@example.com', password: 'a-long-enough-password' }, { headers: { 'x-real-ip': '10.90.0.1' } });
+  await rec.setProviderPick('openrouter', { free: 'auto' });
+  await rec.setProviderPick('google', { free: 'google/gemini-flash-latest' });
+  await dana.call('PUT', '/api/providers/openrouter/key', { apiKey: `sk-or-v1-${'d'.repeat(64)}` });
+  const kept = await dana.call('POST', '/api/providers/intake', { provider: 'google', apiKey: `AIza${'D'.repeat(35)}` });
+  const shown = kept.json?.suggestion;
+  check('a Google key kept beside an OpenRouter one: the suggestion follows it, says so, and is not what the account runs without it', kept.status === 201 && shown?.id === 'google/gemini-flash-latest' && shown.follow === 'google' && shown.differs === true, JSON.stringify(shown));
+  const used = await dana.call('POST', '/api/providers/suggestion/use', { follow: shown?.follow });
+  check('  "Use" with that provider applies that model, the one the card named', used.status === 200 && used.json?.prefs?.defaultModel === 'google/gemini-flash-latest' && used.json?.suggestion?.id === shown?.id, `${used.status} ${JSON.stringify(used.json?.prefs?.defaultModel)}`);
+  const plain = await dana.call('POST', '/api/providers/suggestion/use', {});
+  check('  and with none, the suggestion worked out without one, as the bootstrap shows it', plain.status === 200 && plain.json?.suggestion?.id === 'auto' && plain.json.suggestion.id === (await dana.call('GET', '/api/bootstrap')).json?.suggestion?.id, JSON.stringify(plain.json?.suggestion));
+  const refusedWith = async (follow) => {
+    const answer = await dana.call('POST', '/api/providers/suggestion/use', { follow });
+    return answer.status === 400 && typeof answer.json?.error === 'string' && answer.json.error.length > 0 ? '' : `${answer.status} ${JSON.stringify(answer.json)}`;
+  };
+  check('  a provider this account holds no key of its own for is refused, with a sentence', (await refusedWith('orcarouter')) === '', await refusedWith('orcarouter'));
+  await dana.call('PUT', '/api/providers/coarena/key', { apiKey: `coa_${'Dq4R8s'.repeat(5)}Dq` });
+  check('  CoArena is refused even when the account holds its key', (await refusedWith('coarena')) === '', await refusedWith('coarena'));
+  check('  and so is anything that is not a provider\'s name: an object, a number, a name on the prototype', (await refusedWith({ id: 'google' })) === '' && (await refusedWith(7)) === '' && (await refusedWith('constructor')) === '' && (await refusedWith('__proto__')) === '');
+  check('  where nothing was changed by a refusal', (await dana.call('GET', '/api/bootstrap')).json?.prefs?.defaultModel === 'auto');
+  await rec.setProviderPick('openrouter', { free: null });
+  await rec.setProviderPick('google', { free: null });
+  if (hadChecks === undefined) delete process.env.KEY_CHECKS;
+  else process.env.KEY_CHECKS = hadChecks;
+}
+
 section('a failed Google sign-in carries its reason out of the URL');
 {
   const res = await fetch(`${base}/api/connectors/google/callback?state=forged&code=x`, {

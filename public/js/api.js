@@ -449,7 +449,8 @@ export const api = {
   addKey: (provider, apiKey) => request('POST', `/api/providers/${provider}/keys`, { apiKey }),
   // A key pasted in Settings → Providers: recognised, checked and kept where it belongs (owner, 2026-11-02).
   intakeKey: (provider, apiKey) => request('POST', '/api/providers/intake', { provider, apiKey }),
-  useSuggestion: () => request('POST', '/api/providers/suggestion/use'),
+  // `follow`: the provider the suggestion shown was worked out for (the key just kept), or null for none.
+  useSuggestion: (follow = null) => request('POST', '/api/providers/suggestion/use', { follow }),
   // The suggested models changed: this account's notice, and its answer (owner, 2026-11-10).
   suggestionNotice: () => request('GET', '/api/models/suggestion/notice'),
   suggestionSeen: (version) => request('POST', '/api/models/suggestion/seen', { version }),

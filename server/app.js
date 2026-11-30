@@ -1398,7 +1398,8 @@ export function createApp() {
           // A key of a provider not offered before (Anthropic, say) brings its row.
           providerMeta: keyProviderMeta(providers),
           saved,
-          suggestion: suggestion ? { ...suggestion, inUse: !stored.defaultModel || stored.defaultModel === suggestion.id, differs: !!followed && suggestion.id !== plain?.id } : null,
+          // `follow`: the provider it was worked out for, which "Use" sends back so it applies this one (fix round 2).
+          suggestion: suggestion ? { ...suggestion, inUse: !stored.defaultModel || stored.defaultModel === suggestion.id, differs: !!followed && suggestion.id !== plain?.id, follow: followed } : null,
           // Each is named through the router these keys now reach it by.
           recommended: await recommendedWithLabels(providers).catch(() => null),
         });
@@ -1408,13 +1409,23 @@ export function createApp() {
     }),
   );
 
-  /** Use the suggested model, as the account's own choice from now on. */
+  /**
+   * Use the suggested model, as the account's own choice from now on: the one the press saw. A suggestion
+   * shown for the key just kept was worked out following that key's provider (the intake), so the press
+   * sends that provider back (`follow`), and it is worked out the same way again (fix round 2). Checked:
+   * a provider of one of this account's own keys, never one a person has to pick for themselves.
+   */
   api.post(
     '/providers/suggestion/use',
     wrap(async (req, res) => {
-      const suggestion = await suggestionFor(await providerStatus(req.user.id));
+      const status = await providerStatus(req.user.id);
+      const follow = req.body?.follow ?? null;
+      if (follow !== null && !(typeof follow === 'string' && Object.hasOwn(status, follow) && status[follow]?.own === true && !providerEntry(follow)?.onlyWhenPicked)) {
+        return res.status(400).json({ error: translateMessage('A suggestion follows a provider this account holds a key of its own for.', languageOf(req)) });
+      }
+      const suggestion = await suggestionFor(status, null, { follow });
       if (!suggestion) return res.status(404).json({ error: translateMessage('There is no model to suggest for the keys on this account yet.', languageOf(req)) });
-      res.json({ prefs: await setPrefs(req.user.id, { defaultModel: suggestion.id }), suggestion });
+      res.json({ prefs: await setPrefs(req.user.id, { defaultModel: suggestion.id }), suggestion: { ...suggestion, follow } });
     }),
   );
 

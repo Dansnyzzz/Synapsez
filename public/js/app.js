@@ -5333,7 +5333,8 @@ $('suggest-use').addEventListener('click', async () => {
   const button = /** @type {HTMLButtonElement} */ ($('suggest-use'));
   button.disabled = true;
   try {
-    const { prefs: saved, suggestion: used } = await api.useSuggestion();
+    // The notice's suggestion is worked out with no key followed, and so is what its "Use it" applies.
+    const { prefs: saved, suggestion: used } = await api.useSuggestion(null);
     state.boot.prefs = saved;
     state.model = used.id;
     state.boot.suggestion = { ...used, inUse: true };
@@ -6537,7 +6538,8 @@ function fillSettings() {
 
   $('use-suggestion')?.addEventListener('click', async () => {
     try {
-      const { prefs: saved, suggestion: used } = await api.useSuggestion();
+      // The press applies the model this card names: worked out with what it was drawn from (fix round 2).
+      const { prefs: saved, suggestion: used } = await api.useSuggestion(suggestion?.follow ?? null);
       state.boot.prefs = saved;
       state.boot.suggestion = { ...used, inUse: true };
       state.model = saved.defaultModel;

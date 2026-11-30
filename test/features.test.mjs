@@ -2236,6 +2236,27 @@ section('the guide says only what is true: the key first, then the model picked 
     check('  with nothing this account can run picked: "add a key first", no model listed as picked or in use, and a kept key\'s own models still', /if \(!pick\) return \{ pick: null, list: \[\] \};/.test(guideSource) && guideSource.includes("if (!pick) return `<div class=\"onb__tip\"><p>${escapeHtml(t('onb.3.needKey'))}</p><button class=\"btn btn--small\" type=\"button\" data-to-keys>${escapeHtml(t('onb.3.toKeys'))}</button></div>${ownModels(list, on)}`;"));
     check('  a CoArena key kept on step 1 lists its free models for the person to pick, each with what CoArena keeps', /if \(!last \|\| list\.some\(\(m\) => providerOfModel\(m\.id\) === last\)\) return '';/.test(guideSource) && /models\(\{ provider: last, tier: 'free', limit: 3 \}\)/.test(guideSource) && /last === 'coarena' \? t\('onb\.3\.coarena'\)/.test(guideSource) && /modelCard\(m, \{ current: on \}\)/.test(guideSource) && /const note = FACT_OF\.get\(String\(model\?\.provider \|\| ''\)\)\?\.pickNote;/.test(read('../public/js/models.js')) && /never picks CoArena/.test(en['onb.3.coarena']));
     check('  the pick is taken only on Continue (its button or →), never when the step opens or is pressed', (guideSource.match(/useModel\(/g) || []).length === 1 && /async function applyPick\(\) \{\s*const id = selected\(\);\s*if \(id && id !== currentModel\(\)\) await useModel\(id\);\s*\}/.test(guideSource) && (guideSource.match(/applyPick\(\)/g) || []).length === 2 && /async function forward\(\) \{[\s\S]{0,300}if \(part\(\) === 3\) \{\s*await applyPick\(\);/.test(guideSource) && /next\.addEventListener\('click', \(\) => void forward\(\)\);/.test(guideSource) && /event\.key === 'ArrowRight' && step < TOTAL\) \{\s*event\.preventDefault\(\);\s*void forward\(\);/.test(guideSource) && /chosen = button\.dataset\.useModel \|\| button\.dataset\.model \|\| null;\s*render\(\);/.test(guideSource) && /useModel: \(id\) => chooseModel\(id\),/.test(appSource));
+    // Fix round 2, item 1 (a bug class): a suggestion shown in one place and applied from another, worked out with
+    // different inputs. Each surface that shows one, and the press that applies it, here side by side.
+    {
+      const server = read('../server/app.js');
+      const api = read('../public/js/api.js');
+      const unfollowed = (server.match(/suggestionFor\(providers\)\.catch\(\(\) => null\)/g) || []).length;
+      const pairs = {
+        // The intake shows the pick for the key just kept, and says which provider it followed.
+        intake: /suggestion: suggestion \? \{ \.\.\.suggestion, inUse: [^}]*differs: !!followed && suggestion\.id !== plain\?\.id, follow: followed \} : null,/.test(server),
+        // "Use" works it out again from what the press sends: the provider followed, checked, or none.
+        route: /const follow = req\.body\?\.follow \?\? null;/.test(server) && /Object\.hasOwn\(status, follow\)/.test(server) && /const suggestion = await suggestionFor\(status, null, \{ follow \}\);/.test(server),
+        api: /useSuggestion: \(follow = null\) => request\('POST', '\/api\/providers\/suggestion\/use', \{ follow \}\),/.test(api),
+        // Settings' card sends the provider the suggestion it drew was worked out for.
+        card: /const \{ prefs: saved, suggestion: used \} = await api\.useSuggestion\(suggestion\?\.follow \?\? null\);/.test(appSource),
+        // The notice and the bootstrap work it out with no key followed, and the notice's "Use it" sends none.
+        notice: /const \{ prefs: saved, suggestion: used \} = await api\.useSuggestion\(null\);/.test(appSource) && unfollowed === 3,
+        // The guide's step 2 applies the very model it shows, by its id.
+        guide: /async function applyPick\(\) \{\s*const id = selected\(\);\s*if \(id && id !== currentModel\(\)\) await useModel\(id\);/.test(guideSource),
+      };
+      check('every surface that shows a suggestion is applied from the same inputs: the intake and Settings\' card follow the key just kept, the bootstrap and the notice none, the guide the id it shows', Object.values(pairs).every(Boolean), JSON.stringify(pairs));
+    }
     check('  a paid pick shows its price and says plainly that it spends the key\'s credit', /if \(model\.role === 'paid'\) \{[\s\S]{0,120}const known = libraryModel\(model\.id\);[\s\S]{0,120}priceLine\(known\)[\s\S]{0,200}t\('onb\.3\.spends', \{ provider:/.test(guideSource) && /spends the credit on your \{provider\} key/.test(en['onb.3.spends']) && /tiêu credit trên key \{provider\}/.test(vi['onb.3.spends']));
     // The facts callout: those of the provider the chosen model runs on, as its docs page states them, then the one-model line.
     const openrouter = providerEntry('openrouter');

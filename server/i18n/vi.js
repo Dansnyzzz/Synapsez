@@ -718,6 +718,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     '{0} Ephapse sẽ hỏi lại sau {1}, hoặc ngay khi khoá này được gỡ rồi thêm lại trong Cài đặt → Nhà cung cấp.',
   "{0}'s models are used only when a person picks one, so they cannot be suggested to everyone.":
     'Model của {0} chỉ được dùng khi một người tự chọn, nên không thể gợi ý cho mọi người.',
+  'A suggestion follows a provider this account holds a key of its own for.': 'Gợi ý chỉ theo một nhà cung cấp mà tài khoản này có key riêng.',
   // Settings → People: a model picked for each provider (owner, 2026-11-30; recommend.js setProviderPick).
   'A model is picked only for the providers Settings → People lists.': 'Chỉ chọn model cho các nhà cung cấp có trong Cài đặt → Người dùng.',
   "That is not one of {0}'s models: pick one it offers itself.": 'Đó không phải model của {0}: hãy chọn một model chính nhà cung cấp này có.',
