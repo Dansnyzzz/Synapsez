@@ -29,7 +29,7 @@ import { addCost, costSaid } from './providers/catalog.js';
 import { loadForTranscript, pdfTextsOf, toParts } from './attachments.js';
 import { projectPrompt } from './projects.js';
 import { fallbackFor, keyToOfferFor, followable, suggestionFor } from './recommend.js';
-import { NAMES as KEY_NAMES } from '../public/js/key-guides.js';
+import { fallbackSaid, needKeySaid } from './cantRun.js';
 import { compact, shouldCompact, measure, activeTranscript, transcriptTokens, viewToSend, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS, foldSaid } from './compact.js';
 import { promptParts, contextBreakdown, fixedPart } from './contextParts.js';
 import { log, annotate, currentTrace, withTrace } from './util/trace.js';
@@ -689,33 +689,6 @@ function withContinuation(messages, handoff = false) {
 const withoutBareThoughts = (messages) => messages.filter((m) => !(m.role === 'assistant' && m.stopped && !String(m.text || '').trim() && !m.toolCalls?.length));
 
 const newId = () => crypto.randomUUID();
-
-// What a turn whose model cannot run says in plain words (Task 5c), wherever it must be text: what the log keeps, and the
-// failure of an unattended run, which no card can be drawn for. Never the model that failed, nor its provider. The person's
-// page draws the same from the structured events (`model_fallback`, `need_key`), in their language.
-const CANT_RUN_LINE = {
-  no_key: { message: 'The model you chose has no key to run on yet.' },
-  no_credit: { message: 'The model you chose needs a key with credit.' },
-  out: { message: 'The model you chose is out of requests for now.' },
-  down: { message: 'The model you chose is not answering right now.' },
-};
-
-/** @param {{ reason: string, to: { id: string, label: string } }} fallback */
-function fallbackSaid({ reason, to }) {
-  const name = to.label || to.id;
-  if (reason === 'no_key') return { message: `The model you chose has no key to run on yet, so this reply uses ${name} (suggested). Your model stays as it is.` };
-  if (reason === 'no_credit') return { message: `The model you chose needs a key with credit, so this reply uses ${name} (free, suggested). Your model stays as it is.` };
-  if (reason === 'out') return { message: `The model you chose is out of requests for now, so this reply uses ${name} (suggested). Your model stays as it is.` };
-  return { message: `The model you chose is not answering right now, so this reply uses ${name} (suggested). Your model stays as it is.` };
-}
-
-/** @param {{ reason: string, provider: string | null }} needKey @param {string} link  the provider's key page in the docs */
-function needKeySaid({ reason, provider }, link) {
-  const line = (CANT_RUN_LINE[reason] || CANT_RUN_LINE.down).message;
-  if (!provider) return { message: line };
-  const name = KEY_NAMES[provider] || provider;
-  return /^[AEIOU]/i.test(name) ? { message: `${line} To carry on, add an ${name} key: ${link}` } : { message: `${line} To carry on, add a ${name} key: ${link}` };
-}
 
 /**
  * About what a request cut short spent: what it was sent, and what had come back from
@@ -1946,7 +1919,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   // holds a key of its own for it, and never CoArena (`followable`). An account that never chose a model runs the
   // suggestion for its keys, so after that key, the one for it (`suggestionFor`, as the key intake works it out).
   const followed = follow && followable(follow, await providerStatus(userId).catch(() => ({}))) ? follow : null;
-  if (followed && followsAccount && !(await store.getUserSetting(userId, 'prefs').catch(() => null))?.defaultModel) {
+  // Whether this account has never chosen a model: then it runs the suggestion for its keys, and a new key changes it.
+  const neverChose = async () => !(await store.getUserSetting(userId, 'prefs').catch(() => null))?.defaultModel;
+  if (followed && followsAccount && (await neverChose())) {
     const pick = await suggestionFor(await providerStatus(userId), null, { follow: followed }).catch(() => null);
     if (pick) wantModel = pick.id;
   }
@@ -2025,7 +2000,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     const reason = firstReason || 'no_key';
     const status = await providerStatus(userId).catch(() => ({}));
     // In incognito nothing gives way, so a key helps only an account that never chose a model: its default follows a key.
-    const helps = !chat.incognito || !(await store.getUserSetting(userId, 'prefs').catch(() => null))?.defaultModel;
+    const helps = !chat.incognito || (await neverChose());
     const provider = helps ? await keyToOfferFor(status, firstFailed).catch(() => null) : null;
     const needKey = { reason, provider };
     // Never sent to a model: an empty reply marked stopped is left out of what one is sent (`withoutBareThoughts`).
