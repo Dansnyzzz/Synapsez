@@ -2954,6 +2954,19 @@ section('the administrators\' pick for each provider: what the guide picks and w
   const stored = (await rec.getRecommended()).byProvider || {};
   const same = (a, b) => Object.keys(b).every((p) => a?.[p]?.free === b[p].free && a?.[p]?.paid === b[p].paid);
   check('they are kept in the same setting as the deployment\'s three, which a change to those keeps', same(stored, PICK) && (await rec.setRecommended({ free: 'auto', freeSecond: null, paid: null })) && same((await rec.getRecommended()).byProvider, PICK), JSON.stringify(stored));
+  // Fix round 2, item 5: a provider's pick is no news for everyone. The notice shows the deployment's three, which a
+  // provider's pick does not change; saving those three still makes a new version.
+  {
+    const before = (await rec.getRecommended()).version;
+    await rec.setProviderPick('runcrate', { free: PICK.runcrate.free, paid: null });
+    const afterPick = (await rec.getRecommended()).version;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await rec.setRecommended({ free: 'auto', freeSecond: PICK.openrouter.free, paid: null });
+    const afterThree = (await rec.getRecommended()).version;
+    await rec.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+    await rec.setProviderPick('runcrate', { free: PICK.runcrate.free, paid: PICK.runcrate.paid });
+    check('saving a provider\'s pick leaves the suggestion\'s version as it was; saving the deployment\'s three still makes a new one', !!before && afterPick === before && !!afterThree && afterThree !== before, JSON.stringify({ before, afterPick, afterThree }));
+  }
   const held = (extra) => Object.fromEntries(Object.entries(extra).map(([p, keys]) => [p, keys === 'shared' ? { configured: true, own: false, shared: true, keys: [] } : { configured: true, own: true, keys }]));
   for (const provider of Object.keys(PICK)) {
     // A key it said nothing about: OrcaRouter's free tier refuses one that said it never paid (recommend.js routeWorks).

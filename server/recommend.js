@@ -176,13 +176,11 @@ export async function setProviderPick(provider, { free = null, paid = null } = {
   }
   const before = (await getStore().getSetting(SETTING).catch(() => null)) || {};
   const picks = { ...(before.byProvider || {}) };
-  const was = picks[id] || {};
   if (freeId || paidId) picks[id] = { free: freeId, paid: paidId };
   else delete picks[id];
-  // A new version only when the pick changed: what everyone is told about once (suggestionNotice.js).
-  const same = (was.free || null) === freeId && (was.paid || null) === paidId;
-  const version = same && before.version ? before.version : new Date().toISOString();
-  await getStore().setSetting(SETTING, { ...before, byProvider: picks, version });
+  // The version stays as it was (fix round 2, item 5): it is what tells everyone once that the
+  // deployment's three changed (suggestionNotice.js), and a provider's pick changes none of them.
+  await getStore().setSetting(SETTING, { ...before, byProvider: picks });
   return getRecommended();
 }
 
