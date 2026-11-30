@@ -69,6 +69,26 @@ page.on('pageerror', (err) => pageErrors.push(err.message));
 const shot = async (name) => {
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
 };
+// The interface's words, to read the guide against, in both languages.
+const WORDS = { en: (await import('../public/js/locales/en.js')).en, vi: (await import('../public/js/locales/vi.js')).vi };
+const fill = (text, vars) => String(text).replace(/\{(\w+)\}/g, (hole, key) => (key in vars ? vars[key] : hole));
+// Step 2 of the guide as it reads in a language: the interface switched, then Back and Continue to draw it again
+// (what was kept on step 1 stays kept), and English and step 2 again after.
+async function step2In(lang, waitFor) {
+  const redraw = async () => {
+    await page.click('#onb-back');
+    await page.waitForTimeout(150);
+    await page.click('#onb-next');
+  };
+  await page.evaluate(async (wanted) => (await import('/js/i18n.js')).setLanguage(wanted), lang);
+  await redraw();
+  await page.waitForSelector(waitFor, { timeout: 8000 }).catch(() => {});
+  const text = await page.evaluate(() => document.getElementById('onb-body').textContent.replace(/\s+/g, ' '));
+  await page.evaluate(async () => (await import('/js/i18n.js')).setLanguage('en'));
+  await redraw();
+  await page.waitForSelector(waitFor, { timeout: 8000 }).catch(() => {});
+  return { text };
+}
 await page.route('**/api/models/news*', (route) => (route.request().method() === 'GET' ? route.fulfill({ contentType: 'application/json', body: '{"model":null}' }) : route.continue()));
 await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded' });
 await page.waitForSelector('#gate:not([hidden])');
@@ -695,6 +715,14 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
   }));
   check('a CoArena key kept: step 2 lists its free models, each with what CoArena keeps, under a line saying it is never picked for you', listed.cards.length >= 2 && listed.cards.every((c) => /keeps what it is sent/.test(c.note)) && /never picks CoArena/.test(listed.lede), JSON.stringify(listed));
   check('  none of them is picked by itself', listed.cards.every((c) => c.pressed === 'false') && saves.length === 0, JSON.stringify([listed.cards, saves]));
+  // Fix round 2, item 2: nothing is said to be picked; the person chooses, told that nothing is chosen for them
+  // with this key, and how to add another; "add a key first" is not said, nor CoArena's note twice. Both languages.
+  for (const lang of ['en', 'vi']) {
+    const dict = WORDS[lang];
+    const seen = await step2In(lang, '.onb__own [data-model]');
+    const ok = seen.text.includes(fill(dict['onb.3.chooseOwn'], { next: dict['action.next'] })) && seen.text.includes(dict['onb.3.noPickOwn']) && !seen.text.includes(fill(dict['onb.3.body'], { next: dict['action.next'] })) && !seen.text.includes(dict['onb.3.needKey']) && seen.text.split(dict['onb.3.coarena']).length === 2;
+    check(`  ${lang}: "choose one yourself", that nothing is chosen with this key and another can be added; never "one is picked" or "add a key first"`, ok, seen.text.slice(0, 240));
+  }
   if (listed.cards.length) {
     await page.click(`.onb__own [data-model="${listed.cards[1].id}"]`);
     await page.waitForTimeout(250);
@@ -747,6 +775,12 @@ section('the guide: no Skip and no Escape before the key and the model; Continue
   // B4: no key of its own and none shared: nothing is picked, so "add a key first", and no model claimed in use.
   const empty = await page.evaluate(() => ({ tip: !!document.querySelector('#onb-body .onb__tip [data-to-keys]'), models: document.querySelectorAll('#onb-body .onb__model').length, facts: document.querySelectorAll('#onb-body .onb__facts li').length }));
   check('  with no key and none shared, step 2 says to add a key first, and lists no model as picked or in use', empty.tip && empty.models === 0 && empty.facts === 0, JSON.stringify(empty));
+  // Fix round 2, item 2: and it does not also say one was picked. Both languages.
+  for (const lang of ['en', 'vi']) {
+    const dict = WORDS[lang];
+    const seen = await step2In(lang, '#onb-body [data-to-keys]');
+    check(`  ${lang}: "add a key first", and no "one is picked" above it`, seen.text.includes(dict['onb.3.needKey']) && !seen.text.includes(fill(dict['onb.3.body'], { next: dict['action.next'] })), seen.text.slice(0, 200));
+  }
   await page.click('#onb-next');
   await page.waitForTimeout(400);
   const three = await at();
@@ -781,6 +815,47 @@ section('the guide, from the account menu: "Quick start", and focus back on the 
   await page.waitForTimeout(300);
   const focus = await page.evaluate(() => document.activeElement?.id);
   check('the entry reads "Quick start", opens the guide on step 1, and closing it puts focus back on the account button', /Quick start/.test(label || '') && focus === 'account-button', JSON.stringify([label, focus]));
+}
+
+// Fix round 2, item 1: Settings' card named the pick that follows the key just kept, and "Use" applied another.
+section('Settings → Providers: "Use" applies the model its card names');
+{
+  const { setApiKey } = await import('../server/settings.js');
+  const rec = await import('../server/recommend.js');
+  await rec.setProviderPick('openrouter', { free: 'auto' });
+  await rec.setProviderPick('google', { free: 'google/gemini-flash-latest' });
+  await setApiKey('u-usage', 'openrouter', 'sk-or-v1-' + 'u'.repeat(64));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  await page.click('#account-button');
+  await page.waitForTimeout(250);
+  await page.click('.plusmenu--account [data-row="settings"]');
+  await page.waitForSelector('#settings[open]');
+  await page.click('#tab-providers');
+  await page.fill('[data-key="google"]', 'AIza' + 'U'.repeat(35));
+  await page.click('[data-save-key="google"]');
+  await page.waitForSelector('#use-suggestion', { timeout: 8000 }).catch(() => {});
+  const named = await page.evaluate(() => document.querySelector('.psuggest__title')?.textContent || '');
+  await page.click('#use-suggestion').catch(() => {});
+  await page.waitForTimeout(800);
+  const stored = ((await store.getUserSetting('u-usage', 'prefs')) || {}).defaultModel;
+  check('a second provider\'s key pasted: the card names the pick that follows it, and "Use" stores that model', /Gemini Flash/.test(named) && stored === 'google/gemini-flash-latest', JSON.stringify({ named, stored }));
+  await page.evaluate(() => document.getElementById('settings').close());
+  await setApiKey('u-usage', 'google', '');
+  await setApiKey('u-usage', 'openrouter', '');
+  await rec.setProviderPick('openrouter', { free: null });
+  await rec.setProviderPick('google', { free: null });
+  {
+    const prefs = (await store.getUserSetting('u-usage', 'prefs')) || {};
+    delete prefs.defaultModel;
+    await store.setUserSetting('u-usage', 'prefs', prefs);
+  }
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
 }
 
 section('the guide\'s height, step by step, on a laptop and a phone (owner, 2026-11-30: report the figures)');
