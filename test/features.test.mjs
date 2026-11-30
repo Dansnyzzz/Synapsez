@@ -3019,6 +3019,11 @@ section('the administrators\' pick for each provider: what the guide picks and w
     check('one provider followed: an OpenRouter key with credit and no OpenRouter pick, beside a Google key with a pick, gets the deployment\'s paid model', reviewers?.id === PICK.openrouter.paid && reviewers.kind === 'paid', JSON.stringify(reviewers));
     check('  and without credit, the deployment\'s free one: Google\'s pick is for a Google key followed', (await rec.suggestionFor(held({ openrouter: [{ paid: false }], google: [{ paid: null }] })))?.id === 'auto' && (await rec.suggestionFor(held({ openrouter: [{ paid: false }], google: [{ paid: null }] }), null, { follow: 'google' }))?.id === PICK.google.free);
     await rec.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+    // Fix round 3, item 2 (the controller's ruling): with credit, the provider followed is one whose own key has it.
+    await rec.setProviderPick('openrouter', { free: 'auto', paid: PICK.openrouter.paid });
+    const credited = await rec.suggestionFor(held({ openrouter: [{ paid: false }], orcarouter: [{ paid: true }] }));
+    check('  with credit on OrcaRouter only, OrcaRouter is followed: its paid pick, not OpenRouter\'s free one', credited?.id === PICK.orcarouter.paid && credited.kind === 'paid', JSON.stringify(credited));
+    check('  and with no credit anywhere, the first own key in the free order', (await rec.suggestionFor(held({ openrouter: [{ paid: false }], orcarouter: [{ paid: null }] })))?.id === (rec.routerOrder('free')[0] === 'orcarouter' ? PICK.orcarouter.free : 'auto'));
     await rec.setProviderPick('openrouter', { free: PICK.openrouter.free, paid: PICK.openrouter.paid });
   }
   // The account's own default, for an account that never chose, is the same rule's.

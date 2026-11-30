@@ -295,9 +295,9 @@ const ownOrder = (status, kind) => [...new Set([...routerOrder(kind), ...PICK_PR
  * account that never chose runs (settings.js `usableDefaultModel`) both follow, so the two agree.
  *
  * 1. The administrators' pick for one provider of the account's own (owner, 2026-11-30; the
- *    controller's ruling, fix round 2): the provider of the key just kept (`follow`), else the first
- *    of its own keys' providers in route order. Its paid pick where its key says it has credit, else
- *    its free pick.
+ *    controller's rulings, fix rounds 2 and 3): the provider of the key just kept (`follow`); else the
+ *    first own provider, in the paid route order, whose key says it has credit; else the first own one
+ *    in the free route order. Its paid pick where its key says it has credit, else its free pick.
  * 2. With no pick for that provider, the deployment's three, through the account's own keys before a
  *    shared one (`pickRoute`). No other own provider's pick is tried before them.
  *
@@ -314,8 +314,9 @@ export async function suggestionFor(status, recommended = null, options = {}) {
   const rec = { freeSecond: null, byProvider: {}, ...(recommended || (await getRecommended())) };
   const paying = paidProviders(status);
   const funded = paying.size > 0;
-  // One provider: the key just kept, else the first own key's in route order (the paid order where a key pays).
-  const followed = follow || ownOrder(status, funded ? 'paid' : 'free')[0] || null;
+  // One provider (the controller's rulings, fix rounds 2 and 3): the key just kept; else the first own
+  // provider, in the paid order, whose own key says it has credit; else the first own one in the free order.
+  const followed = follow || ownOrder(status, 'paid').find((id) => paying.has(id)) || ownOrder(status, 'free')[0] || null;
   if (followed) {
     for (const kind of /** @type {const} */ (['paid', 'free'])) {
       const pick = await providerPick(followed, kind, status, paying, rec);
