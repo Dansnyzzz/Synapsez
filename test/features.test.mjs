@@ -4698,6 +4698,64 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     says('faq: the provider suggested first is the one the best free model runs on, the administrators\' choice', 'faq', { vi: 'nhà cung cấp được gợi ý đầu tiên là nơi model miễn phí tốt nhất lúc này chạy; gợi ý do quản trị viên chọn và có thể đổi.', en: "the provider suggested first is the one the best free model runs on right now; the suggestion is the administrators' and can change." }, providerOrder({ free: { id: 'google/gemini-x' } })[0] === 'google' && /read from the\s*\* administrators' suggestion each time the step is drawn/.test(keysSource) && /best free model/.test(say('en', 'onb.keys.suggested')));
     says('  a free model stops when its provider\'s limit is reached; Usage shows the use by provider', 'faq', { vi: `Nhà cung cấp giới hạn số yêu cầu model miễn phí trả lời, và một tin nhắn có thể tốn nhiều yêu cầu. ${say('vi', 'settings.title')} → ${say('vi', 'settings.tab.usage')} cho thấy mức dùng theo từng nhà cung cấp.`, en: `Its provider limits how many requests its free models answer, and one message can take several requests. ${say('en', 'settings.title')} → ${say('en', 'settings.tab.usage')} shows your use by provider.` }, KEY_IDS.filter((id) => id !== 'google').every((id) => providerEntry(id).limits?.kind) && /'usage\.byProvider'/.test(read('public/js/usage-panel.js')));
     says('  in a browser on a phone, a tablet or a computer', 'faq', { vi: 'Ephapse chạy trong trình duyệt, trên điện thoại, máy tính bảng hay máy tính.', en: 'Ephapse runs in a browser, on a phone, a tablet or a computer.' }, /<meta\s+name="viewport"\s+content="width=device-width/.test(indexHtml));
+    // Task 5c: what happens when the model chosen cannot run, each sentence held to the code that makes it true.
+    {
+      const agent5c = read('server/agent.js');
+      const rec5c = read('server/recommend.js');
+      const card5c = has('public/js/key-card.js') ? read('public/js/key-card.js') : '';
+      const app5c = read('public/js/app.js');
+      const { cantRunReason } = await import('../server/providers/index.js');
+      const reasons = ['no_key', 'refused_credits', 'rate_limited'].map((code) => cantRunReason({ code })).concat(cantRunReason({ upstream: true }));
+      says(
+        'faq: a model that cannot run (no key, no credit, out of requests, not answering) gives way to a free model the administrators suggest, and a line says why',
+        'faq',
+        {
+          vi: 'Nếu model bạn chọn chưa có key, cần key có credit, đang hết lượt hoặc không trả lời, câu trả lời đó do một model miễn phí quản trị viên gợi ý cho các key của bạn viết, và một dòng phía trên nói vì sao.',
+          en: 'If the model you chose has no key, needs a key with credit, is out of requests or is not answering, that reply comes from a free model the administrators suggest for your keys, and a line above it says why.',
+        },
+        JSON.stringify(reasons) === '["no_key","no_credit","out","down"]' && /export async function fallbackFor\(/.test(rec5c) && /emit\('model_fallback', /.test(agent5c),
+      );
+      says(
+        '  the model chosen stays, and the line offers the one that answered from now on',
+        'faq',
+        { vi: 'Model của bạn vẫn giữ nguyên; dòng đó có nút để dùng model vừa trả lời từ giờ.', en: 'Your model stays as it is; the line has a button to use the model that answered from now on.' },
+        !/setPrefs|moveAccountToAuto/.test(/const sayFallback = [\s\S]*?\n {2}\};/.exec(agent5c)?.[0] || 'setPrefs') && /use\.textContent = t\('fallback\.use', \{ model: name \}\);/.test(app5c),
+      );
+      says(
+        '  always free, never CoArena',
+        'faq',
+        { vi: 'Đó luôn là model miễn phí, không bao giờ là của CoArena.', en: "It is always a free model, never one of CoArena's." },
+        /const allowed = \(id, keys = status\) => mayBeChosenFor\(id\) && runnable\(id, keys\)/.test(rec5c) && /if \(about\.known && about\.free\) add\(id, about\.label\);/.test(rec5c) && mayBeChosenFor('coarena/x') === false,
+      );
+      says(
+        '  never in incognito',
+        'faq',
+        { vi: 'Trong cuộc trò chuyện ẩn danh, không có gì tự đổi.', en: 'In an incognito chat nothing switches on its own.' },
+        /if \(chat\.incognito \|\| movedThisTurn >= 2\) return null;/.test(agent5c) && /if \(incognito\) return \[\];/.test(rec5c),
+      );
+      says(
+        '  and with nothing left to run, the key card: its key page, the steps, a box to paste into, Continue',
+        'faq',
+        {
+          vi: 'Khi các key của bạn không còn model nào chạy được, cuộc trò chuyện gợi ý key của một nhà cung cấp khác: một nút mở trang lấy key, các bước, một ô để dán key, rồi Tiếp tục.',
+          en: "When nothing your keys can run is left, the chat offers another provider's key: a button to its key page, the steps, a box to paste the key into, then Continue.",
+        },
+        /emit\('need_key', /.test(agent5c) && ['data-keycard-get', 'data-keycard-steps', 'createKeyRows({', 'data-keycard-continue'].every((piece) => card5c.includes(piece)) && say('vi', 'chat.continue') === 'Tiếp tục',
+      );
+      const readme5c = read('README.md').replace(/\s+/g, ' ');
+      const said5c = {
+        heading: readme5c.includes('### When the chosen model cannot run'),
+        reasons: readme5c.includes('no key the account may use for it (`no_key`), a paid model refused for credit (`no_credit`), out of requests (`out`') && readme5c.includes('or its provider failing on every key (`down`)'),
+        order: readme5c.includes("each provider's free pick (own keys first, in route order; the failed provider's own pick left out unless the reason is credit), then the deployment's free choices as `pickRoute` routes them, then Auto"),
+        free: readme5c.includes('It is always a free model, never CoArena, never the model that failed'),
+        kept: readme5c.includes("for that turn only: the account's model is not written"),
+        incognito: readme5c.includes('An incognito conversation never gives way.'),
+        card: readme5c.includes('the turn ends with the key card (`need_key`, a stop reason of its own, kept with the turn)'),
+        unattended: readme5c.includes('fails with the same reason line and a link to the provider\'s page in the docs'),
+        auto: readme5c.includes('Auto cannot run, and the turn gives way as any model that cannot run does') && !readme5c.includes('the turn stops and says so rather than falling back to a paid model'),
+      };
+      check('the README says the same rule: the reasons, the order, free only, never CoArena, never in incognito, the model kept, the key card, unattended runs, and Auto', Object.values(said5c).every(Boolean), JSON.stringify(said5c));
+    }
     const langBoot = read('public/js/lang-boot.js');
     says('  Vietnamese and English, opening in the browser\'s language, the choice following the account', 'faq', { vi: `Tiếng Việt và tiếng Anh. Ephapse mở bằng ngôn ngữ của trình duyệt; đổi ở mục ${say('vi', 'settings.language.label')} trong ${say('vi', 'settings.title')}, và lựa chọn đi theo tài khoản sang mọi thiết bị.`, en: `Vietnamese and English. Ephapse opens in your browser's language; change it under ${say('en', 'settings.language.label')} in ${say('en', 'settings.title')}, and the choice follows your account onto every device.` }, /const SUPPORTED = \{ en: true, vi: true \};/.test(langBoot) && /navigator\.languages/.test(langBoot) && /follows your account onto every device/.test(say('en', 'settings.language.hint')));
   }

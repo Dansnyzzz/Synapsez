@@ -315,8 +315,8 @@ fighting each other.
 [`openrouter/free`](https://openrouter.ai/openrouter/free). OpenRouter chooses a free model for each
 message from the ones that are up right now and that support what the message needs — tool calling,
 and reading images when one is attached — so there is nothing to toggle. It needs an OpenRouter key;
-with none usable (or every one rate limited) the turn stops and says so rather than falling back to a
-paid model.
+with none usable (or every one rate limited) Auto cannot run, and the turn gives way as any model that
+cannot run does (see "When the chosen model cannot run"): never to a paid model.
 
 ---
 
@@ -1468,6 +1468,27 @@ chose one. **Use this model** sends the model it names, and applies it only if i
 or a key's credit changed after the card was drawn, nothing is switched, the answer (409) says so and carries the
 suggestion now, and the card is drawn again with it. Saving a provider's pick does not announce a change to
 everyone: the notice shows the deployment's choices, which it leaves as they were.
+
+### When the chosen model cannot run
+
+A model that cannot run gives way (`server/recommend.js` `fallbackFor`, owner 2026-11-30). Why is read from the code the
+provider layer puts on its refusal (`cantRunReason`), never from its words: no key the account may use for it (`no_key`), a
+paid model refused for credit (`no_credit`), out of requests (`out`: rate limited, every key resting, a free allowance spent, a
+cap or a budget reached) or its provider failing on every key (`down`). Before a word of the reply, the turn answers on the
+first of these the account can run: each provider's free pick (own keys first, in route order; the failed provider's own pick
+left out unless the reason is credit), then the deployment's free choices as `pickRoute` routes them, then Auto. It is always a
+free model, never CoArena, never the model that failed, and only a provider a conversation holding Google data may go to; it
+is held to every check a chosen model is (the shared key's quota, the trifecta gate, the effort). It moves at most twice a
+turn, from a free model or a paid one, for that turn only: the account's model is not written. One line above the reply says
+why and names the model that answers, never the one that failed (`model_fallback`, kept with the reply), with **Use X from now
+on**, which makes it the account's model. An incognito conversation never gives way.
+
+With nothing to move to, the turn ends with the key card (`need_key`, a stop reason of its own, kept with the turn): the reason
+as its title, then another provider's key (the first in the guide's order the account does not hold, never the one that failed,
+never CoArena), with a button to its key page, its steps in the docs, a box to paste it into (the guide's own) and Continue,
+which runs the turn again following that key's provider. A run nobody is watching (a schedule, an automation, a group round,
+Telegram) fails with the same reason line and a link to the provider's page in the docs. "No API key for {provider}" reaches
+nobody.
 
 The key itself never comes back out. What the screen shows is a position, the last four characters
 and a date, which is enough to tell one key from another and not enough to use one.
