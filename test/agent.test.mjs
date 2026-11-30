@@ -3194,6 +3194,11 @@ section('a model that cannot run gives way to the administrators\' free suggesti
     const twice = await run(three, [{ fail: coded(null, { upstream: true }) }, { fail: coded(null, { upstream: true }) }, { fail: coded(null, { upstream: true }) }, {}]);
     check('at most two moves a turn: a third failure ends with the key card', JSON.stringify(twice.entries) === JSON.stringify(['openrouter/lab/gw-live:free', 'orcarouter/lab/gw-orca-free', 'runcrate/lab/gw-rc-free']) && twice.one('need_key')?.reason === 'down' && !twice.thrown, JSON.stringify([twice.entries, twice.one('need_key'), twice.thrown?.message]));
     check('  each move said once, the reason always the chosen model\'s', twice.events.filter((e) => e.type === 'model_fallback').map((e) => e.payload.reason).join() === 'down,down');
+    // Fix round 1, item 3: what is kept is what is shown. Nothing answered, so no line saying a reply uses a model is kept.
+    check('  and nothing kept says a reply used a model: nothing answered', twice.stored.every((m) => !m.fallback), JSON.stringify(twice.stored.map((m) => m.fallback || null)));
+    const twiceAnswered = await run(three, [{ fail: coded(null, { upstream: true }) }, { fail: coded(null, { upstream: true }) }, {}]);
+    const keptLines = twiceAnswered.stored.filter((m) => m.fallback);
+    check('two moves and an answer: one line kept, on the reply, naming the model that answered', twiceAnswered.reply === 'Answered by runcrate/lab/gw-rc-free.' && keptLines.length === 1 && keptLines[0].fallback.to.id === 'runcrate/lab/gw-rc-free' && keptLines[0].fallback.reason === 'down', JSON.stringify(keptLines.map((m) => m.fallback)));
     // Any other failure is not moved.
     await setPrefs(both.id, { defaultModel: 'openrouter/lab/gw-live:free' });
     const plain = await run(both, [{ fail: new Error('400 Bad request: tool schema invalid') }]);

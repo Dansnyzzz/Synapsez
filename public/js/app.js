@@ -4682,12 +4682,17 @@ async function streamOnce(run, decision, answers, handoff = false, follow = null
         // carries on there. The chip follows whichever conversation is on screen.
         model_switched: ({ from }) => noteModelRetired(from),
         // The chosen model could not run, and another answers this reply (Task 5c): one line above it, with the way to keep it.
+        // A second move replaces the first's line: the model it named did not answer (fix round 1, item 3).
         model_fallback: (payload) => {
-          block().node.prepend(fallbackNote(payload));
+          const reply = block().node;
+          reply.querySelector(':scope > .fallback-note')?.remove();
+          reply.prepend(fallbackNote(payload));
           maybeScroll(run);
         },
-        // Nothing could answer: the key card, where the reply would have been. Focus stays where it is.
+        // Nothing could answer: the key card, where the reply would have been, and no line saying a reply uses a model.
+        // Focus stays where it is.
         need_key: (payload) => {
+          run.turn?.node.querySelector(':scope > .fallback-note')?.remove();
           run.stage.append(needKeyCard(payload, true));
           maybeScroll(run);
         },

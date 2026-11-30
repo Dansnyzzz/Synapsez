@@ -4243,7 +4243,7 @@ section('the chat when a model cannot run: the line above the reply, and the key
   // The line: drawn from the structured event as it happens, and from what the reply keeps when the chat is opened again.
   check(
     'the line is drawn from model_fallback as it happens, above the reply, and again from the reply it is kept with',
-    /model_fallback: \(payload\) => \{\s*block\(\)\.node\.prepend\(fallbackNote\(payload\)\);/.test(appJs) && /if \(m\.fallback\) turn\.node\.prepend\(fallbackNote\(m\.fallback\)\);/.test(appJs),
+    /model_fallback: \(payload\) => \{\s*const reply = block\(\)\.node;\s*reply\.querySelector\(':scope > \.fallback-note'\)\?\.remove\(\);\s*reply\.prepend\(fallbackNote\(payload\)\);/.test(appJs) &&/if \(m\.fallback\) turn\.node\.prepend\(fallbackNote\(m\.fallback\)\);/.test(appJs),
   );
   check(
     '  in the reader\'s language, by its reason, naming the model that answers (Auto by its own name), never the one that failed',
@@ -4254,7 +4254,7 @@ section('the chat when a model cannot run: the line above the reply, and the key
     /if \(id && state\.model !== id\) \{/.test(appJs) && /use\.textContent = t\('fallback\.use', \{ model: name \}\);/.test(appJs) && /void chooseModel\(id, \{ handoff: false \}\);/.test(appJs) && /state\.boot\.prefs = await api\.savePrefs\(\{ defaultModel: modelId \}\);\s*toast\(t\(handing \? 'model\.handoff' : 'model\.switched'/.test(appJs),
   );
   // The card.
-  check('the card is drawn from need_key where the reply would have been, and again from the turn it is kept with: whole only as the last word', /need_key: \(payload\) => \{\s*run\.stage\.append\(needKeyCard\(payload, true\)\);/.test(appJs) && /else if \(m\.role === 'assistant' && m\.needKey\) into\.append\(needKeyCard\(m\.needKey, !live && m === messages\.at\(-1\)\)\);/.test(appJs));
+  check('the card is drawn from need_key where the reply would have been, and again from the turn it is kept with: whole only as the last word', /need_key: \(payload\) => \{\s*run\.turn\?\.node\.querySelector\(':scope > \.fallback-note'\)\?\.remove\(\);\s*run\.stage\.append\(needKeyCard\(payload, true\)\);/.test(appJs) && /else if \(m\.role === 'assistant' && m\.needKey\) into\.append\(needKeyCard\(m\.needKey, !live && m === messages\.at\(-1\)\)\);/.test(appJs));
   check('  a labelled group, its first line the reason as its title, no provider named in it', /card\.setAttribute\('role', 'group'\);\s*card\.setAttribute\('aria-labelledby', `\$\{id\}-title`\);/.test(card) && /<p class="keycard__title" id="\$\{id\}-title">\$\{escapeHtml\(t\(`needKey\.title\.\$\{CANT_RUN_REASONS\.has\(reason\) \? reason : 'down'\}`\)\)\}<\/p>/.test(card));
   check('  "Get a X key ↗" opens the provider\'s key page in a new tab, with rel="noopener"; "Step by step" its docs page', /href="https:\/\/\$\{escapeHtml\(guide\.url\)\}" target="_blank" rel="noopener" data-keycard-get>/.test(card) && /href="\/docs\/keys\/\$\{escapeHtml\(provider\)\}\.html\$\{currentLanguage\(\) === 'en' \? '#en' : ''\}" target="_blank" rel="noopener" data-keycard-steps>/.test(card));
   check('  "(free, about a minute)" only where the provider\'s facts say its key gives free models', /const add = guide\.free \? \(an \? 'needKey\.addAn' : 'needKey\.add'\) : an \? 'needKey\.addPlainAn' : 'needKey\.addPlain';/.test(card) && Object.values(guides.GUIDES).every((g) => typeof g.free === 'boolean') && guides.GUIDES.google.free === true && (await import('../public/js/provider-facts.js')).PROVIDER_FACTS.every((f) => f.freeModels === true && guides.GUIDES[f.id].free === true));

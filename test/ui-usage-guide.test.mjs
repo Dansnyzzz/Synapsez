@@ -1181,6 +1181,8 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   // process with the provider stood in for: a model with no key fails as the real dispatcher fails it, before any request,
   // and any other answers with the id it was asked for. What it says goes back to the page as the stream would.
   const asked = [];
+  // Models the stand-in fails as their provider failing on every key would (fix round 1, item 3).
+  const failing = new Set();
   await kpage.route('**/api/chats/*/run', async (route) => {
     const request = route.request();
     const body = JSON.parse(request.postData() || '{}');
@@ -1194,6 +1196,7 @@ section('a model that cannot run, in the chat: the key card, and the line above 
         yield* streamCompletion(opts);
         return;
       }
+      if (failing.has(opts.entry.id)) throw Object.assign(new Error('the provider failed on every key'), { upstream: true });
       yield { type: 'text', delta: `Answered by ${opts.entry.id}.` };
       yield { type: 'done', stopReason: 'end_turn', toolCalls: [], usage: { input: 10, output: 5 } };
     };
@@ -1365,6 +1368,32 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   const again = await line();
   check('  opened again, the same line, in Vietnamese, and no button for the model now in use', again.text === fill(WORDS.vi['fallback.no_key'], { model: 'KC Free' }) && again.use === null && again.above, JSON.stringify(again));
   await setPrefs('u-keycard', { language: 'en' });
+
+  // 5. Fix round 1, item 3: two moves leave one line, naming the model that answered; a turn that moved and still ends with
+  // the key card leaves no line saying a reply uses a model.
+  const { AUTO_ROUTER } = await import('../server/autoPick.js');
+  await setPrefs('u-keycard', { defaultModel: 'anthropic/claude-opus-5' });
+  await reopen();
+  failing.add(PICK);
+  await kpage.fill('#input', 'Twice over');
+  await kpage.keyboard.press('Enter');
+  await kpage.waitForFunction((id) => document.getElementById('messages').textContent.includes(`Answered by ${id}.`) && document.getElementById('stop')?.hidden !== false, AUTO_ROUTER.id, { timeout: 20_000 }).catch(() => {});
+  const replyLines = () => kpage.evaluate(() => [...([...document.querySelectorAll('#messages .msg--assistant')].at(-1)?.querySelectorAll('.fallback-note__line') || [])].map((l) => l.textContent));
+  const twoMoves = await replyLines();
+  check('two moves leave one line above the reply, naming the model that answered', JSON.stringify(twoMoves) === JSON.stringify([fill(WORDS.en['fallback.no_key'], { model: WORDS.en['models.autoName'] })]) && asked.at(-1)?.entries.join() === `anthropic/claude-opus-5,${PICK},${AUTO_ROUTER.id}`, JSON.stringify([twoMoves, asked.at(-1)?.entries]));
+  await reopen();
+  await kpage.waitForTimeout(300);
+  check('  and the turn as kept, opened again, shows the same one line', JSON.stringify(await replyLines()) === JSON.stringify(twoMoves), JSON.stringify(await replyLines()));
+  failing.add(AUTO_ROUTER.id);
+  const linesBefore = await kpage.evaluate(() => document.querySelectorAll('#messages .fallback-note').length);
+  await kpage.fill('#input', 'Nothing left');
+  await kpage.keyboard.press('Enter');
+  await kpage.waitForFunction(() => document.querySelectorAll('.keycard').length === 3, null, { timeout: 20_000 }).catch(() => {});
+  const atCard = await kpage.evaluate(() => document.querySelectorAll('#messages .fallback-note').length);
+  await kpage.waitForFunction(() => document.getElementById('stop')?.hidden !== false, null, { timeout: 10_000 }).catch(() => {});
+  const afterTurn = await kpage.evaluate(() => document.querySelectorAll('#messages .fallback-note').length);
+  check('a turn that moved twice and ends with the key card leaves no line saying a reply uses a model, as the card appears and after', atCard === linesBefore && afterTurn === linesBefore && asked.at(-1)?.entries.length === 3, JSON.stringify([linesBefore, atCard, afterTurn, asked.at(-1)?.entries]));
+  failing.clear();
   await kpage.close();
   await recommend.setRecommended(recBefore);
   await recommend.setProviderPick('openrouter', recBefore.byProvider?.openrouter || {});
