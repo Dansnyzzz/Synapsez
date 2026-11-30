@@ -1694,6 +1694,62 @@ section('"Use" applies the suggestion its card shows: the one that follows the k
   else process.env.KEY_CHECKS = hadChecks;
 }
 
+// Task 5c, fix round 1 (B): the key card's Continue sends the provider of the key just kept as `follow`, and the run route
+// checks it the way "Use" does, before any run starts. The account holds only a Gemini key and has chosen a model with no
+// key, and nothing it holds can answer, so the turn that is let through ends with the key card and reaches no provider.
+section('the run route takes `follow` only as "Use" does: a provider of this account\'s own key, never CoArena');
+{
+  const ENV = ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY'];
+  const envBefore = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+  for (const name of ENV) delete process.env[name];
+  const hadChecks = process.env.KEY_CHECKS;
+  process.env.KEY_CHECKS = 'off';
+  try {
+    const erin = jar();
+    await erin.call('POST', '/api/register', { email: 'follows-run@example.com', password: 'a-long-enough-password' }, { headers: { 'x-real-ip': '10.90.0.2' } });
+    await erin.call('PUT', '/api/providers/google/key', { apiKey: `AIza${'E'.repeat(35)}` });
+    await erin.call('PUT', '/api/providers/coarena/key', { apiKey: `coa_${'Er5T9u'.repeat(5)}Er` });
+    await erin.call('PUT', '/api/prefs', { defaultModel: 'anthropic/claude-opus-5' });
+    const { json: made } = await erin.call('POST', '/api/chats', {});
+    const chatId = made?.chat?.id;
+    await erin.call('POST', `/api/chats/${chatId}/messages`, { text: 'Hello.' });
+    const run = async (follow, language = 'en') => {
+      const res = await fetch(`${base}/api/chats/${chatId}/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: erin.value, 'X-Language': language },
+        body: JSON.stringify({ follow, runId: crypto.randomUUID() }),
+      });
+      const text = await res.text();
+      let json = null;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        /* a stream, not JSON */
+      }
+      return { status: res.status, json, text };
+    };
+    const refused = [];
+    for (const follow of ['orcarouter', 'coarena', 'nope', 'constructor', 7, { id: 'google' }]) {
+      const answer = await run(follow);
+      if (!(answer.status === 400 && typeof answer.json?.error === 'string' && answer.json.error.length > 0)) refused.push(`${JSON.stringify(follow)}: ${answer.status} ${answer.text.slice(0, 80)}`);
+    }
+    check('a provider not held, CoArena held, a name not a provider\'s, one on the prototype, a number, an object: 400 with a sentence, before any run', refused.length === 0, refused.join(' | '));
+    const vi = await run('orcarouter', 'vi');
+    check('  its sentence in the reader\'s language', vi.status === 400 && typeof vi.json?.error === 'string' && vi.json.error !== (await run('orcarouter')).json?.error, vi.json?.error);
+    const taken = await run('google');
+    check('a provider of this account\'s own key reaches the turn, which runs (and here ends with the key card)', taken.status === 200 && /event: need_key/.test(taken.text) && !/No API key for/.test(taken.text), `${taken.status} ${taken.text.slice(0, 160)}`);
+    const none = await run(undefined);
+    check('  and a run with no `follow` at all runs as before', none.status === 200 && /event: need_key/.test(none.text), `${none.status} ${none.text.slice(0, 120)}`);
+  } finally {
+    for (const [name, value] of Object.entries(envBefore)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    if (hadChecks === undefined) delete process.env.KEY_CHECKS;
+    else process.env.KEY_CHECKS = hadChecks;
+  }
+}
+
 section('a failed Google sign-in carries its reason out of the URL');
 {
   const res = await fetch(`${base}/api/connectors/google/callback?state=forged&code=x`, {

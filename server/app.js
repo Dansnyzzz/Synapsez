@@ -2654,6 +2654,12 @@ export function createApp() {
       if (target.bot_group_id) {
         return res.status(409).json({ error: 'Send this in the group chat on the Bot page.', code: 'group_chat' });
       }
+      // The provider of a key just kept on the chat's key card, sent with its Continue (Task 5c): checked as "Use" checks it
+      // (`followable`), before any run starts: a provider of one of this account's own keys, never one used only when picked.
+      const follow = req.body?.follow ?? null;
+      if (follow !== null && !followable(follow, await providerStatus(req.user.id))) {
+        return res.status(400).json({ error: translateMessage('A suggestion follows only a provider this account holds a key of its own for, and never one whose models are used only when a person picks them.', languageOf(req)) });
+      }
 
       // A stop a moment ago: what that run had goes in the transcript before this reads it.
       await settledAfterStop(store, req.user.id, chatId);
@@ -2807,9 +2813,8 @@ export function createApp() {
           answers: req.body?.answers,
           // The model was changed while it was writing: the new one carries on. See `withContinuation`.
           handoff: req.body?.handoff === true,
-          // The provider of a key just kept on the chat's key card, sent with its Continue (Task 5c): checked in the turn
-          // (`followable`), which answers on that key's pick. Anything that is not a short id is nothing.
-          follow: typeof req.body?.follow === 'string' && req.body.follow.length <= 40 ? req.body.follow : null,
+          // The provider of a key just kept on the chat's key card, checked above: the turn answers on that key's pick.
+          follow,
           // The address the person is actually using, for any link a tool hands
           // back. The deployment's own idea of its domain can be an old one that
           // no longer answers — a published file's link was built from it and
