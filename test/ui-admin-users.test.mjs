@@ -252,6 +252,29 @@ section('the recommended models save themselves');
   await page.unroute('**/api/admin/recommended');
 }
 
+section('a model picked for each provider (owner, 2026-11-30)');
+{
+  const rows = await page.evaluate(() =>
+    [...document.querySelectorAll('#admin-recommended select[id^="rec-p-"]')].map((box) => {
+      const button = /** @type {HTMLElement | null} */ (box.closest('.picker')?.querySelector('.picker__btn') || null);
+      return { id: box.id, name: button?.getAttribute('aria-label') || '', options: [...(/** @type {HTMLSelectElement} */ (box)).options].map((o) => o.value) };
+    }),
+  );
+  check('a free and a paid pick for OpenRouter, OrcaRouter, Google Gemini and Runcrate, and none for CoArena', JSON.stringify(rows.map((r) => r.id)) === JSON.stringify(['openrouter', 'orcarouter', 'google', 'runcrate'].flatMap((p) => [`rec-p-${p}-free`, `rec-p-${p}-paid`])), rows.map((r) => r.id).join());
+  check("  each picker's button named with its provider and which pick it is", rows.every((r) => /^(OpenRouter|OrcaRouter|Google Gemini|Runcrate) · (Free pick|Paid pick, when the key has credit)$/.test(r.name)), rows.map((r) => r.name).join(' | '));
+  check("  each offers only that provider's own models, Google's Pro among its paid ones only", rows.every((r) => r.options.filter(Boolean).every((v) => v === 'auto' ? r.id === 'rec-p-openrouter-free' : v.startsWith(`${r.id.split('-')[2]}/`))) && rows.find((r) => r.id === 'rec-p-google-paid')?.options.includes('google/gemini-pro-latest') && !rows.find((r) => r.id === 'rec-p-google-free')?.options.includes('google/gemini-pro-latest'), JSON.stringify(rows.map((r) => [r.id, r.options.length])));
+  const sent = [];
+  const listen = (r) => {
+    if (r.method() === 'PUT' && /\/api\/admin\/recommended\/providers\//.test(new URL(r.url()).pathname)) sent.push(`${new URL(r.url()).pathname} ${r.postData()}`);
+  };
+  page.on('request', listen);
+  await page.selectOption('#rec-p-google-free', 'google/gemini-flash-latest');
+  await page.waitForFunction(() => /Saved/.test(document.getElementById('rec-p-google-free-status')?.textContent || ''));
+  const { getRecommended } = await import('../server/recommend.js');
+  check("  choosing one saves that provider's pair, and it is stored", sent.length === 1 && /\/providers\/google /.test(sent[0]) && /"free":"google\/gemini-flash-latest"/.test(sent[0]) && (await getRecommended()).byProvider.google?.free === 'google/gemini-flash-latest', JSON.stringify(sent));
+  page.off('request', listen);
+}
+
 section('a paid model, the queue, and focus');
 {
   const { getRecommended } = await import('../server/recommend.js');

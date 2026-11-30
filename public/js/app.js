@@ -7138,14 +7138,15 @@ async function loadRecommended() {
   try {
     const { current, options } = await api.adminRecommended();
     // Each provider's pick (owner, 2026-11-30): its own free models for the free pick, its paid ones for the
-    // paid pick, in the order the server lists the providers. Each select is named with its provider.
+    // paid pick, in the order the server lists the providers. Each select is named with its provider and
+    // which pick it is, on the select itself: the picker over it takes its button's name from there (picker.js).
     const providers = Object.keys(options.byProvider || {});
     const pickSelect = (provider, kind) => {
       const id = `rec-p-${provider}-${kind}`;
       const chosen = current.byProvider?.[provider]?.[kind] || '';
       const list = options.byProvider[provider][kind] || [];
-      return `<div class="rec__pick"><span class="rec__kind" id="${id}-label">${escapeHtml(t(kind === 'free' ? 'recommend.pickFree' : 'recommend.pickPaid'))}</span>
-        <select id="${id}" class="sselect sselect--wide" aria-labelledby="rec-p-${provider} ${id}-label"><option value="">${escapeHtml(t('recommend.noPick'))}</option>${list.map((m) => `<option value="${escapeHtml(m.id)}"${m.id === chosen ? ' selected' : ''}>${escapeHtml(m.id === 'auto' ? t('recommend.autoOption') : m.label)}</option>`).join('')}</select>
+      return `<div class="rec__pick"><span class="rec__kind" aria-hidden="true">${escapeHtml(t(kind === 'free' ? 'recommend.pickFree' : 'recommend.pickPaid'))}</span>
+        <select id="${id}" class="sselect sselect--wide" aria-label="${escapeHtml(`${state.boot.providerMeta?.[provider]?.label || provider} · ${t(kind === 'free' ? 'recommend.pickFree' : 'recommend.pickPaid')}`)}"><option value="">${escapeHtml(t('recommend.noPick'))}</option>${list.map((m) => `<option value="${escapeHtml(m.id)}"${m.id === chosen ? ' selected' : ''}>${escapeHtml(m.id === 'auto' ? t('recommend.autoOption') : m.label)}</option>`).join('')}</select>
         <p class="rec__note" id="${id}-status" role="status" aria-live="polite"></p><p class="rec__note rec__note--error" id="${id}-error" role="alert"></p></div>`;
     };
     const pickRow = (provider) => `<div class="rec__row rec__row--pick">
