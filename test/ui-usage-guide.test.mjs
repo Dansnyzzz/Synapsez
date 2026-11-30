@@ -1256,6 +1256,12 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   check('nothing can run: the key card, in English, with the provider the guide offers first, its links and the box', cardRight(first, 'en'), JSON.stringify(first));
   check('  never "Stopped partway", never a provider that failed', !!first && !first.stopped && !/Anthropic|Claude|No API key/i.test(await kpage.evaluate(() => document.getElementById('messages').textContent)));
   check('  announced politely where it appears, and focus left where it was', !!first?.polite && first.active === before, `${before} → ${first?.active}`);
+  // Fix round 1 (A): nothing was said, so no empty reply is drawn above the card, once the turn is over.
+  const emptyReplies = () => kpage.evaluate(() => [...document.querySelectorAll('#messages .msg--assistant')].filter((m) => !m.querySelector('.prose, .block, .plan, .think') && !m.textContent.trim()).length);
+  await kpage.waitForFunction(() => document.getElementById('stop')?.hidden !== false, null, { timeout: 10_000 }).catch(() => {});
+  await kpage.waitForTimeout(300);
+  const emptyHere = await emptyReplies();
+  check('  and no empty reply above it', emptyHere === 0, String(emptyHere));
   // Opened again as a person opens it: the page loaded afresh, and the conversation pressed in the list.
   const chatId = asked[0]?.chatId;
   const reopen = async () => {
@@ -1271,6 +1277,7 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   await kpage.waitForSelector('.keycard', { timeout: 15_000 }).catch(() => {});
   const inVi = await cardSeen();
   check('  drawn again from what the turn kept, in Vietnamese', cardRight(inVi, 'vi'), JSON.stringify(inVi));
+  check('  with no empty reply above it there either', (await emptyReplies()) === 0);
   await setPrefs('u-keycard', { language: 'en' });
   await reopen();
   await kpage.waitForSelector('.keycard [data-keycard-continue]', { timeout: 15_000 }).catch(() => {});
@@ -1284,6 +1291,7 @@ section('a model that cannot run, in the chat: the key card, and the line above 
     return { page: document.documentElement.scrollWidth, widest: Math.max(0, ...parts.map((el) => el.getBoundingClientRect().right)), left: Math.min(Infinity, ...parts.map((el) => el.getBoundingClientRect().left)) };
   });
   check('at 390 px wide, nothing in the card or the page overflows', narrow.page <= 390 && narrow.widest <= 390 && narrow.left >= 0, JSON.stringify(narrow));
+  check('  and no empty reply above the card at that width', (await emptyReplies()) === 0);
   await kpage.setViewportSize({ width: 1280, height: 900 });
   await kpage.waitForTimeout(150);
 
