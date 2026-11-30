@@ -1156,6 +1156,195 @@ section('Usage: one line for all of it');
   await page.evaluate(() => document.getElementById('settings').close());
 }
 
+section('a model that cannot run, in the chat: the key card, and the line above a reply that answered in its place (Task 5c)');
+{
+  const { runAgent } = await import('../server/agent.js');
+  const { streamCompletion } = await import('../server/providers/index.js');
+  const recommend = await import('../server/recommend.js');
+  const { getPrefs } = await import('../server/settings.js');
+  // Only the keys the account is given here: Task 5b keeps the deployment's model keys from ordinary accounts.
+  const ENV = ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY'];
+  const envBefore = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+  for (const name of ENV) delete process.env[name];
+  const recBefore = await recommend.getRecommended();
+  const PICK = 'openrouter/lab/kc-free:free';
+  await store.upsertModels([{ id: PICK, provider: 'openrouter', model: 'lab/kc-free:free', family: 'lab', label: 'KC Free', description: null, context: 64_000, maxOutput: 8192, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: '2026-01-01T00:00:00.000Z' }]);
+  await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+  await recommend.setProviderPick('openrouter', { free: PICK });
+  await store.createUser({ id: 'u-keycard', email: 'keycard@test.local', name: 'Keycard', username: 'keycard.person', passwordHash: await hashPassword(password), role: 'user' });
+  await setPrefs('u-keycard', { language: 'en', onboarded: true, guidePassed: true });
+
+  const kpage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  kpage.on('pageerror', (err) => pageErrors.push(err.message));
+  await kpage.route('**/api/models/news*', (route) => (route.request().method() === 'GET' ? route.fulfill({ contentType: 'application/json', body: '{"model":null}' }) : route.continue()));
+  /*
+   * The turn itself is the server's own (agent.js runAgent: the fallback, the card, the followed key), run here in this
+   * process with the provider stood in for: a model with no key fails as the real dispatcher fails it, before any request,
+   * and any other answers with the id it was asked for. What it says goes back to the page as the stream would.
+   */
+  const asked = [];
+  await kpage.route('**/api/chats/*/run', async (route) => {
+    const request = route.request();
+    const body = JSON.parse(request.postData() || '{}');
+    const chatId = decodeURIComponent(new URL(request.url()).pathname.split('/')[3]);
+    const user = await store.getUserById('u-keycard');
+    const lines = [];
+    const entries = [];
+    const stream = async function* standIn(opts) {
+      entries.push(opts.entry.id);
+      if (opts.entry.provider === 'anthropic') {
+        yield* streamCompletion(opts);
+        return;
+      }
+      yield { type: 'text', delta: `Answered by ${opts.entry.id}.` };
+      yield { type: 'done', stopReason: 'end_turn', toolCalls: [], usage: { input: 10, output: 5 } };
+    };
+    const emit = (event, data) => {
+      lines.push(`event: ${event}\ndata: ${JSON.stringify(data ?? {})}\n\n`);
+      return true;
+    };
+    await runAgent({ userId: user.id, user, chatId, modelId: body.model, follow: body.follow ?? null, emit, stream }).catch((err) => {
+      emit('error', { message: err.message });
+      emit('done', { stopReason: 'error' });
+    });
+    asked.push({ chatId, follow: body.follow ?? null, model: body.model, entries });
+    await route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' }, body: lines.join('') });
+  });
+  await kpage.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'domcontentloaded' });
+  await kpage.waitForSelector('#gate:not([hidden])');
+  await kpage.fill('#gate-email', 'keycard@test.local');
+  await kpage.fill('#gate-password', password);
+  await kpage.click('#gate-submit');
+  await kpage.waitForSelector('#model-chip');
+  await kpage.waitForTimeout(500);
+  await kpage.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  const cardSeen = () =>
+    kpage.evaluate(() => {
+      const card = document.querySelector('.keycard');
+      if (!card) return null;
+      const get = /** @type {HTMLAnchorElement | null} */ (card.querySelector('[data-keycard-get]'));
+      const steps = /** @type {HTMLAnchorElement | null} */ (card.querySelector('[data-keycard-steps]'));
+      const go = card.querySelector('[data-keycard-continue]');
+      return {
+        role: card.getAttribute('role'),
+        title: document.getElementById(card.getAttribute('aria-labelledby') || '')?.textContent || '',
+        add: card.querySelector('.keycard__add')?.textContent || '',
+        get: get && { href: get.href, target: get.target, rel: get.rel, text: get.textContent, primary: get.classList.contains('btn--primary') },
+        steps: steps && { href: steps.getAttribute('href'), target: steps.target, rel: steps.rel, text: steps.textContent },
+        label: card.querySelector('label')?.textContent || '',
+        go: go && { text: go.textContent, primary: go.classList.contains('btn--primary') },
+        polite: !!card.closest('[aria-live="polite"]'),
+        stopped: !!document.querySelector('.stopnote--interrupted'),
+        active: document.activeElement?.id || document.activeElement?.tagName || '',
+      };
+    });
+  const names = { en: WORDS.en, vi: WORDS.vi };
+  const cardRight = (seen, lang) =>
+    !!seen &&
+    seen.role === 'group' &&
+    seen.title === names[lang]['needKey.title.no_key'] &&
+    seen.add === fill(names[lang][lang === 'en' ? 'needKey.addAn' : 'needKey.add'], { provider: 'OpenRouter' }) &&
+    seen.get?.href === 'https://openrouter.ai/settings/keys' && seen.get.target === '_blank' && seen.get.rel === 'noopener' && seen.get.text === fill(names[lang][lang === 'en' ? 'needKey.getAn' : 'needKey.get'], { provider: 'OpenRouter' }) &&
+    seen.steps?.href === `/docs/keys/openrouter.html${lang === 'en' ? '#en' : ''}` && seen.steps.target === '_blank' && seen.steps.rel === 'noopener' && seen.steps.text === names[lang]['needKey.steps'] &&
+    seen.label === names[lang]['needKey.paste'] &&
+    seen.go?.text === names[lang]['chat.continue'] && !seen.go.primary && seen.get.primary;
+
+  // 1. An account that never chose a model and holds no key: the card, where the reply would have been.
+  await kpage.fill('#input', 'Hello there');
+  const before = await kpage.evaluate(() => document.activeElement?.id || '');
+  await kpage.keyboard.press('Enter');
+  await kpage.waitForSelector('.keycard', { timeout: 20_000 }).catch(() => {});
+  const first = await cardSeen();
+  check('nothing can run: the key card, in English, with the provider the guide offers first, its links and the box', cardRight(first, 'en'), JSON.stringify(first));
+  check('  never "Stopped partway", never a provider that failed', !!first && !first.stopped && !/Anthropic|Claude|No API key/i.test(await kpage.evaluate(() => document.getElementById('messages').textContent)));
+  check('  announced politely where it appears, and focus left where it was', !!first?.polite && first.active === before, `${before} → ${first?.active}`);
+  // Opened again as a person opens it: the page loaded afresh, and the conversation pressed in the list.
+  const chatId = asked[0]?.chatId;
+  const reopen = async () => {
+    await kpage.reload({ waitUntil: 'domcontentloaded' });
+    await kpage.waitForSelector('#model-chip');
+    await kpage.waitForTimeout(400);
+    await kpage.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+    await kpage.click(`.chat-row[data-chat="${chatId}"] .chat-item`);
+    await kpage.waitForTimeout(500);
+  };
+  await setPrefs('u-keycard', { language: 'vi' });
+  await reopen();
+  await kpage.waitForSelector('.keycard', { timeout: 15_000 }).catch(() => {});
+  const inVi = await cardSeen();
+  check('  drawn again from what the turn kept, in Vietnamese', cardRight(inVi, 'vi'), JSON.stringify(inVi));
+  await setPrefs('u-keycard', { language: 'en' });
+  await reopen();
+  await kpage.waitForSelector('.keycard [data-keycard-continue]', { timeout: 15_000 }).catch(() => {});
+
+  // 2. At a phone's width, nothing overflows.
+  await kpage.setViewportSize({ width: 390, height: 844 });
+  await kpage.waitForTimeout(250);
+  const narrow = await kpage.evaluate(() => {
+    const card = document.querySelector('.keycard');
+    const parts = card ? [card, ...card.querySelectorAll('a, input, button, p')] : [];
+    return { page: document.documentElement.scrollWidth, widest: Math.max(0, ...parts.map((el) => el.getBoundingClientRect().right)), left: Math.min(Infinity, ...parts.map((el) => el.getBoundingClientRect().left)) };
+  });
+  check('at 390 px wide, nothing in the card or the page overflows', narrow.page <= 390 && narrow.widest <= 390 && narrow.left >= 0, JSON.stringify(narrow));
+  await kpage.setViewportSize({ width: 1280, height: 900 });
+  await kpage.waitForTimeout(150);
+
+  // 3. By keyboard alone: the links, the box, a key pasted and checked, then Continue.
+  await kpage.focus('.keycard [data-keycard-get]');
+  await kpage.keyboard.press('Tab');
+  const onSteps = await kpage.evaluate(() => document.activeElement?.hasAttribute('data-keycard-steps'));
+  await kpage.keyboard.press('Tab');
+  const onBox = await kpage.evaluate(() => document.activeElement?.matches('.keycard [data-key-box]'));
+  check('by keyboard: the key page, then its steps, then the box', onSteps && onBox, `${onSteps} ${onBox}`);
+  // A stand-in key of the right shape: the suite's key checks are off (KEY_CHECKS=off), so nothing is asked of OpenRouter.
+  await kpage.keyboard.type(`sk-or-v1-${'k'.repeat(48)}`);
+  const beforeCheck = await cardSeen();
+  await kpage.keyboard.press('Enter');
+  await kpage.waitForSelector('.keycard .onbk__row.is-ok', { timeout: 15_000 }).catch(() => {});
+  const kept = await cardSeen();
+  check('Continue is the quiet button until the key checks out; then it is the one to press, and nothing ran on its own', !!beforeCheck && !beforeCheck.go.primary && !!kept && kept.go.primary && !kept.get.primary && asked.length === 1, JSON.stringify([beforeCheck?.go, kept?.go, kept?.get?.primary, asked.length]));
+  check('  the key is kept for the account, under OpenRouter', (await store.getUserSetting('u-keycard', 'providerKeys'))?.openrouter?.length === 1);
+  await kpage.keyboard.press('Tab');
+  const onContinue = await kpage.evaluate(() => document.activeElement?.hasAttribute('data-keycard-continue'));
+  await kpage.keyboard.press('Enter');
+  await kpage.waitForFunction((pick) => document.getElementById('messages').textContent.includes(`Answered by ${pick}.`), PICK, { timeout: 20_000 }).catch(() => {});
+  const replied = await kpage.evaluate((pick) => document.getElementById('messages').textContent.includes(`Answered by ${pick}.`), PICK);
+  check('Continue, by keyboard, runs the turn again, following the new key: the pick for it answers', onContinue && replied && asked.at(-1)?.follow === 'openrouter' && asked.at(-1)?.entries[0] === PICK, JSON.stringify(asked.at(-1)));
+  check('  the card keeps its first line, and nothing to press', await kpage.evaluate(() => !!document.querySelector('.keycard .keycard__title') && !document.querySelector('.keycard [data-keycard-continue]')));
+
+  // 4. A model chosen that cannot run, with a key that can: the line above the reply, and "Use X from now on".
+  await setPrefs('u-keycard', { defaultModel: 'anthropic/claude-opus-5' });
+  await reopen();
+  await kpage.waitForSelector('#input');
+  await kpage.waitForTimeout(300);
+  check('  opened again, the card that is no longer the last word is its first line alone', await kpage.evaluate(() => document.querySelectorAll('.keycard').length === 1 && !document.querySelector('.keycard [data-keycard-continue]')));
+  await kpage.fill('#input', 'And again');
+  await kpage.keyboard.press('Enter');
+  await kpage.waitForSelector('.fallback-note', { timeout: 20_000 }).catch(() => {});
+  const line = () => kpage.evaluate(() => ({ text: document.querySelector('.fallback-note .fallback-note__line')?.textContent || '', use: document.querySelector('.fallback-note .fallback-note__use')?.textContent || null, above: !!document.querySelector('.msg--assistant > .fallback-note:first-child') }));
+  const said = await line();
+  check('the line above the reply, in English, naming the model that answers, never the one that failed', said.text === fill(WORDS.en['fallback.no_key'], { model: 'KC Free' }) && said.above && !/Claude|Anthropic/.test(said.text), JSON.stringify(said));
+  check('  with "Use KC Free from now on"', said.use === fill(WORDS.en['fallback.use'], { model: 'KC Free' }), String(said.use));
+  check('  and the account\'s model is still its own', (await getPrefs('u-keycard')).defaultModel === 'anthropic/claude-opus-5');
+  await kpage.click('.fallback-note__use');
+  await kpage.waitForFunction(() => /kc-free:free/.test(document.getElementById('toasts')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  const toastSaid = await kpage.evaluate(() => document.getElementById('toasts')?.textContent || '');
+  check('"Use X from now on" stores X as the account\'s choice, and says so as a model switch does', (await getPrefs('u-keycard')).defaultModel === PICK && toastSaid.includes(fill(WORDS.en['model.switched'], { model: 'kc-free:free' })) && (await line()).use === null, `${(await getPrefs('u-keycard')).defaultModel} | ${toastSaid}`);
+  await setPrefs('u-keycard', { language: 'vi' });
+  await reopen();
+  await kpage.waitForSelector('.fallback-note', { timeout: 15_000 }).catch(() => {});
+  const again = await line();
+  check('  opened again, the same line, in Vietnamese, and no button for the model now in use', again.text === fill(WORDS.vi['fallback.no_key'], { model: 'KC Free' }) && again.use === null && again.above, JSON.stringify(again));
+  await setPrefs('u-keycard', { language: 'en' });
+  await kpage.close();
+  await recommend.setRecommended(recBefore);
+  await recommend.setProviderPick('openrouter', recBefore.byProvider?.openrouter || {});
+  for (const [name, value] of Object.entries(envBefore)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+}
+
 section('nothing went wrong in the page');
 check('no errors', pageErrors.length === 0, pageErrors.join(' | ').slice(0, 400));
 
