@@ -27,7 +27,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const R = await import('../scripts/record-keys.mjs');
 const { CAPTURE_ARGS, mp4Facts, jpegSize, readTick, findFfmpeg, ffmpegCan, pacedSegments, fastSeconds } = await import('../scripts/clip-pacing.mjs');
-const { PROVIDER_FACTS } = await import('../public/js/provider-facts.js');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 let failures = 0;
@@ -91,9 +90,10 @@ section('which providers: the five, and nothing else');
   const swallowed = spawnSync(process.execPath, [path.join(root, 'scripts', 'record-keys.mjs')], { cwd: root, encoding: 'utf8', timeout: 60000, env: { ...process.env, npm_config_provider: 'kilo' } });
   check('  from the command line too: both stop before anything opens', bare.status === 1 && /Unknown argument google/.test(bare.stderr) && swallowed.status === 1 && /No provider called kilo/.test(swallowed.stderr) && !bare.stdout.trim() && !swallowed.stdout.trim(), `${bare.status}: ${bare.stderr.trim()} · ${swallowed.status}: ${swallowed.stderr.trim()}`);
 
-  // The keys page of each, as the guide names it (provider-facts.js, and GUIDES for Google).
-  const guide = Object.fromEntries(PROVIDER_FACTS.map((f) => [f.id, f.guide.page]));
-  guide.google = /google: \{ id: 'google', url: '([^']+)'/.exec(fs.readFileSync(path.join(root, 'public/js/onboarding-keys.js'), 'utf8'))?.[1];
+  // The keys page of each, as the guide names it (key-guides.js GUIDES, built from provider-facts.js; Google's its own),
+  // imported, so that moving the guides again cannot leave this reading old source text.
+  const { GUIDES } = await import('../public/js/key-guides.js');
+  const guide = Object.fromEntries(Object.values(GUIDES).map((g) => [g.id, g.url]));
   const pages = R.PROVIDER_IDS.map((id) => [id, R.PROVIDERS[id].keysPage.replace(/^https:\/\//, ''), guide[id]]);
   check("each records the keys page the guide sends a person to", pages.every(([, page, want]) => page === want), JSON.stringify(pages));
   // OpenRouter's /settings/keys takes a signed-in owner to their workspace's keys page (the owner's
