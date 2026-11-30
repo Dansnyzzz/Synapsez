@@ -1444,6 +1444,9 @@ spent does not stop it. The administrators see the deployment's OpenRouter balan
   each key shows *Paid credit* or *Free tier*. An Anthropic or OpenAI key is a paying one by nature (no
   free models there); a Gemini key cannot be asked, and counts as free.
 
+The key itself never comes back out. What the screen shows is a position, the last four characters
+and a date, which is enough to tell one key from another and not enough to use one.
+
 ### The models suggested to everyone
 
 An administrator picks three in Settings → People → *Recommended models* (`server/recommend.js`), each saved the moment it is picked (there is no Save button; a pick made while another is saving waits for it, and a refused one returns to its old value with the reason under it): the best
@@ -1489,9 +1492,6 @@ never CoArena), with a button to its key page, its steps in the docs, a box to p
 which runs the turn again following that key's provider. A run nobody is watching (a schedule, an automation, a group round,
 Telegram) fails with the same reason line and a link to the provider's page in the docs. "No API key for {provider}" reaches
 nobody.
-
-The key itself never comes back out. What the screen shows is a position, the last four characters
-and a date, which is enough to tell one key from another and not enough to use one.
 
 ---
 

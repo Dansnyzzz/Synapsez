@@ -4753,6 +4753,11 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
         card: readme5c.includes('the turn ends with the key card (`need_key`, a stop reason of its own, kept with the turn)'),
         unattended: readme5c.includes('fails with the same reason line and a link to the provider\'s page in the docs'),
         auto: readme5c.includes('Auto cannot run, and the turn gives way as any model that cannot run does') && !readme5c.includes('the turn stops and says so rather than falling back to a paid model'),
+        // Fix round 1, item 7: the line on how a key is shown stays with the keys, not under this section.
+        keyLine: (() => {
+          const at = readme5c.indexOf('The key itself never comes back out.');
+          return at > readme5c.indexOf('### A key pasted anywhere, kept where it belongs') && at < readme5c.indexOf('### The models suggested to everyone');
+        })(),
       };
       check('the README says the same rule: the reasons, the order, free only, never CoArena, never in incognito, the model kept, the key card, unattended runs, and Auto', Object.values(said5c).every(Boolean), JSON.stringify(said5c));
     }
