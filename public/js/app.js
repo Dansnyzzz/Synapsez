@@ -7153,7 +7153,7 @@ async function loadRecommended() {
     };
     const pickRow = (provider) => `<div class="rec__row rec__row--pick">
           <div class="rec__label"><span class="rec__provider" id="rec-p-${provider}">${escapeHtml(state.boot.providerMeta?.[provider]?.label || provider)}</span></div>
-          <div class="rec__field rec__pair">${pickSelect(provider, 'free')}${pickSelect(provider, 'paid')}</div>
+          <div class="rec__field rec__pair">${pickSelect(provider, 'free')}${options.byProvider[provider].paid ? pickSelect(provider, 'paid') : ''}</div>
         </div>`;
     const grouped = (list, chosen) => {
       const groups = new Map();
@@ -7205,7 +7205,8 @@ async function loadRecommended() {
  * says why under the select, unless a newer choice for it is already waiting.
  */
 function wireRecommended(host, providers = []) {
-  const ids = ['rec-free', 'rec-free-second', 'rec-paid', ...providers.flatMap((provider) => [`rec-p-${provider}-free`, `rec-p-${provider}-paid`])];
+  // A provider offered no paid pick (Google) has no paid select: only the selects drawn.
+  const ids = ['rec-free', 'rec-free-second', 'rec-paid', ...providers.flatMap((provider) => [`rec-p-${provider}-free`, `rec-p-${provider}-paid`]).filter((id) => $(id))];
   const select = (id) => /** @type {HTMLSelectElement} */ ($(id));
   /** What the server holds for each, as last confirmed. */
   const known = Object.fromEntries(ids.map((id) => [id, select(id).value]));

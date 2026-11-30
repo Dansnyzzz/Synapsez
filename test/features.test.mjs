@@ -2922,7 +2922,8 @@ section('the administrators\' pick for each provider: what the guide picks and w
   const PICK = {
     openrouter: { free: 'openrouter/lab/or-pick:free', paid: 'openrouter/lab/or-paid' },
     orcarouter: { free: 'orcarouter/lab/orca-pick-free', paid: 'orcarouter/lab/orca-paid' },
-    google: { free: 'google/gemini-flash-latest', paid: 'google/gemini-pro-latest' },
+    // No paid pick for Google: its keys never say whether they have credit (fix round 2, item 4).
+    google: { free: 'google/gemini-flash-latest', paid: null },
     runcrate: { free: 'runcrate/lab/rc-pick', paid: 'runcrate/lab/rc-paid' },
   };
   await store.upsertModels([row(PICK.openrouter.free, true), row(PICK.openrouter.paid, false), row(PICK.orcarouter.free, true), row(PICK.orcarouter.paid, false), row(PICK.runcrate.free, true), row(PICK.runcrate.paid, false), row('coarena/lab/co-free', true)]);
@@ -2940,7 +2941,14 @@ section('the administrators\' pick for each provider: what the guide picks and w
   check('  so is a provider there is no such thing as', /^400 /.test(await refusal(() => rec.setProviderPick('nobody', { free: 'auto' }))));
   check('  a pick of another provider\'s model is refused', /^400 That is not one of OpenRouter's models/.test(await refusal(() => rec.setProviderPick('openrouter', { free: PICK.orcarouter.free }))), await refusal(() => rec.setProviderPick('openrouter', { free: PICK.orcarouter.free })));
   check('  a free pick has to be free, and a paid pick paid', /^400 /.test(await refusal(() => rec.setProviderPick('openrouter', { free: PICK.openrouter.paid }))) && /^400 /.test(await refusal(() => rec.setProviderPick('openrouter', { paid: PICK.openrouter.free }))));
-  check('  Google\'s free tier leaves out the Pro models: a Pro model is no free pick, and is a paid one', /^400 /.test(await refusal(() => rec.setProviderPick('google', { free: PICK.google.paid }))) && (await refusal(() => rec.setProviderPick('google', { free: PICK.google.free, paid: PICK.google.paid }))) === '');
+  check('  Google\'s free tier leaves out the Pro models: a Pro model is no free pick', /^400 /.test(await refusal(() => rec.setProviderPick('google', { free: 'google/gemini-pro-latest' }))) && (await refusal(() => rec.setProviderPick('google', { free: PICK.google.free }))) === '');
+  // Fix round 2, item 4: a Google key never says it has credit (keyIntake.js), so a paid pick for it could never be used.
+  {
+    const refusedPaid = await refusal(() => rec.setProviderPick('google', { paid: 'google/gemini-pro-latest' }));
+    await store.setSetting('recommended_models', { ...((await store.getSetting('recommended_models')) || {}), byProvider: { google: { free: null, paid: 'google/gemini-pro-latest' } } });
+    const readBack = (await rec.getRecommended()).byProvider.google;
+    check('  Google takes no paid pick: refused with a sentence, and one stored before is not read back', /^400 Google Gemini's keys never say whether they have credit/.test(refusedPaid) && readBack === undefined, `${refusedPaid} / ${JSON.stringify(readBack)}`);
+  }
   check('  Auto is OpenRouter\'s', (await refusal(() => rec.setProviderPick('openrouter', { free: 'auto' }))) === '' && /^400 /.test(await refusal(() => rec.setProviderPick('orcarouter', { free: 'auto' }))));
   for (const [provider, picks] of Object.entries(PICK)) await rec.setProviderPick(provider, picks);
   const stored = (await rec.getRecommended()).byProvider || {};

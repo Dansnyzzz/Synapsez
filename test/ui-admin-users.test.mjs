@@ -260,9 +260,10 @@ section('a model picked for each provider (owner, 2026-11-30)');
       return { id: box.id, name: button?.getAttribute('aria-label') || '', options: [...(/** @type {HTMLSelectElement} */ (box)).options].map((o) => o.value) };
     }),
   );
-  check('a free and a paid pick for OpenRouter, OrcaRouter, Google Gemini and Runcrate, and none for CoArena', JSON.stringify(rows.map((r) => r.id)) === JSON.stringify(['openrouter', 'orcarouter', 'google', 'runcrate'].flatMap((p) => [`rec-p-${p}-free`, `rec-p-${p}-paid`])), rows.map((r) => r.id).join());
+  // Fix round 2, item 4: no paid select for Google, whose keys never say whether they have credit.
+  check('a free and a paid pick for OpenRouter, OrcaRouter and Runcrate, a free one only for Google Gemini, and none for CoArena', JSON.stringify(rows.map((r) => r.id)) === JSON.stringify(['openrouter', 'orcarouter', 'google', 'runcrate'].flatMap((p) => (p === 'google' ? [`rec-p-${p}-free`] : [`rec-p-${p}-free`, `rec-p-${p}-paid`]))), rows.map((r) => r.id).join());
   check("  each picker's button named with its provider and which pick it is", rows.every((r) => /^(OpenRouter|OrcaRouter|Google Gemini|Runcrate) · (Free pick|Paid pick, when the key has credit)$/.test(r.name)), rows.map((r) => r.name).join(' | '));
-  check("  each offers only that provider's own models, Google's Pro among its paid ones only", rows.every((r) => r.options.filter(Boolean).every((v) => v === 'auto' ? r.id === 'rec-p-openrouter-free' : v.startsWith(`${r.id.split('-')[2]}/`))) && rows.find((r) => r.id === 'rec-p-google-paid')?.options.includes('google/gemini-pro-latest') && !rows.find((r) => r.id === 'rec-p-google-free')?.options.includes('google/gemini-pro-latest'), JSON.stringify(rows.map((r) => [r.id, r.options.length])));
+  check("  each offers only that provider's own models, and Google's free pick not its Pro models", rows.every((r) => r.options.filter(Boolean).every((v) => v === 'auto' ? r.id === 'rec-p-openrouter-free' : v.startsWith(`${r.id.split('-')[2]}/`))) && rows.find((r) => r.id === 'rec-p-google-free')?.options.includes('google/gemini-flash-latest') && !rows.find((r) => r.id === 'rec-p-google-free')?.options.includes('google/gemini-pro-latest'), JSON.stringify(rows.map((r) => [r.id, r.options.length])));
   const sent = [];
   const listen = (r) => {
     if (r.method() === 'PUT' && /\/api\/admin\/recommended\/providers\//.test(new URL(r.url()).pathname)) sent.push(`${new URL(r.url()).pathname} ${r.postData()}`);

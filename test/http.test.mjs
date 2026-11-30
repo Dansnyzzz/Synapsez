@@ -627,6 +627,9 @@ section('the owner decides who administers, and what each may do');
     const coarena = await alice.call('PUT', '/api/admin/recommended/providers/coarena', { free: 'coarena/lab/x' });
     const listed = await alice.call('GET', '/api/admin/recommended');
     check("a provider's pick: the owner sets it, and it is read back", set.status === 200 && set.json?.current?.byProvider?.openrouter?.free === 'auto' && listed.json?.current?.byProvider?.openrouter?.free === 'auto' && Array.isArray(listed.json?.options?.byProvider?.openrouter?.free), `${set.status} ${JSON.stringify(set.json)}`);
+    // Fix round 2, item 4: Google's keys never say whether they have credit, so it is offered no paid pick, and one is refused.
+    const googlePaid = await alice.call('PUT', '/api/admin/recommended/providers/google', { paid: 'google/gemini-pro-latest' });
+    check('  Google is offered a free pick only, and a paid one is refused with 400, saying why', listed.json?.options?.byProvider?.google?.paid === null && Array.isArray(listed.json?.options?.byProvider?.google?.free) && googlePaid.status === 400 && /never say whether they have credit/.test(googlePaid.json?.error || ''), `${JSON.stringify(listed.json?.options?.byProvider?.google?.paid)} ${googlePaid.status} ${googlePaid.json?.error}`);
     check('  an ordinary account is refused with 403', plain.status === 403, `${plain.status}`);
     check('  and CoArena with 400, saying why', coarena.status === 400 && /only when a person picks one/.test(coarena.json?.error || ''), `${coarena.status} ${coarena.json?.error}`);
     const cleared = await alice.call('PUT', '/api/admin/recommended/providers/openrouter', { free: null, paid: null });

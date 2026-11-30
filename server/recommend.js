@@ -50,6 +50,11 @@ export const routerOrder = (kind) => [...ROUTERS].sort((a, b) => providerEntry(a
 // one a person has to pick for themselves (CoArena), in the order Settings → People shows them.
 export const PICK_PROVIDERS = ['openrouter', 'orcarouter', 'google', 'runcrate'].filter((id) => offeredKeyProviders().includes(id) && !providerEntry(id)?.onlyWhenPicked);
 
+// The providers whose keys never say whether they have credit, so a paid pick for them could never be
+// used: a Gemini key is checked, but "whether billing is on is not something a key can be asked"
+// (keyIntake.js). They take a free pick only (fix round 2, item 4).
+export const NO_CREDIT_SIGNAL = new Set(['google']);
+
 // Which provider a model is: Auto is OpenRouter's router.
 const providerOf = (id) => (id === AUTO_ID ? 'openrouter' : String(id || '').split('/')[0]);
 
@@ -62,7 +67,8 @@ export async function getRecommended() {
   for (const provider of PICK_PROVIDERS) {
     const pick = stored?.byProvider?.[provider];
     const free = named(pick?.free, null);
-    const paid = named(pick?.paid, null);
+    // One stored before the rule above is not read back.
+    const paid = NO_CREDIT_SIGNAL.has(provider) ? null : named(pick?.paid, null);
     if (free || paid) byProvider[provider] = { free, paid };
   }
   return {
@@ -155,6 +161,7 @@ export async function setProviderPick(provider, { free = null, paid = null } = {
   const label = id === 'google' ? 'Google Gemini' : providerEntry(id)?.label || id;
   const freeId = String(free || '').trim() || null;
   const paidId = String(paid || '').trim() || null;
+  if (paidId && NO_CREDIT_SIGNAL.has(id)) throw Object.assign(new Error(`${label}'s keys never say whether they have credit, so it takes no paid pick.`), { status: 400 });
   for (const [model, kind] of [[freeId, 'free'], [paidId, 'paid']]) {
     if (!model) continue;
     if (!mayBeChosenFor(model)) {

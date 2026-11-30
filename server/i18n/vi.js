@@ -724,6 +724,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   "That is not one of {0}'s models: pick one it offers itself.": 'Đó không phải model của {0}: hãy chọn một model chính nhà cung cấp này có.',
   'That model is not one {0} lists.': 'Model đó không có trong danh sách của {0}.',
   "{0}'s free pick has to be a free model.": 'Model miễn phí chọn cho {0} phải là model miễn phí.',
+  "{0}'s keys never say whether they have credit, so it takes no paid pick.": 'Key của {0} không bao giờ cho biết có credit hay không, nên nhà cung cấp này không có model trả phí được chọn.',
   "{0}'s paid pick has to be a paid model — the free one is chosen beside it.": 'Model trả phí chọn cho {0} phải là model trả phí — model miễn phí được chọn bên cạnh.',
   "This model's free allowance for the week is used, and it comes back later. Do not try it again before then; tell the user, or use another model.":
     "Hạn mức miễn phí của model này trong tuần đã dùng hết, và sẽ có lại sau. Đừng thử lại trước lúc đó; hãy nói với người dùng, hoặc dùng model khác.",
