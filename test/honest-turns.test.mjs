@@ -1191,22 +1191,35 @@ section('a key refused inside a reply that was accepted is asked once, and not a
     router.queue(refusedInside(401), { tool: { name: 'update_plan', arguments: { steps: [] } } }, { refuse: { status: 429, body: { error: { code: 429, message: VENDOR } }, headers: { 'Retry-After': '900' } } });
     const run = await turn({ user, model: 'openrouter/lab/inside' });
     const bearers = router.chats().map((c) => c.headers.get('authorization')?.slice(7));
-    check('  within a turn, the key refused inside a reply is not asked again', same(bearers, [KEYS.openrouter, 'sk-or-v1-honest-two', 'sk-or-v1-honest-two']) && !!run.error, JSON.stringify([bearers, run.error?.message]));
+    // Out of requests on the second step, the turn gives way (Task 5c): to Auto, another model, which that key may be asked for.
+    check('  within a turn, the key refused inside a reply is not asked again for that model', same(bearers.slice(0, 3), [KEYS.openrouter, 'sk-or-v1-honest-two', 'sk-or-v1-honest-two']) && router.chats().slice(3).every((c) => c.body?.model !== 'lab/inside'), JSON.stringify([bearers, router.chats().map((c) => c.body?.model), run.error?.message]));
     router.seen.length = 0;
     router.queue(WHOLE);
     settings.clearKeyRest(user.id, 'openrouter');
     await turn({ user, model: 'openrouter/lab/inside' });
     check('  and the next turn asks it as any other', router.chats().length === 1, String(router.chats().length));
 
-    // It is that model's host that refused, not the key: the move a turn announces, to another model on the same key, is made (review R-1).
+    // It is that model's host that refused, not the key (review R-1). Since Task 5c the model gives way to the administrators'
+    // free pick on another provider (the one that failed is left out), and the line about it names the model that answers.
     await listed('openrouter/lab/free-a', { priceIn: 0, priceOut: 0, isFree: true });
-    const mover = await newUser({ openrouter: KEYS.openrouter });
-    router.seen.length = 0;
-    router.queue(refusedInside(401), WHOLE);
-    const moved = await turn({ user: mover, model: 'openrouter/lab/free-a' });
-    const models = router.chats().map((c) => c.body?.model);
-    const said = moved.events.filter((e) => e.type === 'status').map((e) => e.payload?.message || '').join(' ');
-    check('an in-stream 401 on a free model: the move the turn announces is made, on the same key, and answers (review R-1)', !moved.error && moved.stored.at(-1)?.text === 'Hello there.' && models.length === 2 && models[0] === 'lab/free-a' && models[1] !== 'lab/free-a' && /is not answering right now/.test(said), JSON.stringify([moved.error?.message, models, said.slice(0, 120)]));
+    await listed('orcarouter/lab/free-b', { priceIn: 0, priceOut: 0, isFree: true });
+    const { setProviderPick, getRecommended } = await import('../server/recommend.js');
+    const picksBefore = (await getRecommended()).byProvider?.orcarouter || {};
+    await setProviderPick('orcarouter', { free: 'orcarouter/lab/free-b' });
+    const orcaMove = fakeOpenAI({ base: BASE.orcarouter });
+    const served = serve([router, orcaMove]);
+    try {
+      const mover = await newUser({ openrouter: KEYS.openrouter, orcarouter: KEYS.orcarouter });
+      router.seen.length = 0;
+      router.queue(refusedInside(401));
+      orcaMove.queue(WHOLE);
+      const moved = await turn({ user: mover, model: 'openrouter/lab/free-a' });
+      const notice = moved.last('model_fallback');
+      check('an in-stream 401 on a free model: the turn gives way to the other provider\'s free pick, and answers (review R-1, Task 5c)', !moved.error && moved.stored.at(-1)?.text === 'Hello there.' && same(router.chats().map((c) => c.body?.model), ['lab/free-a']) && same(orcaMove.chats().map((c) => c.body?.model), ['lab/free-b']) && notice?.reason === 'down' && notice?.to?.id === 'orcarouter/lab/free-b' && moved.stored.at(-1)?.fallback?.to?.id === 'orcarouter/lab/free-b', JSON.stringify([moved.error?.message, notice]));
+    } finally {
+      served();
+      await setProviderPick('orcarouter', picksBefore);
+    }
     // Within one turn's map: that model on that key is not asked again, and another model on it is.
     const orca = fakeOpenAI({ base: BASE.orcarouter });
     const both = serve([orca]);
@@ -1934,7 +1947,8 @@ section('what a broken reply had said it cost is booked, once, by everything tha
     const never = await newUser({ openrouter: KEYS.openrouter });
     fake.queue(lost(1_000, 50), lost(1_000, 60), lost(1_000, 70));
     const failed = await turn({ user: never, model: 'openrouter/lab/spent' });
-    check('three lost, and no answer: all three are booked, and the turn fails', !!failed.error && same(await spentAs(never, 'turn'), [3_000, 180, 3]), JSON.stringify([failed.error?.message, await spentAs(never, 'turn')]));
+    // Task 5c: the turn gives way to Auto, which is lost three times too, and ends with the key card: every attempt is booked.
+    check('three lost, and no answer, here and on what it gave way to: all six are booked, and the turn ends with the key card', !failed.error && failed.last('need_key')?.reason === 'down' && same(await spentAs(never, 'turn'), [6_000, 390, 6]), JSON.stringify([failed.error?.message, failed.last('need_key'), await spentAs(never, 'turn')]));
     const mixed = await newUser({ openrouter: KEYS.openrouter });
     fake.queue(lost(1_000, 50), { chunks: [...HALF, usageChunk(1_000, 9), OPENROUTER_MIDSTREAM, '[DONE]'] });
     const broke = await turn({ user: mixed, model: 'openrouter/lab/spent' });
@@ -2574,6 +2588,68 @@ section('Gemini: each setting asks the levels it may, a refused one is not asked
   } finally {
     restore();
     seen.clear();
+  }
+}
+
+section('a model that cannot run, said to whoever is there: never "No API key for {provider}" (Task 5c)');
+{
+  // The paths a person reads a turn's failure on, each driven through the real dispatcher with an account that holds no key
+  // at all: it refuses before any request, so nothing here reaches a network. The deployment's own model keys are put away
+  // for it (Task 5b keeps them from ordinary accounts anyway).
+  const ENV = ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY'];
+  const envBefore = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+  for (const name of ENV) delete process.env[name];
+  try {
+    const owner = await newUser({});
+    await settings.setPrefs(owner.id, { defaultModel: 'anthropic/claude-opus-5' });
+    const raw = /No API key for|Anthropic/;
+    const line = 'The model you chose has no key to run on yet.';
+    const { keyToOfferFor } = await import('../server/recommend.js');
+    const offered = await keyToOfferFor(await settings.providerStatus(owner.id), 'anthropic/claude-opus-5');
+    const page = `/docs/keys/${offered}.html`;
+
+    // The chat, with its notices, its stop card and the reason a Continue carries on from: the key card instead.
+    const chat = await turn({ user: owner, model: undefined });
+    const words = JSON.stringify(chat.events.filter((e) => e.type === 'error' || e.type === 'need_key' || e.type === 'model_fallback' || (e.type === 'status' && e.payload?.message)));
+    check('the chat: the key card (need_key), and nothing for the "Stopped partway" card to say', !!offered && chat.last('need_key')?.reason === 'no_key' && chat.last('need_key')?.provider === offered && !chat.last('error') && !chat.error && !raw.test(words), JSON.stringify([chat.last('need_key'), chat.error?.message, words.slice(0, 200)]));
+    // Wherever a raw refusal still surfaces — a model a turn uses on the side, a route — the stop card and the carry-on
+    // reason read it through failureEvent, and a route, a schedule and a workflow through clientError.
+    const { failureEvent } = await import('../server/app.js');
+    const { clientError } = await import('../server/util/clientError.js');
+    const rawRefusal = Object.assign(new Error('No API key for Anthropic. Add one in Settings → Providers.'), { code: 'no_key' });
+    const stopCard = failureEvent(rawRefusal).message;
+    check('  the stop card and the carry-on reason: a raw refusal is said without its provider, in both languages', !raw.test(stopCard) && !raw.test(clientError(rawRefusal)) && readableFailure(rawRefusal) === stopCard && translateMessage(stopCard, 'vi') !== stopCard && !raw.test(translateMessage(stopCard, 'vi')), stopCard);
+
+    // A schedule: its status, which the Bot page's list of failed runs reads too (routes/bots.js).
+    const { runTaskNow } = await import('../server/scheduler.js');
+    const task = await store.createTask(owner.id, { id: 'task-no-key', title: 'Morning', prompt: 'Read the report.', cron: null, nextRunAt: null });
+    const ran = await runTaskNow(await store.getTask(owner.id, task.id));
+    check('a schedule (and the Bot page\'s failed runs): the reason line and the key page, never "No API key for"', ran.status.startsWith(`error: ${line}`) && ran.status.includes(page) && !raw.test(ran.status), ran.status);
+    check('  said in Vietnamese where the reader reads it', translateMessage(ran.status.slice('error: '.length), 'vi').startsWith('Model bạn chọn chưa có key để chạy.') && translateMessage(ran.status.slice('error: '.length), 'vi').includes(page), translateMessage(ran.status.slice('error: '.length), 'vi'));
+
+    // A workflow: its step's error, which the Automations page shows.
+    const { normaliseSteps, runWorkflowNow } = await import('../server/workflows.js');
+    const flow = await store.createWorkflow(owner.id, { id: 'wf-no-key', title: 'One step', steps: normaliseSteps(['Read the report.']), nextRunAt: null });
+    const flowed = await runWorkflowNow(owner.id, flow.id);
+    const stepError = String(flowed?.steps?.[0]?.error || '');
+    check('an automation: its step fails with the reason line and the key page', flowed?.steps?.[0]?.status === 'failed' && stepError.startsWith(line) && stepError.includes(page) && !raw.test(JSON.stringify(flowed)), JSON.stringify(flowed?.steps));
+
+    // A group round on the Bot page: the notice that a member could not answer.
+    const { startPendingRound } = await import('../server/bots/rounds.js');
+    const { resumeGroupRounds } = await import('../server/bots/continue.js');
+    const lead = await store.createBot(owner.id, { id: 'bot-no-key-lead', name: 'Lead', role: 'Plans', avatar: 'cosmic-whale', isMain: true });
+    const desk = await store.createBotGroup(owner.id, { id: 'group-no-key', name: 'Desk', adminBotId: lead.id, members: [lead.id] });
+    await startPendingRound({ userId: owner.id, groupId: desk.id, text: 'Read the report.', reason: 'task' });
+    await resumeGroupRounds({ staleMs: 0, chain: () => {} });
+    const log = await store.botChat(owner.id, { groupId: desk.id, title: 'Desk' });
+    const posts = await store.listMessages(owner.id, log.id);
+    const failedNotice = posts.find((m) => m.notice === 'failed');
+    check('the Bot page: a member that cannot answer is said so in the reason line, never "No API key for"', !!failedNotice && failedNotice.text.includes(line) && failedNotice.text.includes(page) && !raw.test(JSON.stringify(posts)), JSON.stringify(posts.map((m) => [m.notice || '', m.text])));
+  } finally {
+    for (const [name, value] of Object.entries(envBefore)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 }
 

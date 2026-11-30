@@ -83,7 +83,7 @@ import { resumeCutOffTurns } from './resume.js';
 import { continueGroup, resumeGroupRounds } from './bots/continue.js';
 import { abortHere, holdRun, settledAfterStop, watchLease } from './liveRuns.js';
 import { redactSecrets } from './redact.js';
-import { clientError, clientCode, fromTheDatabase, SERVER_TROUBLE } from './util/clientError.js';
+import { clientError, clientCode, fromTheDatabase, SERVER_TROUBLE, NO_KEY_SAID } from './util/clientError.js';
 import { audit, networkOf, agentOf } from './audit.js';
 import { LEGAL, agreement, agreedToCurrent } from './legal.js';
 import { usageReport, deploymentFigures } from './usageReport.js';
@@ -246,6 +246,8 @@ export function readableFailure(error) {
   // A store failure inside a turn reached the browser over the stream in the
   // database's own words (CODE-077); the caller has logged it.
   if (fromTheDatabase(error)) return SERVER_TROUBLE;
+  // A model with no key, wherever in a turn it was met: never "No API key for {provider}" (Task 5c).
+  if (error?.code === 'no_key') return NO_KEY_SAID;
   const said = unwrapped(error?.message || error || 'Something went wrong.');
   // A provider's own words, where the dispatcher kept them beside its sentence (providers/index.js `because`): looked at for the
   // two below and never shown. One from elsewhere is all there is.
@@ -2805,6 +2807,9 @@ export function createApp() {
           answers: req.body?.answers,
           // The model was changed while it was writing: the new one carries on. See `withContinuation`.
           handoff: req.body?.handoff === true,
+          // The provider of a key just kept on the chat's key card, sent with its Continue (Task 5c): checked in the turn
+          // (`followable`), which answers on that key's pick. Anything that is not a short id is nothing.
+          follow: typeof req.body?.follow === 'string' && req.body.follow.length <= 40 ? req.body.follow : null,
           // The address the person is actually using, for any link a tool hands
           // back. The deployment's own idea of its domain can be an old one that
           // no longer answers — a published file's link was built from it and

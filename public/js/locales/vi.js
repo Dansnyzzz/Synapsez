@@ -1581,7 +1581,7 @@ export const vi = {
   'onb.3.limits':
     'Giới hạn của OpenRouter cho model miễn phí: 20 yêu cầu mỗi phút và 50 yêu cầu mỗi ngày — thành 1.000 mỗi ngày nếu tài khoản OpenRouter đã từng mua từ 10 USD credit. Một tin nhắn có thể tốn nhiều yêu cầu, vì mỗi bước trợ lý làm là một lần gọi model.',
   'onb.3.fallback':
-    'Khi một key hết lượt, Ephapse tự chuyển sang key kế tiếp của bạn, và chờ nếu lượt sắp mở lại. Nếu model không trả lời được ở mọi key, hoặc mọi key đều hết lượt, lượt đó tự chuyển sang model dự phòng, hoặc sang Auto nếu chưa có.',
+    'Khi một key hết lượt, Ephapse tự chuyển sang key kế tiếp của bạn, và chờ nếu lượt sắp mở lại. Nếu model của bạn không chạy được, lượt đó dùng một model miễn phí do quản trị viên gợi ý cho các key của bạn, và model của bạn vẫn giữ nguyên.',
   'onb.3.note': 'Một model dùng cho cả tài khoản: đổi ở đâu cũng là đổi ở mọi nơi, kể cả các cuộc trò chuyện đang mở.',
 
   'onb.4.title': 'Máy tính cloud của bạn',

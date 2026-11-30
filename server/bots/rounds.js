@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { getStore } from '../store/index.js';
 import { runAgent as realRunAgent } from '../agent.js';
 import { redactSecrets } from '../redact.js';
+import { clientError } from '../util/clientError.js';
 import { mentionedBots } from '../../public/js/bot-mentions.js';
 import { HANDOFF_CEILING, adminOf } from './team.js';
 import { getPrefs } from '../settings.js';
@@ -387,7 +388,8 @@ export async function runGroupRound({ user, groupId, text = '', emit, signal, de
         },
       });
     } catch (err) {
-      failed = String(err?.message || err);
+      // In words a person may read: a model with no key never names its provider here (Task 5c).
+      failed = clientError(err);
     }
     emit('member_end', { bot: self.id });
     await setWorking(self.id, null);

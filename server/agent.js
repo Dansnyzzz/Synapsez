@@ -2,33 +2,34 @@ import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
 import { waitUntil } from '@vercel/functions';
 import { maybeReview } from './bots/review.js';
-import { getPrefs, getPauses, usesSharedKey, providerStatus } from './settings.js';
+import { getPrefs, getPauses, usesSharedKey, providerStatus, getApiKeys } from './settings.js';
 import { checkQuota, record as recordUsage, turnTokenLimit } from './usage.js';
 import { booked, statedBy } from './callSpend.js';
 import { overlapAtSeam, continueNote, mayRepeat, whatFollows, notRepeated } from './continueHalf.js';
 export { overlapAtSeam };
 import { normaliseQuestions, askLayout } from './tools/askOptions.js';
-import { streamCompletion } from './providers/index.js';
+import { streamCompletion, cantRunReason } from './providers/index.js';
 import { withMarkup } from './pricing.js';
 import { budgetStop, normaliseStop } from './providers/stop.js';
 import { resolve as resolveModelId } from './models.js';
-import { AUTO_ID, isAuto, pickAutoModel, NO_AUTO_MESSAGE, PICK_A_MODEL } from './autoPick.js';
+import { AUTO_ID, isAuto, pickAutoModel, PICK_A_MODEL } from './autoPick.js';
 import { settleAccountModel, goneModel, isModelGoneError, isLibraryModel, moveAccountToAuto } from './modelRetirement.js';
 import { availableTools, assessRisk, riskReason, TOOLS_BY_NAME, URL_ARGUMENT } from './tools/definitions.js';
 import { routeFor } from './dataRoute.js';
 import { heldByMonitor } from './actionMonitor.js';
 import { UNTRUSTED_RULE } from './tools/untrusted.js';
 import { executeTool } from './tools/execute.js';
-import { normalisePlan, PLAN_MIN_STEPS } from './tools/cloud.js';
+import { normalisePlan, PLAN_MIN_STEPS, appOrigin } from './tools/cloud.js';
 import { withProgressNotes, unfinishedThisTurn, progressGateNote, plannedThisTurn, planModeGateNote } from './progress.js';
 import { workerStatus } from './localTools.js';
 import { skillMenu, skillNotes } from './skills.js';
 import { connectorSummary } from './connectors.js';
 import { mcpTools } from './mcp/registry.js';
-import { isFreeEntry, addCost, costSaid } from './providers/catalog.js';
+import { addCost, costSaid } from './providers/catalog.js';
 import { loadForTranscript, pdfTextsOf, toParts } from './attachments.js';
 import { projectPrompt } from './projects.js';
-import { fallbackFor } from './recommend.js';
+import { fallbackFor, keyToOfferFor, followable, suggestionFor } from './recommend.js';
+import { NAMES as KEY_NAMES } from '../public/js/key-guides.js';
 import { compact, shouldCompact, measure, activeTranscript, transcriptTokens, viewToSend, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS, foldSaid } from './compact.js';
 import { promptParts, contextBreakdown, fixedPart } from './contextParts.js';
 import { log, annotate, currentTrace, withTrace } from './util/trace.js';
@@ -688,6 +689,33 @@ function withContinuation(messages, handoff = false) {
 const withoutBareThoughts = (messages) => messages.filter((m) => !(m.role === 'assistant' && m.stopped && !String(m.text || '').trim() && !m.toolCalls?.length));
 
 const newId = () => crypto.randomUUID();
+
+// What a turn whose model cannot run says in plain words (Task 5c), wherever it must be text: what the log keeps, and the
+// failure of an unattended run, which no card can be drawn for. Never the model that failed, nor its provider. The person's
+// page draws the same from the structured events (`model_fallback`, `need_key`), in their language.
+const CANT_RUN_LINE = {
+  no_key: { message: 'The model you chose has no key to run on yet.' },
+  no_credit: { message: 'The model you chose needs a key with credit.' },
+  out: { message: 'The model you chose is out of requests for now.' },
+  down: { message: 'The model you chose is not answering right now.' },
+};
+
+/** @param {{ reason: string, to: { id: string, label: string } }} fallback */
+function fallbackSaid({ reason, to }) {
+  const name = to.label || to.id;
+  if (reason === 'no_key') return { message: `The model you chose has no key to run on yet, so this reply uses ${name} (suggested). Your model stays as it is.` };
+  if (reason === 'no_credit') return { message: `The model you chose needs a key with credit, so this reply uses ${name} (free, suggested). Your model stays as it is.` };
+  if (reason === 'out') return { message: `The model you chose is out of requests for now, so this reply uses ${name} (suggested). Your model stays as it is.` };
+  return { message: `The model you chose is not answering right now, so this reply uses ${name} (suggested). Your model stays as it is.` };
+}
+
+/** @param {{ reason: string, provider: string | null }} needKey @param {string} link  the provider's key page in the docs */
+function needKeySaid({ reason, provider }, link) {
+  const line = (CANT_RUN_LINE[reason] || CANT_RUN_LINE.down).message;
+  if (!provider) return { message: line };
+  const name = KEY_NAMES[provider] || provider;
+  return /^[AEIOU]/i.test(name) ? { message: `${line} To carry on, add an ${name} key: ${link}` } : { message: `${line} To carry on, add a ${name} key: ${link}` };
+}
 
 /**
  * About what a request cut short spent: what it was sent, and what had come back from
@@ -1799,10 +1827,12 @@ export async function runAgent(options) {
  * @param stream  the provider call, injectable so the loop can be driven in a
  *   test with no network — see `compact()` and `runParallel` for the same seam.
  *   Defaults to the real `streamCompletion`.
+ * @param follow  the provider of a key just kept on the chat's key card, sent with its Continue (Task 5c): followed only
+ *   where the account holds a key of its own for it, never CoArena.
  * @param unread  nobody's page is told the words as they come, so nobody is there to press Continue (Task 2c): a schedule,
  *   a workflow, a group round with no page, Telegram. `unattended` alone says only that nobody can answer a question.
  */
-async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, answers, handoff = false, emit, signal, deviceHint, origin = null, whereabouts = null, policy: policyOverride = null, unattended = false, unread = false, runNote = null, stream = streamCompletion, deadlineAt = Infinity, turnId = null, turnOrigin: originGiven = null, turnInfo = null, runControl = false, sideSpend = { tokens: 0 }, canContinue = false }) {
+async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, answers, handoff = false, emit, signal, deviceHint, origin = null, whereabouts = null, policy: policyOverride = null, unattended = false, unread = false, runNote = null, stream = streamCompletion, deadlineAt = Infinity, turnId = null, turnOrigin: originGiven = null, turnInfo = null, runControl = false, sideSpend = { tokens: 0 }, canContinue = false, follow = null }) {
   const store = getStore();
   // This turn's deadline on this function, handed to every model call (HAR-015).
   // A group round runs several turns in one function's life, and hands each the time that is left (bots/rounds.js).
@@ -1908,10 +1938,18 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
    * Resolve the model, expanding the special `auto` id to OpenRouter's free
    * router, which picks a free model per request — including one that reads
    * images when the turn carries one. Checked per turn because keys go into and
-   * come out of cooldown. With no usable OpenRouter key the turn stops with a
-   * plain message rather than quietly falling back to a paid model.
+   * come out of cooldown. With no usable OpenRouter key Auto cannot run, and gives
+   * way as any model that cannot run does (Task 5c, below) — never to a paid model.
    */
-  const wantModel = followsAccount ? prefs.defaultModel : modelId;
+  let wantModel = followsAccount ? prefs.defaultModel : modelId;
+  // The provider of a key kept on the chat's key card, sent with its Continue (Task 5c): followed only where the account
+  // holds a key of its own for it, and never CoArena (`followable`). An account that never chose a model runs the
+  // suggestion for its keys, so after that key, the one for it (`suggestionFor`, as the key intake works it out).
+  const followed = follow && followable(follow, await providerStatus(userId).catch(() => ({}))) ? follow : null;
+  if (followed && followsAccount && !(await store.getUserSetting(userId, 'prefs').catch(() => null))?.defaultModel) {
+    const pick = await suggestionFor(await providerStatus(userId), null, { follow: followed }).catch(() => null);
+    if (pick) wantModel = pick.id;
+  }
   // Nothing may be chosen for this account, and it has chosen nothing: asked to, rather than failed on a
   // key for the built-in default. A model it did name, here or before, is its own to answer or refuse.
   if (prefs.pickNeeded && wantModel === prefs.defaultModel) {
@@ -1920,15 +1958,97 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     return;
   }
   let entry;
+  /** @type {'no_key' | 'out' | null} */
+  let cantRunYet = null;
   if (isAuto(wantModel)) {
     entry = await pickAutoModel(userId);
     if (!entry) {
-      emit('error', { message: NO_AUTO_MESSAGE, code: 'no_auto_model' });
-      emit('done', { stopReason: 'no_auto_model' });
-      return;
+      // Every OpenRouter key resting is out of requests; none at all, no key.
+      cantRunYet = (await getApiKeys(userId, 'openrouter', { includeResting: true }).catch(() => [])).length ? 'out' : 'no_key';
+      entry = { id: AUTO_ID, provider: 'openrouter', label: 'Auto' };
     }
   } else {
     entry = await resolveModelId(wantModel);
+  }
+
+  /*
+   * A model that cannot run gives way (Task 5c, owner 2026-11-30, "Tự đổi sang gợi ý"): no key this account may use for
+   * it, a paid model refused for credit, out of requests, or its provider failing on every key — said by a code
+   * (`cantRunReason`), before a word of the reply. The turn does not stop: it answers on the administrators' free
+   * suggestion this account can run (recommend.js `fallbackFor`, the one rule), from a free model or a paid one, never to
+   * one that is not free and never to CoArena. One line says why, adapted to the reason, naming the model that answers and
+   * never the one that failed. For this turn only: the account's model is not written. At most two moves a turn, and the
+   * model moved to is held to every check a chosen one is: the shared key's quota here, the Google-data rule in the rule
+   * itself (and again at the provider's door), the trifecta gate and the effort in the loop that runs it. An incognito
+   * conversation never gives way (PRV-022). With nothing to move to, the turn ends with the key card (`need_key`).
+   */
+  let movedThisTurn = 0;
+  const triedThisTurn = new Set();
+  const avoidThisTurn = new Set();
+  /** @type {string | null} */
+  let firstReason = null;
+  /** @type {string | null} */
+  let firstFailed = null;
+  /** @type {{ reason: string, to: { id: string, label: string } } | null} */
+  let pendingFallback = null;
+  /** @param {string} reason */
+  const giveWay = async (reason) => {
+    firstReason ??= reason;
+    firstFailed ??= entry.id;
+    triedThisTurn.add(entry.id);
+    if (reason !== 'no_credit') avoidThisTurn.add(entry.provider || String(entry.id).split('/')[0]);
+    if (chat.incognito || movedThisTurn >= 2) return null;
+    const candidates = await fallbackFor(await providerStatus(userId), { failed: entry.id, reason, follow: followed, googleData: carriesGoogleData(messages), tried: [...triedThisTurn], avoid: [...avoidThisTurn] }).catch((err) => {
+      log.error('no fallback could be worked out', err);
+      return [];
+    });
+    for (const candidate of candidates) {
+      const next = isAuto(candidate.id) ? await pickAutoModel(userId) : await resolveModelId(candidate.id).catch(() => null);
+      if (!next) continue;
+      const shared = await usesSharedKey(userId, next.provider);
+      if (!(await checkQuota(user, { usingSharedKey: shared })).allowed) continue;
+      triedThisTurn.add(candidate.id);
+      return { next, shared, to: { id: candidate.id, label: isAuto(candidate.id) ? 'Auto' : candidate.label || next.label || candidate.id } };
+    }
+    return null;
+  };
+  // Said as it happens, and kept with the reply it is about: a conversation opened again shows the same line.
+  /** @param {{ id: string, label: string }} to */
+  const sayFallback = (to) => {
+    movedThisTurn += 1;
+    pendingFallback = { reason: firstReason || 'down', to };
+    log.info('a model that could not run gave way', { reason: pendingFallback.reason, to: to.id });
+    emit('model_fallback', { ...pendingFallback, ...fallbackSaid(pendingFallback) });
+  };
+  // Nothing to move to: the key card, kept with the turn as a reply cut off is, so a conversation opened again draws it.
+  const endNeedingKey = async () => {
+    const reason = firstReason || 'no_key';
+    const status = await providerStatus(userId).catch(() => ({}));
+    // In incognito nothing gives way, so a key helps only an account that never chose a model: its default follows a key.
+    const helps = !chat.incognito || !(await store.getUserSetting(userId, 'prefs').catch(() => null))?.defaultModel;
+    const provider = helps ? await keyToOfferFor(status, firstFailed).catch(() => null) : null;
+    const needKey = { reason, provider };
+    // Never sent to a model: an empty reply marked stopped is left out of what one is sent (`withoutBareThoughts`).
+    const kept = await store.appendMessage(userId, chatId, { id: newId(), role: 'assistant', text: '', thinking: '', toolCalls: [], stopped: true, needKey }).catch((err) => {
+      log.error('the key card was not kept', err, { chatId });
+      return null;
+    });
+    emit('need_key', { ...needKey, ...(kept ? { id: kept.id } : {}) });
+    // A run nobody is watching has no box to paste into: its failure says the same in words, with the page that shows how.
+    if (unattended) {
+      const seen = origin || (await store.getSetting(`origin:${userId}`).catch(() => null));
+      emit('error', { ...needKeySaid(needKey, provider ? `${appOrigin(seen)}/docs/keys/${provider}.html` : ''), code: 'need_key' });
+    }
+    emit('done', { stopReason: 'need_key' });
+  };
+  if (cantRunYet) {
+    const moved = await giveWay(cantRunYet);
+    if (!moved) {
+      await endNeedingKey();
+      return;
+    }
+    entry = moved.next;
+    sayFallback(moved.to);
   }
 
   // Refuse before spending anything, and say plainly how to lift the cap.
@@ -2401,8 +2521,6 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
 
   /** Set once the account has been moved to Auto mid-turn, so it is tried once. */
   let movedToAuto = false;
-  /** How many times this turn has left a failing free model: to the second, then to Auto. See the `upstream` catch. */
-  let movedThisTurn = 0;
   // Set when a summary of this conversation could not be finished (compact.js): this turn asks for no more. And once it was said.
   let foldRefused = false;
   let refusalSent = false;
@@ -2545,6 +2663,11 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     emit('status', { phase: 'thinking', step: step + 1, model: entry.label });
 
     const assistant = { id: newId(), role: 'assistant', text: '', thinking: '', toolCalls: [] };
+    // The model gave way before this reply (Task 5c): the line is kept with it, and drawn again when the conversation is.
+    if (pendingFallback) {
+      assistant.fallback = pendingFallback;
+      pendingFallback = null;
+    }
     // What this request had cleared, kept beside its usage: the next step reads the
     // provider's figure by it and starts its own line there (clearOldResults).
     if (view.line != null) assistant.clearedTo = view.line;
@@ -2649,7 +2772,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         // The reasoning level in words, on every turn (effortNote).
         withRunNote(
           unattended
-            ? withRunNote(sendable, runNote)
+            ? withRunNote(withoutBareThoughts(sendable), runNote)
             : withSkillNotes(withIntentNotes(withoutBareThoughts(sendable)), picked),
           effortNote(prefs.effort),
         ),
@@ -2978,7 +3101,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
        */
       const accountOnAuto = isAuto(prefs.defaultModel);
       const switchable = followsAccount ? !accountOnAuto : accountOnAuto;
-      if (switchable && !movedToAuto && isLibraryModel(entry) && !assistant.text && isModelGoneError(err)) {
+      if (switchable && !movedToAuto && !movedThisTurn && isLibraryModel(entry) && !assistant.text && isModelGoneError(err)) {
         const auto = await pickAutoModel(userId);
         if (auto) {
           movedToAuto = true;
@@ -3000,46 +3123,25 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
           continue;
         }
       }
-      /**
-       * The provider behind the model failed on every key (`upstream`,
-       * providers/index.js) before a word of the reply, or every key is out of it.
-       *
-       * A free model's one provider having a bad hour stopped the owner's
-       * morning workflow at step 2 (2026-10-19). The second of the two free models
-       * the administrators suggest takes over (owner, 2026-11-06), and if there is
-       * none or it fails too, Auto, OpenRouter's own router across the free models.
-       * For this turn only: the account keeps its model, and is told which one
-       * answered. Never to a model that is not free: it would start billing.
-       * Not when the model already is Auto (there is nowhere further to go), and
-       * only for a library model, whose account already holds the key Auto runs on.
-       *
-       * Only from a free model, and never for an incognito conversation
-       * (PRV-022): Auto is OpenRouter's free endpoints, which may keep or train
-       * on what they are sent. A paid model's provider was the person's choice,
-       * and incognito was a promise; a bad hour at the provider changes neither.
+      /*
+       * The model cannot run (Task 5c; see `giveWay` above): before a word of the reply, the turn gives way to the
+       * administrators' free suggestion, or ends with the key card. A fallback that has gone from its provider gives way too:
+       * moving the account to Auto on its word would write the account's model, which a fallback never does.
        */
-      if (
-        (err?.upstream || err?.code === 'rate_limited') && movedThisTurn < 2 && !assistant.text && isLibraryModel(entry) && !isAuto(entry.id) &&
-        isFreeEntry(entry) && !chat?.incognito
-      ) {
-        const second = movedThisTurn === 0 ? ((await fallbackFor(await providerStatus(userId), { failed: entry.id, reason: 'down' }).catch(() => []))[0]?.id ?? null) : null;
-        const auto = second && !isAuto(second) ? await resolveModelId(second) : await pickAutoModel(userId);
-        if (auto && auto.id !== entry.id && isFreeEntry(auto)) {
-          movedThisTurn += 1;
-          const from = entry?.label || entry.id;
-          entry = auto;
-          emit('status', { message: `${from} is not answering right now, so this reply comes from ${auto.label || auto.id}. Your chosen model is unchanged.` });
-          usingSharedKey = await usesSharedKey(userId, entry.provider);
+      const reason = !assistant.text ? cantRunReason(err) ?? (movedThisTurn > 0 && isModelGoneError(err) ? 'down' : null) : null;
+      if (reason) {
+        const moved = await giveWay(reason);
+        if (moved) {
+          entry = moved.next;
+          // The shared key's limits, if what answers runs on it and the model before did not.
+          usingSharedKey = moved.shared;
           turnLimit = turnTokenLimit({ usingSharedKey: usingSharedKey || spentSharedKey });
-          const allowed = await checkQuota(user, { usingSharedKey });
-          if (!allowed.allowed) {
-            emit('error', { message: allowed.reason, code: 'quota_exceeded' });
-            emit('done', { stopReason: 'quota_exceeded' });
-            return;
-          }
+          sayFallback(moved.to);
           step -= 1;
           continue;
         }
+        await endNeedingKey();
+        return;
       }
       /**
        * Carrying on failed, with a finished part already written, shown and paid

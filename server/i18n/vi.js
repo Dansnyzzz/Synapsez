@@ -589,8 +589,22 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   '{0} did not take this request as it was sent. Shorten it, take out a file or a picture this model may not read, or pick another model.':
     '{0} không nhận yêu cầu này như đã gửi. Hãy rút ngắn, bỏ tệp hoặc ảnh mà model này có thể không đọc được, hoặc chọn model khác.',
   '{0}: {1} could not reach the model, trying the next key.': '{0}: {1} không gọi được mô hình, đang thử key tiếp theo.',
-  '{0} is not answering right now, so this reply comes from {1}. Your chosen model is unchanged.':
-    '{0} hiện không trả lời được, nên câu trả lời này do {1} viết. Mô hình bạn chọn vẫn giữ nguyên.',
+  // A model that cannot run (Task 5c): the reason, never the model that failed nor its provider.
+  'The model you chose has no key to run on yet.': 'Model bạn chọn chưa có key để chạy.',
+  'The model you chose needs a key with credit.': 'Model bạn chọn cần key đã nạp tiền.',
+  'The model you chose is out of requests for now.': 'Model bạn chọn đang hết lượt.',
+  'The model you chose is not answering right now.': 'Model bạn chọn đang không trả lời.',
+  'The model you chose has no key to run on yet, so this reply uses {0} (suggested). Your model stays as it is.':
+    'Model bạn chọn chưa có key để chạy, nên câu này dùng {0} (gợi ý). Model của bạn vẫn giữ nguyên.',
+  'The model you chose needs a key with credit, so this reply uses {0} (free, suggested). Your model stays as it is.':
+    'Model bạn chọn cần key đã nạp tiền, nên câu này dùng {0} (miễn phí, gợi ý). Model của bạn vẫn giữ nguyên.',
+  'The model you chose is out of requests for now, so this reply uses {0} (suggested). Your model stays as it is.':
+    'Model bạn chọn đang hết lượt, nên câu này dùng {0} (gợi ý). Model của bạn vẫn giữ nguyên.',
+  'The model you chose is not answering right now, so this reply uses {0} (suggested). Your model stays as it is.':
+    'Model bạn chọn đang không trả lời, nên câu này dùng {0} (gợi ý). Model của bạn vẫn giữ nguyên.',
+  '{0} To carry on, add a {1} key: {2}': '{0} Để trả lời tiếp, thêm key {1}: {2}',
+  '{0} To carry on, add an {1} key: {2}': '{0} Để trả lời tiếp, thêm key {1}: {2}',
+  'A model this needs has no key to run on yet. Add one in Settings → Providers.': 'Một model cần cho việc này chưa có key để chạy. Thêm key trong Cài đặt → Nhà cung cấp.',
   'Unknown provider "{0}"': 'Không rõ nhà cung cấp "{0}"',
   'That is an empty key.': 'Key đang để trống.',
   'That key is already on this provider.': 'Key này đã có trong nhà cung cấp này.',

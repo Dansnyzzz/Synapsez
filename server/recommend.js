@@ -348,15 +348,18 @@ export async function suggestionFor(status, recommended = null, options = {}) {
  * works it out again.
  *
  * 1. Each provider's free pick (`byProvider.<id>.free`), for the providers this account can reach: its own keys first,
- *    then the rest, each in route order. The key just kept on the chat's key card is followed: its provider first.
- * 2. The deployment's free choices (`free`, `freeSecond`), routed as `pickRoute` routes a suggestion.
+ *    then the rest, each in route order. The key just kept on the chat's key card is followed: its provider first. The
+ *    failed provider's pick is left out, and so is that of any provider that did not answer this turn (`avoid`), unless the
+ *    reason is credit: a key without credit still runs its provider's free models.
+ * 2. The deployment's free choices (`free`, `freeSecond`), routed as `pickRoute` routes a suggestion today.
  * 3. Auto, when the account can run it.
  *
- * Each is free (`freeness`; a Gemini pick by `pickFreeness`), may be chosen for somebody (`mayBeChosenFor`: never CoArena)
- * and runs on the keys this account may use (`providerStatus`). Never the model that failed, nor one already tried this
- * turn. The failed provider is left out, and so is any that did not answer this turn (`avoid`), unless the reason is
- * credit: a key without credit still runs its provider's free models. A conversation holding Google data gives way only to
- * a provider that may receive it (googleData.js). An incognito one never gives way (PRV-022).
+ * Only the picks of step 1 leave the failed provider out (the brief's rule sits there): the deployment's second free model
+ * is what takes over when the first is out (owner, 2026-11-06; on OrcaRouter, hy4-preview has a free allowance of its own,
+ * seen LIVE), and Auto is what a free model on OpenRouter whose host failed moves to. Each is free (`freeness`; a Gemini
+ * pick by `pickFreeness`), may be chosen for somebody (`mayBeChosenFor`: never CoArena) and runs on the keys this account
+ * may use (`providerStatus`). Never the model that failed, nor one already tried this turn. A conversation holding Google
+ * data gives way only to a provider that may receive it (googleData.js). An incognito one never gives way (PRV-022).
  *
  * @param {Record<string, any>} status  providerStatus(userId)
  * @param {{ failed?: string | null, reason?: 'no_key' | 'no_credit' | 'out' | 'down' | null, follow?: string | null, incognito?: boolean, googleData?: boolean, tried?: string[], avoid?: string[] }} [about]
@@ -370,7 +373,7 @@ export async function fallbackFor(status, { failed = null, reason = null, follow
   if (failed && reason !== 'no_credit') away.add(providerOf(failed));
   const reach = Object.fromEntries(Object.entries(status || {}).filter(([id]) => !away.has(id)));
   const skip = new Set([failed, ...tried].filter(Boolean));
-  const allowed = (id) => mayBeChosenFor(id) && runnable(id, reach) && (!googleData || mayReceiveGoogleData(providerOf(id)));
+  const allowed = (id, keys = status) => mayBeChosenFor(id) && runnable(id, keys) && (!googleData || mayReceiveGoogleData(providerOf(id)));
   /** @type {{ id: string, label: string }[]} */
   const out = [];
   const add = (id, label) => {
@@ -380,13 +383,13 @@ export async function fallbackFor(status, { failed = null, reason = null, follow
   const followed = follow && reach[follow]?.own && inOrder.includes(follow) ? [follow] : [];
   for (const provider of new Set([...followed, ...inOrder.filter((id) => reach[id].own), ...inOrder])) {
     const id = rec.byProvider?.[provider]?.free;
-    if (!id || providerOf(id) !== provider || !allowed(id) || !routeWorks(provider, 'free', reach)) continue;
+    if (!id || providerOf(id) !== provider || !allowed(id, reach) || !routeWorks(provider, 'free', reach)) continue;
     const about = await pickFreeness(provider, id);
     if (about.known && about.free) add(id, about.label);
   }
   for (const choice of [rec.free, rec.freeSecond]) {
     if (!choice) continue;
-    const id = await pickRoute(choice, 'free', reach, new Set());
+    const id = await pickRoute(choice, 'free', status, new Set());
     if (!id || !allowed(id)) continue;
     // Free when an administrator chose it, and prices change: looked at again here.
     const about = await freeness(id);

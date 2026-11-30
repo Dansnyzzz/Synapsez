@@ -3046,65 +3046,7 @@ section('a model that has gone is replaced by Auto, at the start of a turn or in
   const { isModelGoneError } = await import('../server/modelRetirement.js');
   check('  and "you do not have access" never reads as a model that has gone', !isModelGoneError('The model `gpt-x` does not exist or you do not have access to it.'));
 
-  // A free model's provider failing on every key stopped the owner's workflow
-  // at step 2 (2026-10-19): the turn goes to Auto instead, and only the turn.
-  await setPrefs(moved.id, { defaultModel: 'openrouter/lab/live', modelNotice: null });
-  const down = 'OpenRouter could not reach this model on any key: 502 Provider returned error';
-  const flaky = await turn('c-upstream', [{ upstream: down }, { text: 'Answered by Auto.' }]);
-  check('a model whose provider fails on every key hands the turn to Auto', flaky.entries[0] === 'openrouter/lab/live' && flaky.entries[1] === AUTO_ROUTER.id && flaky.reply === 'Answered by Auto.', `${JSON.stringify(flaky.entries)} ${flaky.thrown}`);
-  check('  says which answered, and leaves the account on its own model', flaky.events.some((e) => e.type === 'status' && /is not answering right now/.test(e.payload?.message || '')) && !flaky.events.some((e) => e.type === 'model_switched') && (await getPrefs(moved.id)).defaultModel === 'openrouter/lab/live');
-  const twice = await turn('c-upstream-twice', [{ upstream: down }, { upstream: down }, { text: 'never' }]);
-  check('  once: when Auto fails as well, the turn says so rather than going round', twice.entries.length === 2 && /could not reach this model/.test(twice.thrown), `${JSON.stringify(twice.entries)} ${twice.thrown}`);
-  const plainFail = await turn('c-not-upstream', [{ throws: '400 Bad request: tool schema invalid' }]);
-  check('  and any other failure is not moved', plainFail.entries.length === 1 && /Bad request/.test(plainFail.thrown), plainFail.thrown);
-
-  // The second free model the guide chose comes before Auto (owner, 2026-11-06).
-  const recommend = await import('../server/recommend.js');
-  const pairBefore = await recommend.getRecommended();
-  await store.upsertModels([
-    {
-      id: 'openrouter/lab/second:free', provider: 'openrouter', model: 'lab/second:free', family: 'lab', label: 'Second',
-      description: null, context: 64_000, maxOutput: 8192, priceIn: 0, priceOut: 0, isFree: true, vision: false,
-      releasedAt: '2026-01-01T00:00:00.000Z',
-    },
-  ]);
-  await recommend.setRecommended({ free: 'openrouter/lab/live', freeSecond: 'openrouter/lab/second:free' });
-  const toSecond = await turn('c-upstream-second', [{ upstream: down }, { text: 'Answered by the second.' }]);
-  check('with a second free model chosen, the turn goes there and not to Auto', toSecond.entries[0] === 'openrouter/lab/live' && toSecond.entries[1] === 'openrouter/lab/second:free' && toSecond.reply === 'Answered by the second.', JSON.stringify(toSecond.entries));
-  check('  and it still says which answered', toSecond.events.some((e) => e.type === 'status' && /is not answering right now/.test(e.payload?.message || '')));
-  const thenAuto = await turn('c-upstream-third', [{ upstream: down }, { upstream: down }, { text: 'Answered by Auto.' }]);
-  check('when the second fails as well, Auto, and no further', thenAuto.entries.join() === `openrouter/lab/live,openrouter/lab/second:free,${AUTO_ROUTER.id}` && thenAuto.reply === 'Answered by Auto.', JSON.stringify(thenAuto.entries));
-  const roundAgain = await turn('c-upstream-fourth', [{ upstream: down }, { upstream: down }, { upstream: down }, { text: 'never' }]);
-  check('  and when that fails too, the turn says so rather than going round', roundAgain.entries.length === 3 && /could not reach this model/.test(roundAgain.thrown), JSON.stringify(roundAgain.entries));
-  // Its price changed since it was chosen.
-  await store.upsertModels([
-    {
-      id: 'openrouter/lab/second:free', provider: 'openrouter', model: 'lab/second:free', family: 'lab', label: 'Second',
-      description: null, context: 64_000, maxOutput: 8192, priceIn: 3, priceOut: 15, isFree: false, vision: false,
-      releasedAt: '2026-01-01T00:00:00.000Z',
-    },
-  ]);
-  const notBilled = await turn('c-upstream-priced', [{ upstream: down }, { text: 'Answered by Auto.' }]);
-  check('a second model that has stopped being free is passed over: nobody starts paying', notBilled.entries[1] === AUTO_ROUTER.id, JSON.stringify(notBilled.entries));
-  await recommend.setRecommended(pairBefore);
-  /*
-   * PRV-022: Auto is OpenRouter's free endpoints, which may keep or train on
-   * what they are sent. An incognito conversation, or one on a paid model the
-   * person chose, is not re-sent there because its provider had a bad hour.
-   */
-  const hidden = await turn('c-upstream-incognito', [{ upstream: down }, { text: 'never' }], {}, { incognito: true });
-  check('an incognito conversation is not handed to Auto when its model fails (PRV-022)', hidden.entries.length === 1 && /could not reach this model/.test(hidden.thrown), `${JSON.stringify(hidden.entries)} ${hidden.thrown}`);
-  await store.upsertModels([
-    {
-      id: 'openrouter/lab/paid', provider: 'openrouter', model: 'lab/paid', family: 'lab', label: 'Paid',
-      description: null, context: 64_000, maxOutput: 8192, priceIn: 3, priceOut: 15, isFree: false, vision: false,
-      releasedAt: '2026-01-01T00:00:00.000Z',
-    },
-  ]);
-  await setPrefs(moved.id, { defaultModel: 'openrouter/lab/paid', modelNotice: null });
-  const paid = await turn('c-upstream-paid', [{ upstream: down }, { text: 'never' }]);
-  check('  nor is one on a paid model, whose provider the person chose', paid.entries.length === 1 && /could not reach this model/.test(paid.thrown), `${JSON.stringify(paid.entries)} ${paid.thrown}`);
-  await setPrefs(moved.id, { defaultModel: 'openrouter/lab/live', modelNotice: null });
+  // What a model that cannot run gives way to is in its own section below (Task 5c).
 
   // An account on its own OrcaRouter key, moved to Auto mid-turn, lands on the
   // deployment's OpenRouter key: the shared key's limits apply from there.
@@ -3144,6 +3086,188 @@ section('a model that has gone is replaced by Auto, at the start of a turn or in
     else process.env.OPENROUTER_API_KEY = priorShared;
   }
   check('an own-key account over its shared allowance, moved to Auto, stops at the shared limit', orcaEvents.some((e) => e.type === 'error' && e.payload?.code === 'quota_exceeded') && orcaEntries.length === 1, JSON.stringify(orcaEntries));
+}
+
+section('a model that cannot run gives way to the administrators\' free suggestion, or the chat offers a key (Task 5c)');
+{
+  const { setApiKey, getPrefs, providerStatus } = await import('../server/settings.js');
+  const { streamCompletion } = await import('../server/providers/index.js');
+  const recommend = await import('../server/recommend.js');
+  // Only the keys each account is given here: Task 5b keeps the deployment's model keys from ordinary accounts.
+  const ENV = ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY'];
+  const envBefore = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+  for (const name of ENV) delete process.env[name];
+  const recBefore = await recommend.getRecommended();
+  try {
+    const lib = (id, label, free) => {
+      const [provider, ...rest] = id.split('/');
+      return { id, provider, model: rest.join('/'), family: 'lab', label, description: null, context: 64_000, maxOutput: 8192, priceIn: free ? 0 : 3, priceOut: free ? 0 : 15, isFree: free, vision: false, releasedAt: '2026-01-01T00:00:00.000Z' };
+    };
+    await store.upsertModels([
+      lib('openrouter/lab/gw-live:free', 'Chosen Live', true),
+      lib('openrouter/lab/gw-second:free', 'Second Free', true),
+      lib('orcarouter/lab/gw-orca-free', 'Orca Free', true),
+      lib('orcarouter/lab/gw-orca-paid', 'Orca Paid', false),
+      lib('openrouter/lab/gw-paid', 'Or Paid', false),
+      lib('runcrate/lab/gw-rc-free', 'RC Free', true),
+    ]);
+    await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: 'openrouter/lab/gw-paid' });
+    await recommend.setProviderPick('orcarouter', { free: 'orcarouter/lab/gw-orca-free', paid: 'orcarouter/lab/gw-orca-paid' });
+    await recommend.setProviderPick('openrouter', { free: 'openrouter/lab/gw-second:free' });
+    await recommend.setProviderPick('runcrate', { free: 'runcrate/lab/gw-rc-free' });
+
+    let made = 0;
+    const account = async (keys, prefs = null) => {
+      made += 1;
+      const one = await store.createUser({ id: `u-gw-${made}`, email: `gw-${made}@example.com`, name: 'Gives way', passwordHash: 'x', role: 'user' });
+      for (const [provider, key] of Object.entries(keys)) await setApiKey(one.id, provider, key);
+      if (prefs) await setPrefs(one.id, prefs);
+      return one;
+    };
+    const KEYS = { openrouter: 'sk-or-v1-gw-placeholder', orcarouter: 'sk-orca-gw-placeholder', runcrate: `rc_live_${'Ab3dE6gH9k'.repeat(4)}` };
+    const coded = (code, more = {}) => Object.assign(new Error('a refusal in the provider\'s words'), { code, ...more });
+    let chats = 0;
+    // One turn on a conversation of its own. `script` says, call by call, what the provider does: throw, or answer.
+    const run = async (who, script, extra = {}, chatExtra = {}, before = [], again = null) => {
+      chats += 1;
+      const chatId = again || `c-gw-${chats}`;
+      if (!again) await store.createChat(who.id, { id: chatId, title: 'gives way', ...chatExtra });
+      for (const m of before) await store.appendMessage(who.id, chatId, m);
+      await store.appendMessage(who.id, chatId, { id: `${chatId}-u-${chats}`, role: 'user', text: 'Hello.' });
+      const entries = [];
+      const events = [];
+      const sent = [];
+      let calls = 0;
+      const stream = async function* scripted(opts) {
+        entries.push(opts.entry?.id);
+        sent.push(opts.messages || []);
+        const step = typeof script === 'function' ? script(opts) : script[calls] || { text: 'Hi.' };
+        calls += 1;
+        if (step.real) {
+          yield* streamCompletion(opts);
+          return;
+        }
+        if (step.fail) throw step.fail;
+        yield { type: 'text', delta: step.text ?? `Answered by ${opts.entry?.id}.` };
+        yield { type: 'done', stopReason: 'end_turn', toolCalls: [], usage: { input: 10, output: 5 } };
+      };
+      let thrown = null;
+      try {
+        await runAgent({ userId: who.id, user: who, chatId, emit: (type, payload) => events.push({ type, payload }), stream, ...extra });
+      } catch (err) {
+        thrown = err;
+      }
+      const stored = (await store.listMessages(who.id, chatId)).filter((m) => m.role === 'assistant');
+      const one = (type) => events.find((e) => e.type === type)?.payload;
+      // What a person can be shown of it: errors, notices, the card, and the status lines that carry words.
+      const shown = events.filter((e) => ['error', 'need_key', 'model_fallback', 'model_switched'].includes(e.type) || (e.type === 'status' && e.payload?.message) || (e.type === 'done' && e.payload?.stop?.message));
+      return { chatId, entries, events, sent, thrown, stored, one, reply: stored.find((m) => String(m.text || '').trim())?.text, said: JSON.stringify(shown) };
+    };
+    const isFree = async (id) => id === 'auto' || (await store.getSharedModel(id))?.is_free === true;
+    const both = await account({ openrouter: KEYS.openrouter, orcarouter: KEYS.orcarouter });
+
+    // The four reasons, each from the right model, with the right structured notice, the account's model kept.
+    const cases = [
+      ['down', 'openrouter/lab/gw-live:free', { upstream: true }, 'orcarouter/lab/gw-orca-free', 'Orca Free'],
+      ['out', 'orcarouter/lab/gw-orca-free', { code: 'rate_limited' }, 'openrouter/lab/gw-second:free', 'Second Free'],
+      ['no_credit', 'orcarouter/lab/gw-orca-paid', { code: 'refused_credits' }, 'orcarouter/lab/gw-orca-free', 'Orca Free'],
+      ['no_key', 'anthropic/claude-opus-5', { code: 'no_key' }, 'orcarouter/lab/gw-orca-free', 'Orca Free'],
+    ];
+    for (const [reason, chosen, failure, answers, label] of cases) {
+      await setPrefs(both.id, { defaultModel: chosen });
+      const r = await run(both, [{ fail: coded(failure.code, failure) }, {}]);
+      const notice = r.one('model_fallback');
+      check(`${reason}: the turn answers from ${answers}`, !r.thrown && r.entries[0] === chosen && r.entries[1] === answers && r.reply === `Answered by ${answers}.`, JSON.stringify([r.entries, r.thrown?.message]));
+      check(`  with the structured notice { reason, to: { id, label } }`, notice?.reason === reason && notice?.to?.id === answers && notice?.to?.label === label, JSON.stringify(notice));
+      const kept = r.stored.find((m) => m.text)?.fallback;
+      check('  stored with the reply, so a reloaded chat draws the same line', kept?.reason === reason && kept?.to?.id === answers && kept?.to?.label === label && Object.keys(kept).length === 2, JSON.stringify(r.stored.map((m) => m.fallback)));
+      check('  the account\'s model stays as it was', (await getPrefs(both.id)).defaultModel === chosen);
+      check('  and nothing it says names the model that failed or its provider', !/is not answering right now, so this reply comes from|Chosen Live|Orca Paid|claude|Anthropic/i.test(JSON.stringify(r.events.filter((e) => e.type === 'model_fallback' || (e.type === 'status' && e.payload?.message)))), JSON.stringify(r.events.filter((e) => e.type === 'status' && e.payload?.message)));
+      check('  never to a model that is not free', (await Promise.all(r.entries.slice(1).map(isFree))).every(Boolean), r.entries.join());
+    }
+    // A paid model on a key without credit: a free one answers, and never a paid one, though paid picks are set.
+    await setPrefs(both.id, { defaultModel: 'openrouter/lab/gw-paid' });
+    const unpaid = await run(both, [{ fail: coded('refused_unpaid') }, {}]);
+    check('a paid model on a key without credit falls to a free model, never to a paid one', unpaid.one('model_fallback')?.reason === 'no_credit' && (await isFree(unpaid.entries[1])) && !unpaid.entries.slice(1).some((id) => /paid/.test(id)), JSON.stringify(unpaid.entries));
+    // Two moves at most: the third that cannot run ends the turn with the key card, not an error.
+    const three = await account({ openrouter: KEYS.openrouter, orcarouter: KEYS.orcarouter, runcrate: KEYS.runcrate }, { defaultModel: 'openrouter/lab/gw-live:free' });
+    const twice = await run(three, [{ fail: coded(null, { upstream: true }) }, { fail: coded(null, { upstream: true }) }, { fail: coded(null, { upstream: true }) }, {}]);
+    check('at most two moves a turn: a third failure ends with the key card', JSON.stringify(twice.entries) === JSON.stringify(['openrouter/lab/gw-live:free', 'orcarouter/lab/gw-orca-free', 'runcrate/lab/gw-rc-free']) && twice.one('need_key')?.reason === 'down' && !twice.thrown, JSON.stringify([twice.entries, twice.one('need_key'), twice.thrown?.message]));
+    check('  each move said once, the reason always the chosen model\'s', twice.events.filter((e) => e.type === 'model_fallback').map((e) => e.payload.reason).join() === 'down,down');
+    // Any other failure is not moved.
+    await setPrefs(both.id, { defaultModel: 'openrouter/lab/gw-live:free' });
+    const plain = await run(both, [{ fail: new Error('400 Bad request: tool schema invalid') }]);
+    check('any failure that is none of the four is not moved', plain.entries.length === 1 && /Bad request/.test(plain.thrown?.message || '') && !plain.one('model_fallback') && !plain.one('need_key'), JSON.stringify([plain.entries, plain.thrown?.message]));
+    // A fallback that has gone from its provider gives way too, and never moves the account to Auto.
+    await setPrefs(both.id, { defaultModel: 'anthropic/claude-opus-5' });
+    const gone = await run(both, [{ fail: coded('no_key') }, { fail: new Error('404 No endpoints found for lab/gw-orca-free.') }, {}]);
+    check('a fallback the provider says has gone gives way to the next, and the account\'s model is never written', gone.entries[2] === 'openrouter/lab/gw-second:free' && !gone.one('model_switched') && (await getPrefs(both.id)).defaultModel === 'anthropic/claude-opus-5', JSON.stringify(gone.entries));
+
+    // Nothing runnable: the turn ends with need_key and a stop reason of its own, no error, the card kept with the turn.
+    const bare = await account({}, { defaultModel: 'anthropic/claude-opus-5' });
+    const expect = await recommend.keyToOfferFor(await providerStatus(bare.id), 'anthropic/claude-opus-5');
+    const none = await run(bare, [{ real: true }]);
+    const done = none.events.filter((e) => e.type === 'done').at(-1)?.payload;
+    check('nothing runnable ends in need_key with the provider the guide would offer', !!expect && JSON.stringify(none.one('need_key')) === JSON.stringify({ reason: 'no_key', provider: expect, id: none.stored.at(-1)?.id }), JSON.stringify([none.one('need_key'), expect]));
+    check('  with a stop reason of its own, and no error for the "Stopped partway" card', done?.stopReason === 'need_key' && !none.one('error') && !none.thrown, JSON.stringify([done, none.one('error'), none.thrown?.message]));
+    check('  kept with the turn: an empty reply marked stopped, carrying the card', none.stored.length === 1 && none.stored[0].stopped === true && !none.stored[0].text && JSON.stringify(none.stored[0].needKey) === JSON.stringify({ reason: 'no_key', provider: expect }), JSON.stringify(none.stored));
+    check('  and "No API key for" reaches nobody', !/No API key for|Anthropic/.test(none.said), none.said.slice(0, 300));
+    await setApiKey(bare.id, 'openrouter', KEYS.openrouter);
+    await setPrefs(bare.id, { defaultModel: 'openrouter/lab/gw-second:free' });
+    const next = await run(bare, [{}], {}, {}, [], none.chatId);
+    check('  the kept card is never sent to a model on the next turn', next.entries.length === 1 && next.sent[0].every((m) => !(m.role === 'assistant' && !String(m.text || '').trim() && !m.toolCalls?.length)), JSON.stringify(next.sent[0]?.map((m) => m.role)));
+    await setApiKey(bare.id, 'openrouter', '');
+    await setPrefs(bare.id, { defaultModel: 'anthropic/claude-opus-5' });
+    // An account that never chose a model and can run nothing: the card too, never an error about a default it never picked.
+    const fresh = await account({});
+    const unchosen = await run(fresh, [{ real: true }]);
+    check('an account that never chose a model and can run nothing gets the card, not an error', unchosen.one('need_key')?.reason === 'no_key' && !!unchosen.one('need_key')?.provider && !unchosen.one('error') && !unchosen.thrown && !/No API key|Anthropic|Claude/.test(unchosen.said), JSON.stringify([unchosen.one('need_key'), unchosen.thrown?.message]));
+    // Auto with no OpenRouter key gives way as any model that cannot run.
+    const orcaOnly = await account({ orcarouter: KEYS.orcarouter }, { defaultModel: 'auto' });
+    const auto = await run(orcaOnly, [{}]);
+    check('Auto with no OpenRouter key gives way too: no_key, to OrcaRouter\'s free pick', auto.entries[0] === 'orcarouter/lab/gw-orca-free' && auto.one('model_fallback')?.reason === 'no_key' && !auto.one('error'), JSON.stringify([auto.entries, auto.one('error')]));
+
+    // Incognito (PRV-022): no fallback; the adaptive line, and the card only where a key would help.
+    await setPrefs(both.id, { defaultModel: 'anthropic/claude-opus-5' });
+    const hidden = await run(both, [{ fail: coded('no_key') }, { text: 'never' }], {}, { incognito: true });
+    check('incognito: nothing gives way', hidden.entries.length === 1 && !hidden.one('model_fallback') && hidden.one('need_key')?.reason === 'no_key', JSON.stringify([hidden.entries, hidden.one('need_key')]));
+    check('  a chosen model: no key would make it run there, so no key is offered', hidden.one('need_key')?.provider === null);
+    const freshHidden = await run(await account({}), [{ real: true }], {}, { incognito: true });
+    check('  an account that never chose one: its default follows a key, so the card offers one', !!freshHidden.one('need_key')?.provider, JSON.stringify(freshHidden.one('need_key')));
+
+    // The Google-data rule: a conversation holding Google data gives way only where it may go.
+    const mail = [
+      { id: 'gw-mail-q', role: 'user', text: 'Find the invoice.' },
+      { id: 'gw-mail-a', role: 'assistant', text: '', toolCalls: [{ id: 'gw-g1', name: 'gmail', input: { action: 'search', query: 'invoice' } }] },
+      { id: 'gw-mail-r', role: 'tool', results: [{ toolCallId: 'gw-g1', name: 'gmail', content: 'Invoice 42.' }] },
+    ];
+    const withMail = await run(both, [{ fail: coded('no_key') }, {}], {}, {}, mail);
+    check('a conversation holding Google data gives way only to a provider that may receive it', withMail.entries[1] === 'openrouter/lab/gw-second:free', JSON.stringify(withMail.entries));
+
+    // The key card's Continue: the provider of the key just kept is followed.
+    const followed = await run(both, [{ fail: coded('no_key') }, {}], { follow: 'openrouter' });
+    check('Continue on the key card follows the new key\'s provider: its pick answers', followed.entries[1] === 'openrouter/lab/gw-second:free', JSON.stringify(followed.entries));
+    const notOurs = await run(both, [{ fail: coded('no_key') }, {}], { follow: 'coarena' });
+    check('  a provider that may not be followed (CoArena, or one without an own key) is as none', notOurs.entries[1] === 'orcarouter/lab/gw-orca-free', JSON.stringify(notOurs.entries));
+    const newcomer = await account({ openrouter: KEYS.openrouter, orcarouter: KEYS.orcarouter });
+    const pick = await recommend.suggestionFor(await providerStatus(newcomer.id), null, { follow: 'openrouter' });
+    const first = await run(newcomer, [{}], { follow: 'openrouter' });
+    check('  an account that never chose a model runs the pick for that key, as the key intake works it out', !!pick && first.entries[0] === pick.id && !first.one('model_fallback') && !(await store.getUserSetting(newcomer.id, 'prefs'))?.defaultModel, JSON.stringify([first.entries, pick]));
+
+    // Unattended: no box to paste into, so the failure says the same reason line, with the page that shows how.
+    const nobody = await run(bare, [{ real: true }], { unattended: true });
+    const failure = nobody.one('error');
+    const { appOrigin } = await import('../server/tools/cloud.js');
+    check('an unattended run that can run nothing fails in words: the reason line and the key page', expect === 'openrouter' && failure?.code === 'need_key' && failure?.message === `The model you chose has no key to run on yet. To carry on, add an OpenRouter key: ${appOrigin(null)}/docs/keys/openrouter.html`, failure?.message);
+    check('  never "No API key for"', !/No API key for/.test(nobody.said));
+  } finally {
+    await recommend.setRecommended(recBefore);
+    for (const provider of ['orcarouter', 'openrouter', 'runcrate']) await recommend.setProviderPick(provider, recBefore.byProvider?.[provider] || {});
+    for (const [name, value] of Object.entries(envBefore)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 }
 
 section('private data, outside words, and a way out: an unnamed host asks first (2026-11-12)');

@@ -4,6 +4,11 @@ import { log } from './trace.js';
 // What the browser is told when the server itself failed. Translated in server/i18n/vi.js.
 export const SERVER_TROUBLE = 'Something went wrong on the server. Try again in a moment.';
 
+// A model with no key this account may use (providers/index.js, code `no_key`), said to whoever reads it without naming
+// its provider (Task 5c): "No API key for {provider}" reaches no person. What a model reads of it is plainFailure.js's.
+const NO_KEY = { message: 'A model this needs has no key to run on yet. Add one in Settings → Providers.' };
+export const NO_KEY_SAID = NO_KEY.message;
+
 /**
  * Whether an error is the database's or its driver's own (CODE-065): a
  * Postgres error carries a severity or a five-character SQLSTATE, and a
@@ -34,6 +39,7 @@ export function fromTheDatabase(err) {
  * @returns {string}
  */
 export function clientError(err) {
+  if (err?.code === 'no_key') return NO_KEY_SAID;
   if (fromTheDatabase(err)) {
     log.error('request failed', err);
     return SERVER_TROUBLE;

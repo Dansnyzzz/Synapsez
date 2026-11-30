@@ -3,6 +3,7 @@ import { waitUntil } from '@vercel/functions';
 import { getStore, isServerless } from './store/index.js';
 import { getPrefs } from './settings.js';
 import { log } from './util/trace.js';
+import { clientError } from './util/clientError.js';
 import { abortHere, holdRun } from './liveRuns.js';
 import { translateMessage } from './i18n/index.js';
 import { telegramCall, sendTelegramNow } from './outbox.js';
@@ -226,7 +227,8 @@ export async function runTelegramTurn({ userId, message, text, key, botUsername 
     said = last?.text || '';
     cutOff = !!last?.cutOff;
   } catch (err) {
-    failed = String(err?.message || err);
+    // In words a person may read: a model with no key never names its provider here (Task 5c).
+    failed = clientError(err);
   } finally {
     letGo();
     await store.releaseChatRun(userId, chat.id, runId, seq).catch(() => {});

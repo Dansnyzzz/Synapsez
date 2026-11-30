@@ -904,6 +904,37 @@ section('8. the user docs name no service behind a tool, only the providers a pe
   check('  and none says how the machinery works by a setting\'s name', pages.every((file) => !hits(seen(fs.readFileSync(file, 'utf8')), SETTING).length));
 }
 
+section('"No API key for {provider}" never reaches a person (Task 5c, the bug class)');
+{
+  // The raw refusal is thrown in one place (providers/index.js, coded `no_key`) and read as words by the model alone
+  // (tools/plainFailure.js). Every path a person reads a turn's failure on either never sees it (the turn gives way, or ends
+  // with the key card and an unattended run's reason line: agent.js) or passes it through one of the functions below, which
+  // say it without its provider:
+  //   - the chat: its stop card ("Stopped partway (…)") and the reason a Continue carries on from: failureEvent → readableFailure;
+  //   - notices: no status line of a turn names the model that failed (the old "{0} is not answering right now" is gone);
+  //   - routes, schedules (last_status, which the Bot page's failed runs read) and workflows (a step's error): clientError;
+  //   - the Bot page's group notices (bots/rounds.js) and Telegram replies (telegramInbound.js): clientError on what is thrown,
+  //     and the turn's own unattended error, which is the reason line.
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : e.name.endsWith('.js') ? [path.join(dir, e.name)] : []));
+  const root = path.join(import.meta.dirname, '..');
+  const rel = (file) => path.relative(root, file).replace(/\\/g, '/');
+  // What runs, without what is said about it: a comment may quote the sentence, and reaches nobody.
+  const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+  const saying = [...walk(path.join(root, 'server')), ...walk(path.join(root, 'public', 'js'))].filter((file) => /No API key for/.test(code(fs.readFileSync(file, 'utf8')))).map(rel).sort();
+  check('the sentence is written in three places only: the coded throw, the model\'s words, and its translation', JSON.stringify(saying) === JSON.stringify(['server/i18n/vi.js', 'server/providers/index.js', 'server/tools/plainFailure.js']), saying.join(' '));
+  const dispatcher = fs.readFileSync(path.join(root, 'server/providers/index.js'), 'utf8');
+  check('  the throw carries its code, which is what a turn reads', /throw Object\.assign\(new Error\(`No API key for \$\{label\}\. Add one in Settings → Providers\.`\), \{ code: 'no_key' \}\);/.test(dispatcher));
+  const agent = fs.readFileSync(path.join(root, 'server/agent.js'), 'utf8');
+  check('  no status line of a turn names the model that failed: the old fallback sentence is gone', !/is not answering right now, so this reply comes from/.test(agent) && /emit\('model_fallback', \{ \.\.\.pendingFallback, \.\.\.fallbackSaid\(pendingFallback\) \}\);/.test(agent));
+  const rounds = fs.readFileSync(path.join(root, 'server/bots/rounds.js'), 'utf8');
+  const telegram = fs.readFileSync(path.join(root, 'server/telegramInbound.js'), 'utf8');
+  check('  the Bot page\'s group notices and Telegram\'s replies read what is thrown through clientError', /failed = clientError\(err\);/.test(rounds) && /failed = clientError\(err\);/.test(telegram));
+  const { clientError, NO_KEY_SAID } = await import('../server/util/clientError.js');
+  const { readableFailure, failureEvent } = await import('../server/app.js');
+  const raw = Object.assign(new Error('No API key for Anthropic. Add one in Settings → Providers.'), { code: 'no_key' });
+  check('  each funnel says it without the provider: the stop card, the carry-on reason, a route, a schedule, a workflow', [clientError(raw), readableFailure(raw), failureEvent(raw).message].every((said) => said === NO_KEY_SAID) && !/Anthropic|No API key/.test(NO_KEY_SAID), NO_KEY_SAID);
+}
+
 site.close();
 globalThis.fetch = realFetch;
 console.log(failures ? `\n\x1b[31m${failures} failed\x1b[0m` : '\n\x1b[32mall passed\x1b[0m');
