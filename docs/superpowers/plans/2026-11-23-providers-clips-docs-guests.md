@@ -362,6 +362,8 @@ export function findFfmpeg() // Playwright's ffmpeg, or FFMPEG
 
 ### Task 5: The quick start (3 cards)
 
+*Rebuilt on 2026-11-30 as the key-first step guide with per-provider admin picks (owner rulings in the spec's decisions). Done in 7b8a87d..6e89bb4.*
+
 **Files:**
 - Modify:
   - `public/js/onboarding.js` (the 7 steps become 3 cards);
@@ -403,6 +405,262 @@ export function findFfmpeg() // Playwright's ffmpeg, or FFMPEG
   - titles, a description, one `h1`, alt text, and the language switch.
 - [ ] **Step 2: Write the pages** for people, in plain words, as `about.html` does. **No vendor names** behind tools (1.33.4). Providers the person chooses are named, since that is the point of the key pages.
 - [ ] **Step 3: Run:** `features`, `deploy`, `confidential`, `i18n` and lint. Commit: `feat(docs): user docs at /docs, a page per provider and per feature`.
+
+### Task 5c: A model that can't run gives way to the administrators' suggestion, and the chat offers the key it needs (added 2026-11-30)
+
+Release 1.36.0, branch `providers-and-clips`, worktree `D:/tmp/eph-prov`. This comes after Task 5, which added the per-provider admin picks (`recommended_models.byProvider`, `suggestionFor`) and the key-first guide (`public/js/onboarding.js`, `public/js/onboarding-keys.js`). Task 5b comes right after this one: it stops ordinary signed-in accounts from using the deployment's shared **model** keys. So everything here must ask "which keys may this account use" through the existing `providerStatus` / `getApiKeys`, never by assuming the shared key is there.
+
+#### What the owner asked (2026-11-30, verbatim intent)
+> "tôi muốn không nhắc tới anthropic ở mục chọn sai model của provider chưa gắn key hoặc là key free không nạp tiền vì điều đó gây hoang mang (tôi cần thông báo flexible adaptive) và tôi muốn khi 1 model của provider 1 hết thì hệ thống fallback theo gợi ý của admin (nếu users chưa gắn key thì đề xuất và có nút điều hướng tới lấy api key provider 2 rồi họ copy paste luôn cho tiện mà đỡ phải mò), users tôi thích tiện lợi, dễ dùng, dễ hiểu"
+
+The owner approved this design (option "Tự đổi sang gợi ý"):
+- The turn does **not** stop. It answers with the administrators' suggestion that the account can run.
+- **Free only**, so the system never starts billing on its own. **CoArena never.**
+- One line, adapted to the reason, says why. It **never names the failed model or its provider**.
+- The chosen model stays. A button switches for good.
+- If nothing can run, a card in the chat offers provider 2's key, with a button to its key page **and a paste box in the card**, then Continue.
+
+Today's screenshot shows "Stopped partway (No API key for Anthropic. Add one in Settings → Providers.)". This comes from `DEFAULT_PREFS.defaultModel = 'anthropic/claude-opus-5'` (`server/settings.js:21`): `usableDefaultModel` keeps it when nothing is runnable, and `providers/index.js:770` then throws.
+
+#### Requirements
+
+##### 1. Know why a model can't run, by code, not by English text
+Give each failure that reaches the turn a code. Classify from what `server/providers/index.js` and `registry.js` already know (`kind`, `why`, `UNPAID`, `upstream`, `rate_limited`, held or cap errors); never parse the English message. The reasons are:
+- **`no_key`**: no key this account may use for the model's provider (`providers/index.js:770`).
+- **`no_credit`**: a paid model refused for credit (a 402 with no cause, `refused` with `why: 'credits'`, `UNPAID`).
+- **`out`**: rate limited, every key resting, the free allowance spent or held, or a cap or budget reached.
+- **`down`**: the provider failed on every key before a word of the reply (`upstream`).
+
+##### 2. One function chooses the fallback
+Replace `freeFallbackFor` with **one** function in `server/recommend.js` (for example `fallbackFor(status, { failed, reason })`), used by the agent loop and nothing else re-deriving it. Its order:
+1. Per-provider **free** picks (`byProvider.<id>.free`), for the providers this account can reach, own keys first, in route order. Leave out the failed model. Leave out the failed provider for `no_key`, `out` and `down`. For `no_credit`, the same provider's free pick is allowed.
+2. Then the deployment's free choices (`free`, `freeSecond`), routed as `pickRoute` does today.
+3. Then Auto, when the account can run it.
+
+Each candidate must pass all of these:
+- `freeness` says free;
+- `mayBeChosenFor` is true (so never CoArena);
+- runnable on the keys this account may use.
+
+##### 3. The agent loop (`server/agent.js` ~2995–3045)
+- Fall back for all four reasons, **from a free or a paid model** (the owner approved it; the rule "never to a model that is not free" stays). Only before a word of the reply (`!assistant.text`). At most two moves a turn, as today.
+- The model that answers passes **every check a chosen model passes**: the shared-key quota (`checkQuota`, `usesSharedKey`), the Google-data rule (`googleData.js`: Google data only to non-training providers), the trifecta gate, the effort mapping and `isLibraryModel`. If one of these refuses the candidate, try the next.
+- **Incognito chats** (PRV-022) don't fall back automatically. They end with the adaptive line and, when a key would help, the key card (§5).
+- **For this turn only:** the stored `defaultModel` is never written by the fallback.
+- Today's `emit('status', { message: \`${from} is not answering…\` })` names the failed model. Replace it with a **structured** event that carries `{ reason, to: { id, label } }`. The client draws it in the person's language with the button (§4). Keep a plain-text form wherever a status must be text (logs, server i18n), and that form must not name the failed model or its provider either.
+- **Nothing to fall back to:** end the turn with a structured `need_key` event `{ reason, provider }` and a stop reason of its own. Don't use the "Stopped partway (…)" card (`public/js/app.js:4832`, `stop.interrupted`) with an English reason. `provider` is the provider to suggest:
+  - the first in the guide's order (`onboarding-keys.js` `providerOrder(recommended)`) whose key the account doesn't hold;
+  - not the failed one;
+  - never CoArena;
+  - only providers that have a key guide (`GUIDES`).
+- An account that never chose a model and can run nothing must reach this card too, never an error about a built-in default it never picked.
+
+##### 4. The notice (both locales, exact text)
+The notice is one line above the reply. It names the model that answers by its label.
+
+| reason | vi | en |
+|---|---|---|
+| no_key | Model bạn chọn chưa có key để chạy, nên câu này dùng {model} (gợi ý). Model của bạn vẫn giữ nguyên. | The model you chose has no key to run on yet, so this reply uses {model} (suggested). Your model stays as it is. |
+| no_credit | Model bạn chọn cần key đã nạp tiền, nên câu này dùng {model} (miễn phí, gợi ý). Model của bạn vẫn giữ nguyên. | The model you chose needs a key with credit, so this reply uses {model} (free, suggested). Your model stays as it is. |
+| out | Model bạn chọn đang hết lượt, nên câu này dùng {model} (gợi ý). Model của bạn vẫn giữ nguyên. | The model you chose is out of requests for now, so this reply uses {model} (suggested). Your model stays as it is. |
+| down | Model bạn chọn đang không trả lời, nên câu này dùng {model} (gợi ý). Model của bạn vẫn giữ nguyên. | The model you chose is not answering right now, so this reply uses {model} (suggested). Your model stays as it is. |
+
+The button reads "Dùng {model} từ giờ" / "Use {model} from now on". It stores that model through the existing prefs route, as an explicit choice, then says so the way a model switch says it today.
+
+A reloaded chat shows the same line. Store it with the turn, the way other turn notices are stored.
+
+##### 5. The key card (nothing can run)
+- **The first line is the reason**, as a title:
+
+  | reason | vi | en |
+  |---|---|---|
+  | no_key | Model bạn chọn chưa có key để chạy. | The model you chose has no key to run on yet. |
+  | no_credit | Model bạn chọn cần key đã nạp tiền. | The model you chose needs a key with credit. |
+  | out | Model bạn chọn đang hết lượt. | The model you chose is out of requests for now. |
+  | down | Model bạn chọn đang không trả lời. | The model you chose is not answering right now. |
+
+  None of these names the failed provider.
+- **Then:** "Để trả lời tiếp, thêm key {provider} (miễn phí, khoảng 1 phút)." / "To carry on, add a {provider} key (free, about a minute)." Leave out "(miễn phí…)" / "(free…)" when that provider's facts (`public/js/provider-facts.js`) don't say its key gives free models.
+- **The controls:**
+  - "Lấy key {provider} ↗" / "Get a {provider} key ↗" opens `GUIDES[id].url` in a new tab with `rel="noopener"`.
+  - "Xem từng bước" / "Step by step" opens `/docs/keys/<id>.html`.
+  - A paste box, "Dán key vào đây" / "Paste the key here". **Reuse the guide's key intake** (`createKeyGuide` / `addKey`: the shape check, the server check, keys moved out of the wrong box), not a second copy.
+  - "Tiếp tục" / "Continue".
+- **After a key checks out,** Continue becomes the highlighted button. Don't run on your own. Continue re-runs the turn the way today's Continue does. The new key's provider is followed (`suggestionFor(…, { follow })` from Task 5), so the pick for it answers.
+- **Accessibility:**
+  - the card is a labelled group, and it is announced politely when it appears;
+  - focus isn't moved while anything streams;
+  - everything works by keyboard;
+  - at 390 px wide nothing overflows.
+- **Unattended runs** (automations, the Bot page, scheduled runs, anything that mails or notifies) can't show a paste box. Their failure text uses the same reason line, plus a link to `/docs/keys/<id>.html`, and never "No API key for {provider}".
+
+##### 6. The bug class: "No API key for {provider}" never reaches a person
+That covers the chat, the stop card, notices, the carry-on reason, mails and notifications, and the Bot page.
+- What the **model** reads (`server/tools/plainFailure.js:106`) may stay as it is.
+- Pin it with a scan test: no person-facing path renders the raw provider error. Name the paths the scan covers.
+
+##### 7. Docs
+The FAQ, or the docs page that says what happens when a model can't run, and the README section on fallback (search for `freeFallbackFor` / "not answering"):
+- say the new rule truly: free only, never CoArena, never in incognito, the model kept, the key card;
+- pin each sentence the way earlier docs pins do.
+
+#### Files (likely)
+- `server/recommend.js`, `server/agent.js`, `server/providers/index.js`, `server/providers/registry.js` (codes only)
+- `server/i18n/vi.js`
+- `public/js/app.js`, `public/js/onboarding-keys.js`, `public/js/locales/{en,vi}.js`, `public/css/app.css`
+- the docs/FAQ page, `README.md`
+- tests: `test/features.test.mjs`, the agent or honest-turns suites, `test/ui.test.mjs` or `test/ui-usage-guide.test.mjs`, `test/i18n.test.mjs`, `test/confidential.test.mjs`
+
+#### Tests (red first)
+**Unit, `fallbackFor`:**
+- each reason, with its order;
+- own keys before others;
+- the failed provider left out, except a `no_credit` same-provider free pick;
+- free only;
+- CoArena never;
+- incognito never;
+- the Google-data rule respected.
+
+**Agent, fake providers, no network:**
+- each of the four reasons answers from the right model, with the right structured notice;
+- the stored model is unchanged;
+- nothing runnable ends in `need_key` with the right provider;
+- an unchosen default with nothing runnable gives `need_key` and not an error;
+- a paid model on a key without credit falls to a free one and never to a paid one.
+
+**Scan:** "No API key for" is never shown to a person (§6).
+
+**i18n:** every new string in both locales, and none names a provider it shouldn't.
+
+**Browser (real Chrome, both locales):**
+- the notice and "Use X from now on" store X;
+- the key card:
+  - its links;
+  - pasting a key (use the suites' fake key checks, never a real key);
+  - Continue highlighted only after the check;
+  - Continue re-runs, and the reply comes from the followed pick;
+  - keyboard only;
+  - 390 px.
+
+**Unattended:** an automation run's failure text.
+
+#### House rules
+- Red first; small commits, staged by path. Never stage `public/onboarding/keys/`, `.env*`, `.claude/`, `.vscode/` or `Exa…/`.
+- Never read `.recordings/`. No `git stash`. Don't run the gate.
+- Never call a real provider. API keys never leave the server; no script prints a key.
+- Comments are `//` unless they carry types (CODE-039).
+- Nothing a person or model reads names the services behind *tools* (1.33.4). Naming model providers in the key card is allowed: they are the person's own keys.
+- Before you report, run:
+  - `features`, `i18n`, `confidential`, `provider-registry`, `new-providers`, `provider-surfaces`, `server-i18n`;
+  - `http`, `autopick`, `suggest-notice`, `honest-turns`, `agent`;
+  - `ui-usage-guide`, `ui.test`;
+  - lint, and typecheck (≤ 255; say so if it moves).
+- Write the full report to `task-5c-report.md`. Return only status, commits, a one-line test summary and concerns.
+
+### Task 5b: The shared model keys are for guests, administrators and paid plans, not ordinary accounts (added 2026-11-30)
+
+This is release 1.36.0, on branch `providers-and-clips`, in the worktree `D:/tmp/eph-prov`.
+
+It comes after:
+- **Task 5:** the key-first guide, and per-provider admin picks through `suggestionFor`.
+- **Task 5c:** a model that can't run falls back to the administrators' free suggestion. When nothing can run, the chat shows the key card: a `need_key` event, a get-key button, a paste box, then Continue.
+
+Tasks 7–8 (guests, `role: 'guest'`) come after this one.
+
+#### What the owner ruled (2026-11-30)
+> "khi user có account rồi thì tôi muốn không được sử dụng key dùng chung (vì key dùng chung cho những người chưa đăng kí account trải nghiệm thôi)"
+
+The owner then answered four questions. Each answer is binding:
+1. **Scope: model keys only.**
+   - These are the deployment's provider keys in `ENV_KEYS` (`server/settings.js:193`): Anthropic, OpenAI, Google and the OpenAI-compatible routers, OpenRouter among them. Also any deployment **model** key pool (`keyPool.js`) if model keys go through it.
+   - **Tools stay on the system's keys:** search, page reading, Firecrawl, the cloud computer (E2B), and so on.
+2. **Administrators keep the shared model keys.** That means `role === 'admin'`, owner included.
+3. **Paid plans keep them,** once billing is live: an account whose plan in effect (`server/billing/meter.js` `billedPlanOf`, which respects the billing mode) is one of `PAID_PLANS`.
+4. **Existing accounts lose them at once in 1.36.0.** They get the in-chat key card (Task 5c) and a one-time notice that says why.
+
+Guests (`role === 'guest'`, created in Task 7) keep the shared model keys. That is what they are for.
+
+#### Requirements
+
+##### 1. One rule, in one place
+Add one function that every model-key path asks, for example `maySpendSharedModelKeys(user)` in `server/settings.js` or a small module beside it. It returns true for:
+- a guest;
+- an admin;
+- an account whose billed plan is paid.
+
+It returns false for everyone else, and false when it can't tell (fail closed).
+
+Give it the user, not only an id, where the caller has the user. Where a path only has `userId`:
+- look the user up once per turn or request;
+- cache it the way `storedKeys` is cached, with the same invalidation;
+- clear the cache when an account's role changes, its plan changes, or it is converted from a guest (Task 7 converts guests in place).
+
+##### 2. Every model-key path obeys it (fix the class, not one instance)
+At least these:
+- `getApiKeys`: no `{ shared: true }` entry when the rule says no.
+- `getApiKey`.
+- `usesSharedKey`.
+- `providerStatus`: `configured`, `shared` and `spare` must be false or 0 for a provider the account can only reach through the shared key. Everything that reads it then follows. That covers `suggestionFor`, `usableDefaultModel`, `fallbackFor` (Task 5c), the boot payload, the guide's step 1 and step 2, Settings → Providers, the model picker's runnable marks and Auto.
+
+Also cover these:
+- any route that runs a model outside a chat turn: titles, summaries, memory, deidentify quality, diagrams, research, automations, the Bot page, mail drafting, image reading (`look_at`), and anything else that calls `streamChat` or a provider directly. Find them all.
+- the model key pools.
+
+**Pin the class:**
+- a test that, for an ordinary account with no key of its own, asserts that no model call is made with a shared key;
+- a scan that lists every caller of `getApiKeys` and `getApiKey`, and every direct read of a model `ENV_KEYS` variable.
+
+##### 3. What an ordinary account without a key sees (quick-start voice, both locales)
+- **The guide's step 1** must say truly what happens without a key: for an ordinary account, nothing can answer until a key is added.
+  - The step's existing "what happens without a key" line reads the boot payload, so make the boot payload say whether *this account* may use the shared model keys, not whether the deployment has them.
+  - Continue still works without a key, so nobody is trapped.
+  - Step 2 then shows the "Add a key first" state from Task 5.
+- **A turn** reaches Task 5c's `need_key` card with the reason `no_key`.
+- **The one-time notice.** It is shown once, to an ordinary account that held no model key of its own when 1.36.0 arrived, or that signs up without one. It is dismissed for good and remembered in prefs (a key in the prefs allowlist, like `guidePassed`).
+  - vi: "Từ nay, tài khoản cần key model của riêng bạn (miễn phí, khoảng 1 phút). Key dùng chung chỉ dành cho khách dùng thử."
+  - en: "From now on, your account needs a model key of its own (free, about a minute). The shared key is only for guests trying Ephapse out."
+  - It has one main action, "Thêm key" / "Add a key". That opens the guide at step 1, or Settings → Providers if the guide's entry can't be reached.
+  - It has a close button.
+  - It isn't shown to admins, paid plans, guests, or anyone holding a model key of their own.
+- **Usage and free-tier displays.** The Usage page, the near-limit banner and the free-tier facts must not show an ordinary account a shared-key allowance it no longer has. Read `freeTier.js`, `freeShares.js` and `freeTierPeriod.js` and the screens built on them. Change only what has become untrue, and report what you changed.
+- **Billing.** Plans 5/8/15 USD apply "every plan ≥ free share, max(S, P)". Check that the plan maths and any copy that promises free accounts a model allowance are still true. Report what you find. Don't redesign billing.
+
+##### 4. Docs and pins
+Every page that tells an account it gets free model use through the shared key must say the new rule. Pin each sentence the way earlier docs pins do. That includes:
+- the FAQ, `/docs/` pages (keys index, plans, free tier), `about.html`, the README and the onboarding facts;
+- any test that pins the old promise.
+
+The privacy page and the terms are Task 9's. List what they will need in your report, so Task 9 can carry it.
+
+#### Tests (red first)
+- **The rule:** guest yes; admin yes; owner yes; paid plan yes (with billing live, and with the preview mode as `billedPlanOf` treats it); ordinary free account no; unknown user no.
+- **Every path in §2:** an ordinary account with only the shared key gets no shared entry, `providerStatus` shows nothing configured, `usesSharedKey` is false, and the turn ends in `need_key`.
+- **Exempt accounts:** an admin or a paid account with only the shared key still runs, and its quota (`checkQuota` with `usingSharedKey`) still applies.
+- **Background model calls:** a title, a summary and an automation for an ordinary account with no key make no call with the shared key, and fail quietly or tell the person in the 5c wording.
+- **The notice:**
+  - shown once, dismissed for good;
+  - not shown to an exempt account or to an account holding a key;
+  - both locales;
+  - browser-tested in real Chrome: shown, keyboard, 390 px, and "Add a key" opens step 1.
+- **The guide's step 1 line** for an ordinary account and for an exempt one.
+- **The cache:** a role or plan change takes effect on the next turn.
+- **The scan from §2.**
+
+#### House rules
+- Red first; small commits, staged by path. Never stage `public/onboarding/keys/`, `.env*`, `.claude/`, `.vscode/` or `Exa…/`.
+- Never read `.recordings/`. No `git stash`. Don't run the gate.
+- Never call a real provider. Keys never leave the server, and no script prints a key.
+- Comments use `//` unless they carry types (CODE-039).
+- Before you report, run:
+  - `features`, `i18n`, `confidential`, `provider-registry`, `new-providers`, `provider-surfaces`, `server-i18n`;
+  - `http`, `autopick`, `suggest-notice`, `honest-turns`, `agent`, `data-rights`;
+  - the free-tier and billing suites (find them);
+  - `ui-usage-guide`, `ui-admin-users`, `ui.test`;
+  - lint, and typecheck (≤ 255; say so if it moves).
+- Write the full report to `task-5b-report.md`. Return only status, commits, a one-line test summary and concerns.
+
+#### Carried from Task 5 fix round 2
+- A round-1 browser check in test/ui-usage-guide.test.mjs (the review's case: a Runcrate key with credit beside the deployment's shared OpenRouter key) assumes an ordinary account reaches the shared key. Re-premise it (an admin account, or own keys) so it stays a real check.
 
 ### Task 7: Guests on the server
 
