@@ -2266,7 +2266,7 @@ section('the guide says only what is true: the key first, then the model picked 
         // The intake shows the pick for the key just kept, and says which provider it followed.
         intake: /suggestion: suggestion \? \{ \.\.\.suggestion, inUse: [^}]*differs: !!followed && suggestion\.id !== plain\?\.id, follow: followed \} : null,/.test(server),
         // "Use" works it out again from what the press sends: the provider followed, checked, or none.
-        route: /const follow = req\.body\?\.follow \?\? null;/.test(server) && /Object\.hasOwn\(status, follow\)/.test(server) && /const suggestion = await suggestionFor\(status, null, \{ follow \}\);/.test(server),
+        route: /const follow = req\.body\?\.follow \?\? null;/.test(server) && /if \(follow !== null && !followable\(follow, status\)\)/.test(server) && /const suggestion = await suggestionFor\(status, null, \{ follow \}\);/.test(server),
         api: /useSuggestion: \(follow = null\) => request\('POST', '\/api\/providers\/suggestion\/use', \{ follow \}\),/.test(api),
         // Settings' card sends the provider the suggestion it drew was worked out for.
         card: /const \{ prefs: saved, suggestion: used \} = await api\.useSuggestion\(suggestion\?\.follow \?\? null\);/.test(appSource),
@@ -2985,7 +2985,31 @@ section('the administrators\' pick for each provider: what the guide picks and w
   // With keys of the account's own only (fix round 2: accounts will stop riding the deployment's shared keys).
   check('a provider with no pick: the deployment\'s choices, through the account\'s own keys; never another own provider\'s pick', (await rec.suggestionFor(held({ runcrate: [{ paid: false }], openrouter: [{ paid: false }] }), null, { follow: 'runcrate' }))?.id === 'auto' && (await rec.suggestionFor(held({ runcrate: [{ paid: false }] }), null, { follow: 'runcrate' })) === null);
   // That the deployment's choices go through an own key before a shared one is pinned above ("its own key comes before a deployment-wide one").
-  check('CoArena is never picked: a CoArena key followed gives the deployment\'s choice, or nothing', (await rec.suggestionFor(held({ coarena: [{ paid: true }], openrouter: [{ paid: false }] }), null, { follow: 'coarena' }))?.id === 'auto' && (await rec.suggestionFor(held({ coarena: [{ paid: true }] }), null, { follow: 'coarena' })) === null);
+  // A CoArena key is never followed (fix round 3, item 1): the suggestion is as if no key had just been kept.
+  {
+    const withOpenRouter = held({ coarena: [{ paid: true }], openrouter: [{ paid: false }] });
+    const followedCoArena = await rec.suggestionFor(withOpenRouter, null, { follow: 'coarena' });
+    check('CoArena is never picked nor followed: a CoArena key kept gives what the other keys give, or nothing', followedCoArena?.id === (await rec.suggestionFor(withOpenRouter))?.id && !String(followedCoArena?.id).startsWith('coarena/') && (await rec.suggestionFor(held({ coarena: [{ paid: true }] }), null, { follow: 'coarena' })) === null, JSON.stringify(followedCoArena));
+  }
+  // Fix round 3, item 1: what may be followed is said once (recommend.js `followable`): a provider of one of the
+  // account's own keys, never one used only when picked. The intake, the "Use" route and suggestionFor all ask it.
+  {
+    const appServer = fs.readFileSync(new URL('../server/app.js', import.meta.url), 'utf8');
+    const recSource = fs.readFileSync(new URL('../server/recommend.js', import.meta.url), 'utf8');
+    const own = { openrouter: { configured: true, own: true, keys: [{ paid: false }] }, coarena: { configured: true, own: true, keys: [{ paid: true }] }, orcarouter: { configured: true, own: false, shared: true, keys: [] } };
+    check(
+      'what may be followed is one rule: an own key\'s provider, never CoArena, never a shared key\'s, never a name that is no provider',
+      rec.followable('openrouter', own) && !rec.followable('coarena', own) && !rec.followable('orcarouter', own) && !rec.followable('constructor', own) && !rec.followable({ id: 'openrouter' }, own) && !rec.followable(null, own),
+    );
+    check(
+      '  asked by every caller that sets it: the intake, the "Use" route, and suggestionFor itself, which ignores any other',
+      /const followed = saved\.kind === 'provider' && followable\(saved\.id, providers\) \? saved\.id : null;/.test(appServer) &&
+        /if \(follow !== null && !followable\(follow, status\)\)/.test(appServer) &&
+        /const follow = followable\(options\.follow, status\) \? options\.follow : null;/.test(recSource) &&
+        (appServer.match(/\{ follow(: [a-z]+)? \}/g) || []).length === 2 &&
+        JSON.stringify(await rec.suggestionFor(own, null, { follow: 'coarena' })) === JSON.stringify(await rec.suggestionFor(own)),
+    );
+  }
   // Fix round 2, item 3 (the controller's ruling, from fix-1 §A.2): one provider is followed, the key just kept or else the
   // first own key's in route order. With no pick there, the deployment's choices: no other own provider's pick before them.
   {
@@ -3002,7 +3026,7 @@ section('the administrators\' pick for each provider: what the guide picks and w
   await setApiKey('u-picks', 'google', `AIza${'P'.repeat(35)}`);
   check('an account that never chose runs the same pick: a Google key alone, Google\'s free pick', (await getPrefs('u-picks')).defaultModel === PICK.google.free, (await getPrefs('u-picks')).defaultModel);
   const appSource = fs.readFileSync(new URL('../server/app.js', import.meta.url), 'utf8');
-  check('  and a key kept is followed: the intake answers with the pick for that key\'s provider, and whether it is not what the account would run', /const followed = saved\.kind === 'provider' \? saved\.id : null;/.test(appSource) && /suggestionFor\(providers, null, \{ follow: followed \}\)/.test(appSource) && /differs: !!followed && suggestion\.id !== plain\?\.id/.test(appSource));
+  check('  and a key kept is followed: the intake answers with the pick for that key\'s provider, and whether it is not what the account would run', /const followed = saved\.kind === 'provider' && followable\(saved\.id, providers\) \? saved\.id : null;/.test(appSource) && /suggestionFor\(providers, null, \{ follow: followed \}\)/.test(appSource) && /differs: !!followed && suggestion\.id !== plain\?\.id/.test(appSource));
   check('the route is the administrators\': it checks the "models" permission, and says why it refuses', /admin\.put\(\s*'\/recommended\/providers\/:provider',\s*requirePermission\('models'\),/.test(appSource) && /await setProviderPick\(String\(req\.params\.provider\), \{ free: req\.body\?\.free \?\? null, paid: req\.body\?\.paid \?\? null \}\)/.test(appSource));
   // Fix round 2, item 6: the README says what the code does, for the picks and for the guide that uses them.
   {

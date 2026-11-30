@@ -40,7 +40,7 @@ import { workerStatus, usesInProcessTools, handleIndexPayload } from './localToo
 import { publish, subscribe, poll, forget as forgetScreen } from './screenHub.js';
 import { keyProviderMeta, CATALOG } from './providers/catalog.js';
 import { intakeKey } from './keyIntake.js';
-import { getRecommended, setRecommended, setProviderPick, PICK_PROVIDERS, NO_CREDIT_SIGNAL, suggestable, suggestionFor, recommendedWithLabels } from './recommend.js';
+import { getRecommended, setRecommended, setProviderPick, PICK_PROVIDERS, NO_CREDIT_SIGNAL, followable, suggestable, suggestionFor, recommendedWithLabels } from './recommend.js';
 import { suggestionNotice, markSuggestionSeen, recommendedVersion } from './suggestionNotice.js';
 import { isOwner, permissionsOf, cleanPermissions, mayActOn, requirePermission, requireOwner, can } from './adminRoles.js';
 import {
@@ -1391,7 +1391,8 @@ export function createApp() {
         const stored = (await getStore().getUserSetting(req.user.id, 'prefs')) || {};
         // The pick for the key just kept (owner, 2026-11-30), and the one the account runs without it:
         // when they differ, the account is not on the pick until it is taken (the guide's Continue).
-        const followed = saved.kind === 'provider' ? saved.id : null;
+        // Never a provider used only when picked (CoArena): its card's "Use" could not follow it (fix round 3).
+        const followed = saved.kind === 'provider' && followable(saved.id, providers) ? saved.id : null;
         const [suggestion, plain] = await Promise.all([suggestionFor(providers, null, { follow: followed }).catch(() => null), suggestionFor(providers).catch(() => null)]);
         res.status(201).json({
           providers,
@@ -1420,8 +1421,8 @@ export function createApp() {
     wrap(async (req, res) => {
       const status = await providerStatus(req.user.id);
       const follow = req.body?.follow ?? null;
-      if (follow !== null && !(typeof follow === 'string' && Object.hasOwn(status, follow) && status[follow]?.own === true && !providerEntry(follow)?.onlyWhenPicked)) {
-        return res.status(400).json({ error: translateMessage('A suggestion follows a provider this account holds a key of its own for.', languageOf(req)) });
+      if (follow !== null && !followable(follow, status)) {
+        return res.status(400).json({ error: translateMessage('A suggestion follows only a provider this account holds a key of its own for, and never one whose models are used only when a person picks them.', languageOf(req)) });
       }
       const suggestion = await suggestionFor(status, null, { follow });
       if (!suggestion) return res.status(404).json({ error: translateMessage('There is no model to suggest for the keys on this account yet.', languageOf(req)) });

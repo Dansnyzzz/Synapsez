@@ -264,6 +264,18 @@ export async function pickRoute(id, kind, status, paying, { showing = false } = 
   return null;
 }
 
+/**
+ * Whether a suggestion may follow this provider: one of the account's own keys is its, and it is not a
+ * provider used only when a person picks it (registry.js `onlyWhenPicked`: CoArena). The one rule every
+ * caller that sets `follow` asks (fix round 3): the key intake, the "Use" route, and suggestionFor.
+ *
+ * @param {unknown} provider
+ * @param {Record<string, any>} status  providerStatus(userId)
+ */
+export function followable(provider, status) {
+  return typeof provider === 'string' && Object.hasOwn(status || {}, provider) && status[provider]?.own === true && !providerEntry(provider)?.onlyWhenPicked;
+}
+
 // One provider's pick for this account, of one kind, or null: set, its own, runnable on the account's
 // own key (a paid one only where that key says it has credit), and still the kind it was picked as.
 async function providerPick(provider, kind, status, paying, rec) {
@@ -297,7 +309,8 @@ const ownOrder = (status, kind) => [...new Set([...routerOrder(kind), ...PICK_PR
  * @returns {Promise<{ id: string, kind: 'free' | 'paid', label: string, funded: boolean } | null>}
  */
 export async function suggestionFor(status, recommended = null, options = {}) {
-  const follow = options.follow || null;
+  // Only a provider that may be followed is: any other is as if none was given.
+  const follow = followable(options.follow, status) ? options.follow : null;
   const rec = { freeSecond: null, byProvider: {}, ...(recommended || (await getRecommended())) };
   const paying = paidProviders(status);
   const funded = paying.size > 0;

@@ -1652,6 +1652,13 @@ section('"Use" applies the suggestion its card shows: the one that follows the k
   check('  CoArena is refused even when the account holds its key', (await refusedWith('coarena')) === '', await refusedWith('coarena'));
   check('  and so is anything that is not a provider\'s name: an object, a number, a name on the prototype', (await refusedWith({ id: 'google' })) === '' && (await refusedWith(7)) === '' && (await refusedWith('constructor')) === '' && (await refusedWith('__proto__')) === '');
   check('  where nothing was changed by a refusal', (await dana.call('GET', '/api/bootstrap')).json?.prefs?.defaultModel === 'auto');
+  // Fix round 3, item 1: a key of a provider used only when picked (CoArena) is never followed, so the card that
+  // shows the suggestion after it sends no provider, and its "Use" applies the model it named.
+  await dana.call('POST', '/api/providers/suggestion/use', { follow: 'google' });
+  const coKept = await dana.call('POST', '/api/providers/intake', { provider: 'coarena', apiKey: `coa_${'Ec5T9u'.repeat(5)}Ec` });
+  const coShown = coKept.json?.suggestion;
+  const coUsed = await dana.call('POST', '/api/providers/suggestion/use', { follow: coShown?.follow ?? null });
+  check('a CoArena key kept is not followed: the suggestion names no provider, and "Use" applies the model it named', coKept.status === 201 && coShown?.follow === null && coShown?.id === 'auto' && coUsed.status === 200 && coUsed.json?.prefs?.defaultModel === coShown.id, `${coKept.status} ${JSON.stringify(coShown)} ${coUsed.status} ${JSON.stringify(coUsed.json?.error || coUsed.json?.prefs?.defaultModel)}`);
   await rec.setProviderPick('openrouter', { free: null });
   await rec.setProviderPick('google', { free: null });
   if (hadChecks === undefined) delete process.env.KEY_CHECKS;
