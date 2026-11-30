@@ -1303,10 +1303,22 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   const onBox = await kpage.evaluate(() => document.activeElement?.matches('.keycard [data-key-box]'));
   check('by keyboard: the key page, then its steps, then the box', onSteps && onBox, `${onSteps} ${onBox}`);
   // A stand-in key of the right shape: the suite's key checks are off (KEY_CHECKS=off), so nothing is asked of OpenRouter.
-  await kpage.keyboard.type(`sk-or-v1-${'k'.repeat(48)}`);
+  // Pasted into the focused box, as Ctrl+V does (fix round 1, item 5), with the label a provider's page puts beside it: the
+  // paste path, the split into parts, and the label left out. A key typed and checked on Enter goes through the same boxes
+  // in the guide's own steps above.
   const beforeCheck = await cardSeen();
-  await kpage.keyboard.press('Enter');
+  const pasted = await kpage.evaluate((value) => {
+    const box = /** @type {HTMLInputElement} */ (document.activeElement);
+    const data = new DataTransfer();
+    data.setData('text/plain', value);
+    const event = new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true });
+    box.dispatchEvent(event);
+    return { taken: event.defaultPrevented, box: box.matches('.keycard [data-key-box]') };
+  }, `Key: sk-or-v1-${'k'.repeat(48)}`);
   await kpage.waitForSelector('.keycard .onbk__row.is-ok', { timeout: 15_000 }).catch(() => {});
+  const lockedValue = await kpage.evaluate(() => /** @type {HTMLInputElement | null} */ (document.querySelector('.keycard [data-key-done]'))?.value || '');
+  const pasteNote = await kpage.evaluate(() => document.querySelector('.keycard .onbk__row.is-ok .onbk__note')?.textContent || '');
+  check('a key pasted with its label beside it: the paste is taken, the label left out, the key kept, its box locked to its last four', pasted.taken && pasted.box && lockedValue === '…kkkk' && !pasteNote.includes(WORDS.en['onb.keys.onlyFirst']), JSON.stringify([pasted, lockedValue, pasteNote]));
   const kept = await cardSeen();
   check('Continue is the quiet button until the key checks out; then it is the one to press, and nothing ran on its own', !!beforeCheck && !beforeCheck.go.primary && !!kept && kept.go.primary && !kept.get.primary && asked.length === 1, JSON.stringify([beforeCheck?.go, kept?.go, kept?.get?.primary, asked.length]));
   check('  the key is kept for the account, under OpenRouter', (await store.getUserSetting('u-keycard', 'providerKeys'))?.openrouter?.length === 1);
