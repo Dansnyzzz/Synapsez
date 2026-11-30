@@ -1244,7 +1244,7 @@ section('a model that cannot run, in the chat: the key card, and the line above 
     seen.add === fill(names[lang][lang === 'en' ? 'needKey.addAn' : 'needKey.add'], { provider: 'OpenRouter' }) &&
     seen.get?.href === 'https://openrouter.ai/settings/keys' && seen.get.target === '_blank' && seen.get.rel === 'noopener' && seen.get.text === fill(names[lang][lang === 'en' ? 'needKey.getAn' : 'needKey.get'], { provider: 'OpenRouter' }) &&
     seen.steps?.href === `/docs/keys/openrouter.html${lang === 'en' ? '#en' : ''}` && seen.steps.target === '_blank' && seen.steps.rel === 'noopener' && seen.steps.text === names[lang]['needKey.steps'] &&
-    seen.label === names[lang]['needKey.paste'] &&
+    seen.label === fill(names[lang]['needKey.paste'], { n: 1 }) &&
     seen.go?.text === names[lang]['chat.continue'] && !seen.go.primary && seen.get.primary;
 
   // 1. An account that never chose a model and holds no key: the card, where the reply would have been.
@@ -1302,6 +1302,9 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   const kept = await cardSeen();
   check('Continue is the quiet button until the key checks out; then it is the one to press, and nothing ran on its own', !!beforeCheck && !beforeCheck.go.primary && !!kept && kept.go.primary && !kept.get.primary && asked.length === 1, JSON.stringify([beforeCheck?.go, kept?.go, kept?.get?.primary, asked.length]));
   check('  the key is kept for the account, under OpenRouter', (await store.getUserSetting('u-keycard', 'providerKeys'))?.openrouter?.length === 1);
+  // Fix round 1, item 9: the kept box and the new blank one have names of their own, numbered as the guide numbers its boxes.
+  const labels = await kpage.evaluate(() => [...document.querySelectorAll('.keycard label')].map((l) => l.textContent));
+  check('  each box has its own name: the kept one and the new blank one', labels.length === 2 && labels[0] !== labels[1] && JSON.stringify(labels) === JSON.stringify([fill(WORDS.en['needKey.paste'], { n: 1 }), fill(WORDS.en['needKey.paste'], { n: 2 })]), JSON.stringify(labels));
   await kpage.keyboard.press('Tab');
   const onContinue = await kpage.evaluate(() => document.activeElement?.hasAttribute('data-keycard-continue'));
   await kpage.keyboard.press('Enter');

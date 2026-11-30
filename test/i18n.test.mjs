@@ -253,8 +253,8 @@ section('a model that cannot run: the notice and the key card, in both languages
   const off = ['vi', 'en'].flatMap((lang) => REASONS.filter((r) => DICT[lang][`fallback.${r}`] !== NOTICE[lang][r] || DICT[lang][`needKey.title.${r}`] !== TITLE[lang][r]).map((r) => `${lang}:${r}`));
   check('every reason has its notice and its card title, word for word, in both languages', off.length === 0, off.join(', '));
   const lines = {
-    vi: { 'fallback.use': 'Dùng {model} từ giờ', 'needKey.add': 'Để trả lời tiếp, thêm key {provider} (miễn phí, khoảng 1 phút).', 'needKey.get': 'Lấy key {provider} ↗', 'needKey.steps': 'Xem từng bước', 'needKey.paste': 'Dán key vào đây', 'chat.continue': 'Tiếp tục' },
-    en: { 'fallback.use': 'Use {model} from now on', 'needKey.add': 'To carry on, add a {provider} key (free, about a minute).', 'needKey.addAn': 'To carry on, add an {provider} key (free, about a minute).', 'needKey.get': 'Get a {provider} key ↗', 'needKey.getAn': 'Get an {provider} key ↗', 'needKey.steps': 'Step by step', 'needKey.paste': 'Paste the key here', 'chat.continue': 'Continue' },
+    vi: { 'fallback.use': 'Dùng {model} từ giờ', 'needKey.add': 'Để trả lời tiếp, thêm key {provider} (miễn phí, khoảng 1 phút).', 'needKey.get': 'Lấy key {provider} ↗', 'needKey.steps': 'Xem từng bước', 'needKey.paste': 'Dán key {n} vào đây', 'chat.continue': 'Tiếp tục' },
+    en: { 'fallback.use': 'Use {model} from now on', 'needKey.add': 'To carry on, add a {provider} key (free, about a minute).', 'needKey.addAn': 'To carry on, add an {provider} key (free, about a minute).', 'needKey.get': 'Get a {provider} key ↗', 'needKey.getAn': 'Get an {provider} key ↗', 'needKey.steps': 'Step by step', 'needKey.paste': 'Paste key {n} here', 'chat.continue': 'Continue' },
   };
   const wrong = ['vi', 'en'].flatMap((lang) => Object.entries(lines[lang]).filter(([key, text]) => DICT[lang][key] !== text).map(([key]) => `${lang}:${key}`));
   check('  the button, the line, the links, the box and Continue, in the owner\'s words ("a"/"an" before the name in English)', wrong.length === 0, wrong.join(', '));

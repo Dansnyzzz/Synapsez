@@ -56,7 +56,8 @@ export function keyCard({ reason, provider, active, addKey, onContinue }) {
     addKey,
     prefix: id,
     describedBy: `${id}-add`,
-    label: () => t('needKey.paste'),
+    // Numbered as the guide numbers its boxes, so the kept one and the new blank one have names of their own.
+    label: (n) => t('needKey.paste', { n }),
     announce: (text) => {
       live.textContent = '';
       setTimeout(() => {

@@ -1003,7 +1003,7 @@ export const vi = {
   'needKey.get': 'Lấy key {provider} ↗',
   'needKey.getAn': 'Lấy key {provider} ↗',
   'needKey.steps': 'Xem từng bước',
-  'needKey.paste': 'Dán key vào đây',
+  'needKey.paste': 'Dán key {n} vào đây',
   'rail.used': 'Đã dùng trong phiên này',
   'rail.uploads': 'Tệp đã tải lên',
   'rail.uploadsOpen': 'Tệp đã tải lên: {names}',

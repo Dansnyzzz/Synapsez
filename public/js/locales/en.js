@@ -536,7 +536,7 @@ export const en = {
   'needKey.get': 'Get a {provider} key ↗',
   'needKey.getAn': 'Get an {provider} key ↗',
   'needKey.steps': 'Step by step',
-  'needKey.paste': 'Paste the key here',
+  'needKey.paste': 'Paste key {n} here',
   'rail.used': 'Used in this session',
   'rail.uploads': 'Uploads',
   'rail.uploadsOpen': 'Uploaded files: {names}',
