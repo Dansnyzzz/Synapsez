@@ -1446,9 +1446,10 @@ spent does not stop it. The administrators see the deployment's OpenRouter balan
 
 ### The models suggested to everyone
 
-An administrator picks two in Settings → People → *Recommended models* (`server/recommend.js`), each saved the moment it is picked (there is no Save button; a pick made while another is saving waits for it, and a refused one returns to its old value with the reason under it): the best
-free one — Auto, OpenRouter's free router, by default and counted as free — and the best paid one; the
-server refuses a paid model as the free suggestion and the other way round. An account whose key pays
+An administrator picks three in Settings → People → *Recommended models* (`server/recommend.js`), each saved the moment it is picked (there is no Save button; a pick made while another is saving waits for it, and a refused one returns to its old value with the reason under it): the best
+free one (Auto, OpenRouter's free router, by default, and counted as free), a second free one for an account
+that cannot run the first, and the best paid one; the server refuses a paid model as a free suggestion and the
+other way round. Beside these three, each provider has picks of its own (below). An account whose key pays
 through the paid model's provider is suggested the paid one; everyone else the free one, and only what
 the account's keys can run. An account that never chose a model uses the suggestion at once (`getPrefs`);
 one that did sees it above the provider cards with **Use this model**. The model picker marks both and
@@ -1459,12 +1460,14 @@ Runcrate each get a free pick and, except Google, whose keys never say whether t
 pick, each chosen from that provider's own models (`PUT /api/admin/recommended/providers/:provider`, for
 administrators with the "models" permission; kept in the same `recommended_models` setting). The server refuses
 another provider's model, a paid model as the free pick and the other way round, and CoArena: CoArena is never one.
-Someone whose key is that provider's (the key just kept, else the first of their own keys in route order) gets its
-paid pick where the key says it has credit, else its free pick; a provider with no pick is served by the
+Someone whose key is that provider's (the key just kept; else, in route order, the first of their own keys that says it
+has credit; else the first of their own keys) gets its paid pick where the key says it has credit, else its free pick; a provider with no pick is served by the
 deployment's choices above, through the account's own keys first. That one rule gives the guide's step 2, the
 suggestion above the provider cards with what its **Use this model** applies, and the model of an account that never
-chose one. Saving a provider's pick does not announce a change to everyone: the notice shows the deployment's
-choices, which it leaves as they were.
+chose one. **Use this model** sends the model it names, and applies it only if it is still the suggestion: when a pick
+or a key's credit changed after the card was drawn, nothing is switched, the answer (409) says so and carries the
+suggestion now, and the card is drawn again with it. Saving a provider's pick does not announce a change to
+everyone: the notice shows the deployment's choices, which it leaves as they were.
 
 The key itself never comes back out. What the screen shows is a position, the last four characters
 and a date, which is enough to tell one key from another and not enough to use one.

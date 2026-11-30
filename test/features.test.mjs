@@ -3051,7 +3051,10 @@ section('the administrators\' pick for each provider: what the guide picks and w
       route: readme.includes('`PUT /api/admin/recommended/providers/:provider`'),
       providers: /OpenRouter, OrcaRouter, Google Gemini and Runcrate each get a free pick/.test(readme) && /Google, whose keys never say whether they have credit/.test(readme),
       never: /CoArena is never one/.test(readme),
-      followed: /the key just kept, else the first of their own keys in route order/.test(readme),
+      // Fix round 3, items 2 and 4: which key is followed with credit, and how many the deployment's own choices are.
+      followed: /the key just kept; else, in route order, the first of their own keys that says it has credit; else the first of their own keys/.test(readme) && !/the key just kept, else the first of their own keys in route order/.test(readme),
+      three: /An administrator picks three in Settings → People → \*Recommended models\*/.test(readme) && /the best free one[^.]*, a second free one[^.]*, and the best paid one/.test(readme) && !/An administrator picks two/.test(readme),
+      useChecks: /\*\*Use this model\*\* sends the model it names, and applies it only if it is still the suggestion/.test(readme),
       notice: /Saving a provider's pick does not announce a change to everyone/.test(readme),
       guideOpens: /opens on that pick only for an account that has not chosen a model/.test(readme),
       tabs: /The tabs past step 2 stay shut until step 2 has been passed with Continue once/.test(readme) && /`prefs\.guidePassed`/.test(readme),
