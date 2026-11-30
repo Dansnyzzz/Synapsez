@@ -115,7 +115,15 @@ section('the guide: a key, step by step, first');
     skip: !document.getElementById('onb-skip').hidden,
     next: document.getElementById('onb-next').className,
     get: document.querySelector('[data-key-get]')?.className,
+    shut: [...document.querySelectorAll('#onb-steps [data-step]')].filter((b) => /** @type {HTMLButtonElement} */ (b).disabled).map((b) => /** @type {HTMLElement} */ (b).dataset.step),
   }));
+  // The controller's ruling (fix round 1): nobody reaches Skip by the tabs without passing step 2.
+  check('the tabs past step 2 are shut until step 2 is passed with Continue', seen.shut.join() === '3,4,5,6,7', seen.shut.join());
+  await page.locator('#onb-steps [data-step="3"]').click({ force: true }).catch(() => {});
+  await page.waitForTimeout(200);
+  check('  pressing one does nothing: still step 1, and no Skip', await page.evaluate(() => document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step === '1' && document.getElementById('onb-skip').hidden));
+  await page.locator('#onb-steps [data-step="1"]').click();
+  await page.waitForTimeout(150);
   // Google, and every provider in the table (provider-facts.js): the next one is offered without an edit here.
   const { PROVIDER_FACTS } = await import('../public/js/provider-facts.js');
   check('it offers every provider, Google and the table\'s', seen.cards.slice().sort().join() === ['google', ...PROVIDER_FACTS.map((fact) => fact.id)].sort().join(), seen.cards.join());
@@ -581,8 +589,31 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
   } else {
     check('  (one model offered: nothing else to press)', false, JSON.stringify(seen.models));
   }
+  await page.evaluate(() => document.getElementById('onboarding').close());
+
+  // B1 (review): the account now holds a model it chose (the one pressed above). Opened again, step 2 opens on that
+  // one, the suggestion one press away, and Continue twice writes nothing: a choice is never second-guessed.
+  saves.length = 0;
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+  await page.waitForSelector('#onboarding[open]');
+  await page.click('#onb-next');
+  await page.waitForSelector('.onb__model');
+  const mine = await page.evaluate(() => ({ on: document.querySelector('.onb__model[aria-pressed="true"]')?.getAttribute('data-use-model'), tagged: document.querySelector('.onb__model .onb__tag')?.closest('.onb__model')?.getAttribute('data-use-model') }));
+  await page.click('#onb-next');
+  await page.waitForTimeout(600);
+  check('an account that chose a model itself: step 2 opens on it, the suggestion tagged beside it, and Continue twice writes nothing', mine.on === 'openrouter/vendor/second:free' && mine.tagged === 'auto' && saves.length === 0, JSON.stringify([mine, saves]));
   page.off('request', listen);
   await page.evaluate(() => document.getElementById('onboarding').close());
+  // No model chosen again, for what follows.
+  {
+    const stored = (await store.getUserSetting('u-usage', 'prefs')) || {};
+    delete stored.defaultModel;
+    await store.setUserSetting('u-usage', 'prefs', stored);
+  }
 
   // The key's provider says it has paid for credit: the administrators' paid model is the pick, with its price,
   // saying it spends that credit, and the free models' limits are left out of the facts.
@@ -607,6 +638,83 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
   check('  and its facts leave out the free models\' limits', paidSeen.facts.length >= 1 && !paidSeen.facts.some((f) => /requests a minute/.test(f)), JSON.stringify(paidSeen.facts));
   await shot('guide-models-paid');
   await page.evaluate(() => document.getElementById('onboarding').close());
+
+  // B2, B3 (review): a Runcrate key with credit, beside a key the deployment shares for OpenRouter. The deployment's
+  // first free choice is on OrcaRouter, which this account cannot reach, so the second is the pick.
+  await setApiKey('u-usage', 'openrouter', '');
+  await setApiKey('u-usage', 'runcrate', 'rc_live_' + 'r'.repeat(40), { paid: true });
+  const hadShared = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'sk-or-v1-' + 's'.repeat(64);
+  await store.upsertModels([{ id: 'orcarouter/lab/elsewhere-free', provider: 'orcarouter', model: 'lab/elsewhere-free', family: 'other', label: 'Elsewhere Free', context: 100_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: new Date().toISOString() }]);
+  await rec.setRecommended({ free: 'orcarouter/lab/elsewhere-free', freeSecond: 'auto', paid: 'openrouter/vendor/best-paid' });
+  {
+    const stored = (await store.getUserSetting('u-usage', 'prefs')) || {};
+    delete stored.defaultModel;
+    await store.setUserSetting('u-usage', 'prefs', stored);
+  }
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+  await page.waitForSelector('#onboarding[open]');
+  await page.click('#onb-next');
+  await page.waitForSelector('.onb__model');
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.onb__model')].map((row) => ({ id: row.getAttribute('data-use-model'), role: row.querySelector('.onb__model-role')?.textContent, tag: !!row.querySelector('.onb__tag') })));
+  check('credit on a Runcrate key offers no paid model of OpenRouter\'s, whose key here is the deployment\'s', !rows.some((r) => r.id === 'openrouter/vendor/best-paid') && !rows.some((r) => /paid/i.test(r.role || '')), JSON.stringify(rows));
+  check('  the pick is the main model even when it was the administrators\' second choice, and what the account cannot run is not listed', rows[0]?.id === 'auto' && rows[0].tag && /Main model/.test(rows[0].role || '') && !rows.some((r) => r.id === 'orcarouter/lab/elsewhere-free'), JSON.stringify(rows));
+  await page.evaluate(() => document.getElementById('onboarding').close());
+  if (hadShared === undefined) delete process.env.OPENROUTER_API_KEY;
+  else process.env.OPENROUTER_API_KEY = hadShared;
+  await setApiKey('u-usage', 'runcrate', '');
+  await rec.setRecommended({ free: 'auto', freeSecond: 'openrouter/vendor/second:free', paid: 'openrouter/vendor/best-paid' });
+
+  // The CoArena list, with real rows (review, E): a CoArena key kept on step 1, and nothing else to run. Step 2 lists
+  // its free models with what CoArena keeps; none is picked by itself; one pressed, and Continue keeps it.
+  await store.upsertModels([
+    { id: 'coarena/lab/co-one', provider: 'coarena', model: 'lab/co-one', family: 'other', label: 'Co One', context: 100_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: new Date().toISOString() },
+    { id: 'coarena/lab/co-two', provider: 'coarena', model: 'lab/co-two', family: 'other', label: 'Co Two', context: 100_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: new Date().toISOString() },
+  ]);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+  await page.waitForSelector('#onboarding[open]');
+  await page.click('.onbk__card[data-key-provider="coarena"]');
+  await page.fill('[data-key-box]', 'coa_' + 'Kq3W7xZ2mN'.repeat(3) + 'Kq');
+  await page.press('[data-key-box]', 'Enter');
+  await page.waitForFunction(() => document.querySelectorAll('[data-key-done]').length === 1, null, { timeout: 8000 }).catch(() => {});
+  saves.length = 0;
+  page.on('request', listen);
+  await page.click('#onb-next');
+  await page.waitForSelector('.onb__own [data-model]', { timeout: 8000 }).catch(() => {});
+  const listed = await page.evaluate(() => ({
+    cards: [...document.querySelectorAll('.onb__own [data-model]')].map((card) => ({ id: card.getAttribute('data-model'), pressed: card.getAttribute('aria-pressed'), note: card.querySelector('.model-card__note')?.textContent || '' })),
+    lede: document.querySelector('.onb__own-lede')?.textContent || '',
+  }));
+  check('a CoArena key kept: step 2 lists its free models, each with what CoArena keeps, under a line saying it is never picked for you', listed.cards.length >= 2 && listed.cards.every((c) => /keeps what it is sent/.test(c.note)) && /never picks CoArena/.test(listed.lede), JSON.stringify(listed));
+  check('  none of them is picked by itself', listed.cards.every((c) => c.pressed === 'false') && saves.length === 0, JSON.stringify([listed.cards, saves]));
+  if (listed.cards.length) {
+    await page.click(`.onb__own [data-model="${listed.cards[1].id}"]`);
+    await page.waitForTimeout(250);
+    await page.click('#onb-next');
+    await page.waitForFunction(() => document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step === '3', null, { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    check('  one pressed, and Continue keeps it', saves.join() === listed.cards[1].id, saves.join());
+  }
+  page.off('request', listen);
+  await page.evaluate(() => document.getElementById('onboarding').close());
+  await setApiKey('u-usage', 'coarena', '');
+  {
+    const stored = (await store.getUserSetting('u-usage', 'prefs')) || {};
+    delete stored.defaultModel;
+    await store.setUserSetting('u-usage', 'prefs', stored);
+  }
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
   // Back as it was: no key, and no model chosen, which the sections after this one start from.
   const stored = (await store.getUserSetting('u-usage', 'prefs')) || {};
   delete stored.defaultModel;
@@ -624,15 +732,21 @@ section('the guide: no Skip and no Escape before the key and the model; Continue
   await page.evaluate(() => document.getElementById('open-onboarding')?.click());
   await page.waitForSelector('#onboarding[open]');
   const at = () => page.evaluate(() => ({ open: /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).open, step: document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step, skip: !document.getElementById('onb-skip').hidden }));
+  // Twice in a row: the second Escape fires a cancel a dialog cannot refuse, unless the key itself is stopped.
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(250);
   const one = await at();
   await page.click('#onb-next');
   await page.waitForTimeout(400);
   await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await page.waitForTimeout(250);
   const two = await at();
-  check('Escape on steps 1 and 2 leaves the guide open, with no Skip on either; Continue moves on from 1 with or without a key', one.open && one.step === '1' && !one.skip && two.open && two.step === '2' && !two.skip, JSON.stringify([one, two]));
+  check('Escape, twice in a row, on steps 1 and 2 leaves the guide open, with no Skip on either; Continue moves on from 1 with or without a key', one.open && one.step === '1' && !one.skip && two.open && two.step === '2' && !two.skip, JSON.stringify([one, two]));
+  // B4: no key of its own and none shared: nothing is picked, so "add a key first", and no model claimed in use.
+  const empty = await page.evaluate(() => ({ tip: !!document.querySelector('#onb-body .onb__tip [data-to-keys]'), models: document.querySelectorAll('#onb-body .onb__model').length, facts: document.querySelectorAll('#onb-body .onb__facts li').length }));
+  check('  with no key and none shared, step 2 says to add a key first, and lists no model as picked or in use', empty.tip && empty.models === 0 && empty.facts === 0, JSON.stringify(empty));
   await page.click('#onb-next');
   await page.waitForTimeout(400);
   const three = await at();
@@ -644,6 +758,16 @@ section('the guide: no Skip and no Escape before the key and the model; Continue
 
 section('the guide, from the account menu: "Quick start", and focus back on the account when it closes');
 {
+  // C: step 2 was passed with Continue in an earlier opening, and on this account: after a reload, every tab is open.
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip');
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+  await page.waitForSelector('#onboarding[open]');
+  const open = await page.evaluate(() => [...document.querySelectorAll('#onb-steps [data-step]')].filter((b) => /** @type {HTMLButtonElement} */ (b).disabled).length);
+  check('step 2 passed once, in an earlier opening: the tabs are open from then on, on this account', open === 0, String(open));
+  await page.evaluate(() => document.getElementById('onboarding').close());
   await page.click('#account-button');
   await page.waitForSelector('.plusmenu--account [data-row="quickstart"]');
   const label = await page.textContent('.plusmenu--account [data-row="quickstart"]');
