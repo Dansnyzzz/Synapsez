@@ -66,7 +66,7 @@ export function providerOrder(recommended) {
   return [first, ...ORDER.filter((id) => id !== first)];
 }
 
-/** The docs' page of every provider, each with its steps, in the interface's language. */
+// The docs' page of every provider, each with its steps, in the interface's language.
 const OTHERS = () => `/docs/keys/index.html${currentLanguage() === 'en' ? '#en' : ''}`;
 
 /**

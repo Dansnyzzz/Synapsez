@@ -4845,12 +4845,6 @@ details.block > summary > .mark--pending { margin: 0 3.5px; }
   font-weight: 600;
 }
 .onb__body p { margin: 0 0 10px; line-height: 1.55; }
-.onb__list {
-  margin: 0 0 12px;
-  padding-left: 18px;
-  line-height: 1.55;
-}
-.onb__list li { margin-bottom: 7px; }
 /* The sentences that state a limit or a trade-off. Marked, because the honest
    caveat is the one people skim past, and it is the one that saves them an afternoon. */
 .onb__tip {

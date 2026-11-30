@@ -2204,7 +2204,8 @@ section('the guide says only what is true: the key first, then the model picked 
     check('  getting the key is the thing to press until the account holds one; then Continue is, and nothing moves on by itself', /const kept = Object\.values\(status\)\.some\(\(p\) => p\?\.own\);/.test(keysSource) && /<a class="btn \$\{kept \? 'btn--ghost' : 'btn--primary'\}"/.test(keysSource) && /const main = n !== 2 \|\| ownKey\(\);\s*next\.classList\.toggle\('btn--primary', main\);\s*next\.classList\.toggle\('btn--ghost', !main\);/.test(guideSource) && !/go\(step \+ 1\)|forward\(\)/.test(/onSaved: \(saved\) => \{[\s\S]*?\n {4}\},/.exec(guideSource)?.[0] || 'forward()'));
     check(
       '  with no key, it says what happens, from the boot data: free models on the key the deployment shares, or nothing answers',
-      /const state = ownKey\(\) \? \['is-done', 'onb\.2\.done'\] : sharedKey\(\) \? \['is-todo', 'onb\.2\.noKeyShared'\] : \['is-todo', 'onb\.2\.noKeyNone'\];/.test(guideSource) &&
+      // Review D6 (fix round 1): the shared line only where a suggestion exists, as a shared Anthropic or OpenAI key has no free models.
+      /const state = ownKey\(\) \? \['is-done', 'onb\.2\.done'\] : sharedKey\(\) && suggestion\(\)\?\.id \? \['is-todo', 'onb\.2\.noKeyShared'\] : \['is-todo', 'onb\.2\.noKeyNone'\];/.test(guideSource) &&
         /const sharedKey = \(\) => Object\.values\(status\(\)\)\.some\(\(p\) => p\?\.shared\);/.test(guideSource) &&
         /shared: list\.length === 0 && shared,/.test(settingsSource) && /if \(shared && !freeModel && provider !== 'google' && freeTierOnly\(\)\) \{/.test(shared) &&
         !rec.runnable('auto', {}) && /\{where\}/.test(en['onb.2.noKeyNone']) && /\{where\}/.test(vi['onb.2.noKeyNone']),
@@ -2249,6 +2250,20 @@ section('the guide says only what is true: the key first, then the model picked 
   // Skipping (owner, 2026-11-30): never past the key and the model; Continue needs no key.
   check('no Skip and no Escape on steps 1 and 2; both from step 3 on', /skip\.hidden = step <= FIRST;/.test(guideSource) && /skip\.addEventListener\('click', \(\) => \{\s*if \(step > FIRST\) finish\(\);\s*\}\);/.test(guideSource) && /dialog\.addEventListener\('cancel', \(event\) => \{\s*event\.preventDefault\(\);\s*if \(step > FIRST\) finish\(\);/.test(guideSource) && /id="onb-skip" type="button" data-i18n="onb\.skip" hidden>/.test(read('../public/index.html')));
   check('  Continue and Back work on every step, and Continue asks for no key', !/ownKey|sharedKey|hasKey/.test(/async function forward\(\) \{[\s\S]*?\n {2}\}/.exec(guideSource)?.[0] || 'ownKey') && /back\.addEventListener\('click', \(\) => go\(step - 1\)\);/.test(guideSource));
+  // The review's minor findings (fix round 1, D).
+  {
+    const menu = read('../public/js/account-menu.js');
+    const css = read('../public/css/app.css');
+    check('D1: a second Continue while the first is still taking the pick does nothing, so step 3 is not skipped', /async function forward\(\) \{\s*if \(moving\) return;\s*moving = true;\s*try \{[\s\S]{0,400}\} finally \{\s*moving = false;\s*\}\s*\}/.test(guideSource) && /let moving = false;/.test(guideSource));
+    check('D2: the account menu\'s comment names what the entry opens now', !/three cards/.test(menu) && /Quick start {9}the guide a new account is shown/.test(menu));
+    check('D3: no style is left for the old step lists', !/\.onb__list\b/.test(css) && !/onb__list/.test(guideSource));
+    const proseBlocks = (source) => [...source.matchAll(/\/\*\*(?:(?!\*\/)[\s\S])*?\*\//g)].map((m) => m[0]).filter((block) => !/@(typedef|param|type|returns)\b/.test(block));
+    const NEW_PROSE = [/A docs page in the interface's language/, /A note the docs print/, /The providers whose key was kept/, /The model pressed on step 2/, /What step 2 asked the library/, /A key of the account's own, anywhere/, /The deployment shares a key/, /Ask the library once/, /A model as the library lists it/, /The facts of the provider the chosen model runs on/, /On from step 2/, /Continue, by its button or by/];
+    const stillBlocks = proseBlocks(guideSource).filter((block) => NEW_PROSE.some((re) => re.test(block)));
+    check('D4: the prose this release added to the guide is // comments, not doc blocks (CODE-039); typed ones keep theirs', stillBlocks.length === 0 && !/\/\*\* The docs' page of every provider/.test(keysSource) && !/\/\*\*\s*\* Whether step 2 of the guide/.test(read('../server/settings.js')), stillBlocks.map((b) => b.slice(0, 60)).join(' | '));
+    check('D5: Escape on steps 1 and 2 is stopped at the key, so a second one cannot fire the cancel a dialog cannot refuse; closing leaves the key step', /if \(event\.key === 'Escape' && step <= FIRST\) \{\s*event\.preventDefault\(\);\s*return;\s*\}/.test(guideSource) && /dialog\.addEventListener\('close', \(\) => \{\s*video\.pause\(\);\s*(?:\/\/[^\n]*\n\s*)?keyGuide\.leave\(\);/.test(guideSource));
+    check('D7: a late answer redraws step 2 with focus back on the model button that had it', /const was = had\?\.dataset\?\.useModel \|\| had\?\.dataset\?\.model \|\| null;\s*render\(\);\s*if \(was\) focusModel\(was\);/.test(guideSource));
+  }
   // The controller's ruling (fix round 1, C): the tabs reached Skip without passing step 2. Shut past it until step 2
   // is passed with Continue, in this opening or an earlier one; remembered on the account (prefs.guidePassed).
   {

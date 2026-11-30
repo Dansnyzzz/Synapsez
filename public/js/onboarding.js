@@ -62,10 +62,10 @@ const PLAY_ICON =
 const PAUSE_ICON =
   '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5.5 4.5h3v11h-3zM11.5 4.5h3v11h-3z" fill="currentColor"/></svg>';
 
-/** A docs page in the interface's language: the English half is the page's #en. */
+// A docs page in the interface's language: the English half is the page's #en.
 const docsHref = (path) => `/docs/${path}.html${currentLanguage() === 'en' ? '#en' : ''}`;
 
-/** A note the docs print as a sentence of its own: the locale has it without its capital and full stop. */
+// A note the docs print as a sentence of its own: the locale has it without its capital and full stop.
 const sentence = (key) => {
   const text = t(key);
   return /[.!?]$/.test(text) ? text : `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
@@ -118,11 +118,11 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
    * @type {HTMLElement | null}
    */
   let returnTo = null;
-  /** The providers whose key was kept on step 1 since the guide opened, the last one last. */
+  // The providers whose key was kept on step 1 since the guide opened, the last one last.
   let added = [];
-  /** The model pressed on step 2, or null for the one picked. Taken only on Continue. */
+  // The model pressed on step 2, or null for the one picked. Taken only on Continue.
   let chosen = null;
-  /** What step 2 asked the library: a paid model's price, a provider's own free models. */
+  // What step 2 asked the library: a paid model's price, a provider's own free models.
   const looked = new Map();
   // Step 2 passed with Continue, in this opening or an earlier one (the account's prefs.guidePassed): until
   // then the tabs past it are shut, so nobody reaches Skip without the key and the model (fix round 1, C).
@@ -131,9 +131,9 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   const part = () => ORDER[step - 1];
 
   const status = () => providers() || {};
-  /** A key of the account's own, anywhere. Step 1's "done" turns on this; a deployment's shared key is not one. */
+  // A key of the account's own, anywhere. Step 1's "done" turns on this; a deployment's shared key is not one.
   const ownKey = () => Object.values(status()).some((p) => p?.own);
-  /** The deployment shares a key, so a free model answers with no key of the account's own (settings.js providerStatus). */
+  // The deployment shares a key, so a free model answers with no key of the account's own (settings.js providerStatus).
   const sharedKey = () => Object.values(status()).some((p) => p?.shared);
 
   const keyGuide = createKeyGuide({
@@ -250,7 +250,7 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     // announce "Pause, pressed" for a clip that is playing (UI-007).
   }
 
-  /** Ask the library once for something step 2 shows, and draw the step again when it answers. */
+  // Ask the library once for something step 2 shows, and draw the step again when it answers.
   function lookUp(key, ask) {
     if (looked.has(key)) return looked.get(key);
     looked.set(key, undefined);
@@ -271,7 +271,7 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     return undefined;
   }
 
-  /** A model as the library lists it, for its price. */
+  // A model as the library lists it, for its price.
   const libraryModel = (id) =>
     lookUp(`model:${id}`, async () => {
       const found = await models({ q: id, limit: 20 });
@@ -320,11 +320,9 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     return chosen || (pick?.inUse ? pick.id : currentModel()) || pick?.id || null;
   }
 
-  /**
-   * The facts of the provider the chosen model runs on, as its docs page states them
-   * (provider-facts.js): its limits for free models (not for a paid one), how its keys share
-   * them or what it bills, and what happens when a key runs out. Three at most.
-   */
+  // The facts of the provider the chosen model runs on, as its docs page states them
+  // (provider-facts.js): its limits for free models (not for a paid one), how its keys share
+  // them or what it bills, and what happens when a key runs out. Three at most.
   function facts(provider, paid) {
     const fact = FACT_OF.get(provider);
     const limits = paid ? null : provider === 'google' ? 'providers.about.google' : fact?.limitsNote;
@@ -387,7 +385,8 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
 
     if (n === 2) {
       // What happens with no key, as the boot data says it: the deployment's shared key, or nothing.
-      const state = ownKey() ? ['is-done', 'onb.2.done'] : sharedKey() ? ['is-todo', 'onb.2.noKeyShared'] : ['is-todo', 'onb.2.noKeyNone'];
+      // The shared line only where something is suggested: a shared Anthropic or OpenAI key has no free models.
+      const state = ownKey() ? ['is-done', 'onb.2.done'] : sharedKey() && suggestion()?.id ? ['is-todo', 'onb.2.noKeyShared'] : ['is-todo', 'onb.2.noKeyNone'];
       body.innerHTML = `
         <h3 class="onb__title">${escapeHtml(t('onb.2.title'))}</h3>
         ${p('onb.2.body')}
@@ -470,24 +469,32 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     render();
   }
 
-  /** On from step 2: the model chosen there is taken now, and only now. */
+  // On from step 2: the model chosen there is taken now, and only now.
   async function applyPick() {
     const id = selected();
     if (id && id !== currentModel()) await useModel(id);
   }
 
-  /** Continue, by its button or by →. */
+  // Continue, by its button or by →. Once at a time: a second press while the pick is being taken
+  // would otherwise move on twice and skip step 3.
+  let moving = false;
   async function forward() {
-    if (step === TOTAL) return finish();
-    if (part() === 3) {
-      await applyPick();
-      // Past step 2: the tabs open, now and in later openings, on this account.
-      if (!passedModel) {
-        passedModel = true;
-        onPassed();
+    if (moving) return;
+    moving = true;
+    try {
+      if (step === TOTAL) return finish();
+      if (part() === 3) {
+        await applyPick();
+        // Past step 2: the tabs open, now and in later openings, on this account.
+        if (!passedModel) {
+          passedModel = true;
+          onPassed();
+        }
       }
+      go(step + 1);
+    } finally {
+      moving = false;
     }
-    go(step + 1);
   }
 
   function finish() {
@@ -542,6 +549,12 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     if (target.closest?.('.gallery')) return;
     const lost = target === document.body || target === document.documentElement;
     if (!lost && !dialog.contains(target)) return;
+    // No Skip on the key and the model, so no Escape either, the key box included. Stopped at the key:
+    // a second Escape in a row fires a cancel the dialog cannot refuse.
+    if (event.key === 'Escape' && step <= FIRST) {
+      event.preventDefault();
+      return;
+    }
     if (target.closest?.('input, textarea, [contenteditable="true"]')) return;
     if (event.key === 'ArrowRight' && step < TOTAL) {
       event.preventDefault();
@@ -560,6 +573,8 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   });
   dialog.addEventListener('close', () => {
     video.pause();
+    // However it closed, the key step lets go of its box and its clip.
+    keyGuide.leave();
     // Back to what opened it. Said here rather than left to the browser, which not every one does.
     const to = returnTo;
     returnTo = null;

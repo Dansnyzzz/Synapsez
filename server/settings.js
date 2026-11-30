@@ -83,10 +83,8 @@ export const DEFAULT_PREFS = {
    * not to see it again — including on the phone they sign in on next.
    */
   onboarded: false,
-  /**
-   * Whether step 2 of the guide (the model) has been passed with Continue, once. Until it has, the
-   * guide's tabs past it are shut, so nobody reaches Skip without the key and the model.
-   */
+  // Whether step 2 of the guide (the model) has been passed with Continue, once. Until it has, the
+  // guide's tabs past it are shut, so nobody reaches Skip without the key and the model.
   guidePassed: false,
   /**
    * Memory and privacy — Settings → Memory.

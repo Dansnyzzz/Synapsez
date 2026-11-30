@@ -11,7 +11,7 @@ import { openCascade, closePlus } from './plus-menu.js';
  *   Theme               the looks an account holds (2026-11-04)
  *   Ranking             the month's and year's boards
  *   Language ›          Tiếng Việt · English
- *   Quick start         the three cards a new account is shown (onboarding.js, 1.36.0)
+ *   Quick start         the guide a new account is shown: the key, the model, then the rest (onboarding.js, 1.36.0)
  *   Give feedback       to the people who run the deployment
  *   ───
  *   View changelog      what each version changed
