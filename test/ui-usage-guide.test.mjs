@@ -842,7 +842,23 @@ section('Settings → Providers: "Use" applies the model its card names');
   await page.waitForTimeout(800);
   const stored = ((await store.getUserSetting('u-usage', 'prefs')) || {}).defaultModel;
   check('a second provider\'s key pasted: the card names the pick that follows it, and "Use" stores that model', /Gemini Flash/.test(named) && stored === 'google/gemini-flash-latest', JSON.stringify({ named, stored }));
+  // Fix round 3, item 1: a CoArena key pasted is not followed, so the card's "Use" works and applies what it names.
+  // From an explicit choice that no suggestion here is, so the card has its button whatever ran before this.
+  {
+    const prefs = (await store.getUserSetting('u-usage', 'prefs')) || {};
+    await store.setUserSetting('u-usage', 'prefs', { ...prefs, defaultModel: 'anthropic/claude-opus-5' });
+  }
+  await page.fill('[data-key="coarena"]', 'coa_' + 'Uv6W8x'.repeat(5) + 'Uv');
+  await page.click('[data-save-key="coarena"]');
+  await page.waitForFunction(() => /Auto/.test(document.querySelector('.psuggest__title')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  const coNamed = await page.evaluate(() => document.querySelector('.psuggest__title')?.textContent || '');
+  const coButton = await page.evaluate(() => !!document.getElementById('use-suggestion'));
+  await page.click('#use-suggestion').catch(() => {});
+  await page.waitForTimeout(800);
+  const coStored = ((await store.getUserSetting('u-usage', 'prefs')) || {}).defaultModel;
+  check('  a CoArena key pasted after it: the card names the pick for the keys as they are, and "Use" stores it, no error', /Auto/.test(coNamed) && coButton && coStored === 'auto', JSON.stringify({ coNamed, coButton, coStored }));
   await page.evaluate(() => document.getElementById('settings').close());
+  await setApiKey('u-usage', 'coarena', '');
   await setApiKey('u-usage', 'google', '');
   await setApiKey('u-usage', 'openrouter', '');
   await rec.setProviderPick('openrouter', { free: null });
