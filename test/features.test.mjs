@@ -2961,9 +2961,21 @@ section('the administrators\' pick for each provider: what the guide picks and w
   check('the key just kept is the one followed; without one, the account\'s own keys in route order', (await rec.suggestionFor(both, null, { follow: 'runcrate' }))?.id === PICK.runcrate.free && (await rec.suggestionFor(both))?.id === PICK.openrouter.free);
   check('  followed, a provider that does not pay is not given another\'s paid pick', (await rec.suggestionFor(held({ openrouter: [{ paid: true }], runcrate: [{ paid: false }] }), null, { follow: 'runcrate' }))?.id === PICK.runcrate.free);
   await rec.setProviderPick('runcrate', { free: null, paid: null });
-  check('a provider with no pick: the deployment\'s choices, through the account\'s own keys before a shared one', (await rec.suggestionFor(held({ runcrate: [{ paid: false }], openrouter: 'shared' }), null, { follow: 'runcrate' }))?.id === 'auto' && (await rec.suggestionFor(held({ runcrate: [{ paid: false }] }), null, { follow: 'runcrate' })) === null);
+  // With keys of the account's own only (fix round 2: accounts will stop riding the deployment's shared keys).
+  check('a provider with no pick: the deployment\'s choices, through the account\'s own keys; never another own provider\'s pick', (await rec.suggestionFor(held({ runcrate: [{ paid: false }], openrouter: [{ paid: false }] }), null, { follow: 'runcrate' }))?.id === 'auto' && (await rec.suggestionFor(held({ runcrate: [{ paid: false }] }), null, { follow: 'runcrate' })) === null);
   // That the deployment's choices go through an own key before a shared one is pinned above ("its own key comes before a deployment-wide one").
-  check('CoArena is never picked: a CoArena key followed gives the deployment\'s choice, or nothing', (await rec.suggestionFor(held({ coarena: [{ paid: true }], openrouter: 'shared' }), null, { follow: 'coarena' }))?.id === 'auto' && (await rec.suggestionFor(held({ coarena: [{ paid: true }] }), null, { follow: 'coarena' })) === null);
+  check('CoArena is never picked: a CoArena key followed gives the deployment\'s choice, or nothing', (await rec.suggestionFor(held({ coarena: [{ paid: true }], openrouter: [{ paid: false }] }), null, { follow: 'coarena' }))?.id === 'auto' && (await rec.suggestionFor(held({ coarena: [{ paid: true }] }), null, { follow: 'coarena' })) === null);
+  // Fix round 2, item 3 (the controller's ruling, from fix-1 §A.2): one provider is followed, the key just kept or else the
+  // first own key's in route order. With no pick there, the deployment's choices: no other own provider's pick before them.
+  {
+    await rec.setProviderPick('openrouter', { free: null, paid: null });
+    await rec.setRecommended({ free: 'auto', freeSecond: null, paid: PICK.openrouter.paid });
+    const reviewers = await rec.suggestionFor(held({ openrouter: [{ paid: true }], google: [{ paid: null }] }));
+    check('one provider followed: an OpenRouter key with credit and no OpenRouter pick, beside a Google key with a pick, gets the deployment\'s paid model', reviewers?.id === PICK.openrouter.paid && reviewers.kind === 'paid', JSON.stringify(reviewers));
+    check('  and without credit, the deployment\'s free one: Google\'s pick is for a Google key followed', (await rec.suggestionFor(held({ openrouter: [{ paid: false }], google: [{ paid: null }] })))?.id === 'auto' && (await rec.suggestionFor(held({ openrouter: [{ paid: false }], google: [{ paid: null }] }), null, { follow: 'google' }))?.id === PICK.google.free);
+    await rec.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+    await rec.setProviderPick('openrouter', { free: PICK.openrouter.free, paid: PICK.openrouter.paid });
+  }
   // The account's own default, for an account that never chose, is the same rule's.
   await store.createUser({ id: 'u-picks', email: 'picks@example.com', passwordHash: 'x', name: 'P', role: 'user' });
   await setApiKey('u-picks', 'google', `AIza${'P'.repeat(35)}`);

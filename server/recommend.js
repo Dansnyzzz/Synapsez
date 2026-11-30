@@ -277,11 +277,12 @@ const ownOrder = (status, kind) => [...new Set([...routerOrder(kind), ...PICK_PR
  * The model to suggest to this account, or null: the one rule step 2 of the guide and the model an
  * account that never chose runs (settings.js `usableDefaultModel`) both follow, so the two agree.
  *
- * 1. The administrators' pick for a provider of the account's own (owner, 2026-11-30): the provider
- *    of the key just kept (`follow`), else each of its own in route order. Its paid pick where its
- *    key says it has credit, else its free pick.
- * 2. With no pick for those, the deployment's three, through the account's own keys before a
- *    shared one (`pickRoute`).
+ * 1. The administrators' pick for one provider of the account's own (owner, 2026-11-30; the
+ *    controller's ruling, fix round 2): the provider of the key just kept (`follow`), else the first
+ *    of its own keys' providers in route order. Its paid pick where its key says it has credit, else
+ *    its free pick.
+ * 2. With no pick for that provider, the deployment's three, through the account's own keys before a
+ *    shared one (`pickRoute`). No other own provider's pick is tried before them.
  *
  * Never CoArena (`mayBeChosenFor`), whichever key is followed.
  *
@@ -295,9 +296,11 @@ export async function suggestionFor(status, recommended = null, options = {}) {
   const rec = { freeSecond: null, byProvider: {}, ...(recommended || (await getRecommended())) };
   const paying = paidProviders(status);
   const funded = paying.size > 0;
-  for (const kind of /** @type {const} */ (['paid', 'free'])) {
-    for (const provider of follow ? [follow] : ownOrder(status, kind)) {
-      const pick = await providerPick(provider, kind, status, paying, rec);
+  // One provider: the key just kept, else the first own key's in route order (the paid order where a key pays).
+  const followed = follow || ownOrder(status, funded ? 'paid' : 'free')[0] || null;
+  if (followed) {
+    for (const kind of /** @type {const} */ (['paid', 'free'])) {
+      const pick = await providerPick(followed, kind, status, paying, rec);
       if (pick) return { ...pick, funded };
     }
   }
