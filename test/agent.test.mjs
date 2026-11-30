@@ -3260,6 +3260,24 @@ section('a model that cannot run gives way to the administrators\' free suggesti
     const { appOrigin } = await import('../server/tools/cloud.js');
     check('an unattended run that can run nothing fails in words: the reason line and the key page', expect === 'openrouter' && failure?.code === 'need_key' && failure?.message === `The model you chose has no key to run on yet. To carry on, add an OpenRouter key: ${appOrigin(null)}/docs/keys/openrouter.html`, failure?.message);
     check('  never "No API key for"', !/No API key for/.test(nobody.said));
+
+    // The shared key's quota refuses a candidate: the next answers, the line names it, and nothing is asked of the first.
+    process.env.OPENROUTER_API_KEY = 'sk-or-v1-gw-shared-placeholder';
+    try {
+      await store.upsertModels([lib('orcarouter/lab/gw-orca-other', 'Orca Other', true)]);
+      await recommend.setRecommended({ free: 'orcarouter/lab/gw-orca-other', freeSecond: null, paid: null });
+      const capped = await account({ orcarouter: KEYS.orcarouter }, { defaultModel: 'orcarouter/lab/gw-orca-free' });
+      await store.updateUser(capped.id, { monthlyTokenLimit: 100 });
+      await store.recordUsage(capped.id, { id: 'usage-gw-capped', chatId: null, model: 'orcarouter/lab/gw-orca-free', inputTokens: 100, outputTokens: 50, costUsd: 0 });
+      const over = await run(await store.getUserById(capped.id), [{ fail: coded(null, { upstream: true }) }, {}]);
+      check(
+        'a candidate the shared key\'s quota refuses is passed over: OpenRouter\'s pick on the shared key is skipped, the next answers, and the line names it',
+        JSON.stringify(over.entries) === JSON.stringify(['orcarouter/lab/gw-orca-free', 'orcarouter/lab/gw-orca-other']) && over.one('model_fallback')?.to?.id === 'orcarouter/lab/gw-orca-other' && over.reply === 'Answered by orcarouter/lab/gw-orca-other.' && !over.one('error'),
+        JSON.stringify([over.entries, over.one('model_fallback'), over.one('error')]),
+      );
+    } finally {
+      delete process.env.OPENROUTER_API_KEY;
+    }
   } finally {
     await recommend.setRecommended(recBefore);
     for (const provider of ['orcarouter', 'openrouter', 'runcrate']) await recommend.setProviderPick(provider, recBefore.byProvider?.[provider] || {});
