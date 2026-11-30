@@ -1574,7 +1574,7 @@ export const vi = {
   'onb.3.needKey': 'Thêm một key trước đã: model gợi ý tuỳ vào key bạn có.',
   'onb.3.toKeys': 'Quay lại bước thêm key',
   'onb.3.role.first': 'Model chính, miễn phí',
-  'onb.3.role.second': 'Model dự phòng, miễn phí',
+  'onb.3.role.second': 'Cũng miễn phí',
   'onb.3.role.paid': 'Model trả phí tốt nhất',
   'onb.3.role.inUse': 'Model đang dùng',
   'onb.3.why.first': 'Trả lời mọi tin nhắn của bạn.',

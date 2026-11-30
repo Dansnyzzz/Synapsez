@@ -1589,7 +1589,7 @@ export const en = {
   'onb.3.needKey': 'Add a key first: what is suggested depends on the keys you have.',
   'onb.3.toKeys': 'Back to adding a key',
   'onb.3.role.first': 'Main model, free',
-  'onb.3.role.second': 'Fallback model, free',
+  'onb.3.role.second': 'Also free',
   'onb.3.role.paid': 'Best paid model',
   'onb.3.role.inUse': 'The model in use',
   'onb.3.why.first': 'Answers all your messages.',
