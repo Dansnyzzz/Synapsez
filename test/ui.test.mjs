@@ -5910,9 +5910,13 @@ section('the guide does not come back after a mid-way reload');
   await page.click('#open-onboarding');
   await page.waitForTimeout(900);
   check('and can still be opened deliberately', !!(await page.$('#onboarding[open]')));
-  // The first clip is step 3's.
-  await page.click('#onb-steps [data-step="3"]');
-  await page.waitForTimeout(600);
+  // The first clip is step 3's. This account never passed step 2, so its tab is shut (fix round 1, C): Continue twice.
+  check('  its tabs past step 2 are shut, as this account never passed step 2', await page.evaluate(() => /** @type {HTMLButtonElement} */ (document.querySelector('#onb-steps [data-step="3"]')).disabled));
+  for (let i = 0; i < 2; i += 1) {
+    await page.click('#onb-next');
+    await page.waitForTimeout(400);
+  }
+  await page.waitForTimeout(400);
   const still = await page.evaluate(() => /** @type {HTMLVideoElement} */ (document.getElementById('onb-video')).paused);
   check('  with reduced motion asked for, its clip does not play by itself', still === true);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
