@@ -2233,7 +2233,27 @@ section('the guide says only what is true: the key first, then the model picked 
     // Review B3: the pick is the main model whatever the administrators numbered it; the others only where their provider is configured; "fallback" only relative to the pick.
     check('  the pick is labelled the main model (or the paid one), the others listed only where this account can run them, the fallback the one the server falls back to', /const list = \[\{ id: pick\.id, label: pick\.label, role: pick\.kind === 'paid' \? 'paid' : 'first' \}\];/.test(guideSource) && /if \(model\?\.id && runsHere\(model\.id\) && !list\.some\(\(o\) => o\.id === model\.id\)\)/.test(guideSource) && /const runsHere = \(id\) => !!status\(\)\[providerOfModel\(id\) \|\| ''\]\?\.configured;/.test(guideSource) && /const second = \[rec\.free, rec\.freeSecond\]\.find\(\(m\) => m\?\.id && m\.id !== pick\.id && runsHere\(m\.id\)\);/.test(guideSource) && /add\(second, pick\.kind === 'paid' \? 'first' : 'second'\);/.test(guideSource) && /for \(const id of \[rec\.free, rec\.freeSecond\]\) \{[\s\S]{0,200}if \(!route \|\| route === currentId\) continue;/.test(read('../server/recommend.js')));
     // Review B4: no runnable pick, so "add a key first", and no model claimed as picked or in use; a kept key's own models still listed.
-    check('  with nothing this account can run picked: "add a key first", no model listed as picked or in use, and a kept key\'s own models still', /if \(!pick\) return \{ pick: null, list: \[\] \};/.test(guideSource) && guideSource.includes("if (!pick) return `<div class=\"onb__tip\"><p>${escapeHtml(t('onb.3.needKey'))}</p><button class=\"btn btn--small\" type=\"button\" data-to-keys>${escapeHtml(t('onb.3.toKeys'))}</button></div>${ownModels(list, on)}`;"));
+    // Fix round 2, item 2: "One is picked for your keys" only where one is. With none and a kept key's own list
+    // (CoArena alone), the person chooses one themselves, told that nothing is chosen for them with these keys;
+    // with none and no list, "add a key first". The CoArena note is not said twice.
+    {
+      const noPick = /if \(!pick\) \{([\s\S]*?)\n {4}\}/.exec(guideSource)?.[1] || '';
+      check(
+        '  with nothing this account can run picked: no model claimed as picked or in use; "choose one yourself" over a kept key\'s own list, else "add a key first"',
+        /if \(!pick\) return \{ pick: null, list: \[\] \};/.test(guideSource) &&
+          /const own = ownModels\(list, on\);/.test(noPick) &&
+          /if \(own\) return `\$\{p\('onb\.3\.chooseOwn', '', \{ next: t\('action\.next'\) \}\)\}<div class="onb__tip"><p>\$\{escapeHtml\(t\('onb\.3\.noPickOwn'\)\)\}<\/p>\$\{toKeys\}<\/div>\$\{own\}`;/.test(noPick) &&
+          /return `<div class="onb__tip"><p>\$\{escapeHtml\(t\('onb\.3\.needKey'\)\)\}<\/p>\$\{toKeys\}<\/div>`;/.test(noPick) &&
+          !/onb\.3\.body/.test(noPick) &&
+          /return `\$\{p\('onb\.3\.body', '', \{ next: t\('action\.next'\) \}\)\}<ul class="onb__models"/.test(guideSource) &&
+          (guideSource.match(/'onb\.3\.body'/g) || []).length === 1,
+      );
+      check(
+        '  its words, in both languages: Continue named as the button is; no "never picks CoArena" twice; nothing that says no key was added',
+        [en, vi].every((dict) => /\{next\}/.test(dict['onb.3.chooseOwn'] || '') && !!dict['onb.3.noPickOwn'] && !/CoArena/.test(dict['onb.3.noPickOwn']) && !/add a key first|thêm một key trước/i.test(dict['onb.3.noPickOwn'])),
+        `${en['onb.3.chooseOwn']} | ${en['onb.3.noPickOwn']}`,
+      );
+    }
     check('  a CoArena key kept on step 1 lists its free models for the person to pick, each with what CoArena keeps', /if \(!last \|\| list\.some\(\(m\) => providerOfModel\(m\.id\) === last\)\) return '';/.test(guideSource) && /models\(\{ provider: last, tier: 'free', limit: 3 \}\)/.test(guideSource) && /last === 'coarena' \? t\('onb\.3\.coarena'\)/.test(guideSource) && /modelCard\(m, \{ current: on \}\)/.test(guideSource) && /const note = FACT_OF\.get\(String\(model\?\.provider \|\| ''\)\)\?\.pickNote;/.test(read('../public/js/models.js')) && /never picks CoArena/.test(en['onb.3.coarena']));
     check('  the pick is taken only on Continue (its button or →), never when the step opens or is pressed', (guideSource.match(/useModel\(/g) || []).length === 1 && /async function applyPick\(\) \{\s*const id = selected\(\);\s*if \(id && id !== currentModel\(\)\) await useModel\(id\);\s*\}/.test(guideSource) && (guideSource.match(/applyPick\(\)/g) || []).length === 2 && /async function forward\(\) \{[\s\S]{0,300}if \(part\(\) === 3\) \{\s*await applyPick\(\);/.test(guideSource) && /next\.addEventListener\('click', \(\) => void forward\(\)\);/.test(guideSource) && /event\.key === 'ArrowRight' && step < TOTAL\) \{\s*event\.preventDefault\(\);\s*void forward\(\);/.test(guideSource) && /chosen = button\.dataset\.useModel \|\| button\.dataset\.model \|\| null;\s*render\(\);/.test(guideSource) && /useModel: \(id\) => chooseModel\(id\),/.test(appSource));
     // Fix round 2, item 1 (a bug class): a suggestion shown in one place and applied from another, worked out with

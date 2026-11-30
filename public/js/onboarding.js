@@ -344,9 +344,16 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   function modelStep() {
     const { pick, list } = offered();
     const on = selected();
-    // Nothing this account can run is picked (review B4): a key comes first. A key kept that nothing here
-    // runs on still has its own models listed, to pick by hand.
-    if (!pick) return `<div class="onb__tip"><p>${escapeHtml(t('onb.3.needKey'))}</p><button class="btn btn--small" type="button" data-to-keys>${escapeHtml(t('onb.3.toKeys'))}</button></div>${ownModels(list, on)}`;
+    // Nothing this account can run is picked (review B4; fix round 2, item 2), so nothing is said to be.
+    // A key kept that nothing here runs on (CoArena's alone) has its own models listed: the person chooses
+    // one, told that nothing is chosen for them with these keys and that another provider's key can be
+    // added. With no list either, a key comes first.
+    if (!pick) {
+      const toKeys = `<button class="btn btn--small" type="button" data-to-keys>${escapeHtml(t('onb.3.toKeys'))}</button>`;
+      const own = ownModels(list, on);
+      if (own) return `${p('onb.3.chooseOwn', '', { next: t('action.next') })}<div class="onb__tip"><p>${escapeHtml(t('onb.3.noPickOwn'))}</p>${toKeys}</div>${own}`;
+      return `<div class="onb__tip"><p>${escapeHtml(t('onb.3.needKey'))}</p>${toKeys}</div>`;
+    }
     const current = currentModel();
     const card = (model) => {
       const isOn = model.id === on;
@@ -369,7 +376,7 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     };
     const provider = providerOfModel(on);
     const paid = list.find((m) => m.id === on)?.role === 'paid';
-    return `<ul class="onb__models" aria-label="${escapeHtml(t('onb.3.title'))}">${list.map(card).join('')}</ul>
+    return `${p('onb.3.body', '', { next: t('action.next') })}<ul class="onb__models" aria-label="${escapeHtml(t('onb.3.title'))}">${list.map(card).join('')}</ul>
       ${ownModels(list, on)}
       <ul class="onb__tip onb__facts">${facts(provider, paid)
         .map((text) => `<li>${escapeHtml(text)}</li>`)
@@ -396,7 +403,6 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     } else if (n === 3) {
       body.innerHTML = `
         <h3 class="onb__title">${escapeHtml(t('onb.3.title'))}</h3>
-        ${p('onb.3.body', '', { next: t('action.next') })}
         ${modelStep()}`;
       // Pressed, a model is chosen here; it is taken when Continue is pressed (`forward`).
       for (const button of /** @type {NodeListOf<HTMLElement>} */ (body.querySelectorAll('[data-use-model], .onb__own [data-model]'))) {

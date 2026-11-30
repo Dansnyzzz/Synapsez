@@ -1591,6 +1591,8 @@ export const en = {
 
   'onb.3.title': 'The models suggested for you',
   'onb.3.body': 'One is picked for your keys: {next} uses it, or press another first.',
+  'onb.3.chooseOwn': 'Choose one yourself: {next} keeps the one you press.',
+  'onb.3.noPickOwn': 'Nothing is chosen for you with the keys you have. You can also go back and add another provider\'s key.',
   'onb.3.limits':
     "OpenRouter's limits for free models: 20 requests a minute and 50 a day — 1,000 a day once the OpenRouter account has bought at least 10 USD of credit. One message can take several requests, because every step the assistant takes is a call to the model.",
   'onb.3.fallback':
