@@ -2365,6 +2365,8 @@ section('copying and editing what you said');
       target: link?.getAttribute('target') || '',
       stored: full.messages.filter((m) => m.role === 'user').map((m) => m.text),
       total: full.messages.length,
+      // The turn run again on the new words, which here has no key to run on: it ends with the key card (Task 5c).
+      cards: full.messages.filter((m) => m.needKey).length,
     };
   });
   check('saving rewrites the message', after.onScreen === rewritten, after.onScreen);
@@ -2399,7 +2401,7 @@ section('copying and editing what you said');
   // re-editing the bubble would hand back something the person did not write.
   check('while the text reads back unchanged', after.onScreen === rewritten);
   // Everything after it was a reply to a question that has been withdrawn.
-  check('with everything that followed dropped', after.total === 1, `${after.total} messages left`);
+  check('with everything that followed dropped: the message, and at most the key card the run again ended with', after.total - after.cards === 1 && after.cards <= 1, `${after.total} messages left, ${after.cards} of them a key card`);
 
   const assistant = await page.evaluate(() => !!document.querySelector('#messages .msg--assistant .msg__action'));
   check('an assistant turn offers no edit — that would be forging the record', !assistant);
@@ -9878,15 +9880,16 @@ section('a stale Continue button does not outlive the note it belongs to');
     lineStillThere: [...document.querySelectorAll('.stopnote__line')].some(
       (l) => l.textContent === 'Dừng ở đây vì hết bước.',
     ),
-    // The old note's button, not any button: the new run may leave a note of
-    // its own (here it fails for want of a key), and that one rightly has one.
+    // The old note's button, not any button: the new run may leave a way on of
+    // its own (here it has no key to run on: the key card), and that one rightly has one.
     buttonGone: ![...document.querySelectorAll('.stopnote')].find((n) => n.textContent.includes('Dừng ở đây vì hết bước.'))?.querySelector('.stopnote__go'),
   }));
 
   check('the note itself is kept — it is still a true record of what happened', after.lineStillThere);
   check('but its Continue button is cleared the moment a new run starts', after.buttonGone);
-  // The run that just failed (no key in the suite) leaves a way on of its own.
-  check('a run that failed partway offers Continue', await page.evaluate(() => !!document.querySelector('.stopnote--interrupted .stopnote__go')));
+  // The run that just ended with no key to run on (none in the suite) leaves a way on of its own: the key card, with its
+  // Continue, in place of the "Stopped partway" note (Task 5c).
+  check('a run nothing could answer offers the key card and its Continue, not "Stopped partway"', await page.evaluate(() => !!document.querySelector('.keycard [data-keycard-continue]') && !document.querySelector('.stopnote--interrupted')));
 }
 
 section('the Ctrl+C path itself produces a clean payload, not just cleanHtml in isolation');
