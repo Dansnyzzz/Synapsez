@@ -34,7 +34,7 @@ import { getPrefs, setPrefs, setApiKey, addApiKey, removeApiKey, providerStatus,
 import { MODEL_GONE, isModelGoneError, settleAccountModel } from './modelRetirement.js';
 import { stdioPlace } from './mcp/cloud.js';
 import { forgetMcp } from './mcp/registry.js';
-import { maySpendSharedModelKeys, forgetSharedModelRule } from './sharedModelKeys.js';
+import { sharedModelKeysFor, forgetSharedModelRule } from './sharedModelKeys.js';
 import { getStore, initStore, isServerless } from './store/index.js';
 import { RUN_LEASE_STALE_MS } from './store/pg.js';
 import { workerStatus, usesInProcessTools, handleIndexPayload } from './localTools.js';
@@ -1121,8 +1121,9 @@ export function createApp() {
       const suggestion = await suggestionFor(providers).catch(() => null);
       const chose = !!((await store.getUserSetting(req.user.id, 'prefs').catch(() => null)) || {}).defaultModel;
       // Whether this account may ride the deployment's model keys (sharedModelKeys.js), not whether the deployment has
-      // them: the guide's "what happens without a key" and the notice below read it.
-      const sharedModelKeys = await maySpendSharedModelKeys(req.user);
+      // them: the guide's "what happens without a key" and the notice below read it. The kept answer, the one
+      // `providerStatus` gave `providers` above, so no field of this payload says otherwise (review Minor 2).
+      const sharedModelKeys = await sharedModelKeysFor(req.user.id);
       res.json({
         user: publicUser(req.user),
         // Whether this account has agreed to the documents as they are now; if

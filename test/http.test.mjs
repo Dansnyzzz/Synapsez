@@ -3088,6 +3088,21 @@ section('the shared model keys: the boot data says whether this account may spen
       said(before),
     );
     check('  and the notice is due: no model key of its own, never answered', before.json?.sharedKeyNotice === true && before.json?.prefs?.sharedKeyNoticeSeen === false, said(before));
+    // Fix round 1 (review Minor 2): what the boot data says of this account is one answer, the kept one, wherever it is said.
+    // A role changed where this instance does not hear it (another instance, a script) is heard by all of it together.
+    const { forgetSharedModelRule } = await import('../server/sharedModelKeys.js');
+    await store.setUserRole(plainRow.id, 'admin');
+    const unheard = await plain.call('GET', '/api/bootstrap');
+    check(
+      'a role changed elsewhere: the boot data says one thing of this account, in every field, until it is heard',
+      unheard.json?.sharedModelKeys === unheard.json?.providers?.openrouter?.shared && unheard.json?.sharedKeyNotice === !unheard.json?.sharedModelKeys,
+      said(unheard),
+    );
+    forgetSharedModelRule(plainRow.id);
+    const heard = await plain.call('GET', '/api/bootstrap');
+    check('  and heard, all of it at once', heard.json?.sharedModelKeys === true && heard.json?.providers?.openrouter?.shared === true && heard.json?.sharedKeyNotice === false, said(heard));
+    await store.setUserRole(plainRow.id, 'user');
+    forgetSharedModelRule(plainRow.id);
     // The owner signed out above ("signing out"): signed in again here, on a browser of its own.
     const ownerJar = jar();
     const signedIn = await ownerJar.call('POST', '/api/login', { email: 'alice@example.com', password: 'an-entirely-different-password' }, { headers: { 'x-real-ip': '10.90.0.7' } });
