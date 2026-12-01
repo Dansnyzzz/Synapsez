@@ -706,6 +706,88 @@ The privacy page and the terms are Task 9's. List what they will need in your re
 - [ ] **Step 2: Implement.** A guest is an ordinary row, so every existing per-account rule applies. Withhold by name through `availableTools`. Free models only, through the same check `freeTier.js` uses for the deployment key.
 - [ ] **Step 3: Run:** `guests`, `http`, `isolation`, `agent`, `billing-*`, `event-mail`, `free-shares`, `chat-limit`, `data-rights`, `confidential`, `i18n` and `server-i18n`, then lint and typecheck. Commit: `feat(guests): try Ephapse without an account, free models only, within limits`.
 
+### Task 7b: Auto-run is the default mode, and it keeps the three safety holds (added 2026-12-01)
+
+Release 1.36.0, on branch `providers-and-clips` in the worktree `D:/tmp/eph-prov`. This task comes after Task 7 (guests on the server) and before Task 8 (the browser side for guests).
+
+#### What the owner asked (2026-12-01)
+> "tôi muốn là mặc định mode chat của web là tự chạy thay vì guard cho tiện"
+
+They then answered two questions. Both answers are binding:
+1. **"Auto-run, giữ 3 chốt".**
+   - Under Auto-run, everything runs without asking, deletes and writes outside the workspace included.
+   - Auto-run still asks in the rare, dangerous cases that today ask only under Guarded:
+     - after reading outside content, a write to memory, notes, instructions or a bot (`MEMORY_WRITES`), including the group-outside case for bots;
+     - after reading both private data and outside content, opening an address on a host the person did not name (`reachesUnnamed`);
+     - a personal detail put into an address or about to leave the app (`personalInAddress`, `personalLeaving`).
+   - Rule changes keep asking under every policy, as today.
+   - People who already chose Auto-run get these holds too.
+2. **"Ai chưa chọn thì đổi".** Accounts that never chose a mode move to Auto-run. Accounts that chose Guarded, Ask first, Plan or Read-only keep their choice.
+
+#### Where things are today
+- **The default.** `server/settings.js` ~41: `DEFAULT_PREFS.toolPolicy = 'guarded'`.
+- **What asks.** `server/agent.js`:
+  - `needsApproval` (~1151-1164): `auto` returns only `changesRule`, and the holds at ~1156-1159 apply to `guarded` alone.
+  - `approvalReason` (~1182-1189) has the same split.
+  - `monitorHolds` (~1170) already covers `auto`.
+- **A second, hard-coded default.** `server/routes/connectors.js` ~77: `prefs.toolPolicy || 'guarded'`.
+- **Readers of `prefs.toolPolicy`:** the turn (`agent.js` ~2159), `routes/chats.js` ~181, and `routes/bots.js` ~146.
+- **Unattended runs** (automations, schedules) carry their own `policy` (`UNATTENDED_POLICIES`). Leave them as they are.
+- **Copy.** `public/js/locales/en.js` ~593-605 and vi: `policy.*.label` and `policy.*.hint`. The Auto-run hint says "Nothing is gated, including destructive actions", which will no longer be true.
+
+#### Requirements
+1. **The default is `auto`**, from one source. `routes/connectors.js` and every other place that falls back to a literal policy read the default instead. Find every such place.
+2. **Auto-run keeps the three holds** listed above, through the same checks `guarded` uses, with no second copy of the logic.
+   - `approvalReason` gives the same reasons under `auto`.
+   - Everything else Guarded asks about (`assessRisk` "sensitive": deletes, writes outside the workspace, system paths, closing unsaved windows) runs unasked under `auto`.
+3. **Existing accounts.** First find out how prefs are stored. Do accounts keep only the keys they changed, merged over `DEFAULT_PREFS`? Or is a full copy written at sign-up, or by any save?
+   - If an account's own choice can be told apart from an inherited default, change the default and leave explicit choices alone.
+   - If it can't (for example, every Settings save writes `toolPolicy`), **stop and report NEEDS_CONTEXT** with what you found. Don't guess, and don't migrate anyone's stored choice.
+4. **Copy, in both locales, in the quick-start voice.**
+   - The Auto-run hint says truly what it does: everything runs without asking, deletes included, and it still asks in the three cases, said plainly without naming services.
+   - Make sure the mode menu's order and its "default" mark, if any, show Auto-run as the default.
+   - Every doc that says Guarded is the default must say Auto-run, and pin each sentence the way earlier docs pins do: the README, `/docs/`, the FAQ, the onboarding facts, `about.html`. Search for them.
+5. **Guests** get the default like everyone else, and can't change it; their routes already refuse settings. Confirm this, and pin it if no pin exists.
+
+#### Tests (red first)
+- A new account's mode is `auto`.
+- An account that chose `guarded`, and one that chose `ask`, keep their choice after this change.
+- Under `auto`, each of the three holds asks:
+  - outside content, then a memory write;
+  - private data plus outside content, then an unnamed host;
+  - a personal detail leaving the app.
+- The group-outside bot case asks too.
+- Under `auto`, a sensitive delete runs unasked, and a rule change still asks.
+- `approvalReason` under `auto` gives the hold's own reason.
+- The connectors route uses the default.
+- The copy and doc pins pass in both locales, and `confidential` stays green.
+
+#### House rules
+- Red first; small commits, staged by explicit path. End each commit message with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, or your own model's name.
+- Never stage `public/onboarding/keys/`, `.env*`, `.claude/`, `.vscode/` or `Exa…/`.
+- Never read `.env`, `.env.example` or `.recordings/`.
+- No `git stash`. Don't run the gate.
+- Keep line endings. Write `//` comments (CODE-039).
+- Every person-facing sentence in vi and en. Nothing names a service behind a tool.
+
+#### Before you report
+- Run `agent`, `approval` (or whichever suites cover `needsApproval`, `approvalReason` and the trifecta), `honest-turns`, `bots`, `bots-core`, `http`, `features`, `i18n`, `confidential`, `server-i18n` and `eval`, plus every suite whose file you changed.
+- Then run the full `npm test`, rerunning known flakes once and naming them. The known flakes are:
+  - the `system` clipboard;
+  - `http` compact listen(0);
+  - the `bots-core` 200 ms deadline;
+  - `honest-turns` Gemini effort-memory;
+  - `bots` exiting 1 or crashing at setup while every check passes.
+- Run `ui.test` if you change browser code. Run lint, and typecheck (≤ 255).
+- Write the full report to `task-7b-report.md` beside this brief. It holds:
+  - the commits;
+  - the red-before output for each test;
+  - how prefs are stored, and therefore who moves;
+  - every place that hard-coded a policy;
+  - every doc sentence changed;
+  - what Task 9's release notes must say.
+- Return only the status, the commits, a one-line test summary and your concerns.
+
 ### Task 8: Guests in the browser
 
 **Files:**
