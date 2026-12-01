@@ -2909,6 +2909,43 @@ section('a guest carried into an account: its conversations only, into that acco
   check('  the guest row is gone, and nothing is left under its id', !(await store.getUserById(guest.id)) && !(await store.getChat(guest.id, 'c-carry-1')));
   check('  Eve sees none of it, and the other guest keeps its own', !(await store.getChat(eve.id, 'c-carry-1')) && !!(await store.getChat(other.id, 'c-carry-other')) && !(await store.getChat(dan.id, 'c-carry-other')));
 
+  // Only what fits is carried (owner, 2026-12-01: "Chỉ chuyển phần vừa đủ"): a sign-in never deletes an account's own.
+  const makeChats = async (userId, n, prefix, extra = {}) => {
+    for (let i = 0; i < n; i += 1) {
+      await store.createChat(userId, { id: `${prefix}-${i}`, title: `${prefix} ${i}`, model: null });
+      await store.rawQuery(`UPDATE chats SET updated_at = NOW() - make_interval(mins => $2), pinned = $3 WHERE id = $1`, [`${prefix}-${i}`, 100 - i, !!extra.pinned]);
+    }
+  };
+  const ids = async (userId) => (await store.rawQuery('SELECT id, pinned FROM chats WHERE user_id = $1', [userId])).map((r) => r);
+  const full = await store.createUser({ id: 'u-carry-full', email: 'full@carry.test', name: 'Full', passwordHash: 'x', role: 'user' });
+  await makeChats(full.id, 20, 'c-full');
+  const intoFull = await store.createGuest({ id: 'u-carry-g1' });
+  await makeChats(intoFull.id, 1, 'c-g1');
+  const toFull = await store.adoptGuest(intoFull.id, full.id, { keep: 20, pins: 10 });
+  const fullNow = await ids(full.id);
+  check('an account at 20 keeps all 20, and the guest\'s conversation is not carried', toFull.chats === 0 && toFull.held === 1 && fullNow.length === 20 && fullNow.every((r) => r.id.startsWith('c-full-')) && !(await store.getUserById(intoFull.id)), JSON.stringify(toFull));
+  check('  what was not carried went with the guest', Number((await store.rawQuery("SELECT COUNT(*)::int AS n FROM chats WHERE id = 'c-g1-0'"))[0].n) === 0);
+  const room = await store.createUser({ id: 'u-carry-room', email: 'room@carry.test', name: 'Room', passwordHash: 'x', role: 'user' });
+  await makeChats(room.id, 19, 'c-room');
+  const intoRoom = await store.createGuest({ id: 'u-carry-g2' });
+  await makeChats(intoRoom.id, 3, 'c-g2');
+  const toRoom = await store.adoptGuest(intoRoom.id, room.id, { keep: 20, pins: 10 });
+  const roomNow = await ids(room.id);
+  check('an account at 19 takes one, the guest\'s newest', toRoom.chats === 1 && toRoom.held === 3 && roomNow.length === 20 && roomNow.some((r) => r.id === 'c-g2-2') && roomNow.filter((r) => r.id.startsWith('c-room-')).length === 19, JSON.stringify({ toRoom, newest: roomNow.filter((r) => r.id.startsWith('c-g2')).map((r) => r.id) }));
+  const pins = await store.createUser({ id: 'u-carry-pins', email: 'pins@carry.test', name: 'Pins', passwordHash: 'x', role: 'user' });
+  await makeChats(pins.id, 9, 'c-pins', { pinned: true });
+  const intoPins = await store.createGuest({ id: 'u-carry-g3' });
+  await makeChats(intoPins.id, 3, 'c-g3', { pinned: true });
+  const toPins = await store.adoptGuest(intoPins.id, pins.id, { keep: 20, pins: 10 });
+  const pinsNow = await ids(pins.id);
+  check('pins beyond the limit are not carried as pins: one more pin, the rest unpinned', toPins.chats === 3 && pinsNow.filter((r) => r.pinned).length === 10 && pinsNow.filter((r) => r.id.startsWith('c-g3') && r.pinned).map((r) => r.id).join() === 'c-g3-2', JSON.stringify(pinsNow.filter((r) => r.id.startsWith('c-g3'))));
+  const admin = await store.createUser({ id: 'u-carry-admin', email: 'admin@carry.test', name: 'Admin', passwordHash: 'x', role: 'admin' });
+  await makeChats(admin.id, 20, 'c-admin');
+  const intoAdmin = await store.createGuest({ id: 'u-carry-g4' });
+  await makeChats(intoAdmin.id, 2, 'c-g4');
+  const toAdmin = await store.adoptGuest(intoAdmin.id, admin.id, { keep: null, pins: null });
+  check('an account with no limit (an administrator) takes everything', toAdmin.chats === 2 && (await ids(admin.id)).length === 22, JSON.stringify(toAdmin));
+
   // The sweep deletes guests and nothing else, however old an account is.
   await store.rawQuery("UPDATE users SET created_at = NOW() - INTERVAL '30 days' WHERE id = ANY($1)", [[eve.id, other.id]]);
   await store.rawQuery("UPDATE chats SET updated_at = NOW() - INTERVAL '30 days' WHERE id = ANY($1)", [['c-carry-eve', 'c-carry-other']]);

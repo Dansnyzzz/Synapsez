@@ -770,19 +770,51 @@ export function createPgStore(connectionString) {
     },
     // A guest's conversations moved into the account it signed up for or in to, and the guest row deleted, in one
     // statement: the move and the delete happen together or not at all. Only from a guest, only into an account that
-    // is not one, and never to itself, so no call can move one account's conversations into another. What belongs to
-    // a conversation and carries its own `user_id` (its files, its research, its worker jobs) moves with it; a run in
-    // progress loses its lease, so it stops rather than writing on under the guest's id. The deleted row takes the rest
-    // (its settings, its sessions, its counts) with it, by the database's own cascade, which runs after the move.
-    async adoptGuest(guestId, accountId) {
-      if (!guestId || !accountId || guestId === accountId) return { chats: 0, adopted: false };
+    // is not one, and never to itself, so no call can move one account's conversations into another.
+    //
+    // Only what fits (owner, 2026-12-01: "Chỉ chuyển phần vừa đủ"): a sign-in never deletes an account's own. The guest's
+    // newest conversations are carried while the account has room under `keep` unpinned outside projects, and its pinned
+    // ones while it has room under `pins`; a pin with no room is carried unpinned if there is room for that. An incognito
+    // one is carried too, as it counts towards neither. Null is no limit (an administrator: chatLimit.js `unlimited`).
+    // What is not carried goes with the guest row. What belongs to a conversation and carries its own `user_id` (its
+    // files, its research, its worker jobs) moves with it; a run in progress loses its lease, so it stops rather than
+    // writing on under the guest's id. The deleted row takes the rest (its settings, sessions, counts, and the
+    // conversations not carried) with it, by the database's own cascade, which runs after the move.
+    //
+    // `held` is how many the guest had; `chats`, how many were carried.
+    /** @param {string} guestId @param {string} accountId @param {{ keep?: number | null, pins?: number | null }} [room] */
+    async adoptGuest(guestId, accountId, { keep = 20, pins = 10 } = {}) {
+      if (!guestId || !accountId || guestId === accountId) return { chats: 0, held: 0, adopted: false };
+      const limit = (n) => (n == null ? null : Math.max(0, Math.floor(Number(n) || 0)));
       const rows = await q(
         `WITH guest AS (
            SELECT g.id FROM users g, users a
             WHERE g.id = $1 AND g.role = 'guest' AND a.id = $2 AND a.role <> 'guest'
+         ), account AS (
+           SELECT (SELECT COUNT(*)::int FROM chats c
+                    WHERE c.user_id = $2 AND c.bot_id IS NULL AND c.bot_group_id IS NULL AND NOT c.incognito
+                      AND NOT c.pinned AND c.project_id IS NULL) AS loose,
+                  (SELECT COUNT(*)::int FROM chats c
+                    WHERE c.user_id = $2 AND c.pinned AND c.bot_id IS NULL AND c.bot_group_id IS NULL) AS pinned
+         ), own AS (
+           SELECT c.id, c.pinned, c.incognito, c.updated_at, c.created_at FROM chats c WHERE c.user_id IN (SELECT id FROM guest)
+         ), as_pins AS (
+           SELECT p.id FROM (
+             SELECT o.id, ROW_NUMBER() OVER (ORDER BY o.updated_at DESC, o.created_at DESC, o.id) AS nth
+               FROM own o WHERE o.pinned AND NOT o.incognito
+           ) p, account x
+            WHERE $4::int IS NULL OR p.nth <= GREATEST(0, $4::int - x.pinned)
+         ), as_loose AS (
+           SELECT l.id FROM (
+             SELECT o.id, ROW_NUMBER() OVER (ORDER BY o.updated_at DESC, o.created_at DESC, o.id) AS nth
+               FROM own o WHERE NOT o.incognito AND o.id NOT IN (SELECT id FROM as_pins)
+           ) l, account x
+            WHERE $3::int IS NULL OR l.nth <= GREATEST(0, $3::int - x.loose)
+         ), moving AS (
+           SELECT id FROM as_pins UNION SELECT id FROM as_loose UNION SELECT o.id FROM own o WHERE o.incognito
          ), moved AS (
-           UPDATE chats c SET user_id = $2, run_lock_at = NULL, run_lock_by = NULL
-            WHERE c.user_id IN (SELECT id FROM guest)
+           UPDATE chats c SET user_id = $2, run_lock_at = NULL, run_lock_by = NULL, pinned = (c.id IN (SELECT id FROM as_pins))
+            WHERE c.user_id IN (SELECT id FROM guest) AND c.id IN (SELECT id FROM moving)
         RETURNING c.id
          ), files AS (
            UPDATE attachments f SET user_id = $2
@@ -796,10 +828,10 @@ export function createPgStore(connectionString) {
          ), gone AS (
            DELETE FROM users u WHERE u.id IN (SELECT id FROM guest) RETURNING u.id
          )
-         SELECT (SELECT COUNT(*)::int FROM moved) AS chats, (SELECT COUNT(*)::int FROM gone) AS gone`,
-        [String(guestId), String(accountId)],
+         SELECT (SELECT COUNT(*)::int FROM moved) AS chats, (SELECT COUNT(*)::int FROM own) AS held, (SELECT COUNT(*)::int FROM gone) AS gone`,
+        [String(guestId), String(accountId), limit(keep), limit(pins)],
       );
-      return { chats: Number(rows[0]?.chats || 0), adopted: Number(rows[0]?.gone || 0) > 0 };
+      return { chats: Number(rows[0]?.chats || 0), held: Number(rows[0]?.held || 0), adopted: Number(rows[0]?.gone || 0) > 0 };
     },
     // Guests whose last message is older than `olderThanMs` (7 days: guests.js GUEST_KEEP_MS), deleted with everything
     // that was theirs: the conversations, their messages and files go by the database's cascade. One made that long ago

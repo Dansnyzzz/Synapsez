@@ -31,7 +31,7 @@ import {
 import { limit as rateLimit, forgive, consume as consumeLimit, clientAddress, addressHash } from './ratelimit.js';
 import { GUEST_SAID, guestModeOn, guestModeChoice, guestModeFromEnv, setGuestMode, guestBoot, guestGate, guestRefusal, isGuest } from './guests.js';
 import { verifyTurnstile, turnstileConfigured, TOKEN_MAX } from './turnstile.js';
-import { keepNewest } from './chatLimit.js';
+import { CHAT_LIMIT, PIN_LIMIT, unlimited } from './chatLimit.js';
 import { publicUrlFor } from './util/net.js';
 import { emailBackend, senderAddress } from './email.js';
 import { summary as usageSummary, limitFor } from './usage.js';
@@ -524,8 +524,9 @@ export function createApp() {
   // cookie is read before the account's session replaces it in the answer, and its conversations move into the account
   // in one store operation that deletes the guest row (store `adoptGuest`). Only the browser that holds both may do it:
   // the guest by its signed cookie, the account by its password or its code. The shared-key rule forgets both at once,
-  // so the account's next turn is decided as the account's (sharedModelKeys.js); and the account keeps its twenty newest
-  // conversations, as after any new one (chatLimit.js), saying how many went.
+  // so the account's next turn is decided as the account's (sharedModelKeys.js). Only what fits under the account's
+  // limits is carried (chatLimit.js; owner, 2026-12-01): a sign-in never deletes an account's own conversations, and the
+  // answer says how many came over and how many did not.
   const guestBehind = async (req) => {
     const held = await currentUser(req).catch(() => null);
     return held?.role === 'guest' ? held : null;
@@ -534,12 +535,12 @@ export function createApp() {
     if (!guest || !account?.id || account.role === 'guest' || guest.id === account.id) return null;
     try {
       const store = getStore();
-      const { chats, adopted } = await store.adoptGuest(guest.id, account.id);
+      const limitless = unlimited(account);
+      const { chats, held, adopted } = await store.adoptGuest(guest.id, account.id, { keep: limitless ? null : CHAT_LIMIT, pins: limitless ? null : PIN_LIMIT });
       forgetSharedModelRule(guest.id);
       forgetSharedModelRule(account.id);
       if (!adopted) return null;
-      const removed = chats ? await keepNewest(account, store) : 0;
-      return { chats, removed };
+      return { chats, notCarried: Math.max(0, held - chats) };
     } catch (err) {
       log.error('a guest\'s conversations could not be carried over', err);
       return null;

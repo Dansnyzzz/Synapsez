@@ -644,7 +644,7 @@ await part('carry-over: signing up or in from a guest session moves its conversa
   check('the guest rides the shared model key before', (await rule.sharedModelKeysFor(visitor.id)) === true);
   const signup = await visitor.j.call('POST', '/api/register', { email: 'from.guest@guests.test', password: 'a-long-enough-password-g', name: 'From Guest' });
   const newId = signup.json?.user?.id;
-  check('signing up from a guest session: 201, and it says what came over', signup.status === 201 && signup.json?.user?.role === 'user' && signup.json?.carriedOver?.chats === 1, `${signup.status} ${JSON.stringify(signup.json?.carriedOver)}`);
+  check('signing up from a guest session: 201, and it says what came over', signup.status === 201 && signup.json?.user?.role === 'user' && JSON.stringify(signup.json?.carriedOver) === '{"chats":1,"notCarried":0}', `${signup.status} ${JSON.stringify(signup.json?.carriedOver)}`);
   const mine = await visitor.j.call('GET', '/api/chats');
   check('  the conversation is the new account\'s, with its messages', mine.json?.chats?.some((c) => c.id === chatId) && (await store.listMessages(newId, chatId)).some((m) => /Huế/.test(m.text || '')));
   check('  the guest row is gone, with its sessions', !(await store.getUserById(visitor.id)) && Number((await store.rawQuery('SELECT COUNT(*)::int AS n FROM sessions WHERE user_id = $1', [visitor.id]))[0].n) === 0);
@@ -672,6 +672,14 @@ await part('carry-over: signing up or in from a guest session moves its conversa
   replay.cookie = oldCookie;
   const replayed = await replay.call('GET', `/api/chats/${a.chatId}`);
   check('  nor does the old guest cookie, replayed', replayed.status === 401, String(replayed.status));
+  // Only what fits (owner, 2026-12-01: "Chỉ chuyển phần vừa đủ"; review M3): an account with its twenty keeps them all.
+  const busy = await account();
+  for (let i = 0; i < 20; i += 1) await store.createChat(busy.id, { id: `c-busy-${i}`, title: `Busy ${i}`, model: null });
+  const late = await newGuest();
+  const lateChat = await newChat(late.j, 'A question from before signing in.');
+  const busyLogin = await late.j.call('POST', '/api/login', { email: busy.email, password: busy.password });
+  const busyNow = (await store.rawQuery('SELECT id FROM chats WHERE user_id = $1', [busy.id])).map((r) => r.id);
+  check('signing in to an account with its twenty: nothing of it is deleted, and the guest\'s conversation is not carried', busyLogin.status === 200 && JSON.stringify(busyLogin.json?.carriedOver) === '{"chats":0,"notCarried":1}' && busyNow.length === 20 && busyNow.every((id) => id.startsWith('c-busy-')) && !busyNow.includes(lateChat.chatId), JSON.stringify(busyLogin.json?.carriedOver));
   const plain = await account();
   const plainLogin = await jar(freshIp()).call('POST', '/api/login', { email: plain.email, password: plain.password });
   check('a sign-in with no guest behind it carries nothing', plainLogin.status === 200 && plainLogin.json?.carriedOver == null, JSON.stringify(plainLogin.json?.carriedOver));
