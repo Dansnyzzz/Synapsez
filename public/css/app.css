@@ -2014,9 +2014,9 @@ textarea {
 }
 .legal-banner[hidden] { display: none; }
 .legal-banner__text { flex: 1 1 320px; margin: 0; }
+.legal-banner__text a { color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
 /* The shared-key notice's close sits at the end of its row, a whole touch target however narrow the window. */
 .key-notice__close { flex: 0 0 auto; margin-left: auto; }
-.legal-banner__text a { color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
 .topbar__title {
   /* An h1, so the chat view has a heading — it had none, and this is the thing
      that names the page. The two resets are what let it be one without looking
