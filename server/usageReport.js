@@ -464,6 +464,28 @@ async function orcaKeyInUse(userId, live) {
   return null;
 }
 
+// What OpenRouter's `/key` said of the shared key, kept against the key's hash (freeTier.js `noteSharedOpenRouterPaid`): whether
+// its account bought credit, which all guests' daily share follows. Only a read that answered and said so is kept; one that
+// failed leaves what was kept before.
+/** @param {string} key @param {{ ok: boolean, neverPaid?: boolean | null }} answer */
+const keepOpenRouterPaid = async (key, { ok, neverPaid }) => {
+  if (ok && typeof neverPaid === 'boolean') await noteSharedOpenRouterPaid(key, !neverPaid);
+};
+
+/**
+ * The shared OpenRouter key's status, read at its `/key` by the reader the Free allowances page uses (`USAGE_SOURCES`), and
+ * kept as that page keeps it. Asked by the once-a-day catalogue refresh (models.js `refreshLibrary`), so the guests' daily
+ * share follows the key with no administrator opening that page, and a rotated key is read on the next refresh. Never per
+ * message, never for an account, and never throws: a read that fails leaves the last status known.
+ *
+ * @param {{ env?: Record<string, string | undefined>, fetchImpl?: typeof fetch }} [options]
+ */
+export async function keepSharedOpenRouterStatus({ env = process.env, fetchImpl = fetch } = {}) {
+  const key = env[providerEntry('openrouter').envKey];
+  if (!key) return;
+  await keepOpenRouterPaid(key, await USAGE_SOURCES.openrouter.read(key, fetchImpl));
+}
+
 /**
  * What each provider reports about the deployment's own key, and any refusal of its account, for
  * the administrators' Free allowances page — never for an account, and never the key, nor the label
@@ -483,7 +505,7 @@ export async function deploymentFigures({ env = process.env, fetchImpl = fetch }
         id === 'openrouter' ? askOpenRouterCredits(key, fetchImpl) : null,
       ]);
       // Whether the shared OpenRouter key has bought credit, kept for the guests' daily share (freeTier.js `freeModelDaily`).
-      if (id === 'openrouter' && ok && typeof figures.neverPaid === 'boolean') await noteSharedOpenRouterPaid(key, !figures.neverPaid);
+      if (id === 'openrouter') await keepOpenRouterPaid(key, { ok, ...figures });
       return { provider: id, label: providerEntry(id).label, ok, reason, ...(why ? { why } : {}), ...(status ? { status } : {}), figures: ok ? { ...figures, ...(credits ? { credits } : {}) } : null, refusal: refusals.get(id) || null };
     }),
   );

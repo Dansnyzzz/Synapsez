@@ -325,6 +325,7 @@ await part('Turnstile on the server: siteverify, secret + response + remoteip, 5
   check('POST /api/guest refuses a token solved on another site, or for another action: 400 turnstile_failed', copied.status === 400 && copied.json?.code === 'turnstile_failed' && misused.status === 400 && right.status === 201, `${copied.status} ${misused.status} ${right.status}`);
   standIn?.(async (token) => ({ success: token === GOOD }));
 
+
   // A store that fails after the check passed: a sentence and 503, no row, no session (review M7).
   const realCreate = store.createGuest;
   const rowsBefore = await guestRows();
@@ -719,6 +720,69 @@ await part('the all-guests cap follows the shared OpenRouter key: 50 a day befor
   await run(guest.j, chatId, { model: 'auto' });
   check('  and a guest\'s message asks OpenRouter only for its answer, never for the key\'s status', asked.slice(from).every((r) => !/\/key$|\/credits$/.test(r.url)) && asked.slice(from).some((r) => /chat\/completions/.test(r.url)), asked.slice(from).map((r) => r.url).join(' '));
   process.env.FREE_MODEL_DAILY = '100000';
+});
+
+// Fix round 2, item 2: the status is read by the once-a-day catalogue refresh too, with the reader the Free allowances page
+// uses, so the cap follows the key with no administrator opening that page.
+await part('the daily catalogue refresh reads the shared OpenRouter key\'s status by itself, and the all-guests cap follows it', async () => {
+  delete process.env.FREE_MODEL_DAILY;
+  const { refreshLibrary } = await import('../server/models.js');
+  const figures = async () => JSON.stringify([await freeTier.freeModelDaily?.(), await freeTier.allGuestsDaily?.()]);
+  const KEY_AT = 'https://openrouter.ai/api/v1/key';
+  const suiteFetch = globalThis.fetch;
+  // One refresh, with OpenRouter's `/key` answering `said` (its `data`, a status code, or 'throw'); the rest of the suite's
+  // stand-ins answer the rest. A new function each time, so no answer kept from the one before is reused.
+  const refreshWith = async (said) => {
+    const reads = [];
+    globalThis.fetch = async (input, init = {}) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      // The other providers' lists answer empty, so a refresh here is quiet: only OpenRouter's key is in question.
+      if (/^https:\/\/(api\.orcarouter\.ai|api\.runcrate\.ai|coarena\.ai)\//.test(url)) return new Response(JSON.stringify({ object: 'list', data: /\/models(\?|$)/.test(url) ? [] : null }), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (url !== KEY_AT) return suiteFetch(input, init);
+      reads.push(new Headers(init.headers || undefined).get('authorization'));
+      if (said === 'throw') throw new Error('The stand-in did not answer.');
+      if (typeof said === 'number') return new Response(JSON.stringify({ error: { message: 'Down for a moment.' } }), { status: said, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify({ data: said }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    try {
+      await refreshLibrary();
+    } finally {
+      globalThis.fetch = suiteFetch;
+    }
+    return reads;
+  };
+  const bought = { label: 'shared', usage: 0.4, limit: null, is_free_tier: false, free_model_daily_requests: { used: 0, limit: 1000, remaining: 1000 } };
+  const neverBought = { ...bought, usage: 0, is_free_tier: true, free_model_daily_requests: { used: 0, limit: 50, remaining: 50 } };
+  const forget = () => store.setSetting('shared_openrouter_status', {});
+
+  await forget();
+  const reads = await refreshWith(bought);
+  check('one refresh with "bought credit" at its /key: 1,000 a day, so the cap is 200, with no administrator action', (await figures()) === '[1000,200]', await figures());
+  check('  asked once, on the shared key', reads.length === 1 && reads[0] === `Bearer ${SHARED_OPENROUTER}`, String(reads.length));
+  await refreshWith(neverBought);
+  check('one with "never bought": 50 a day, so 10', (await figures()) === '[50,10]', await figures());
+
+  await refreshWith(bought);
+  await refreshWith(503);
+  check('a refresh whose /key read fails leaves the last known status: still 200', (await figures()) === '[1000,200]', await figures());
+  await refreshWith('throw');
+  check('  and one that does not answer at all, the same', (await figures()) === '[1000,200]', await figures());
+  await forget();
+  await refreshWith(503);
+  check('  with no status known, a failed read is 50 a day, so 10', (await figures()) === '[50,10]', await figures());
+
+  await refreshWith(bought);
+  const ROTATED = 'sk-or-v1-guests-rotated-placeholder';
+  process.env.OPENROUTER_API_KEY = ROTATED;
+  try {
+    check('a key rotation: what was read of the old key says nothing of the new one, 50 until it is read', (await figures()) === '[50,10]', await figures());
+    const rotated = await refreshWith(bought);
+    check('  the next refresh reads the new key\'s status, on the new key: 200', (await figures()) === '[1000,200]' && rotated.length === 1 && rotated[0] === `Bearer ${ROTATED}`, `${await figures()} ${rotated.length}`);
+  } finally {
+    process.env.OPENROUTER_API_KEY = SHARED_OPENROUTER;
+    await forget();
+    process.env.FREE_MODEL_DAILY = '100000';
+  }
 });
 
 // ── carry-over ────────────────────────────────────────────────────

@@ -523,7 +523,7 @@ section('every caller of getApiKeys/getApiKey, and every read of a model key\'s 
     'server/freeTier.js': [4, 'deployment', 'the deployment key\'s refusals and what was counted on it, and whether the shared OpenRouter key has bought credit, which all guests\' daily share follows (Task 7)'],
     'server/models.js': [1, 'deployment', 'reading a provider\'s list of models for the library'],
     'server/providerLive.js': [6, 'deployment', 'what each provider says of the deployment\'s own account'],
-    'server/usageReport.js': [2, 'deployment', 'the administrators\' Free allowances page: the deployment key\'s figures'],
+    'server/usageReport.js': [3, 'deployment', 'the administrators\' Free allowances page: the deployment key\'s figures; and the shared OpenRouter key\'s status, read by the daily catalogue refresh with that page\'s reader, for all guests\' daily share (Task 7)'],
     'server/sharedKeys.js': [10, 'deployment', 'the boot warning to whoever runs the server: which keys are set, and which of them guests reach (Task 7)'],
     'server/providers/registry.js': [4, 'name', 'each OpenAI-compatible provider\'s variable, named'],
     'scripts/orca-probe.mjs': [5, 'operator', 'a probe of OrcaRouter run by hand'],
