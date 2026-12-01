@@ -435,7 +435,9 @@ section('a dead key of your own is no way past the deployment key\'s ceiling');
   await startRun(await newChat('Write it all', huge), { model: 'openai/cut-huge-1' }, huge).finished;
   const onDeployment = requests.slice(hugeFrom).filter((r) => r.auth.includes('deployment'));
   check('the deployment key\'s per-turn limit holds from the moment it is used', onDeployment.length === 1, `${onDeployment.length} requests on it`);
-  await store.createUser({ id: 'u-own-huge', email: 'own-huge@example.com', name: 'Own', passwordHash: await hashPassword(password), role: 'user' });
+  // An administrator too, holding its own key: its own key is why no limit holds (fix round 1). An ordinary account rides
+  // no deployment key, so it would not be limited whatever its own key did.
+  await store.createUser({ id: 'u-own-huge', email: 'own-huge@example.com', name: 'Own', passwordHash: await hashPassword(password), role: 'admin' });
   await setApiKey('u-own-huge', 'openai', 'sk-own-huge-key');
   await setPrefs('u-own-huge', { policy: 'auto', qualityGate: false });
   const own = await login('own-huge@example.com');

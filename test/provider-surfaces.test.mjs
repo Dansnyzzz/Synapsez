@@ -244,7 +244,9 @@ section('Usage, live: a person\'s own keys, read from each provider, each figure
   const lowered = (await usage.usageReport(rider, { fetchImpl: uncached() })).deployment?.coarena?.[1];
   delete process.env.COARENA_FREE_DAILY;
   check('    the count itself, whatever the ceiling is set to since', lowered?.used === 2 && lowered.limit === 1, JSON.stringify(lowered));
-  const ownToo = await usage.usageReport(user, { fetchImpl });
+  // An account that may ride the deployment's keys, holding its own: its own keys are why it is not shown their count
+  // (fix round 1). An ordinary account is not shown it whatever its keys, so it would prove nothing here.
+  const ownToo = await usage.usageReport(await newRider(KEYS), { fetchImpl });
   check('  and an account with a key of its own is not shown the deployment\'s count', !ownToo.deployment?.runcrate && !ownToo.deployment?.coarena, JSON.stringify(ownToo.deployment));
   const rows = math.knownLimits(riding, 'coarena');
   check('  drawn as bars, marked as counted here, the minute\'s too on its own page', same(rows.map((row) => [row.kind, row.per, row.counted]), [['deploy', 'minute', true], ['deploy', 'day', true]]), JSON.stringify(rows));
@@ -1162,7 +1164,10 @@ section('CoArena is used only when a person picks it: one check for every choose
   try {
     const entry = { id: LUNA, provider: 'coarena', model: 'gpt-6-luna', label: 'Luna', context: 128_000, maxOutput: 1_000, price: { in: 0.1, out: 0.2 }, tags: ['free'] };
     const none = await newRider();
-    for (const person of [only, none]) for await (const _ of streamCompletion({ userId: person.id, entry, system: 'x', messages: [{ role: 'user', text: 'Hi' }], privacy: 'standard', maskPersonal: false, effort: 'low' })) { /* read */ }
+    // Both may ride the shared key; the first holds its own, which is what it is sent on (fix round 1: an ordinary account
+    // would be sent on its own whatever the order of its keys).
+    const ownPick = await newRider({ coarena: KEYS.coarena });
+    for (const person of [ownPick, none]) for await (const _ of streamCompletion({ userId: person.id, entry, system: 'x', messages: [{ role: 'user', text: 'Hi' }], privacy: 'standard', maskPersonal: false, effort: 'low' })) { /* read */ }
   } finally {
     restore();
     delete process.env.COARENA_API_KEY;
