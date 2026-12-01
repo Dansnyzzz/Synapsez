@@ -665,35 +665,40 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
   // administrator for this part: only guests, administrators and paid plans ride the deployment's key (Task 5b), and
   // without it beside the Runcrate key there would be nothing here to keep apart (Task 5 fix round 2, carried to 5b).
   const { forgetSharedModelRule } = await import('../server/sharedModelKeys.js');
+  // Its role is put back in a finally (fix round 1, review Minor 7): a step failing here must not leave the sections after it
+  // running as an administrator, passing for the wrong reason.
+  const hadShared = process.env.OPENROUTER_API_KEY;
   await store.setUserRole('u-usage', 'admin');
   forgetSharedModelRule('u-usage');
-  await setApiKey('u-usage', 'openrouter', '');
-  await setApiKey('u-usage', 'runcrate', 'rc_live_' + 'r'.repeat(40), { paid: true });
-  const hadShared = process.env.OPENROUTER_API_KEY;
-  process.env.OPENROUTER_API_KEY = 'sk-or-v1-' + 's'.repeat(64);
-  await store.upsertModels([{ id: 'orcarouter/lab/elsewhere-free', provider: 'orcarouter', model: 'lab/elsewhere-free', family: 'other', label: 'Elsewhere Free', context: 100_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: new Date().toISOString() }]);
-  await rec.setRecommended({ free: 'orcarouter/lab/elsewhere-free', freeSecond: 'auto', paid: 'openrouter/vendor/best-paid' });
-  {
-    const stored = (await store.getUserSetting('u-usage', 'prefs')) || {};
-    delete stored.defaultModel;
-    await store.setUserSetting('u-usage', 'prefs', stored);
+  try {
+    await setApiKey('u-usage', 'openrouter', '');
+    await setApiKey('u-usage', 'runcrate', 'rc_live_' + 'r'.repeat(40), { paid: true });
+    process.env.OPENROUTER_API_KEY = 'sk-or-v1-' + 's'.repeat(64);
+    await store.upsertModels([{ id: 'orcarouter/lab/elsewhere-free', provider: 'orcarouter', model: 'lab/elsewhere-free', family: 'other', label: 'Elsewhere Free', context: 100_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: new Date().toISOString() }]);
+    await rec.setRecommended({ free: 'orcarouter/lab/elsewhere-free', freeSecond: 'auto', paid: 'openrouter/vendor/best-paid' });
+    {
+      const stored = (await store.getUserSetting('u-usage', 'prefs')) || {};
+      delete stored.defaultModel;
+      await store.setUserSetting('u-usage', 'prefs', stored);
+    }
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#model-chip');
+    await page.waitForTimeout(600);
+    await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+    await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+    await page.waitForSelector('#onboarding[open]');
+    await page.click('#onb-next');
+    await page.waitForSelector('.onb__model');
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.onb__model')].map((row) => ({ id: row.getAttribute('data-use-model'), role: row.querySelector('.onb__model-role')?.textContent, tag: !!row.querySelector('.onb__tag') })));
+    check('credit on a Runcrate key offers no paid model of OpenRouter\'s, whose key here is the deployment\'s', !rows.some((r) => r.id === 'openrouter/vendor/best-paid') && !rows.some((r) => /paid/i.test(r.role || '')), JSON.stringify(rows));
+    check('  the pick is the main model even when it was the administrators\' second choice, and what the account cannot run is not listed', rows[0]?.id === 'auto' && rows[0].tag && /Main model/.test(rows[0].role || '') && !rows.some((r) => r.id === 'orcarouter/lab/elsewhere-free'), JSON.stringify(rows));
+    await page.evaluate(() => document.getElementById('onboarding').close());
+  } finally {
+    if (hadShared === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = hadShared;
+    await store.setUserRole('u-usage', 'user');
+    forgetSharedModelRule('u-usage');
   }
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#model-chip');
-  await page.waitForTimeout(600);
-  await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
-  await page.evaluate(() => document.getElementById('open-onboarding')?.click());
-  await page.waitForSelector('#onboarding[open]');
-  await page.click('#onb-next');
-  await page.waitForSelector('.onb__model');
-  const rows = await page.evaluate(() => [...document.querySelectorAll('.onb__model')].map((row) => ({ id: row.getAttribute('data-use-model'), role: row.querySelector('.onb__model-role')?.textContent, tag: !!row.querySelector('.onb__tag') })));
-  check('credit on a Runcrate key offers no paid model of OpenRouter\'s, whose key here is the deployment\'s', !rows.some((r) => r.id === 'openrouter/vendor/best-paid') && !rows.some((r) => /paid/i.test(r.role || '')), JSON.stringify(rows));
-  check('  the pick is the main model even when it was the administrators\' second choice, and what the account cannot run is not listed', rows[0]?.id === 'auto' && rows[0].tag && /Main model/.test(rows[0].role || '') && !rows.some((r) => r.id === 'orcarouter/lab/elsewhere-free'), JSON.stringify(rows));
-  await page.evaluate(() => document.getElementById('onboarding').close());
-  if (hadShared === undefined) delete process.env.OPENROUTER_API_KEY;
-  else process.env.OPENROUTER_API_KEY = hadShared;
-  await store.setUserRole('u-usage', 'user');
-  forgetSharedModelRule('u-usage');
   await setApiKey('u-usage', 'runcrate', '');
   await rec.setRecommended({ free: 'auto', freeSecond: 'openrouter/vendor/second:free', paid: 'openrouter/vendor/best-paid' });
 
