@@ -1,6 +1,6 @@
 import { getStore } from './store/index.js';
 import { GUEST_LIMITS, guestRoom } from './freeTier.js';
-import { turnstileConfigured, turnstileSiteKey } from './turnstile.js';
+import { turnstileConfigured, turnstileSiteKey, guestModeFromEnv } from './turnstile.js';
 import { mayBeChosenFor } from './providers/registry.js';
 import { isFreeEntry, googleFreeTier } from './providers/catalog.js';
 import { resolve as resolveModelId } from './models.js';
@@ -62,10 +62,8 @@ export function guestRefusal(cap) {
   return { status: 503, said: GUEST_SAID.unread };
 }
 
-// What the server's settings say, before any administrator has: on with Turnstile set, unless GUEST_MODE is off.
-export function guestModeFromEnv(env = process.env) {
-  return turnstileConfigured(env) && !/^(0|off|false|no)$/i.test(String(env.GUEST_MODE ?? '').trim());
-}
+// What the server's settings say, before any administrator has (turnstile.js, where the boot warning reads it too).
+export { guestModeFromEnv };
 
 // The administrators' switch: true or false as one set it, or null where none has (the settings decide).
 export async function guestModeChoice() {
@@ -111,12 +109,6 @@ export async function guestBoot(user = null, { address = null, returning = false
   if (!isGuest(user)) return out;
   const room = await guestRoom({ userId: user.id, address });
   return { ...out, allowance: { used: room.used, left: room.ok ? room.left : 0, ...(room.ok ? {} : { cap: room.cap }) } };
-}
-
-/** A guest's own count, for the suites and the page. @param {string} userId */
-export async function guestToday(userId) {
-  const room = await guestRoom({ userId });
-  return { used: room.used, left: room.left };
 }
 
 /**

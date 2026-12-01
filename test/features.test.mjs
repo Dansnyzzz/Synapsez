@@ -2227,7 +2227,7 @@ section('the guide says only what is true: the key first, then the model picked 
       );
       check(
         '    said to an account that may not spend them and holds no model key of its own, where the deployment has one to share, once: closed or answered, it is kept on the account; never to a guest (Task 7)',
-        /sharedKeyNotice: deploymentHasSharedModelKey\(\) && !sharedModelKeys && req\.user\.role !== 'guest' && !Object\.values\(providers\)\.some\(\(provider\) => provider\?\.own\) && !prefs\.sharedKeyNoticeSeen,/.test(appServer) &&
+        /sharedKeyNotice: deploymentHasSharedModelKey\(\) && !sharedModelKeys && !isGuest\(req\.user\) && !Object\.values\(providers\)\.some\(\(provider\) => provider\?\.own\) && !prefs\.sharedKeyNoticeSeen,/.test(appServer) &&
           /export function deploymentHasSharedModelKey\(\) \{\s*return Object\.values\(ENV_KEYS\)\.some\(\(name\) => !!process\.env\[name\]\);/.test(settingsSource) &&
           /const sharedModelKeys = await sharedModelKeysFor\(req\.user\.id\);/.test(appServer) && /'sharedKeyNoticeSeen',/.test(appServer) &&
           /sharedKeyNoticeSeen: false,/.test(settingsSource) && /'sharedKeyNoticeSeen'\]\) if \(flag in patch\)/.test(settingsSource) && /api\.savePrefs\(\{ sharedKeyNoticeSeen: true \}\)/.test(appJs),

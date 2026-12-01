@@ -1,6 +1,6 @@
 import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
-import { guestModeFromEnv } from './guests.js';
-import { GUEST_LIMITS } from './freeTier.js';
+import { guestModeFromEnv } from './turnstile.js';
+import { GUEST_LIMITS } from './freeTierPeriod.js';
 
 // The deployment's own provider keys, and what having them in the environment means for whoever
 // finds this address — said once at boot (index.js). Apart from index.js because that file starts
@@ -18,11 +18,11 @@ export const sharedKeyNames = () => [...FIRST_PARTY, ...TABLE().map((entry) => e
  *
  * Since 1.36.0 (Task 5b) only guests, administrators and paid plans spend the shared model keys: a new account brings a
  * key of its own, so signing up spends nothing of them. Who reaches them by finding this address is a guest (Task 7),
- * so the warning follows guest mode as the server's settings have it (guests.js `guestModeFromEnv`: Turnstile's two
+ * so the warning follows guest mode as the server's settings have it (turnstile.js `guestModeFromEnv`: Turnstile's two
  * keys set, and GUEST_MODE not `off`). An administrator's switch can still turn guests off later; the boot cannot read it.
  *
  * Guests run free models only whatever FREE_TIER_ONLY says (guests.js `guestMayRun`), and never CoArena, within their
- * daily limits (freeTier.js GUEST_LIMITS): they use up free allowances rather than money, with two exceptions, both
+ * limits (freeTierPeriod.js GUEST_LIMITS): they use up free allowances rather than money, with two exceptions, both
  * said. Google's free tier bills a project that has billing on; and a provider whose entry says so (`billsPastFree`,
  * registry.js) bills an account with credit or a card once its free allowance is used (1.36.0, Task 2b).
  *

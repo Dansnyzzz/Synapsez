@@ -834,6 +834,29 @@ await part('the boot warning: guests, not sign-ups, are who spend the shared mod
   check('guest mode off (GUEST_MODE=off, or no Turnstile): nothing to say', spendWarning({ ...env, GUEST_MODE: 'off' }).length === 0 && spendWarning({ OPENROUTER_API_KEY: 'x' }).length === 0);
 });
 
+await part('structure (review M6): the boot warning stays light, one helper says who is a guest, nothing only the suite uses', async () => {
+  const fs = await import('node:fs');
+  const root = new URL('../', import.meta.url);
+  const read = (file) => fs.readFileSync(new URL(file, root), 'utf8');
+  // The modules a file loads, followed through server/ and public/js/ by their static imports.
+  const reached = (start) => {
+    const seen = new Set();
+    const walk = (file) => {
+      if (seen.has(file)) return;
+      seen.add(file);
+      for (const [, spec] of read(file).matchAll(/^import [^;]*? from '(\.{1,2}\/[^']+)';/gm)) walk(new URL(spec, new URL(file, root)).href.slice(root.href.length));
+    };
+    walk(start);
+    return seen;
+  };
+  const boot = reached('server/sharedKeys.js');
+  check('the boot warning (sharedKeys.js) loads neither guests.js nor the store', !boot.has('server/guests.js') && !boot.has('server/store/index.js'), [...boot].join(' '));
+  check('  it reads guest mode from turnstile.js, where guests.js reads it too', /guestModeFromEnv/.test(read('server/turnstile.js')) && /from '\.\/turnstile\.js'/.test(read('server/sharedKeys.js')) && typeof guests.guestModeFromEnv === 'function' && guests.guestModeFromEnv === turnstile.guestModeFromEnv);
+  const inline = ['server/app.js', 'server/agent.js', 'server/auth.js'].flatMap((file) => (read(file).match(/\brole\s*[!=]==\s*'guest'/g) || []).map(() => file));
+  check('who is a guest is said by isGuest wherever guests.js is already loaded: no role compared inline in app.js, agent.js or auth.js', inline.length === 0, inline.join(' '));
+  check('  and nothing is exported for the suite alone (guestToday is gone)', !('guestToday' in guests));
+});
+
 console.log(`\n${passed} passed, ${failures} failed.`);
 if (toCloudflare.length) {
   console.log(`\x1b[31m${toCloudflare.length} request(s) went to Cloudflare\x1b[0m`);

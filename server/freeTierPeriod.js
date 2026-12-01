@@ -16,6 +16,13 @@ export const num = (name, fallback) => numIn(process.env, name, fallback);
 /** No database at all is a script or a test, with nothing to count against — not a database that is down. */
 export const noDatabase = (err) => /not ready yet/.test(String(err?.message));
 
+// What somebody trying Ephapse without an account may use (owner, 2026-12-01: "mỗi khách chỉ có 1 lượt gửi chat cố định
+// thôi và nếu tiếp tục thì bắt họ phải đăng kí"): one message in all, then sign up; no more than 40 a day from one address
+// (a household or a classroom shares one); and all guests together no more than a fifth of the deployment's free
+// capacity a day, so signed-up accounts keep the rest (freeTier.js counts them). Here, with nothing loaded, so the boot
+// warning (sharedKeys.js) can say them; freeTier.js exports it as well.
+export const GUEST_LIMITS = Object.freeze({ perGuest: 1, perIpDay: 40, allGuestsShare: 0.2 });
+
 /** Whether the ceilings hold — they do unless FREE_TIER_ONLY says otherwise. */
 export const freeTierOnly = () => !/^(0|false|no|off)$/i.test(String(process.env.FREE_TIER_ONLY || '').trim());
 

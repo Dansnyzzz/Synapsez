@@ -1,13 +1,13 @@
 import { getStore } from './store/index.js';
 import { log } from './util/trace.js';
-import { periodOf, freeTierOnly, num, numIn, noDatabase } from './freeTierPeriod.js';
+import { periodOf, freeTierOnly, num, numIn, noDatabase, GUEST_LIMITS } from './freeTierPeriod.js';
 import { monthShares, searchShareOf, machineShareOf, searchBucket, machineBucket, noteArrival } from './freeShares.js';
 import { providerEntry } from './providers/registry.js';
 import { providerLive, keyHash } from './providerLive.js';
 import { poolWindow, capacityOf, poolLimit, keyBucket, keyEntry, keyUsage, ceilingOf, countPaid, noteUse, creditBucket, paidKeyOf, poolReport } from './keyPool.js';
 
 // Moved to freeTierPeriod.js so keyPool.js can read them without importing this file; still exported here.
-export { periodOf, freeTierOnly, e2bMonthCap } from './freeTierPeriod.js';
+export { periodOf, freeTierOnly, e2bMonthCap, GUEST_LIMITS } from './freeTierPeriod.js';
 
 /**
  * Free tiers, kept to (owner, 2026-11-02): this deployment pays nothing.
@@ -707,12 +707,9 @@ export async function tavilyHint(report, now = new Date()) {
 }
 
 // ── guests (1.36.0, Task 7; server/guests.js) ───────────────────────────
-// What somebody trying Ephapse without an account may use (owner, 2026-12-01: "mỗi khách chỉ có 1 lượt gửi chat cố định
-// thôi và nếu tiếp tục thì bắt họ phải đăng kí"): one message in all, then sign up; no more than 40 a day from one address
-// (a household or a classroom shares one); and all guests together no more than a fifth of the deployment's free
-// capacity a day, so signed-up accounts keep the rest. Counted once for every instance, in the database, the days by UTC.
-// A message is a turn asked for (POST /api/chats/:id/run): one past a limit is refused before it is kept.
-export const GUEST_LIMITS = Object.freeze({ perGuest: 1, perIpDay: 40, allGuestsShare: 0.2 });
+// GUEST_LIMITS (freeTierPeriod.js): one message per guest, 40 a day from one address, a fifth of the free capacity a day
+// for all guests together. Counted once for every instance, in the database, the days by UTC. A message is a turn asked
+// for (POST /api/chats/:id/run): one past a limit is refused before it is kept.
 // How long a guest's own count is kept: past the 7 days a guest is kept after its last message, so it outlives the guest.
 const GUEST_COUNT_MS = 15 * 24 * 3_600_000;
 

@@ -22,6 +22,14 @@ export function turnstileConfigured(env = process.env) {
   return !!String(env.TURNSTILE_SITE_KEY || '').trim() && !!String(env.TURNSTILE_SECRET_KEY || '').trim();
 }
 
+// What the server's settings say about guests, before any administrator has (guests.js `guestModeOn`): on with both
+// keys set, unless GUEST_MODE is off. Here, with the keys it reads, so the boot warning (sharedKeys.js) can ask it without
+// loading the store.
+/** @param {Record<string, string | undefined>} [env] */
+export function guestModeFromEnv(env = process.env) {
+  return turnstileConfigured(env) && !/^(0|off|false|no)$/i.test(String(env.GUEST_MODE ?? '').trim());
+}
+
 /** The public key the page's widget is drawn with, or null. @param {Record<string, string | undefined>} [env] */
 export function turnstileSiteKey(env = process.env) {
   return turnstileConfigured(env) ? String(env.TURNSTILE_SITE_KEY).trim() : null;

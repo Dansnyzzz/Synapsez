@@ -529,10 +529,10 @@ export function createApp() {
   // answer says how many came over and how many did not.
   const guestBehind = async (req) => {
     const held = await currentUser(req).catch(() => null);
-    return held?.role === 'guest' ? held : null;
+    return isGuest(held) ? held : null;
   };
   async function carryGuestOver(guest, account) {
-    if (!guest || !account?.id || account.role === 'guest' || guest.id === account.id) return null;
+    if (!guest || !account?.id || isGuest(account) || guest.id === account.id) return null;
     try {
       const store = getStore();
       const limitless = unlimited(account);
@@ -854,7 +854,7 @@ export function createApp() {
     wrap(async (req, res) => {
       const held = await currentUser(req).catch(() => null);
       if (held?.suspended_at) return res.status(403).json({ error: 'This account has been suspended.' });
-      if (held && held.role !== 'guest') return res.json({ user: { id: held.id, role: held.role } });
+      if (held && !isGuest(held)) return res.json({ user: { id: held.id, role: held.role } });
       if (!(await guestModeOn())) return res.status(403).json(GUEST_SAID.off);
       if (held) return res.json({ user: { id: held.id, role: 'guest' } });
       // Only a newcomer (owner, 2026-12-01): a browser that has signed in here, and was remembered, signs in again.
@@ -1230,7 +1230,7 @@ export function createApp() {
         // 2026-11-30): from 1.36.0 it needs one. Only where the deployment has a model key to share: it explains a loss, and
         // where there is none nothing was lost. Closed or answered, `prefs.sharedKeyNoticeSeen` keeps it from coming back.
         // Never to a guest, whose turns ride the shared keys: not even when the rule could not be read just then.
-        sharedKeyNotice: deploymentHasSharedModelKey() && !sharedModelKeys && req.user.role !== 'guest' && !Object.values(providers).some((provider) => provider?.own) && !prefs.sharedKeyNoticeSeen,
+        sharedKeyNotice: deploymentHasSharedModelKey() && !sharedModelKeys && !isGuest(req.user) && !Object.values(providers).some((provider) => provider?.own) && !prefs.sharedKeyNoticeSeen,
         // Guest mode, its public site key, the limits, and for a guest what is left of its day (guests.js, Task 7).
         guest: await guestBoot(req.user, { address: isGuest(req.user) ? addressHash(req) : null, returning: browserHasSignedIn(req) }),
         // The key rows Settings draws — see OFFERED_KEY_PROVIDERS.
@@ -1243,7 +1243,7 @@ export function createApp() {
         suggestionNotice: await suggestionNotice(req.user, { recommended, suggestion: suggestion ? { ...suggestion, inUse: !chose || prefs.defaultModel === suggestion.id } : null }).catch(() => null),
         library,
         // A guest's are the few it keeps (definitions.js GUEST_TOOLS).
-        tools: TOOLS.filter((tool) => req.user.role !== 'guest' || GUEST_TOOLS.has(tool.name)).map(({ name, scope, readOnly, description }) => ({
+        tools: TOOLS.filter((tool) => !isGuest(req.user) || GUEST_TOOLS.has(tool.name)).map(({ name, scope, readOnly, description }) => ({
           name,
           scope,
           readOnly,
@@ -3365,7 +3365,7 @@ export function createApp() {
     wrap(async (req, res) => {
       const store = getStore();
       const target = await store.getUserById(req.params.id);
-      if (!target || target.role === 'guest') return res.status(404).json({ error: 'No such account.' });
+      if (!target || isGuest(target)) return res.status(404).json({ error: 'No such account.' });
       if (isOwner(target)) return res.status(400).json({ error: 'The owner holds every permission already.' });
       const permissions = cleanPermissions(body(req).permissions);
       if (!permissions.length) return res.status(400).json({ error: 'Choose at least one thing this administrator may do.' });
@@ -3391,7 +3391,7 @@ export function createApp() {
     wrap(async (req, res) => {
       const store = getStore();
       const target = await store.getUserById(req.params.id);
-      if (!target || target.role === 'guest') return res.status(404).json({ error: 'No such account.' });
+      if (!target || isGuest(target)) return res.status(404).json({ error: 'No such account.' });
       if (target.role !== 'admin' || target.suspended_at || target.id === req.user.id) {
         return res.status(400).json({ error: 'The deployment can only be handed to another active administrator.' });
       }
@@ -3410,7 +3410,7 @@ export function createApp() {
     wrap(async (req, res) => {
       const store = getStore();
       const target = await store.getUserById(req.params.id);
-      if (!target || target.role === 'guest') return res.status(404).json({ error: 'No such account.' });
+      if (!target || isGuest(target)) return res.status(404).json({ error: 'No such account.' });
       if (isOwner(target)) return res.status(400).json({ error: 'The owner cannot be removed as an administrator.' });
       await store.setUserRole(target.id, 'user');
       forgetMcp(target.id);
@@ -3438,7 +3438,7 @@ export function createApp() {
       // Who may be touched, before anything about what to change. A role is the
       // owner's to give, here as under /admins, and the owner's own is not for anyone.
       const target = await getStore().getUserById(req.params.id);
-      if (!target || target.role === 'guest') return res.status(404).json({ error: 'No such account.' });
+      if (!target || isGuest(target)) return res.status(404).json({ error: 'No such account.' });
       // An administrator's own limit is the owner's to lift, as theirs is to set.
       const mayChange = req.params.id === req.user.id ? isOwner(req.user) : mayActOn(req.user, target);
       if (!mayChange) {
@@ -3471,7 +3471,7 @@ export function createApp() {
         return res.status(400).json({ error: 'You cannot delete your own account.' });
       }
       const target = await getStore().getUserById(req.params.id);
-      if (target?.role === 'guest') return res.status(404).json({ error: 'No such account.' });
+      if (isGuest(target)) return res.status(404).json({ error: 'No such account.' });
       if (target && !mayActOn(req.user, target)) {
         return res.status(403).json({ error: 'Only the owner can change another administrator, and nobody can change the owner.' });
       }

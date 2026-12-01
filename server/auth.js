@@ -19,7 +19,7 @@ import { totpContext } from './secretContexts.js';
 import { sendEmail, resetEmail, confirmEmail, publicUrl, emailBackend } from './email.js';
 import { getPrefs } from './settings.js';
 import { networkOf, agentOf } from './audit.js';
-import { guestModeOn, GUEST_SAID, GUEST_KEEP_MS } from './guests.js';
+import { guestModeOn, GUEST_SAID, GUEST_KEEP_MS, isGuest } from './guests.js';
 
 const COOKIE = 'ai_remote_session';
 const MAX_AGE_SEC = 30 * 24 * 60 * 60;
@@ -817,7 +817,7 @@ export async function requireAuth(req, res, next) {
     }
     // A guest's session holds only while guest mode is on (1.36.0, Task 7): an administrator turning guests off is heard
     // on the next request. The cookie is kept, so signing up or in from this browser still carries the conversations over.
-    if (user.role === 'guest' && !(await guestModeOn())) return res.status(403).json(GUEST_SAID.off);
+    if (isGuest(user) && !(await guestModeOn())) return res.status(403).json(GUEST_SAID.off);
     req.user = user;
     if (!req.sessionId) await adoptLegacySession(req, res, user);
     next();

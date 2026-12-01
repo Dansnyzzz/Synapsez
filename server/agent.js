@@ -14,7 +14,7 @@ import { budgetStop, normaliseStop } from './providers/stop.js';
 import { AUTO_ID, isAuto, pickAutoModel, resolveForUser, PICK_A_MODEL } from './autoPick.js';
 import { settleAccountModel, goneModel, isModelGoneError, isLibraryModel, moveAccountToAuto } from './modelRetirement.js';
 import { availableTools, assessRisk, riskReason, TOOLS_BY_NAME, URL_ARGUMENT, guestWithheld, guestToolRefused } from './tools/definitions.js';
-import { guestMayRun, GUEST_SAID } from './guests.js';
+import { guestMayRun, GUEST_SAID, isGuest } from './guests.js';
 import { routeFor } from './dataRoute.js';
 import { heldByMonitor } from './actionMonitor.js';
 import { UNTRUSTED_RULE } from './tools/untrusted.js';
@@ -1449,7 +1449,7 @@ async function runToolCalls({ user, toolCalls, chatId, emit, signal, deviceHint,
       // it is what the catalogue promises, and only Anthropic will not emit a
       // name it was not offered.
       const refused =
-        (withhold?.has(call.name) ? (user?.role === 'guest' ? guestRefusal(call) : withheldRefusal(call)) : null) ||
+        (withhold?.has(call.name) ? (isGuest(user) ? guestRefusal(call) : withheldRefusal(call)) : null) ||
         unofferedRefusal(call, callable) ||
         policyRefusal(call, policy) ||
         outboundRefusal(call, policy, sent);
@@ -1816,8 +1816,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   // A guest (1.36.0, Task 7): free models only, never CoArena, and only the tools it keeps (guests.js). Its role is read
   // from the store where the caller passed the account without one, and carried on `user` from here, so every tool call
   // of the turn is held to it too (tools/execute.js).
-  const guest = (user?.role ?? (await store.getUserById(userId).catch(() => null))?.role) === 'guest';
-  if (guest && user?.role !== 'guest') user = { ...(user || {}), id: userId, role: 'guest' };
+  const guest = isGuest(user?.role ? user : await store.getUserById(userId).catch(() => null));
+  if (guest && !isGuest(user)) user = { ...(user || {}), id: userId, role: 'guest' };
   // This turn's deadline on this function, handed to every model call (HAR-015).
   // A group round runs several turns in one function's life, and hands each the time that is left (bots/rounds.js).
   const deadline = Math.min(Date.now() + TURN_BUDGET_MS, deadlineAt);
