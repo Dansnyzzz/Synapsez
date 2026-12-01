@@ -5371,7 +5371,7 @@ function settleKeyNotice() {
   if (state.boot?.prefs) state.boot.prefs.sharedKeyNoticeSeen = true;
   paintKeyNotice();
   api.savePrefs({ sharedKeyNoticeSeen: true }).catch(() => {
-    /* said once more next time, which is the right way round for a save nobody saw fail */
+    // said once more next time, which is the right way round for a save nobody saw fail
   });
 }
 

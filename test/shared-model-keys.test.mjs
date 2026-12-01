@@ -101,7 +101,7 @@ async function turn(user, { model = undefined, ask = 'Say hello.' } = {}) {
 // The first account made an administrator is the deployment's owner (store createUser).
 const owner = await account('admin');
 
-/* ── the rule ─────────────────────────────────────────────────────── */
+// ── the rule ───────────────────────────────────────────────────────
 
 section('one rule: guests, administrators and paid plans may spend the shared model keys; nobody else');
 {
@@ -171,7 +171,7 @@ section('one rule: guests, administrators and paid plans may spend the shared mo
   rule.forgetSharedModelRule();
 }
 
-/* ── every path ───────────────────────────────────────────────────── */
+// ── every path ─────────────────────────────────────────────────────
 
 section('an ordinary account with only the shared keys: no shared entry anywhere, nothing configured, nothing asked');
 {
@@ -280,7 +280,7 @@ section('exempt accounts keep the shared keys, and the shared key\'s quota still
   setShared();
 }
 
-/* ── background calls ─────────────────────────────────────────────── */
+// ── background calls ───────────────────────────────────────────────
 
 section('work with no one watching: a summary, a memory tidy and an automation ask nothing on the shared key');
 {
@@ -404,7 +404,7 @@ section('an ordinary account on Auto with only another provider\'s key: work bes
   }
 }
 
-/* ── the cache ────────────────────────────────────────────────────── */
+// ── the cache ──────────────────────────────────────────────────────
 
 section('the answer is kept, and a role or plan change is heard on the next turn');
 {
@@ -440,7 +440,7 @@ section('the answer is kept, and a role or plan change is heard on the next turn
   setShared();
 }
 
-/* ── the scan: every reader of a model key, by what it is ─────────── */
+// ── the scan: every reader of a model key, by what it is ───────────
 
 section('every caller of getApiKeys/getApiKey, and every read of a model key\'s variable, is one of these, each said for what it is');
 {
