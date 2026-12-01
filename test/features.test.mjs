@@ -4793,6 +4793,23 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
         })(),
       };
       check('the README says the same rule: the reasons, the order, free only, never CoArena, never in incognito, the model kept, the key card, unattended runs, and Auto', Object.values(said5c).every(Boolean), JSON.stringify(said5c));
+      // Task 5b (fix round 1, review Minor 5): the README's rule and its notice, each sentence beside the code that makes it true.
+      const rule5b = read('server/sharedModelKeys.js');
+      const settings5b = read('server/settings.js');
+      const app5b = read('server/app.js');
+      const said5b = {
+        heading: readme5c.includes('### Who may spend the shared model keys'),
+        rule:
+          readme5c.includes("are for guests trying Ephapse out, administrators (the owner among them) and accounts whose plan in effect is a paid one (`billedPlanOf`, so only once billing is live, or for an administrator in preview). Every other signed-in account brings a model key of its own (owner, 2026-11-30); one that cannot be told about is refused.") &&
+          /if \(user\.role === 'guest' \|\| user\.role === 'admin'\) return true;/.test(rule5b) && /billedPlanOf\(.*\{ now, throws: true \}\)/.test(rule5b) && /return !!plan && isPaidPlan\(plan\.id\);/.test(rule5b),
+        paths: readme5c.includes('every path to a model key asks it through `server/settings.js`: `getApiKeys`, `getApiKey`, `usesSharedKey` and `providerStatus`') && /return \(await sharedModelKeysFor\(userId\)\) \? environment : '';/.test(settings5b) && /const shared = mayShare && !!process\.env\[envName\];/.test(settings5b),
+        notice:
+          readme5c.includes('Where the deployment has a model key to share, an account that may not spend it and holds no model key of its own is told once, under the header: "From now on, your account needs a model key of its own (free, about a minute). The shared key is only for guests trying Ephapse out." **Add a key** opens the guide at its key step; closing it is an answer too (`prefs.sharedKeyNoticeSeen`).') &&
+          /sharedKeyNotice: deploymentHasSharedModelKey\(\) && !sharedModelKeys && /.test(app5b) && say('en', 'keyNotice.text') === 'From now on, your account needs a model key of its own (free, about a minute). The shared key is only for guests trying Ephapse out.',
+        kept: readme5c.includes('Billing that cannot be read just then is a no for that call and is not kept.') && /if \(value === null\) return false;/.test(rule5b),
+        beside: readme5c.includes('runs on the model the turn gives way to (`autoPick.js` `resolveRunnable`') && /export async function resolveRunnable\(/.test(read('server/autoPick.js')),
+      };
+      check('the README says the shared-model-key rule and its notice as the code has them', Object.values(said5b).every(Boolean), JSON.stringify(said5b));
     }
     const langBoot = read('public/js/lang-boot.js');
     says('  Vietnamese and English, opening in the browser\'s language, the choice following the account', 'faq', { vi: `Tiếng Việt và tiếng Anh. Ephapse mở bằng ngôn ngữ của trình duyệt; đổi ở mục ${say('vi', 'settings.language.label')} trong ${say('vi', 'settings.title')}, và lựa chọn đi theo tài khoản sang mọi thiết bị.`, en: `Vietnamese and English. Ephapse opens in your browser's language; change it under ${say('en', 'settings.language.label')} in ${say('en', 'settings.title')}, and the choice follows your account onto every device.` }, /const SUPPORTED = \{ en: true, vi: true \};/.test(langBoot) && /navigator\.languages/.test(langBoot) && /follows your account onto every device/.test(say('en', 'settings.language.hint')));

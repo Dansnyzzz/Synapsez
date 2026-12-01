@@ -1514,11 +1514,19 @@ tidy of notes, reading a picture), since every model call goes through the provi
 - **An exempt account** rides the shared keys as before, and the shared key's monthly limit (`DEFAULT_MONTHLY_TOKEN_LIMIT`,
   or the one set per person) and per-turn limit still apply to it.
 - **The answer is kept for 30 seconds per instance**, like billing's own, and forgotten at once on this instance when the owner
-  makes or removes an administrator, or when a plan starts, ends or is refunded (`forgetBillable`).
+  makes or removes an administrator, or when a plan starts, ends or is refunded (`forgetBillable`). Billing that cannot be read
+  just then is a no for that call and is not kept. The boot data reads the same kept answer as `providerStatus`, so the notice
+  and the guide never say two things.
+- **Where Auto cannot run for the account**, work beside a turn (`web_extract`, `run_parallel`, `deep_research`, a question
+  aside on the Bot page, Compact now, the context gauge) runs on the model the turn gives way to (`autoPick.js`
+  `resolveRunnable`, the first of `fallbackFor`'s), and a chosen library model that has gone, with no Auto to move the account
+  to, gives way for that turn as one that is not answering does. The monthly tidy and a bot's memory review run on Auto by
+  their nature, and fail quietly without it.
 - **Tools are not part of it.** Search (Gemini grounding included), page reading, Firecrawl and the cloud computer stay on
   the deployment's own keys for every account. A test lists every caller of `getApiKeys` and `getApiKey` and every read of a
   model key's variable as a model path, a tool path or the deployment's own business, so a new one has to be put in its place.
-- **Said once.** An account that may not spend them and holds no model key of its own is told once, under the header: "From
+- **Said once.** Where the deployment has a model key to share, an account that may not spend it and holds no model key of
+  its own is told once, under the header: "From
   now on, your account needs a model key of its own (free, about a minute). The shared key is only for guests trying Ephapse
   out." **Add a key** opens the guide at its key step; closing it is an answer too (`prefs.sharedKeyNoticeSeen`). The guide's
   key step says that without a key nothing can answer, and Continue still works.
