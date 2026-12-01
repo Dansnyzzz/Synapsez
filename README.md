@@ -154,10 +154,11 @@ reset code, spend someone else's recovery code, and slip past a quota. It also a
 model is even shown, since a model cannot reach for a tool it cannot see. It runs the real SQL against
 an in-process Postgres, so it catches a regression in the scoping rather than in a mock.
 
-**Each person should bring their own API key.** If you set `ANTHROPIC_API_KEY` and friends in the
-deployment environment, they become a shared fallback that every account spends against — convenient
-for a private deployment, an unpleasant surprise on a public one. Leave them blank and each person
-enters their own in Settings → Providers, where it is encrypted with `ENCRYPTION_KEY` before storage.
+**Each person brings their own model key.** If you set `ANTHROPIC_API_KEY` and friends in the
+deployment environment, they become a shared fallback for the accounts that may spend it, and only those
+(1.36.0, "Who may spend the shared model keys" below): administrators, accounts on a paid plan once billing
+is live, and guests trying Ephapse out. Every other account needs a model key of its own. Leave them blank
+and each person enters their own in Settings → Providers, where it is encrypted with `ENCRYPTION_KEY` before storage.
 
 If you do want to share a key, set `DEFAULT_MONTHLY_TOKEN_LIMIT` so nobody can run up your bill, and
 override it per person in Settings → People. The cap applies **only** to accounts riding the shared
@@ -1346,7 +1347,8 @@ aside until it resets while DuckDuckGo and Stack Exchange carry on.
   with an optional monthly cap.
 - Models are not on this list: each account brings its own key (or OpenRouter's free models on its own
   OpenRouter key), so a model call is never the deployment's bill. If the deployment sets a shared key
-  (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`…), it serves **free models only** (1.27.0) — a paid model
+  (`ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`…), only guests, administrators and paid plans spend it (1.36.0, "Who may
+  spend the shared model keys"), and it serves **free models only** (1.27.0) — a paid model
   on it is refused, telling the person to add their own key; Google's key is the exception, its free
   tier bills nothing. `FREE_TIER_ONLY=false` lifts every ceiling, this one too, for a deployment that pays.
 - **The assistant's email** (`send_email`) reaches at most 40 people a day per account, and for the whole
@@ -1433,7 +1435,8 @@ spent does not stop it. The administrators see the deployment's OpenRouter balan
   passed with Continue once (remembered on the account, `prefs.guidePassed`). Steps 3 to 7 (what Ephapse does,
   the cloud computer, the levels, Automations and Bot, a first task) are a sentence each, a clip and "Read
   more →" to their docs page. No Skip and no Escape on steps 1 and 2; Continue needs no key, and step 1 says
-  what happens without one (free models on the deployment's shared key where one is suggested, or nothing).
+  what happens without one: free models on the deployment's shared key where one is suggested, for an account that may
+  spend it (guests, administrators, paid plans); for anyone else, nothing can answer until a key is added.
 - **Checked with its provider** before it is kept (`KEY_CHECKS=off` skips it): a refused key is said to be
   refused now, not on the first message; an outage never refuses one.
 - **One OpenRouter account, one key.** OpenRouter's `GET /api/v1/key` says whose key it is
@@ -1492,6 +1495,33 @@ never CoArena), with a button to its key page, its steps in the docs, a box to p
 which runs the turn again following that key's provider. A run nobody is watching (a schedule, an automation, a group round,
 Telegram) fails with the same reason line and a link to the provider's page in the docs. "No API key for {provider}" reaches
 nobody.
+
+### Who may spend the shared model keys
+
+The deployment's model keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY` and the routers' `OPENROUTER_API_KEY`,
+`ORCAROUTER_API_KEY`, `RUNCRATE_API_KEY`, `COARENA_API_KEY`) are for guests trying Ephapse out, administrators (the owner
+among them) and accounts whose plan in effect is a paid one (`billedPlanOf`, so only once billing is live, or for an
+administrator in preview). Every other signed-in account brings a model key of its own (owner, 2026-11-30); one that cannot
+be told about is refused. One rule says so, `server/sharedModelKeys.js` `maySpendSharedModelKeys`, and every path to a model
+key asks it through `server/settings.js`: `getApiKeys`, `getApiKey`, `usesSharedKey` and `providerStatus`, which the
+suggestion, the fallback, the guide, Settings → Providers, the model picker, Auto and the Usage page all read. So does
+everything that runs a model without anyone watching (summaries, research, automations, schedules, the Bot page, the monthly
+tidy of notes, reading a picture), since every model call goes through the provider layer's `getApiKeys`.
+
+- **An ordinary account with no key of its own** reaches the key card with the reason "no key"; nothing is asked of a
+  provider on the shared key, and it shows nothing as configured, shared or spare. A background job fails in the card's words,
+  with the page that shows how to get a key.
+- **An exempt account** rides the shared keys as before, and the shared key's monthly limit (`DEFAULT_MONTHLY_TOKEN_LIMIT`,
+  or the one set per person) and per-turn limit still apply to it.
+- **The answer is kept for 30 seconds per instance**, like billing's own, and forgotten at once on this instance when the owner
+  makes or removes an administrator, or when a plan starts, ends or is refunded (`forgetBillable`).
+- **Tools are not part of it.** Search (Gemini grounding included), page reading, Firecrawl and the cloud computer stay on
+  the deployment's own keys for every account. A test lists every caller of `getApiKeys` and `getApiKey` and every read of a
+  model key's variable as a model path, a tool path or the deployment's own business, so a new one has to be put in its place.
+- **Said once.** An account that may not spend them and holds no model key of its own is told once, under the header: "From
+  now on, your account needs a model key of its own (free, about a minute). The shared key is only for guests trying Ephapse
+  out." **Add a key** opens the guide at its key step; closing it is an answer too (`prefs.sharedKeyNoticeSeen`). The guide's
+  key step says that without a key nothing can answer, and Continue still works.
 
 ---
 
