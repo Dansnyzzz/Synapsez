@@ -294,6 +294,43 @@ await part('chat: a guest talks to a free model on the shared key; a paid model 
   const free = await chatter.j.call('PUT', '/api/prefs', { defaultModel: 'auto', language: 'vi' });
   check('  a free one, and the language, are saved', free.status === 200 && free.json?.defaultModel === 'auto' && free.json?.language === 'vi', `${free.status} ${JSON.stringify(free.json)?.slice(0, 120)}`);
 
+  // Google's free tier is every Gemini model but the Pro ones (fix round 1, review Important 1): a guest never runs Pro
+  // on the deployment's Google key, and runs Flash. One predicate, shared with the administrators' Google pick and the page.
+  const keyGuides = await import('../public/js/key-guides.js');
+  const catalog = await import('../server/providers/catalog.js');
+  const pro = 'google/gemini-pro-latest';
+  const flash = 'google/gemini-flash-latest';
+  const proRun = await chatter.j.call('POST', `/api/chats/${chatId}/run`, { model: pro });
+  const proPick = await chatter.j.call('PUT', '/api/prefs', { defaultModel: pro });
+  check('a Gemini Pro model: refused at the gate, 403 guest_free_only, asked for or chosen', proRun.status === 403 && proRun.json?.code === 'guest_free_only' && proPick.status === 403 && proPick.json?.code === 'guest_free_only', `${proRun.status} ${proPick.status}`);
+  const flashPick = await chatter.j.call('PUT', '/api/prefs', { defaultModel: flash });
+  check('  a Gemini Flash model is a guest\'s to choose', flashPick.status === 200 && flashPick.json?.defaultModel === flash, `${flashPick.status} ${JSON.stringify(flashPick.json)?.slice(0, 120)}`);
+  await chatter.j.call('PUT', '/api/prefs', { defaultModel: 'auto' });
+  const googleTurn = async (model) => {
+    const turnChat = crypto.randomUUID();
+    await store.createChat(chatter.id, { id: turnChat, title: 'Google' });
+    await store.appendMessage(chatter.id, turnChat, { id: crypto.randomUUID(), role: 'user', text: 'Hi.' });
+    const seen = [];
+    let asked = 0;
+    await runAgent({
+      userId: chatter.id, user: await store.getUserById(chatter.id), chatId: turnChat, modelId: model,
+      stream: async function* () {
+        asked += 1;
+        yield { type: 'text', delta: 'Hello.' };
+        yield { type: 'done', stopReason: 'end_turn', toolCalls: [], usage: { input: 1, output: 1 } };
+      },
+      emit: (type, payload) => (seen.push({ type, payload }), true),
+    }).catch((err) => seen.push({ type: 'thrown', payload: String(err?.message || err) }));
+    return { asked, refused: seen.find((e) => e.type === 'error')?.payload?.code };
+  };
+  const proTurn = await googleTurn(pro);
+  const flashTurn = await googleTurn(flash);
+  check('  and at the turn: Pro refused before any model is asked, Flash answered', proTurn.refused === 'guest_free_only' && proTurn.asked === 0 && flashTurn.asked === 1 && !flashTurn.refused, JSON.stringify({ proTurn, flashTurn }));
+  check('one predicate for Google\'s free tier, shared with the page (public/js/key-guides.js) and the store\'s catalogue', typeof keyGuides.googleFreeTier === 'function' && catalog.googleFreeTier === keyGuides.googleFreeTier && keyGuides.googleFreeTier(flash) && keyGuides.googleFreeTier('google/gemini-flash-lite-latest') && !keyGuides.googleFreeTier(pro) && !keyGuides.googleFreeTier('openrouter/google/gemini-flash'));
+  const fs = await import('node:fs');
+  const recommendSource = fs.readFileSync(new URL('../server/recommend.js', import.meta.url), 'utf8');
+  check('  the administrators\' Google pick reads it, and gives the same answers it gave', /free: googleFreeTier\(builtIn\)/.test(recommendSource) && catalog.CATALOG.filter((m) => m.provider === 'google').every((m) => keyGuides.googleFreeTier?.(m) === !/(^|-)pro(-|$)/.test(m.model)));
+
   // CoArena keeps and may license what it is sent: a guest never reaches it, even a free model named in a crafted request.
   await store.upsertModels([{ id: 'coarena/lab/guest-free', provider: 'coarena', model: 'lab/guest-free', family: 'lab', label: 'Guest Free', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
   const coarena = await chatter.j.call('POST', `/api/chats/${chatId}/run`, { model: 'coarena/lab/guest-free' });

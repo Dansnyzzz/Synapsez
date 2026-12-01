@@ -2,7 +2,7 @@ import { getStore } from './store/index.js';
 import { GUEST_LIMITS, guestRoom } from './freeTier.js';
 import { turnstileConfigured, turnstileSiteKey } from './turnstile.js';
 import { mayBeChosenFor } from './providers/registry.js';
-import { freeOnDeploymentKey } from './providers/catalog.js';
+import { isFreeEntry, googleFreeTier } from './providers/catalog.js';
 import { resolve as resolveModelId } from './models.js';
 import { getPrefs } from './settings.js';
 
@@ -102,13 +102,14 @@ export async function guestToday(userId) {
 }
 
 /**
- * Whether a guest may run this model: one that runs on the deployment's key under the free-only rule
- * (catalog.js `freeOnDeploymentKey`, the check the provider door asks), and never CoArena (`mayBeChosenFor`; owner,
- * 2026-11-23: CoArena keeps and may license what it is sent), whatever FREE_TIER_ONLY says.
+ * Whether a guest may run this model: one priced at nothing, or one on Google's free tier, every Gemini model but the
+ * Pro ones (`googleFreeTier`, the rule the administrators' Google pick and the page share; owner, 2026-12-01: "Chặn Pro
+ * với khách"), and never CoArena (`mayBeChosenFor`; owner, 2026-11-23: CoArena keeps and may license what it is sent),
+ * whatever FREE_TIER_ONLY says. Narrower than the deployment key's own door, which lets administrators and paid plans run Pro.
  *
  * @param {any} entry  a resolved model
  */
-export const guestMayRun = (entry) => !!entry && mayBeChosenFor(entry.id) && freeOnDeploymentKey(entry);
+export const guestMayRun = (entry) => !!entry && mayBeChosenFor(entry.id) && (isFreeEntry(entry) || googleFreeTier(entry));
 
 /**
  * Whether a guest may ask for this model by id: Auto (the free router), or one `guestMayRun` lets through. An id that

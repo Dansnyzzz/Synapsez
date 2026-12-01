@@ -426,6 +426,11 @@ export const isFreeEntry = (entry) => !!entry?.tags?.includes('free') || (entry?
 // project turns billing on, and whose catalogue prices are the paid tier's. The one rule both ask.
 export const freeOnDeploymentKey = (entry) => isFreeEntry(entry) || entry?.provider === 'google';
 
+// Google's free tier, every Gemini model but the Pro ones: the one predicate the administrators' Google pick, a guest's
+// models and the page share (public/js/key-guides.js). Narrower than the door above, which administrators and paid
+// plans ride, and which lets a project with billing on bill them for Pro.
+export { googleFreeTier } from '../../public/js/key-guides.js';
+
 /**
  * What a cached prompt token costs, as a multiple of the ordinary input rate.
  *

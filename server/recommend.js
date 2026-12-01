@@ -3,7 +3,7 @@ import { CATALOG } from './providers/catalog.js';
 import { ROUTERS, routesOf } from './modelRoutes.js';
 import { providerEntry, mayBeChosenFor, offeredKeyProviders } from './providers/registry.js';
 import { mayReceiveGoogleData } from './googleData.js';
-import { keyToOffer } from '../public/js/key-guides.js';
+import { keyToOffer, googleFreeTier } from '../public/js/key-guides.js';
 
 /** Auto's id (autoPick.js), said here too: settings.js reads this module, and autoPick reads settings. */
 const AUTO_ID = 'auto';
@@ -94,7 +94,7 @@ async function pickFreeness(provider, id) {
   if (provider !== 'google') return freeness(id);
   const builtIn = CATALOG.find((m) => m.id === id && m.provider === 'google');
   if (!builtIn) return { known: false };
-  return { known: true, free: !/(^|-)pro(-|$)/.test(builtIn.model), label: builtIn.label };
+  return { known: true, free: googleFreeTier(builtIn), label: builtIn.label };
 }
 
 /** Whether a model is free: Auto, or a library model priced at nothing. Built-ins never are. */

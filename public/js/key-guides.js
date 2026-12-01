@@ -32,6 +32,18 @@ export function providerOfModel(id) {
   return Object.hasOwn(GUIDES, provider) ? provider : null;
 }
 
+// Google's free tier: every Gemini model but the Pro ones ("a key without billing has Google's free tier, which leaves
+// out the Pro models": providers.about.google, from its docs read 2026-11-23). One rule for the administrators' Google
+// pick (server/recommend.js), for what a guest may run (server/guests.js) and for the model picker a guest is shown.
+/** @param {string | { id?: string, provider?: string, model?: string } | null | undefined} model  a model, or its id */
+export function googleFreeTier(model) {
+  const id = typeof model === 'string' ? model : String(model?.id || '');
+  const provider = typeof model === 'object' && model?.provider ? model.provider : id.split('/')[0];
+  if (provider !== 'google') return false;
+  const name = typeof model === 'object' && model?.model ? model.model : id.split('/').slice(1).join('/');
+  return !!name && !/(^|-)pro(-|$)/.test(name);
+}
+
 /** The providers in the order offered: the suggested one first. @param {any} recommended */
 export function providerOrder(recommended) {
   const first = providerOfModel(recommended?.free?.id) || 'openrouter';
