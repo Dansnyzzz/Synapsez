@@ -17,6 +17,7 @@ All five providers' docs were read on 2026-11-23, and the facts that matter were
 - **Failures and cost.** A cut-off answer is not stored as finished. $0 shows as free. More errors get plain sentences. OrcaRouter forwards Claude/OpenAI cache fields. OpenRouter gets `session_id`.
 - **Gemini.** It is sent xhigh where taken, remembers each model's thinking form, and has honest free-key copy.
 - **Admin.** The admin sees OpenRouter's credits.
+- **Shared model keys (owner, 2026-11-30).** The deployment's model keys are for guests, administrators and paid plans only. An ordinary account brings its own model key. Pictures and document indexing count as model use (owner, 2026-12-01), so they follow the same rule. Item 10 below widens which keys can do them.
 
 ## The items
 
@@ -155,6 +156,64 @@ All five providers' docs were read on 2026-11-23, and the facts that matter were
   - **What Ephapse does and never does:** it never asks by itself. `POST /limits/requests` stays uncalled. The admin page shows the ask's status from `GET /api/v1/limits`.
 - **Runcrate:** the shared account stays without credit or a card. Otherwise free use past the weekly allowance is billed at half price. The owner checks it after every Runcrate change.
 
+### 10. Pictures and document search without a Google key (added 2026-12-01)
+
+**Why:** since 1.36.0, an ordinary account brings its own model key. Pictures and document indexing count as model use. The owner ruled this on 2026-12-01: "tôi vẫn muốn giữ như vậy ở ảnh và embedding". The owner then asked whether a Google key is the only way ("phần ảnh và embedding bắt buộc dùng gg api key mà không có phương án nào khác hả") and asked for the options to be added here ("thêm vô giúp tôi luôn").
+
+**What happens today:**
+- **Pictures** are made on a Google key only, with `gemini-3.1-flash-image` (`server/tools/cloud.js`, `generateImageTool`).
+  - Google's forum reports that free keys get a quota of 0 for the image models.
+  - If that holds, a free Google key makes no picture at all. This is not yet checked live.
+- **Document indexing** uses OpenAI or Google (`server/rag.js`, `EMBEDDERS`).
+  - OpenAI has no free tier.
+  - An account with neither key cannot index, because `noEmbedder` throws. Its project sources cannot then be searched.
+- The comment above `EMBEDDERS` says OpenRouter "routes chat only". That is out of date.
+
+**Facts (DOCS, read through search summaries on 2026-12-01):** re-read the exact pages, and check each fact LIVE before building on it.
+- **OpenRouter embeddings.** OpenRouter has `POST /api/v1/embeddings` and lists its models at `GET /api/v1/embeddings/models`. The docs' example model is `openai/text-embedding-3-small`.
+- **OpenRouter pictures.** OpenRouter makes pictures through `POST /api/v1/images`, and through chat completions with `modalities`:
+  - `["image", "text"]` for models that answer with both, Gemini's among them;
+  - `["image"]` for image-only models.
+  - The image models are listed at `GET /api/v1/images/models`, or with `output_modalities=image`.
+- **Free image models listed on 2026-12-01:**
+  - `x-ai/grok-imagine-image-quality:free`;
+  - `google/gemini-2.5-flash-image-preview:free`.
+  - Free models are withdrawn often. Read the list live; never hard-code it.
+- **Unknown:**
+  - whether any OpenRouter embedding model is free;
+  - whether a key with no credit can call a paid one.
+
+**Design:**
+- **10a. OpenRouter indexes documents.**
+  - Add `openrouter` to `EMBEDDERS`, after OpenAI and Google.
+  - Use a free embedding model, read live. Use a paid one only when the key reports credit (1.36.0's rule: paid only when the provider says the key has credit).
+  - Vectors from two models can't be compared. Keep the existing mismatch check that asks for a re-index.
+  - Never use CoArena.
+- **10b. OpenRouter makes pictures.** OpenRouter's free image models (read live) are used when the account has no Google key that can make pictures: either it has none, or Google answers with a quota of 0. The key is the account's own, or the deployment's for an account the shared-key rule allows. Everything else stays as today:
+  - the Usage Policy check (`imageSafety.js`) runs first;
+  - the picture is stored the same way;
+  - the Google-data rule (`googleData.js`) applies whichever service makes it, so no picture is made in a conversation that holds Google data;
+  - nothing the person or the model reads names the service (1.33.4).
+- **10c. Keyword search when nothing can index.**
+  - With no embedder, a project's sources are still split and stored, and are searched by keyword on the server (for example BM25 over the stored chunks), with no provider involved.
+  - The search tool says it was a keyword search.
+  - When a key that can index arrives, a re-index adds the vectors.
+  - Nobody is blocked from searching their own documents for want of a key.
+- **10d. What the person is told.** Settings, the key card and the guide say which kind of key unlocks pictures and document search, in the quick-start voice.
+
+**Tests:**
+- A stubbed fetch for each new path.
+- An ordinary account with no key never spends a shared key on pictures or indexing. 1.36.0's key-caller scan grows to cover the new callers.
+- Keyword search works with no key at all.
+- The order in which pictures fall back.
+- The Usage Policy check runs before any picture call.
+
+**Live checks** are made by the controller with the owner's keys, one call each with no loops, and recorded in the ledger:
+- a free OpenRouter key with no credit:
+  - each candidate embedding model;
+  - one picture from each listed free image model;
+- a free Google key: one picture. A quota of 0 is expected; Google's free key allows 20 requests a day per model.
+
 ## Carried from 1.36.0
 
 1.36.0's final whole-branch review triages its parked minor findings. When 1.36.0 ships, the ones not fixed there are copied into this section, each with its ledger line.
@@ -168,6 +227,8 @@ All five providers' docs were read on 2026-11-23, and the facts that matter were
 | D3 | Grounding past Google's monthly allowance | Stop at the allowance unless the person allows billed searches |
 | D4 | Settled versus estimated cost | Show the settled figure when it arrives, and mark estimates |
 | D5 | Google's Batch API | Only for automations the person marks "not urgent" |
+| D6 | Pictures and document indexing on OpenRouter (item 10a, 10b) | Free models only; a paid model only when the key reports credit; the account's Google key first when it can make pictures |
+| D7 | Keyword search when nothing can index (item 10c) | Yes, on by default, and the tool says it is a keyword search |
 
 ## Testing
 
