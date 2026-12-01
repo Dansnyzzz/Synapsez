@@ -304,8 +304,51 @@ await part('Turnstile on the server: siteverify, secret + response + remoteip, 5
     check('  too slow: refused when the deadline passes', slow?.ok === false && slow.reason === 'timeout' && Date.now() - started < 2000, JSON.stringify(slow));
     const noSecret = await turnstile.verifyTurnstile('tok-123', { secret: '', fetchImpl: async () => new Response(JSON.stringify({ success: true })) });
     check('  without a secret nothing passes', noSecret?.ok === false);
-    standIn?.(async (token) => ({ success: token === GOOD }));
+    // Review M7: the page the token was solved on, and what it was solved for, when the answer says.
+    const said = (answer) => async () => new Response(JSON.stringify(answer), { status: 200 });
+    const where = { hostnames: ['ephapse.net', 'www.ephapse.net'], action: 'guest' };
+    const elsewhere = await turnstile.verifyTurnstile('tok-123', { ...where, fetchImpl: said({ success: true, hostname: 'copycat.example', action: 'guest' }) });
+    const here = await turnstile.verifyTurnstile('tok-123', { ...where, fetchImpl: said({ success: true, hostname: 'www.ephapse.net', action: 'guest' }) });
+    const unsaid = await turnstile.verifyTurnstile('tok-123', { ...where, fetchImpl: said({ success: true }) });
+    check('  a token solved on another site is refused; on this one, or with no host said, it passes', elsewhere?.ok === false && elsewhere.reason === 'hostname' && here?.ok === true && unsaid?.ok === true, JSON.stringify([elsewhere, here, unsaid]));
+    const otherAction = await turnstile.verifyTurnstile('tok-123', { ...where, fetchImpl: said({ success: true, hostname: 'ephapse.net', action: 'login' }) });
+    const noAction = await turnstile.verifyTurnstile('tok-123', { ...where, fetchImpl: said({ success: true, hostname: 'ephapse.net', action: '' }) });
+    check('  a token solved for anything but "guest" is refused', otherAction?.ok === false && otherAction.reason === 'action' && noAction?.ok === false, JSON.stringify([otherAction, noAction]));
   }
+  // The route asks both of its own host: PUBLIC_URL's, or the request's (util/net.js publicUrlFor).
+  standIn?.(async () => ({ success: true, hostname: 'copycat.example', action: 'guest' }));
+  const copied = await jar(freshIp()).call('POST', '/api/guest', { token: GOOD });
+  standIn?.(async () => ({ success: true, hostname: '127.0.0.1', action: 'sign-in' }));
+  const misused = await jar(freshIp()).call('POST', '/api/guest', { token: GOOD });
+  standIn?.(async () => ({ success: true, hostname: '127.0.0.1', action: 'guest' }));
+  const right = await jar(freshIp()).call('POST', '/api/guest', { token: GOOD });
+  check('POST /api/guest refuses a token solved on another site, or for another action: 400 turnstile_failed', copied.status === 400 && copied.json?.code === 'turnstile_failed' && misused.status === 400 && right.status === 201, `${copied.status} ${misused.status} ${right.status}`);
+  standIn?.(async (token) => ({ success: token === GOOD }));
+
+  // A store that fails after the check passed: a sentence and 503, no row, no session (review M7).
+  const realCreate = store.createGuest;
+  const rowsBefore = await guestRows();
+  store.createGuest = async () => {
+    throw Object.assign(new Error('Connection terminated unexpectedly'), { code: '57P01' });
+  };
+  let failedStore;
+  try {
+    failedStore = await jar(freshIp()).call('POST', '/api/guest', { token: GOOD });
+  } finally {
+    store.createGuest = realCreate;
+  }
+  check('a store failing as the guest is made: 503 guest_unavailable, in words for a person, nothing made', failedStore.status === 503 && failedStore.json?.code === 'guest_unavailable' && /try again/i.test(failedStore.json?.error || '') && !/57P01|Connection terminated/.test(failedStore.text) && (await guestRows()) === rowsBefore && !/ai_remote_session=[^;]/.test(failedStore.setCookie), `${failedStore.status} ${failedStore.text.slice(0, 160)}`);
+
+  // Without SESSION_SECRET there is nothing to key the address's hash with, nor to sign a session: 503 naming it.
+  const secret = process.env.SESSION_SECRET;
+  delete process.env.SESSION_SECRET;
+  let unset;
+  try {
+    unset = await jar(freshIp()).call('POST', '/api/guest', { token: GOOD });
+  } finally {
+    process.env.SESSION_SECRET = secret;
+  }
+  check('no SESSION_SECRET: 503, naming the setting (api-conventions)', unset.status === 503 && /SESSION_SECRET/.test(unset.json?.error || ''), `${unset.status} ${unset.text.slice(0, 160)}`);
   check('nothing was sent to Cloudflare', toCloudflare.length === 0);
 });
 

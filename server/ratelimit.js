@@ -142,7 +142,8 @@ export function clientAddress(req) {
  */
 export function addressHash(req, now = new Date()) {
   const secret = process.env.SESSION_SECRET || process.env.ACCESS_TOKEN;
-  if (!secret) throw new Error('Set SESSION_SECRET — refusing to count guests without one.');
+  // A deployment set up without it: 503, naming the setting (api-conventions; app.js's error handler says it).
+  if (!secret) throw Object.assign(new Error('Set SESSION_SECRET — refusing to count guests without one.'), { status: 503, missingSetting: 'SESSION_SECRET' });
   const key = crypto.createHash('sha256').update(`ai-remote:guest-address:${secret}`).digest();
   return crypto.createHmac('sha256', key).update(`${now.toISOString().slice(0, 10)}|${clientKey(req)}`).digest('base64url').slice(0, 22);
 }

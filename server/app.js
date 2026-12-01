@@ -30,7 +30,7 @@ import {
 } from './auth.js';
 import { limit as rateLimit, forgive, consume as consumeLimit, clientAddress, addressHash } from './ratelimit.js';
 import { GUEST_SAID, guestModeOn, guestModeChoice, guestModeFromEnv, setGuestMode, guestBoot, guestGate, guestRefusal, isGuest } from './guests.js';
-import { verifyTurnstile, turnstileConfigured, TOKEN_MAX } from './turnstile.js';
+import { verifyTurnstile, turnstileConfigured, TOKEN_MAX, ownHostnames } from './turnstile.js';
 import { CHAT_LIMIT, PIN_LIMIT, unlimited } from './chatLimit.js';
 import { publicUrlFor } from './util/net.js';
 import { emailBackend, senderAddress } from './email.js';
@@ -868,14 +868,23 @@ export function createApp() {
         await noteGuestRefusal('cap');
         return res.status(429).json(GUEST_SAID.ipCap);
       }
-      const checked = await verifyTurnstile(token, { remoteip: clientAddress(req) });
+      // Solved on this deployment's own page, for the guest's first message (Task 8's widget sets the action "guest").
+      const checked = await verifyTurnstile(token, { remoteip: clientAddress(req), hostnames: ownHostnames(req), action: 'guest' });
       if (!checked.ok) {
         // Why, for the log: never the token, nor the secret.
         log.info('a guest was refused by the check that it is a person', { reason: checked.reason });
         await noteGuestRefusal('turnstile');
         return res.status(400).json(GUEST_SAID.turnstile);
       }
-      const guest = await startGuestSession(req, res);
+      // A store that fails after the check passed is the server's trouble, said in words, not a bare 500 (review M7).
+      let guest;
+      try {
+        guest = await startGuestSession(req, res);
+      } catch (err) {
+        if (err?.missingSetting) throw err;
+        res.removeHeader('Set-Cookie');
+        return res.status(503).json({ error: clientError(err), code: 'guest_unavailable' });
+      }
       const agreed = agreement(body(req));
       if (Object.keys(agreed).length) await audit(req, guest.id, 'consent_given', agreed);
       res.status(201).json({ user: { id: guest.id, role: 'guest' } });
@@ -3561,6 +3570,8 @@ export function createApp() {
     // A file storage could not read or reach (final review I-6): its own sentence and status, from any
     // route, never a generic 500. translateErrors puts the sentence in the reader's language.
     if (isStorageError(err)) return res.status(err.status).json({ error: clientError(err) });
+    // A setting this deployment was set up without: 503, naming it (api-conventions). The sentence is the server's own.
+    if (err?.missingSetting && Number(err.status) === 503) return res.status(503).json({ error: err.message, code: 'not_configured' });
     // The request's own fault, which the body parser marks `expose` with a 4xx —
     // too large, not JSON — is said as that (CODE-078): "try again" cannot help.
     const status = Number(err?.status);
