@@ -3270,26 +3270,32 @@ section('a model that cannot run gives way to the administrators\' free suggesti
     // Task 5b fix round 1 (review Important 1): a library model its provider says has gone, chosen by an ordinary account
     // whose only key is OrcaRouter's. Auto cannot run for it (the shared OpenRouter key is not its), so it is not moved to
     // Auto: the turn gives way as a model that is not answering does, or ends on the key card. It never throws.
+    // With the deployment sharing an OpenRouter key (fix round 2, review test premise): a key it may not spend is no Auto either.
     {
-      await store.upsertModels([lib('orcarouter/lab/gw-orca-gone', 'Orca Gone', true)]);
-      const gone = () => Object.assign(new Error('404 No endpoints found for lab/gw-orca-gone.'), { status: 404 });
-      const orcaOnly = await account({ orcarouter: KEYS.orcarouter }, { defaultModel: 'orcarouter/lab/gw-orca-gone' });
-      await recommend.setRecommended({ free: 'orcarouter/lab/gw-orca-free', freeSecond: null, paid: null });
-      const moved = await run(orcaOnly, [{ fail: gone() }, {}]);
-      check(
-        'a gone library model, no Auto to move to: the turn gives way to a free model the account can run, and nothing throws',
-        !moved.thrown && JSON.stringify(moved.entries) === JSON.stringify(['orcarouter/lab/gw-orca-gone', 'orcarouter/lab/gw-orca-free']) && moved.one('model_fallback')?.reason === 'down' && moved.reply === 'Answered by orcarouter/lab/gw-orca-free.' && !moved.one('model_switched'),
-        JSON.stringify([String(moved.thrown?.message || ''), moved.entries, moved.one('model_fallback'), moved.one('error')]),
-      );
-      check('  and the account\'s model is not written', (await getPrefs(orcaOnly.id)).defaultModel === 'orcarouter/lab/gw-orca-gone');
-      await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
-      const stuck = await run(orcaOnly, [{ fail: gone() }]);
-      check(
-        '  with nothing it can run instead, it ends on the key card, never a throw nor the gone error',
-        !stuck.thrown && stuck.one('need_key')?.reason === 'down' && stuck.events.at(-1)?.payload?.stopReason === 'need_key' && !stuck.one('error'),
-        JSON.stringify([String(stuck.thrown?.message || ''), stuck.one('need_key'), stuck.one('error')]),
-      );
-      await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: 'openrouter/lab/gw-paid' });
+      process.env.OPENROUTER_API_KEY = 'sk-or-v1-gw-gone-shared-placeholder';
+      try {
+        await store.upsertModels([lib('orcarouter/lab/gw-orca-gone', 'Orca Gone', true)]);
+        const gone = () => Object.assign(new Error('404 No endpoints found for lab/gw-orca-gone.'), { status: 404 });
+        const orcaOnly = await account({ orcarouter: KEYS.orcarouter }, { defaultModel: 'orcarouter/lab/gw-orca-gone' });
+        await recommend.setRecommended({ free: 'orcarouter/lab/gw-orca-free', freeSecond: null, paid: null });
+        const moved = await run(orcaOnly, [{ fail: gone() }, {}]);
+        check(
+          'a gone library model, no Auto to move to: the turn gives way to a free model the account can run, and nothing throws',
+          !moved.thrown && JSON.stringify(moved.entries) === JSON.stringify(['orcarouter/lab/gw-orca-gone', 'orcarouter/lab/gw-orca-free']) && moved.one('model_fallback')?.reason === 'down' && moved.reply === 'Answered by orcarouter/lab/gw-orca-free.' && !moved.one('model_switched'),
+          JSON.stringify([String(moved.thrown?.message || ''), moved.entries, moved.one('model_fallback'), moved.one('error')]),
+        );
+        check('  and the account\'s model is not written', (await getPrefs(orcaOnly.id)).defaultModel === 'orcarouter/lab/gw-orca-gone');
+        await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+        const stuck = await run(orcaOnly, [{ fail: gone() }]);
+        check(
+          '  with nothing it can run instead, it ends on the key card, never a throw nor the gone error',
+          !stuck.thrown && stuck.one('need_key')?.reason === 'down' && stuck.events.at(-1)?.payload?.stopReason === 'need_key' && !stuck.one('error'),
+          JSON.stringify([String(stuck.thrown?.message || ''), stuck.one('need_key'), stuck.one('error')]),
+        );
+        await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: 'openrouter/lab/gw-paid' });
+      } finally {
+        delete process.env.OPENROUTER_API_KEY;
+      }
     }
 
     // The shared key's quota refuses a candidate: the next answers, the line names it, and nothing is asked of the first.
