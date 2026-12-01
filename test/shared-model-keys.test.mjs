@@ -407,6 +407,14 @@ section('an ordinary account on Auto with only another provider\'s key: work bes
     check('  run_parallel runs its helpers on it, and nothing is asked of OpenRouter', seen.length > 0 && seen.every((id) => id === FREE) && !asked.slice(askedBefore).some((r) => r.url.startsWith(openrouter.base)), JSON.stringify([seen, String(prunedParallel).slice(0, 100)]));
     await settings.setPrefs(orcaOnly.id, { defaultModel: 'auto' });
 
+    // An incognito conversation never gives way (PRV-022): nor does the work beside a turn in one (fix round 2, review 2 a).
+    const hiddenResolve = await resolveRunnable(orcaOnly.id, 'auto', { incognito: true }).catch((err) => ({ thrown: err.message }));
+    check('in an incognito conversation, the work beside a turn does not give way: what Auto needs is said', hiddenResolve?.thrown === NO_AUTO_MESSAGE, JSON.stringify(hiddenResolve).slice(0, 160));
+    await store.createChat(orcaOnly.id, { id: 'c-5b-hidden', title: 'Hidden', incognito: true });
+    seen.length = 0;
+    const hiddenParallel = await runParallel({ user: await store.getUserById(orcaOnly.id), chatId: 'c-5b-hidden', tasks: ['Say hello.'], stream }).catch((err) => `threw: ${err.message}`);
+    check('  run_parallel in one runs no helper on the suggestion', seen.length === 0 && String(hiddenParallel).includes(NO_AUTO_MESSAGE), JSON.stringify([seen, String(hiddenParallel).slice(0, 120)]));
+
     // With nothing it can run instead: what Auto needs is said, as before.
     await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
     const none = await resolveRunnable(orcaOnly.id, 'auto').catch((err) => ({ thrown: err.message }));

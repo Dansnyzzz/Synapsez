@@ -75,7 +75,9 @@ export async function runDeepResearch({ question, userId, user, chatId, signal, 
   const search = deps.search;
   const cap = deps.cap || DEFAULT_CAP;
 
-  const entry = deps.entry || (await resolveRunnable(userId, (await getPrefs(userId)).defaultModel));
+  // In an incognito conversation nothing gives way (PRV-022), research no more than its turn.
+  const incognito = chatId ? !!(await store.getChat(userId, chatId).catch(() => null))?.incognito : false;
+  const entry = deps.entry || (await resolveRunnable(userId, (await getPrefs(userId)).defaultModel, { incognito }));
   /*
    * A clock as well as a token cap. On a deployment the whole turn lives in
    * one 300-second function, and a run that took 200s of it left the turn cut

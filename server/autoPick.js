@@ -101,17 +101,18 @@ export async function resolveForUser(userId, wantId) {
 // account never rides the shared OpenRouter key), the administrators' free suggestion it can run, as the turn itself gives
 // way (Task 5c, recommend.js `fallbackFor`): free, never CoArena, never Auto again. So does a model that has gone with no Auto
 // to run the library's net on (`model_gone`), its provider's other picks left in. With none, what Auto needs is said, or that
-// the model is no longer offered.
+// the model is no longer offered. In an incognito conversation nothing gives way (PRV-022), beside a turn as in it.
 /**
  * @param {string} userId @param {string} wantId
+ * @param {{ incognito?: boolean }} [conversation]  the conversation the work is for
  */
-export async function resolveRunnable(userId, wantId) {
+export async function resolveRunnable(userId, wantId, { incognito = false } = {}) {
   /** @type {any} */
   let failure;
   try {
     return await resolveForUser(userId, wantId);
   } catch (err) {
-    if (!isAuto(wantId) && err?.code !== 'model_gone') throw err;
+    if (incognito || (!isAuto(wantId) && err?.code !== 'model_gone')) throw err;
     failure = err;
   }
   const gone = failure?.code === 'model_gone';

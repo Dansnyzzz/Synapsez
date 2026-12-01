@@ -199,7 +199,8 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
         // The account's model, not the one stored on the conversation — the gauge
         // has to be measured against the window the next turn will actually use.
         const prefs = await getPrefs(req.user.id);
-        const entry = await resolveRunnable(req.user.id, prefs.defaultModel);
+        // An incognito conversation never gives way (PRV-022): its gauge is measured on what its turn runs on, or on nothing.
+        const entry = await resolveRunnable(req.user.id, prefs.defaultModel, { incognito: !!chat.incognito });
         // What the next step would send: in request order, old tool results cleared
         // unless automatic compaction is off, with the last step's prompt and tools as
         // the fixed part (compact.js).
@@ -475,7 +476,14 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
       // performed against the window the next turn will run in. Through
       // resolveRunnable so Auto expands to the free model it would actually pick, or, where Auto cannot run for this
       // account, to the model the next turn gives way to.
-      const entry = await resolveRunnable(req.user.id, prefs.defaultModel);
+      // In an incognito conversation nothing gives way (PRV-022), a fold no more than a turn: then what the model needs is
+      // said, in a refusal of its own, rather than a fault of the server's.
+      let entry;
+      try {
+        entry = await resolveRunnable(req.user.id, prefs.defaultModel, { incognito: !!chat.incognito });
+      } catch (err) {
+        return res.status(400).json({ error: translateMessage(clientError(err), languageOf(req)) });
+      }
       // Folded as a turn would fold it: on what is sent, old tool results cleared first
       // unless automatic compaction is off, with the last step's prompt and tools as the fixed part.
       const sizing = { fixed: fixedPart(chat.context_parts) };

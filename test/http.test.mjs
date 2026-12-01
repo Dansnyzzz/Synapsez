@@ -3169,6 +3169,15 @@ section('the shared model keys: the boot data says whether this account may spen
           outside.some((url) => url.startsWith('https://api.orcarouter.ai/')) && !outside.some((url) => url.includes('openrouter.ai')),
           JSON.stringify([pruned.status, outside.map((url) => new URL(url).host), pruned.text.slice(0, 160)]),
         );
+        // An incognito conversation never gives way (PRV-022), and Compact now in one does not either (review 2, a).
+        await keyed.call('PUT', '/api/prefs', { defaultModel: 'auto' });
+        outside.length = 0;
+        const hidden = await compactNow(await heavy({ incognito: true }));
+        check(
+          'Compact now in an incognito conversation, on Auto it cannot run: it does not give way, nothing is asked of anyone, and what Auto needs is said',
+          outside.length === 0 && hidden.status === 400 && /needs an OpenRouter key/.test(hidden.text),
+          JSON.stringify([hidden.status, outside.map((url) => new URL(url).host), hidden.text.slice(0, 160)]),
+        );
       } finally {
         globalThis.fetch = realFetch;
         await rec.setRecommended(recBefore);

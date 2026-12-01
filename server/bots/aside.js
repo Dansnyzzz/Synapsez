@@ -47,7 +47,8 @@ export async function askAside({ user, botId, question, model = null, signal = A
   let entry;
   if (prefs.pickNeeded && (!model || model === prefs.defaultModel)) throw new BotError(PICK_A_MODEL, 409, 'no_model_picked');
   try {
-    entry = await resolve(userId, String(model || prefs.defaultModel || 'auto'));
+    // A bot's conversation may be incognito: then nothing gives way (PRV-022), an aside no more than a turn.
+    entry = await resolve(userId, String(model || prefs.defaultModel || 'auto'), { incognito: !!chat.incognito });
   } catch {
     entry = null;
   }
