@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { riskReason } from '../tools/definitions.js';
-import { resolveForUser } from '../autoPick.js';
+import { resolveRunnable } from '../autoPick.js';
 import { getStore } from '../store/index.js';
 import { pastedOpening, verifyOwned } from '../attachments.js';
 import { deriveTitle, needsApproval as pendingApproval, normaliseOrder, TURN_BUDGET_MS } from '../agent.js';
@@ -199,7 +199,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
         // The account's model, not the one stored on the conversation — the gauge
         // has to be measured against the window the next turn will actually use.
         const prefs = await getPrefs(req.user.id);
-        const entry = await resolveForUser(req.user.id, prefs.defaultModel);
+        const entry = await resolveRunnable(req.user.id, prefs.defaultModel);
         // What the next step would send: in request order, old tool results cleared
         // unless automatic compaction is off, with the last step's prompt and tools as
         // the fixed part (compact.js).
@@ -473,8 +473,9 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
       const messages = normaliseOrder(await store.listMessages(req.user.id, chatId));
       // The account's model. Folding a conversation up has to be measured and
       // performed against the window the next turn will run in. Through
-      // resolveForUser so Auto expands to the free model it would actually pick.
-      const entry = await resolveForUser(req.user.id, prefs.defaultModel);
+      // resolveRunnable so Auto expands to the free model it would actually pick, or, where Auto cannot run for this
+      // account, to the model the next turn gives way to.
+      const entry = await resolveRunnable(req.user.id, prefs.defaultModel);
       // Folded as a turn would fold it: on what is sent, old tool results cleared first
       // unless automatic compaction is off, with the last step's prompt and tools as the fixed part.
       const sizing = { fixed: fixedPart(chat.context_parts) };

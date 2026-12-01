@@ -320,6 +320,69 @@ section('work with no one watching: a summary, a memory tidy and an automation a
   check('a title: made from the message itself, with nothing asked', deriveTitle('Plan a trip to Huế for three days') === 'Plan a trip to Huế for three days' && asked.length === from);
 }
 
+// ── work beside a turn on an account whose model is Auto, which cannot run for it (fix round 1) ──
+
+section('an ordinary account on Auto with only another provider\'s key: work beside a turn gives way as the turn does, never "Auto needs an OpenRouter key"');
+{
+  setShared();
+  const { resolveRunnable, NO_AUTO_MESSAGE } = await import('../server/autoPick.js').then((m) => ({ ...m, resolveRunnable: m.resolveRunnable || (async () => { throw new Error(m.NO_AUTO_MESSAGE); }) }));
+  const recommend = await import('../server/recommend.js');
+  const recBefore = await recommend.getRecommended();
+  const FREE = 'orcarouter/lab/beside-free';
+  await store.upsertModels([{ id: FREE, provider: 'orcarouter', model: 'lab/beside-free', family: 'lab', label: 'Beside Free', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
+  await recommend.setRecommended({ free: FREE, freeSecond: null, paid: null });
+  const orcaOnly = await account('user', { orcarouter: 'sk-orca-own-beside-placeholder' });
+  await settings.setPrefs(orcaOnly.id, { defaultModel: 'auto' });
+  try {
+    const resolved = await resolveRunnable(orcaOnly.id, 'auto').catch((err) => ({ thrown: err.message }));
+    check('the model for work beside a turn: the free suggestion it can run, where Auto cannot run', resolved?.id === FREE, JSON.stringify(resolved));
+    // A model that is not Auto is resolved as it always was.
+    check('  a model that is not Auto is the model asked for', (await resolveRunnable(orcaOnly.id, FREE).catch(() => null))?.id === FREE);
+
+    // run_parallel: the sub-agents run on it.
+    const { runParallel } = await import('../server/subagents.js');
+    const seen = [];
+    const stream = async function* (opts) {
+      seen.push(opts.entry?.id);
+      yield { type: 'text', delta: 'Done.' };
+      yield { type: 'done', stopReason: 'end_turn', toolCalls: [], usage: { input: 5, output: 2 } };
+    };
+    const parallel = await runParallel({ user: await store.getUserById(orcaOnly.id), chatId: null, tasks: ['Say hello.'], stream }).catch((err) => `threw: ${err.message}`);
+    check('run_parallel runs its helpers on it, not on Auto', seen.length > 0 && seen.every((id) => id === FREE) && !String(parallel).includes(NO_AUTO_MESSAGE), JSON.stringify([seen, String(parallel).slice(0, 120)]));
+
+    // A question aside on the Bot page.
+    const { askAside } = await import('../server/bots/aside.js');
+    const bot = await store.createBot(orcaOnly.id, { id: 'b-beside', name: 'Writer', role: 'Editor', avatar: 'minnow' });
+    seen.length = 0;
+    const aside = await askAside({ user: await store.getUserById(orcaOnly.id), botId: bot.id, question: 'What day did we agree on?', stream }).catch((err) => ({ thrown: err.message }));
+    check('a question aside answers on it, not "no model can answer"', !aside?.thrown && seen[0] === FREE, JSON.stringify([seen, aside?.thrown || '']));
+
+    // With nothing it can run instead: what Auto needs is said, as before.
+    await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+    const none = await resolveRunnable(orcaOnly.id, 'auto').catch((err) => ({ thrown: err.message }));
+    check('  with nothing it can run instead, the same sentence as before', none?.thrown === NO_AUTO_MESSAGE, JSON.stringify(none));
+
+    // The class: every resolver of the account's model that may meet Auto either gives way (resolveRunnable) or is listed
+    // here with why it may fail instead.
+    const fs = await import('node:fs');
+    const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+    const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+    const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : /\.m?js$/.test(d.name) ? [path.join(dir, d.name)] : []));
+    const users = Object.fromEntries(walk(path.join(root, 'server')).map((file) => [path.relative(root, file).replace(/\\/g, '/'), (code(fs.readFileSync(file, 'utf8')).match(/\bresolveForUser\b/g) || []).length]).filter(([, n]) => n > 0));
+    // [how many, why it may fail rather than give way]
+    const MAY_FAIL = {
+      'server/autoPick.js': [2, 'the resolver itself, and resolveRunnable\'s first try'],
+      'server/memoryTidy.js': [3, 'the monthly tidy runs on Auto by its nature (the privacy notice names OpenRouter\'s Auto): with no Auto it fails quietly'],
+      'server/bots/review.js': [2, 'a bot\'s memory review runs on Auto by its nature: with no Auto it fails quietly'],
+      'server/roleModel.js': [2, 'a cheap model kept in preferences, inside a try: on failure the conversation\'s own model does the work'],
+    };
+    const off = [...new Set([...Object.keys(MAY_FAIL), ...Object.keys(users)])].filter((file) => MAY_FAIL[file]?.[0] !== users[file]).map((file) => `${file}: ${users[file] || 0} (listed ${MAY_FAIL[file]?.[0] || 0})`);
+    check('every other resolver of the account\'s model gives way (resolveRunnable); these are the only ones that may fail, each said why', off.length === 0, off.length ? `${off.join('; ')}: use resolveRunnable, or list it here with why` : '');
+  } finally {
+    await recommend.setRecommended(recBefore);
+  }
+}
+
 /* ── the cache ────────────────────────────────────────────────────── */
 
 section('the answer is kept, and a role or plan change is heard on the next turn');
@@ -384,7 +447,7 @@ section('every caller of getApiKeys/getApiKey, and every read of a model key\'s 
     'server/settings.js': [1, 'rule', 'getApiKey is the first of getApiKeys, which asks the rule (sharedKeyFor)'],
     'server/providers/index.js': [2, 'model', 'the one door every model call goes through: a turn, a summary, research, sub-agents, the Bot page, memory, the action check, extraction'],
     'server/agent.js': [1, 'model', 'Auto that cannot run: no key, or only resting ones (Task 5c review)'],
-    'server/autoPick.js': [1, 'model', 'whether Auto can run, for a turn and for everything that resolves the account\'s model'],
+    'server/autoPick.js': [2, 'model', 'whether Auto can run, for a turn and for everything that resolves the account\'s model; where it cannot, whether its keys rest or are absent (resolveRunnable)'],
     'server/models.js': [1, 'model', 'the catalogue check: one model call per built-in model'],
     'server/vision.js': [1, 'model', 'reading a picture (look_at): the engines this account can reach'],
     'server/rag.js': [2, 'model', 'embedding a project\'s sources: an OpenAI or Google model, on a model key'],

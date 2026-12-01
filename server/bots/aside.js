@@ -2,7 +2,7 @@ import { getStore } from '../store/index.js';
 import { streamCompletion } from '../providers/index.js';
 import { checkQuota } from '../usage.js';
 import { booked } from '../callSpend.js';
-import { resolveForUser, PICK_A_MODEL } from '../autoPick.js';
+import { resolveRunnable, PICK_A_MODEL } from '../autoPick.js';
 import { getPrefs, usesSharedKey } from '../settings.js';
 import { botPersona } from './prompt.js';
 import { BotError } from './team.js';
@@ -28,10 +28,10 @@ const SYSTEM_NOTE =
 
 /**
  * @param {{ user: { id: string } & Record<string, any>, botId: string, question: unknown, model?: string | null,
- *   signal?: AbortSignal, stream?: typeof streamCompletion, resolve?: typeof resolveForUser }} options
+ *   signal?: AbortSignal, stream?: typeof streamCompletion, resolve?: typeof resolveRunnable }} options
  * @returns {Promise<{ answer: string, model: string }>}
  */
-export async function askAside({ user, botId, question, model = null, signal = AbortSignal.timeout(90_000), stream = streamCompletion, resolve = resolveForUser }) {
+export async function askAside({ user, botId, question, model = null, signal = AbortSignal.timeout(90_000), stream = streamCompletion, resolve = resolveRunnable }) {
   const store = getStore();
   const userId = user.id;
   const bot = await store.getBot(userId, botId);

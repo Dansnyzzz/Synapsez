@@ -1,4 +1,6 @@
-import { getApiKeys } from './settings.js';
+import { getApiKeys, providerStatus } from './settings.js';
+import { fallbackFor } from './recommend.js';
+import { googleDataInScope } from './googleData.js';
 import { resolve as resolveModelId } from './models.js';
 
 /**
@@ -75,4 +77,28 @@ export async function resolveForUser(userId, wantId) {
   const picked = await pickAutoModel(userId);
   if (!picked) throw new Error(NO_AUTO_MESSAGE);
   return picked;
+}
+
+// The account's model for work beside a turn (a tool's own call, its helpers, research, a question aside, Compact now and
+// the context gauge): as `resolveForUser`, and where that is Auto and Auto cannot run for this account (Task 5b: an ordinary
+// account never rides the shared OpenRouter key), the administrators' free suggestion it can run, as the turn itself gives
+// way (Task 5c, recommend.js `fallbackFor`): free, never CoArena, never Auto again. With none, what Auto needs is said.
+/**
+ * @param {string} userId @param {string} wantId
+ */
+export async function resolveRunnable(userId, wantId) {
+  try {
+    return await resolveForUser(userId, wantId);
+  } catch (err) {
+    if (!isAuto(wantId)) throw err;
+  }
+  const reason = (await getApiKeys(userId, 'openrouter', { includeResting: true }).catch(() => [])).length ? 'out' : 'no_key';
+  const status = await providerStatus(userId).catch(() => ({}));
+  const candidates = await fallbackFor(status, { failed: AUTO_ID, reason, googleData: googleDataInScope(), avoid: ['openrouter'] }).catch(() => []);
+  for (const candidate of candidates) {
+    if (isAuto(candidate.id)) continue;
+    const next = await resolveModelId(candidate.id).catch(() => null);
+    if (next) return next;
+  }
+  throw new Error(NO_AUTO_MESSAGE);
 }

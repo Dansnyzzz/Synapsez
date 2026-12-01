@@ -1,5 +1,5 @@
 import { streamCompletion } from './providers/index.js';
-import { resolveForUser } from './autoPick.js';
+import { resolveRunnable } from './autoPick.js';
 import { executeTool } from './tools/execute.js';
 import { availableTools, assessRisk, URL_ARGUMENT } from './tools/definitions.js';
 import { getPrefs, providerStatus } from './settings.js';
@@ -316,10 +316,10 @@ export async function runParallel({
   }
 
   const prefs = await getPrefs(user.id);
-  // Through resolveForUser, so `auto` becomes a concrete free model rather than
+  // Through resolveRunnable, so `auto` becomes a concrete free model rather than
   // an id that cannot resolve — a sub-agent run must not crash because the
-  // account's model is set to Auto.
-  const entry = await resolveForUser(user.id, modelId || prefs.defaultModel);
+  // account's model is set to Auto; where Auto cannot run for the account, the model the turn gives way to.
+  const entry = await resolveRunnable(user.id, modelId || prefs.defaultModel);
   const [worker, connectors, providerKeys, chat] = await Promise.all([
     workerStatus(user, prefs),
     // A connector paused in the + menu is paused for the helpers too.

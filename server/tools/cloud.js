@@ -19,7 +19,7 @@ import { drawAndKeep, pictureNote } from '../fileLook.js';
 import { groundedImage } from '../imageGround.js';
 import { calculate } from './calc.js';
 import { extractFromPage } from './extract.js';
-import { resolveForUser } from '../autoPick.js';
+import { resolveRunnable } from '../autoPick.js';
 import { parseSchedule } from '../scheduler.js';
 import { validZone } from '../util/zone.js';
 import { LIBRARY_IMPLEMENTATIONS } from './library.js';
@@ -1521,7 +1521,7 @@ async function showDiagram(caption, diagram, { userId, chatId }) {
  */
 async function extractTool({ url, what, fields }, { userId, chatId, signal }) {
   const prefs = await getPrefs(userId);
-  const entry = await resolveForUser(userId, prefs.defaultModel);
+  const entry = await resolveRunnable(userId, prefs.defaultModel);
   return extractFromPage({
     url,
     what,
@@ -3353,7 +3353,7 @@ async function chatModelSees(userId, chatId) {
   try {
     const chat = await getStore().getChat(userId, chatId);
     const prefs = await getPrefs(userId);
-    const entry = await resolveForUser(userId, chat?.model || prefs.defaultModel);
+    const entry = await resolveRunnable(userId, chat?.model || prefs.defaultModel);
     return entry?.vision === true;
   } catch {
     return false;

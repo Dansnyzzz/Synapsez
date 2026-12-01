@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { getStore, isServerless } from '../store/index.js';
 import { getPrefs } from '../settings.js';
-import { resolveForUser } from '../autoPick.js';
+import { resolveRunnable } from '../autoPick.js';
 import { planQuestions } from './plan.js';
 import { gatherEvidence } from './gather.js';
 import { runDebate } from './debate.js';
@@ -75,7 +75,7 @@ export async function runDeepResearch({ question, userId, user, chatId, signal, 
   const search = deps.search;
   const cap = deps.cap || DEFAULT_CAP;
 
-  const entry = deps.entry || (await resolveForUser(userId, (await getPrefs(userId)).defaultModel));
+  const entry = deps.entry || (await resolveRunnable(userId, (await getPrefs(userId)).defaultModel));
   /*
    * A clock as well as a token cap. On a deployment the whole turn lives in
    * one 300-second function, and a run that took 200s of it left the turn cut
