@@ -320,7 +320,7 @@ const onScreen = (run) => runs.onScreen(run);
  * to the one that touches nothing. `plan` sits beside `readonly` because it is
  * read-only with a job attached — look first, then say what you would do.
  */
-const POLICIES = ['guarded', 'auto', 'ask', 'plan', 'readonly'];
+const POLICIES = ['auto', 'guarded', 'ask', 'plan', 'readonly'];
 
 /**
  * Looked up when drawn, not built at import.

@@ -29,10 +29,10 @@
     <h2 id="models">Chọn model</h2>
     <p>Model trả lời được chọn ở thanh trên cùng. Chọn "Auto — bộ định tuyến miễn phí" thì một model miễn phí được chọn sẵn cho bạn. Model có nhãn "Miễn phí" không tốn tiền, và nhà cung cấp của nó giới hạn số yêu cầu; một model trả phí bạn tự chọn được tính vào key của chính bạn.</p>
     <h2 id="modes">Trợ lý được tự làm đến đâu</h2>
-    <p>Nút cạnh nút Gửi chọn chế độ: trợ lý tự làm gì, và hỏi bạn trước điều gì. Có 5 chế độ; mặc định là Có kiểm soát.</p>
+    <p>Nút cạnh nút Gửi chọn chế độ: trợ lý tự làm gì, và hỏi bạn trước điều gì. Có 5 chế độ; mặc định là Tự chạy.</p>
     <dl class="modes">
+      <dt>Tự chạy</dt><dd>Mọi thứ chạy mà không hỏi, kể cả xoá và ghi ra ngoài workspace. Nó vẫn dừng lại hỏi trong ba trường hợp: lưu ghi chú hoặc chỉ dẫn của bot sau khi đọc một trang web, mở một địa chỉ bạn chưa nhắc tới sau khi đọc dữ liệu riêng của bạn và một trang web, và gửi một chi tiết cá nhân ra khỏi ứng dụng. Nhanh nhất, và cũng là cái có thể làm mất việc.</dd>
       <dt>Có kiểm soát</dt><dd>Đọc, sửa file trong workspace, điều khiển trình duyệt và các lệnh thường ngày đều chạy thẳng. Xoá, ghi ra ngoài workspace, đụng vào đường dẫn hệ thống Windows và đóng cửa sổ chưa lưu thì dừng lại hỏi. Phép kiểm tra đó là một danh sách các mẫu nguy hiểm đã biết, không phải sandbox — thứ phá hoại mà nó chưa biết vẫn sẽ chạy.</dd>
-      <dt>Tự chạy</dt><dd>Không chặn gì cả, kể cả hành động phá huỷ. Nhanh nhất, và cũng là cái có thể làm mất việc.</dd>
       <dt>Hỏi trước</dt><dd>Mọi thay đổi đều chờ bạn duyệt. An toàn nhất, và cũng làm phiền nhất — bạn sẽ bị hỏi rất nhiều.</dd>
       <dt>Lập kế hoạch</dt><dd>Tìm hiểu và đọc, rồi trả về một kế hoạch thay vì tự làm. Không có gì trên máy bạn bị thay đổi.</dd>
       <dt>Chỉ đọc</dt><dd>Trợ lý được xem, nhưng các tool có thể thay đổi bất cứ thứ gì thì không bao giờ được đưa cho nó.</dd>
@@ -75,10 +75,10 @@
     <h2 id="en-models">Choosing the model</h2>
     <p>The model that answers is chosen in the top bar. Choose "Auto — free router" and a free model is picked for you. A model marked "Free" costs nothing, and its provider limits how many requests it answers; a paid model you pick yourself is billed to your own key.</p>
     <h2 id="en-modes">How much the assistant does on its own</h2>
-    <p>The button beside Send sets the mode: what the assistant does on its own, and what it asks you first. There are 5 modes; Guarded is the default.</p>
+    <p>The button beside Send sets the mode: what the assistant does on its own, and what it asks you first. There are 5 modes; Auto-run is the default.</p>
     <dl class="modes">
+      <dt>Auto-run</dt><dd>Everything runs without asking, deletes and writes outside your workspace included. It still stops to ask in three cases: saving a note or a bot's instructions after reading a web page, opening an address you did not name after reading your private data and a web page, and sending a personal detail out of the app. Fastest, and the one that can lose work.</dd>
       <dt>Guarded</dt><dd>Reading, editing inside your workspace, driving the browser and everyday commands all run straight away. Deleting, writing outside the workspace, touching Windows system paths and closing unsaved windows stop and ask. That check is a list of known-dangerous patterns, not a sandbox — something destructive it does not recognise will run.</dd>
-      <dt>Auto-run</dt><dd>Nothing is gated, including destructive actions. Fastest, and the one that can lose work.</dd>
       <dt>Ask first</dt><dd>Every change waits for you. Safest, and the most interrupting — expect to be asked a lot.</dd>
       <dt>Plan</dt><dd>Explores and reads, then hands back a plan instead of doing the work. Nothing on your machine changes.</dd>
       <dt>Read-only</dt><dd>The assistant can look at things but the tools that change anything are never even offered to it.</dd>

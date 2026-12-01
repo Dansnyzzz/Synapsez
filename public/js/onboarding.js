@@ -88,7 +88,7 @@ const sentence = (key) => {
  *   onPassed?: () => void,
  * }} deps
  */
-export function createOnboarding({ providers, addKey, useModel, recommended, suggestion, currentModel, models, onTryPrompt, onFinish, policies = () => [], defaultPolicy = 'guarded', passed = () => false, onPassed = () => {} }) {
+export function createOnboarding({ providers, addKey, useModel, recommended, suggestion, currentModel, models, onTryPrompt, onFinish, policies = () => [], defaultPolicy = 'auto', passed = () => false, onPassed = () => {} }) {
   const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('onboarding'));
   const stepLabel = document.getElementById('onb-step');
   const steps = document.getElementById('onb-steps');

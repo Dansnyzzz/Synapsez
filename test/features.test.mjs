@@ -2367,7 +2367,7 @@ section('the guide says only what is true: the key first, then the model picked 
     check('every "Read more →" lands on a docs page that is there, one for each of steps 3 to 7', JSON.stringify(Object.keys(more)) === '["3","4","5","6","7"]' && Object.values(more).every((p) => fs.existsSync(new URL(`../public/docs/${p}.html`, import.meta.url))) && (guideSource.match(/\$\{readMore\(READ_MORE\[step\]\)\}/g) || []).length === 5, JSON.stringify(more));
     check('  in the reader\'s language, in a new tab, by the docs\' own address', /const docsHref = \(path\) => `\/docs\/\$\{path\}\.html\$\{currentLanguage\(\) === 'en' \? '#en' : ''\}`;/.test(guideSource) && /<a href="\$\{docsHref\(path\)\}" target="_blank" rel="noopener" data-read-more="\$\{path\}">/.test(guideSource) && /→$/.test(en['onb.readMore']) && /→$/.test(vi['onb.readMore']));
     const { POLICIES } = { POLICIES: /const POLICIES = \[([^\]]+)\];/.exec(appSource)?.[1].match(/'([a-z]+)'/g)?.map((s) => s.slice(1, -1)) || [] };
-    check('the levels step counts the levels the button beside Send offers, and names the default as that menu does', POLICIES.length === 5 && /toolPolicy: 'guarded'/.test(settingsSource) && /p\('onb\.5\.body', '', \{ n: policies\(\)\.length, level: level\?\.label \|\| '' \}\)/.test(guideSource) && [en, vi].every((dict) => /\{n\}/.test(dict['onb.5.body']) && /\{level\}/.test(dict['onb.5.body'])));
+    check('the levels step counts the levels the button beside Send offers, and names the default as that menu does', POLICIES.length === 5 && POLICIES[0] === 'auto' && /toolPolicy: 'auto'/.test(settingsSource) && /defaultPolicy = 'auto'/.test(guideSource) && /p\('onb\.5\.body', '', \{ n: policies\(\)\.length, level: level\?\.label \|\| '' \}\)/.test(guideSource) && [en, vi].every((dict) => /\{n\}/.test(dict['onb.5.body']) && /\{level\}/.test(dict['onb.5.body'])));
     const computerPage = read('../public/docs/features/computer.html').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
     check('the cloud computer step says what its docs page says, word for word, in both languages (pinned there to sandbox_run)', [en, vi].every((dict) => computerPage.includes(dict['onb.4.body'])), vi['onb.4.body']);
     check('the Automations and Bot step names both pages by the menu\'s own labels', [en, vi].every((dict) => dict['onb.6.body'].includes(dict['nav.automations']) && dict['onb.6.body'].includes(dict['nav.bot'])) && /id="open-automations"/.test(read('../public/index.html')) && /id="open-bots"/.test(read('../public/index.html')));
@@ -2642,7 +2642,15 @@ section('connectors: each Google product its own, the catalogue page, logos, and
   app.use('/api', api);
   const server = listening(() => http.createServer(app));
   try {
-    const { entries } = await (await fetch(`http://127.0.0.1:${server.address().port}/api/connectors/catalog`)).json();
+    const catalog = async () => (await (await fetch(`http://127.0.0.1:${server.address().port}/api/connectors/catalog`)).json()).entries;
+    // The mode is the default's (Auto-run, owner 2026-12-01) until the account chooses: nothing here asks yet, then Guarded does.
+    const byDefault = (await catalog()).find((e) => e.id === 'google:drive');
+    check("the catalogue follows the default mode: under Auto-run Drive's trash does not ask", byDefault.tools.find((t) => t.name === 'trash')?.asks === false, JSON.stringify(byDefault.tools));
+    const catalogSource = fs.readFileSync(new URL('../server/routes/connectors.js', import.meta.url), 'utf8');
+    check('  and the route reads the default for an account it cannot read, never a mode of its own', /prefs\.toolPolicy \|\| DEFAULT_PREFS\.toolPolicy/.test(catalogSource) && !/'guarded'|'auto'/.test(catalogSource));
+    const { setPrefs: chooseMode } = await import('../server/settings.js');
+    await chooseMode(user.id, { toolPolicy: 'guarded' });
+    const entries = await catalog();
     const ids = entries.map((e) => e.id);
     check('the catalogue: the eight Google products, GitHub, Notion, Slack, YouTube transcripts and Telegram — and nothing else', ids.length === 13 && ids.filter((i) => i.startsWith('google:')).length === 8 && ['github', 'notion', 'slack', 'supadata', 'telegram'].every((i) => ids.includes(i)) && !ids.includes('meta_page'), ids.join(','));
     const drive = entries.find((e) => e.id === 'google:drive');
@@ -4556,7 +4564,15 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     const listedModes = ['vi', 'en'].map((lang) => [...HALF['features/chat'][lang].matchAll(/<dt>([\s\S]*?)<\/dt><dd>([\s\S]*?)<\/dd>/g)].map((m) => [words(m[1]).trim(), flat(words(m[2]))]));
     const wantModes = ['vi', 'en'].map((lang) => policies.map((id) => [say(lang, `policy.${id}.label`), flat(say(lang, `policy.${id}.hint`))]));
     check('chat: the five modes, in the order the menu offers them, each with what the menu says it does', policies.length === 5 && JSON.stringify(listedModes) === JSON.stringify(wantModes), policies.join());
-    says('  set by the button beside Send, by Send\'s own label, Guarded by default', 'features/chat', { vi: `Nút cạnh nút ${say('vi', 'composer.send')} chọn chế độ: trợ lý tự làm gì, và hỏi bạn trước điều gì. Có 5 chế độ; mặc định là ${say('vi', 'policy.guarded.label')}.`, en: `The button beside ${say('en', 'composer.send')} sets the mode: what the assistant does on its own, and what it asks you first. There are 5 modes; ${say('en', 'policy.guarded.label')} is the default.` }, /toolPolicy: 'guarded'/.test(read('server/settings.js')) && indexHtml.indexOf('id="policy-chip"') > indexHtml.indexOf('id="dock"') && indexHtml.indexOf('id="send"') > indexHtml.indexOf('id="policy-chip"') && /id="send" type="submit" data-i18n-title="composer\.send"/.test(indexHtml));
+    says('  set by the button beside Send, by Send\'s own label, Auto-run by default, first in the menu', 'features/chat', { vi: `Nút cạnh nút ${say('vi', 'composer.send')} chọn chế độ: trợ lý tự làm gì, và hỏi bạn trước điều gì. Có 5 chế độ; mặc định là ${say('vi', 'policy.auto.label')}.`, en: `The button beside ${say('en', 'composer.send')} sets the mode: what the assistant does on its own, and what it asks you first. There are 5 modes; ${say('en', 'policy.auto.label')} is the default.` }, /toolPolicy: 'auto'/.test(read('server/settings.js')) && policies[0] === 'auto' && indexHtml.indexOf('id="policy-chip"') > indexHtml.indexOf('id="dock"') && indexHtml.indexOf('id="send"') > indexHtml.indexOf('id="policy-chip"') && /id="send" type="submit" data-i18n-title="composer\.send"/.test(indexHtml));
+    // Auto-run is the default (owner, 2026-12-01): each page that says which mode is the default says so, and the hint says what it does.
+    {
+      const readme = read('README.md').replace(/\s+/g, ' ');
+      const terms = read('public/terms.html');
+      check('the README names Auto-run as the default mode, and the three cases where it still asks', /\| \*\*Auto-run\*\* \*\(default\)\* \|/.test(readme) && !/\*\*Guarded\*\* \*\(default\)\*/.test(readme) && /Auto-run still asks in three cases/.test(readme));
+      check('the terms name it in both languages', terms.includes(`mặc định là "${say('vi', 'policy.auto.label')}"`) && terms.includes(`the default is "${say('en', 'policy.auto.label')}"`) && !/mặc định là "Có kiểm soát"|the default is "Guarded"/.test(terms));
+      check('the Auto-run hint, in both languages, says everything runs unasked, deletes included, and the three cases', /without asking, deletes/.test(say('en', 'policy.auto.hint')) && /three cases/.test(say('en', 'policy.auto.hint')) && /không hỏi, kể cả xoá/.test(say('vi', 'policy.auto.hint')) && /ba trường hợp/.test(say('vi', 'policy.auto.hint')) && ['en', 'vi'].every((lang) => !/Nothing is gated|Không chặn gì/.test(say(lang, 'policy.auto.hint'))));
+    }
     const render = read('public/js/render.js');
     says('  each step shows in the conversation', 'features/chat', { vi: 'Trợ lý làm từng bước, và mỗi bước (tìm kiếm, đọc tệp, chạy lệnh) hiện ra trong cuộc trò chuyện', en: 'The assistant works through it step by step, and each step (a search, a file read, a command run) shows in the conversation' }, ['web_search', 'read_file', 'run_command', 'sandbox_run'].every((tool) => new RegExp(`\\b${tool}: 'step\\.${tool}'`).test(render)));
     const shared = read('server/providers/index.js');

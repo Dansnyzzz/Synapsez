@@ -2786,11 +2786,19 @@ this ruin my afternoon**.
 
 | | |
 |---|---|
-| **Guarded** *(default)* | Ordinary work runs. Risky work stops and asks, with a reason. |
-| **Auto-run** | Nothing is gated, including destructive actions. |
+| **Auto-run** *(default)* | Everything runs without asking, destructive actions included, except the three cases below. |
+| **Guarded** | Ordinary work runs. Risky work stops and asks, with a reason. |
 | **Ask first** | Every change waits for you. |
 | **Plan** | Same tools as read-only, different brief: investigate, then hand back a plan instead of doing the work. |
 | **Read-only** | The tools that change anything are never offered to the model at all. |
+
+Auto-run is the default for an account that never chose a mode; an account that chose
+another keeps it. Auto-run still asks in three cases, the same checks Guarded uses (`keepsHolds` in
+`server/agent.js`): a write to memory, notes, instructions or a bot after reading outside content (a bot
+in a group, after another bot's words, included); opening an address on a host the person did not name
+after reading both private data and outside content; and a personal detail put into an address or about to
+leave the app. A change to a rule asks under every mode. Everything else in the next paragraphs runs
+unasked under Auto-run.
 
 Under **Guarded**, this runs without asking: reading anything, editing inside the workspace, driving
 the browser sandbox, clicking and typing on the desktop, and everyday shell commands like
