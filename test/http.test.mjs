@@ -3068,6 +3068,63 @@ section("a database's own error code never reaches the browser");
   check('  one it does not, or one that is not a string, does not', clientCode({ code: '57P01' }, LOGIN) === undefined && clientCode({ code: 'ECONNREFUSED' }, LOGIN) === undefined && clientCode({ code: 401 }, LOGIN) === undefined && clientCode(null, LOGIN) === undefined);
 }
 
+// Task 5b (owner, 2026-11-30): the deployment's model keys are for guests, administrators and paid plans. What the boot data
+// says is this account's, not the deployment's; the owner making or removing an administrator is heard on the next request;
+// and the notice that says so is said once, to the accounts it is about.
+section('the shared model keys: the boot data says whether this account may spend them, and a role change is heard at once');
+{
+  const had = { router: process.env.OPENROUTER_API_KEY, checks: process.env.KEY_CHECKS };
+  process.env.OPENROUTER_API_KEY = 'sk-or-v1-http-shared-5b-placeholder';
+  process.env.KEY_CHECKS = 'off';
+  try {
+    const plain = jar();
+    await plain.call('POST', '/api/register', { email: 'shared-5b@example.com', password: 'a-long-enough-password' }, { headers: { 'x-real-ip': '10.90.0.5' } });
+    const plainRow = await store.getUserByEmail('shared-5b@example.com');
+    const before = await plain.call('GET', '/api/bootstrap');
+    const said = (boot) => JSON.stringify({ may: boot.json?.sharedModelKeys, notice: boot.json?.sharedKeyNotice, openrouter: boot.json?.providers?.openrouter && { configured: boot.json.providers.openrouter.configured, shared: boot.json.providers.openrouter.shared, spare: boot.json.providers.openrouter.spare }, suggestion: boot.json?.suggestion?.id ?? null });
+    check(
+      'an ordinary account: the boot data says it may not spend them, nothing is shared or configured, nothing is suggested',
+      plainRow?.role === 'user' && before.json?.sharedModelKeys === false && before.json?.providers?.openrouter?.shared === false && before.json?.providers?.openrouter?.configured === false && before.json?.providers?.openrouter?.spare === 0 && before.json?.suggestion === null,
+      said(before),
+    );
+    check('  and the notice is due: no model key of its own, never answered', before.json?.sharedKeyNotice === true && before.json?.prefs?.sharedKeyNoticeSeen === false, said(before));
+    // The owner signed out above ("signing out"): signed in again here, on a browser of its own.
+    const ownerJar = jar();
+    const signedIn = await ownerJar.call('POST', '/api/login', { email: 'alice@example.com', password: 'an-entirely-different-password' }, { headers: { 'x-real-ip': '10.90.0.7' } });
+    check('the owner signs in again', signedIn.status === 200 && (await store.getUserByEmail('alice@example.com'))?.is_owner === true, String(signedIn.status));
+    const owner = await ownerJar.call('GET', '/api/bootstrap');
+    // The owner holds an OpenRouter key of its own from an earlier section, so the shared one is the spare behind it.
+    check('the owner: may, has the shared key behind its own as a spare, and is not told', owner.json?.sharedModelKeys === true && owner.json?.providers?.openrouter?.configured === true && (owner.json?.providers?.openrouter?.own ? owner.json.providers.openrouter.spare === (owner.json.providers.openrouter.keys?.length || 0) : owner.json?.providers?.openrouter?.shared === true) && owner.json?.sharedKeyNotice === false, said(owner));
+
+    // Made an administrator by the owner's page: the very next request, not half a minute on (app.js forgets the answer).
+    check('made an administrator by the owner', (await ownerJar.call('PUT', `/api/admin/admins/${plainRow.id}`, { permissions: ['feedback'] })).status === 200);
+    const promoted = await plain.call('GET', '/api/bootstrap');
+    check('  the next request rides the shared key, and the notice is not said', promoted.json?.sharedModelKeys === true && promoted.json?.providers?.openrouter?.shared === true && promoted.json?.sharedKeyNotice === false, said(promoted));
+    check('no longer one', (await ownerJar.call('DELETE', `/api/admin/admins/${plainRow.id}`)).status === 200);
+    const demoted = await plain.call('GET', '/api/bootstrap');
+    check('  the next request does not, and the notice is due again', demoted.json?.sharedModelKeys === false && demoted.json?.providers?.openrouter?.shared === false && demoted.json?.sharedKeyNotice === true, said(demoted));
+
+    // Closed or answered: kept on the account, through the prefs route as the page saves it, and not said again.
+    const saved = await plain.call('PUT', '/api/prefs', { sharedKeyNoticeSeen: true });
+    const after = await plain.call('GET', '/api/bootstrap');
+    check('closed or answered, it is kept on the account and not said again', saved.status === 200 && after.json?.prefs?.sharedKeyNoticeSeen === true && after.json?.sharedKeyNotice === false, said(after));
+
+    // An account that holds a model key of its own is not told; nor is one signed up after it with a key already kept.
+    const keyed = jar();
+    await keyed.call('POST', '/api/register', { email: 'shared-5b-keyed@example.com', password: 'a-long-enough-password' }, { headers: { 'x-real-ip': '10.90.0.6' } });
+    const fresh = await keyed.call('GET', '/api/bootstrap');
+    check('a new ordinary account with no key is told', fresh.json?.sharedKeyNotice === true, said(fresh));
+    await keyed.call('PUT', '/api/providers/orcarouter/key', { apiKey: 'sk-orca-http-own-5b-placeholder' });
+    const withKey = await keyed.call('GET', '/api/bootstrap');
+    check('  and once it holds a model key of its own, it is not', withKey.json?.sharedKeyNotice === false && withKey.json?.providers?.orcarouter?.own === true && withKey.json?.providers?.openrouter?.shared === false, said(withKey));
+  } finally {
+    for (const [name, value] of [['OPENROUTER_API_KEY', had.router], ['KEY_CHECKS', had.checks]]) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
 // Last, because it takes the owner's account away from every section above.
 section('a deployment keeps an owner when its owner leaves');
 {

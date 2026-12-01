@@ -87,6 +87,9 @@ export const DEFAULT_PREFS = {
   // Whether step 2 of the guide (the model) has been passed with Continue, once. Until it has, the
   // guide's tabs past it are shut, so nobody reaches Skip without the key and the model.
   guidePassed: false,
+  // The one-time notice that this account needs a model key of its own, the shared one being for guests (owner,
+  // 2026-11-30), closed or answered: it is not shown again, on any device.
+  sharedKeyNoticeSeen: false,
   /**
    * Memory and privacy — Settings → Memory.
    *
@@ -362,7 +365,7 @@ export async function setPrefs(userId, patch) {
     throw new Error(`"${patch.language}" is not a language this interface has. Use one of: ${[...LANGUAGES].join(', ')}.`);
   }
   if ('onboarded' in patch) next.onboarded = !!patch.onboarded;
-  for (const flag of ['memory', 'memorySensitive', 'memoryTidy', 'chatSearch', 'maskPersonal', 'actionMonitor', 'connectorSearch', 'qualityGate', 'figureCheck', 'rankAnonymous', 'eventMail', 'guidePassed']) if (flag in patch) next[flag] = !!patch[flag];
+  for (const flag of ['memory', 'memorySensitive', 'memoryTidy', 'chatSearch', 'maskPersonal', 'actionMonitor', 'connectorSearch', 'qualityGate', 'figureCheck', 'rankAnonymous', 'eventMail', 'guidePassed', 'sharedKeyNoticeSeen']) if (flag in patch) next[flag] = !!patch[flag];
   if ('mascot' in patch && !MASCOTS.includes(patch.mascot)) throw new Error(`The mascot is one of: ${MASCOTS.join(', ')}.`);
   if ('retentionDays' in patch) {
     const days = Number(patch.retentionDays);

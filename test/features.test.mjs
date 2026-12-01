@@ -2203,14 +2203,40 @@ section('the guide says only what is true: the key first, then the model picked 
     check('  "Other providers →" opens the docs\' page of every provider, by its file name, in the reader\'s language', /const OTHERS = \(\) => `\/docs\/keys\/index\.html\$\{currentLanguage\(\) === 'en' \? '#en' : ''\}`;/.test(keysSource) && /<a class="onbk__others" href="\$\{OTHERS\(\)\}" target="_blank" rel="noopener" data-key-others>\$\{escapeHtml\(t\('onb\.2\.other'\)\)\}<\/a>/.test(keysSource) && fs.existsSync(new URL('../public/docs/keys/index.html', import.meta.url)) && /→$/.test(en['onb.2.other']) && /→$/.test(vi['onb.2.other']));
     check('  getting the key is the thing to press until the account holds one; then Continue is, and nothing moves on by itself', /const kept = Object\.values\(status\)\.some\(\(p\) => p\?\.own\);/.test(keysSource) && /<a class="btn \$\{kept \? 'btn--ghost' : 'btn--primary'\}"/.test(keysSource) && /const main = n !== 2 \|\| ownKey\(\);\s*next\.classList\.toggle\('btn--primary', main\);\s*next\.classList\.toggle\('btn--ghost', !main\);/.test(guideSource) && !/go\(step \+ 1\)|forward\(\)/.test(/onSaved: \(saved\) => \{[\s\S]*?\n {4}\},/.exec(guideSource)?.[0] || 'forward()'));
     check(
-      '  with no key, it says what happens, from the boot data: free models on the key the deployment shares, or nothing answers',
+      '  with no key, it says what happens for this account, from the boot data: free models on the key the deployment shares, or nothing answers',
       // Review D6 (fix round 1): the shared line only where a suggestion exists, as a shared Anthropic or OpenAI key has no free models.
+      // Task 5b: "shared" is this account's, not the deployment's: only a guest, an administrator or a paid plan rides that key,
+      // so an ordinary account is told that nothing answers until it adds one (the browser suite draws both).
       /const state = ownKey\(\) \? \['is-done', 'onb\.2\.done'\] : sharedKey\(\) && suggestion\(\)\?\.id \? \['is-todo', 'onb\.2\.noKeyShared'\] : \['is-todo', 'onb\.2\.noKeyNone'\];/.test(guideSource) &&
         /const sharedKey = \(\) => Object\.values\(status\(\)\)\.some\(\(p\) => p\?\.shared\);/.test(guideSource) &&
-        /shared: list\.length === 0 && shared,/.test(settingsSource) && /if \(shared && !freeModel && provider !== 'google' && freeTierOnly\(\)\) \{/.test(shared) &&
-        !rec.runnable('auto', {}) && /\{where\}/.test(en['onb.2.noKeyNone']) && /\{where\}/.test(vi['onb.2.noKeyNone']),
+        /shared: list\.length === 0 && shared,/.test(settingsSource) && /const shared = mayShare && !!process\.env\[envName\];/.test(settingsSource) && /const mayShare = [^;]*\(await sharedModelKeysFor\(userId\)\);/.test(settingsSource) &&
+        /if \(shared && !freeModel && provider !== 'google' && freeTierOnly\(\)\) \{/.test(shared) &&
+        !rec.runnable('auto', {}) && /\{where\}/.test(en['onb.2.noKeyNone']) && /\{where\}/.test(vi['onb.2.noKeyNone']) && /nothing can answer until you add one/.test(en['onb.2.noKeyNone']),
     );
     check('  "done" is a key of the account\'s own: the shared one is not', /const ownKey = \(\) => Object\.values\(status\(\)\)\.some\(\(p\) => p\?\.own\);/.test(guideSource) && /own: list\.length > 0,/.test(settingsSource));
+    // Task 5b: the one-time notice, in the owner's words, to an account that may not spend the shared model keys.
+    {
+      const appJs = read('../public/js/app.js');
+      const appServer = read('../server/app.js');
+      const html = read('../public/index.html');
+      check(
+        '  the notice that the shared model keys are for guests: the owner\'s words, in both languages',
+        en['keyNotice.text'] === 'From now on, your account needs a model key of its own (free, about a minute). The shared key is only for guests trying Ephapse out.' &&
+          vi['keyNotice.text'] === 'Từ nay, tài khoản cần key model của riêng bạn (miễn phí, khoảng 1 phút). Key dùng chung chỉ dành cho khách dùng thử.' &&
+          en['keyNotice.add'] === 'Add a key' && vi['keyNotice.add'] === 'Thêm key',
+      );
+      check(
+        '    said to an account that may not spend them and holds no model key of its own, once: closed or answered, it is kept on the account',
+        /sharedKeyNotice: !sharedModelKeys && !Object\.values\(providers\)\.some\(\(provider\) => provider\?\.own\) && !prefs\.sharedKeyNoticeSeen,/.test(appServer) &&
+          /const sharedModelKeys = await maySpendSharedModelKeys\(req\.user\);/.test(appServer) && /'sharedKeyNoticeSeen',/.test(appServer) &&
+          /sharedKeyNoticeSeen: false,/.test(settingsSource) && /'sharedKeyNoticeSeen'\]\) if \(flag in patch\)/.test(settingsSource) && /api\.savePrefs\(\{ sharedKeyNoticeSeen: true \}\)/.test(appJs),
+      );
+      check(
+        '    "Add a key" opens the guide at its key step, as Quick start does, or Settings → Providers where the guide is not on the page',
+        /\$\('key-notice-add'\)\.addEventListener\('click', \(\) => \{\s*settleKeyNotice\(\);\s*afterKeyNotice\(\);\s*if \(document\.getElementById\('onboarding'\)\) onboarding\.open\(1\);\s*else openSettings\('providers'\);\s*\}\);/.test(appJs) &&
+          /openGuide: \(\) => onboarding\.open\(\),/.test(appJs) && /id="key-notice" role="region" aria-labelledby="key-notice-text" hidden/.test(html) && /id="key-notice-close"[^>]*data-i18n-title="keyNotice\.close"/.test(html),
+      );
+    }
     check('  and the line under the box, which each box points to, is how keys are kept', /<p class="onbk__safe" id="onbk-safe">\$\{escapeHtml\(t\('onb\.2\.safety'\)\)\}<\/p>/.test(keysSource) && /aria-describedby="\$\{prefix\}-note-\$\{row\.id\} \$\{describedBy\}"/.test(keysSource) && /prefix = 'onbk', describedBy = 'onbk-safe'/.test(keysSource) && /const hintFor = \(value\) => `…\$\{String\(value\)\.slice\(-4\)\}`;/.test(settingsSource));
   }
 

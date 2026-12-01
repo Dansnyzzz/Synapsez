@@ -450,6 +450,15 @@
           <button class="btn btn--small" id="suggest-later" type="button" data-i18n="suggestNotice.later">Later</button>
         </div>
 
+        <!-- The shared model keys are for guests trying Ephapse out (owner, 2026-11-30): said once to an
+             account that may not spend them and holds no model key of its own. "Add a key" opens the
+             guide at its key step; closing it is an answer too, and neither is asked again. -->
+        <div class="legal-banner key-notice" id="key-notice" role="region" aria-labelledby="key-notice-text" hidden>
+          <p class="legal-banner__text" id="key-notice-text" data-i18n="keyNotice.text">From now on, your account needs a model key of its own (free, about a minute). The shared key is only for guests trying Ephapse out.</p>
+          <button class="btn btn--primary btn--small" id="key-notice-add" type="button" data-i18n="keyNotice.add">Add a key</button>
+          <button class="icon-btn key-notice__close" id="key-notice-close" type="button" aria-label="Close this notice" title="Close this notice" data-i18n-title="keyNotice.close"><span aria-hidden="true">✕</span></button>
+        </div>
+
         <!-- ── A full page, in the place the conversation normally is ──────
              Projects, Artifacts and Scheduled are shelves, not asides: you go
              to them, look through what is there, and pick one. A dialog over

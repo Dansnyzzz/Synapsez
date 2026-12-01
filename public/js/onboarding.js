@@ -133,7 +133,8 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   const status = () => providers() || {};
   // A key of the account's own, anywhere. Step 1's "done" turns on this; a deployment's shared key is not one.
   const ownKey = () => Object.values(status()).some((p) => p?.own);
-  // The deployment shares a key, so a free model answers with no key of the account's own (settings.js providerStatus).
+  // This account may ride a key the deployment shares, so a free model answers with no key of its own: only a guest, an
+  // administrator or a paid plan (settings.js providerStatus, which asks sharedModelKeys.js). For anyone else no provider is shared.
   const sharedKey = () => Object.values(status()).some((p) => p?.shared);
 
   const keyGuide = createKeyGuide({
@@ -391,7 +392,7 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     const n = part();
 
     if (n === 2) {
-      // What happens with no key, as the boot data says it: the deployment's shared key, or nothing.
+      // What happens with no key, as the boot data says it for this account: the deployment's shared key, or nothing.
       // The shared line only where something is suggested: a shared Anthropic or OpenAI key has no free models.
       const state = ownKey() ? ['is-done', 'onb.2.done'] : sharedKey() && suggestion()?.id ? ['is-todo', 'onb.2.noKeyShared'] : ['is-todo', 'onb.2.noKeyNone'];
       body.innerHTML = `

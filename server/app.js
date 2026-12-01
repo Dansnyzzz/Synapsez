@@ -34,7 +34,7 @@ import { getPrefs, setPrefs, setApiKey, addApiKey, removeApiKey, providerStatus,
 import { MODEL_GONE, isModelGoneError, settleAccountModel } from './modelRetirement.js';
 import { stdioPlace } from './mcp/cloud.js';
 import { forgetMcp } from './mcp/registry.js';
-import { forgetSharedModelRule } from './sharedModelKeys.js';
+import { maySpendSharedModelKeys, forgetSharedModelRule } from './sharedModelKeys.js';
 import { getStore, initStore, isServerless } from './store/index.js';
 import { RUN_LEASE_STALE_MS } from './store/pg.js';
 import { workerStatus, usesInProcessTools, handleIndexPayload } from './localTools.js';
@@ -1120,6 +1120,9 @@ export function createApp() {
       const recommended = await recommendedWithLabels(providers).catch(() => ({ free: null, freeSecond: null, paid: null }));
       const suggestion = await suggestionFor(providers).catch(() => null);
       const chose = !!((await store.getUserSetting(req.user.id, 'prefs').catch(() => null)) || {}).defaultModel;
+      // Whether this account may ride the deployment's model keys (sharedModelKeys.js), not whether the deployment has
+      // them: the guide's "what happens without a key" and the notice below read it.
+      const sharedModelKeys = await maySpendSharedModelKeys(req.user);
       res.json({
         user: publicUser(req.user),
         // Whether this account has agreed to the documents as they are now; if
@@ -1128,6 +1131,10 @@ export function createApp() {
         usage: { ...usage, limit: limitFor(req.user) },
         prefs,
         providers,
+        sharedModelKeys,
+        // Said once, to an account that may not spend the shared model keys and holds no model key of its own (owner,
+        // 2026-11-30): from 1.36.0 it needs one. Closed or answered, `prefs.sharedKeyNoticeSeen` keeps it from coming back.
+        sharedKeyNotice: !sharedModelKeys && !Object.values(providers).some((provider) => provider?.own) && !prefs.sharedKeyNoticeSeen,
         // The key rows Settings draws — see OFFERED_KEY_PROVIDERS.
         providerMeta: keyProviderMeta(providers),
         // The administrators' two suggestions, marked in the model picker, and
@@ -1283,6 +1290,8 @@ export function createApp() {
         'onboarded',
         // The guide's step 2 passed with Continue once: its tabs open from then on.
         'guidePassed',
+        // The notice that the shared model keys are for guests, closed or answered: not shown again (owner, 2026-11-30).
+        'sharedKeyNoticeSeen',
         'memory',
         'memorySensitive',
         // Opt-in: the notes go to the free Auto model once a month, for proposals only (memoryTidy.js).

@@ -61,7 +61,8 @@ const check = (label, ok, detail = '') => {
 
 const password = 'a-long-enough-password';
 await store.createUser({ id: 'u-usage', email: 'usage@test.local', name: 'Usage', username: 'usage.person', passwordHash: await hashPassword(password), role: 'user' });
-await setPrefs('u-usage', { language: 'en', onboarded: true });
+// The notice that the shared model keys are for guests (Task 5b) is answered here, as the guide is: its own section below shows it.
+await setPrefs('u-usage', { language: 'en', onboarded: true, sharedKeyNoticeSeen: true });
 
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const pageErrors = [];
@@ -660,7 +661,12 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
   await page.evaluate(() => document.getElementById('onboarding').close());
 
   // B2, B3 (review): a Runcrate key with credit, beside a key the deployment shares for OpenRouter. The deployment's
-  // first free choice is on OrcaRouter, which this account cannot reach, so the second is the pick.
+  // first free choice is on OrcaRouter, which this account cannot reach, so the second is the pick. The account is an
+  // administrator for this part: only guests, administrators and paid plans ride the deployment's key (Task 5b), and
+  // without it beside the Runcrate key there would be nothing here to keep apart (Task 5 fix round 2, carried to 5b).
+  const { forgetSharedModelRule } = await import('../server/sharedModelKeys.js');
+  await store.setUserRole('u-usage', 'admin');
+  forgetSharedModelRule('u-usage');
   await setApiKey('u-usage', 'openrouter', '');
   await setApiKey('u-usage', 'runcrate', 'rc_live_' + 'r'.repeat(40), { paid: true });
   const hadShared = process.env.OPENROUTER_API_KEY;
@@ -686,6 +692,8 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
   await page.evaluate(() => document.getElementById('onboarding').close());
   if (hadShared === undefined) delete process.env.OPENROUTER_API_KEY;
   else process.env.OPENROUTER_API_KEY = hadShared;
+  await store.setUserRole('u-usage', 'user');
+  forgetSharedModelRule('u-usage');
   await setApiKey('u-usage', 'runcrate', '');
   await rec.setRecommended({ free: 'auto', freeSecond: 'openrouter/vendor/second:free', paid: 'openrouter/vendor/best-paid' });
 
@@ -1400,6 +1408,151 @@ section('a model that cannot run, in the chat: the key card, and the line above 
   for (const [name, value] of Object.entries(envBefore)) {
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
+  }
+}
+
+section('the shared model keys are for guests: the notice once, by keyboard, at 390 px, "Add a key" opens the key step, and the key step says what happens for this account (Task 5b)');
+{
+  const { setApiKey } = await import('../server/settings.js');
+  const rec = await import('../server/recommend.js');
+  const { forgetSharedModelRule } = await import('../server/sharedModelKeys.js');
+  const recBefore = await rec.getRecommended();
+  const hadShared = process.env.OPENROUTER_API_KEY;
+  // The deployment shares an OpenRouter key, and Auto is its suggestion: what an exempt account rides, and an ordinary one does not.
+  process.env.OPENROUTER_API_KEY = 'sk-or-v1-' + 'g'.repeat(64);
+  await rec.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+  const where = `${WORDS.en['settings.title']} → ${WORDS.en['settings.tab.providers']}`;
+  const kept = async () => !!((await store.getUserSetting('u-usage', 'prefs')) || {}).sharedKeyNoticeSeen;
+  // The notice not yet answered, and the page opened again on it.
+  const fresh = async () => {
+    await setPrefs('u-usage', { sharedKeyNoticeSeen: false });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#model-chip');
+    await page.waitForTimeout(500);
+    await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+  };
+  const banner = () =>
+    page.evaluate(() => {
+      const el = document.getElementById('key-notice');
+      return {
+        shown: !!el && !el.hidden && el.getBoundingClientRect().height > 0,
+        text: document.getElementById('key-notice-text')?.textContent?.trim() || '',
+        add: document.getElementById('key-notice-add')?.textContent?.trim() || '',
+        close: document.getElementById('key-notice-close')?.getAttribute('aria-label') || '',
+        named: el?.getAttribute('role') === 'region' && el.getAttribute('aria-labelledby') === 'key-notice-text',
+      };
+    });
+  const guideAt = () =>
+    page.evaluate(() => ({
+      open: !!document.querySelector('#onboarding[open]'),
+      step: document.querySelector('#onb-steps [aria-current="step"]')?.getAttribute('data-step') || '',
+      keyStep: !!document.querySelector('#onb-body .onbk__card'),
+      line: document.querySelector('#onb-body .onb__state')?.textContent?.trim() || '',
+      notice: document.getElementById('key-notice')?.hidden === true,
+    }));
+  try {
+    await fresh();
+    const shown = await banner();
+    check('an ordinary account with no model key of its own is told once, under the header, in the owner\'s words', shown.shown && shown.text === WORDS.en['keyNotice.text'] && shown.add === WORDS.en['keyNotice.add'] && shown.close === WORDS.en['keyNotice.close'] && shown.named, JSON.stringify(shown));
+    await page.evaluate(async () => (await import('/js/i18n.js')).setLanguage('vi'));
+    const inVi = await banner();
+    check('  vi: "Thêm key", in the owner\'s words', inVi.text === WORDS.vi['keyNotice.text'] && inVi.add === 'Thêm key' && inVi.close === WORDS.vi['keyNotice.close'], JSON.stringify(inVi));
+    await page.evaluate(async () => (await import('/js/i18n.js')).setLanguage('en'));
+    await shot('key-notice');
+
+    // By keyboard: "Add a key", then its close; Enter on "Add a key" opens the guide on its key step.
+    await page.focus('#key-notice-add');
+    await page.keyboard.press('Tab');
+    const after = await page.evaluate(() => document.activeElement?.id);
+    await page.keyboard.press('Shift+Tab');
+    const before = await page.evaluate(() => document.activeElement?.id);
+    check('  by keyboard: "Add a key", then its close', after === 'key-notice-close' && before === 'key-notice-add', `${after} ${before}`);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#onb-body .onbk__card', { timeout: 6000 }).catch(() => {});
+    await page.waitForTimeout(400);
+    const opened = await guideAt();
+    check('  "Add a key" opens the guide at step 1, the key, and the notice goes', opened.open && opened.step === '1' && opened.keyStep && opened.notice, JSON.stringify(opened));
+    check('  answered, it is kept on the account', await kept());
+    // The key step, for this account: the deployment's shared key is not its, so nothing answers until it adds one.
+    check('the key step, for an ordinary account beside a key the deployment shares: nothing can answer until a key is added', opened.line === fill(WORDS.en['onb.2.noKeyNone'], { where }), opened.line);
+    await page.click('#onb-next');
+    await page.waitForSelector('#onb-body .onb__tip', { timeout: 6000 }).catch(() => {});
+    const second = await page.evaluate(() => ({ step: document.querySelector('#onb-steps [aria-current="step"]')?.getAttribute('data-step'), text: document.getElementById('onb-body').textContent.replace(/\s+/g, ' ') }));
+    check('  Continue still works without a key, and step 2 says to add one first', second.step === '2' && second.text.includes(WORDS.en['onb.3.needKey']), JSON.stringify(second).slice(0, 200));
+    await page.evaluate(() => /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).close());
+    await page.waitForTimeout(200);
+    check('  closed, the guide hands focus to the conversation, not to a button that has gone', await page.evaluate(() => document.activeElement?.id === 'thread'));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#model-chip');
+    await page.waitForTimeout(500);
+    check('  and it is not said again on the next visit', !(await banner()).shown);
+
+    // Closing it is an answer too.
+    await fresh();
+    await page.focus('#key-notice-close');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    const closed = await page.evaluate(() => ({ hidden: document.getElementById('key-notice').hidden, focus: document.activeElement?.id }));
+    check('closed with its button: gone, focus on the conversation below it, and kept on the account', closed.hidden && closed.focus === 'thread' && (await kept()), JSON.stringify(closed));
+
+    // On a phone.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fresh();
+    const narrow = await page.evaluate(() => {
+      const box = (id) => /** @type {HTMLElement} */ (document.getElementById(id)).getBoundingClientRect();
+      const [add, close, whole] = [box('key-notice-add'), box('key-notice-close'), box('key-notice')];
+      return {
+        shown: !document.getElementById('key-notice').hidden && whole.height > 0,
+        overflow: document.documentElement.scrollWidth - window.innerWidth,
+        inside: [add, close, whole].every((r) => r.left >= 0 && r.right <= window.innerWidth + 0.5),
+        targets: [add, close].every((r) => r.width >= 24 && r.height >= 24),
+      };
+    });
+    check('at 390 px: shown whole, nothing wider than the screen, both buttons whole and big enough to press', narrow.shown && narrow.overflow <= 0 && narrow.inside && narrow.targets, JSON.stringify(narrow));
+    await shot('key-notice-390');
+    await page.click('#key-notice-add');
+    await page.waitForSelector('#onb-body .onbk__card', { timeout: 6000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const phoneGuide = await guideAt();
+    check('  "Add a key" opens the key step there too', phoneGuide.open && phoneGuide.step === '1' && phoneGuide.keyStep, JSON.stringify(phoneGuide));
+    await page.evaluate(() => /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).close());
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // Where the guide is not on the page (a page cached from before it), "Add a key" opens Settings → Providers.
+    await fresh();
+    await page.evaluate(() => document.getElementById('onboarding')?.remove());
+    await page.click('#key-notice-add');
+    await page.waitForSelector('#settings[open]', { timeout: 5000 }).catch(() => {});
+    const tab = await page.evaluate(() => document.querySelector('#settings .tab.is-active')?.getAttribute('data-tab'));
+    check('where the guide is not on the page, "Add a key" opens Settings → Providers instead', tab === 'providers', String(tab));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#model-chip');
+
+    // An administrator may spend the shared keys: no notice, and the key step says free models answer on the shared key.
+    await store.setUserRole('u-usage', 'admin');
+    forgetSharedModelRule('u-usage');
+    await fresh();
+    check('an administrator, who may spend the shared keys, is not told', !(await banner()).shown);
+    await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+    await page.waitForSelector('#onb-body .onb__state', { timeout: 6000 }).catch(() => {});
+    const exempt = await guideAt();
+    check('  and its key step says free models answer on the key Ephapse shares until it adds one', exempt.line === WORDS.en['onb.2.noKeyShared'], exempt.line);
+    await page.evaluate(() => /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).close());
+    await store.setUserRole('u-usage', 'user');
+    forgetSharedModelRule('u-usage');
+
+    // An ordinary account that holds a model key of its own is not told either.
+    await setApiKey('u-usage', 'orcarouter', 'sk-orca-' + 'n'.repeat(40));
+    await fresh();
+    check('an ordinary account holding a model key of its own is not told', !(await banner()).shown);
+    await setApiKey('u-usage', 'orcarouter', '');
+  } finally {
+    if (hadShared === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = hadShared;
+    await store.setUserRole('u-usage', 'user');
+    forgetSharedModelRule('u-usage');
+    await rec.setRecommended(recBefore);
+    await setPrefs('u-usage', { sharedKeyNoticeSeen: true });
   }
 }
 

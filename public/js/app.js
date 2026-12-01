@@ -994,6 +994,7 @@ async function start() {
   suggestNotice = state.boot.suggestionNotice || null;
   if (suggestNotice) knownRecommended = suggestNotice.version;
   paintSuggestNotice();
+  paintKeyNotice();
   mascot.setPref(state.boot.prefs.mascot);
   void mascot.setCreature(state.boot.prefs.equippedTitle);
   // Signed in, so the scene may come up: nothing is drawn behind the sign-in page.
@@ -5351,6 +5352,44 @@ $('legal-agree').addEventListener('click', async () => {
   }
 });
 
+// ── the shared model keys are for guests (owner, 2026-11-30) ────────────
+//
+// Said once to an account that may not spend the deployment's model keys and holds no
+// model key of its own (the boot data's `sharedKeyNotice`, server/app.js). "Add a key"
+// opens the guide at its key step, as the account menu's Quick start does, or Settings →
+// Providers where the guide is not on the page; closing it is an answer too. Either is
+// kept on the account (`prefs.sharedKeyNoticeSeen`), so it is not said again anywhere.
+
+// Shown while the boot data says so and the account still holds no model key of its own.
+function paintKeyNotice() {
+  const ownKey = Object.values(state.boot?.providers || {}).some((provider) => provider?.own);
+  $('key-notice').hidden = !state.boot?.sharedKeyNotice || !!state.boot?.prefs?.sharedKeyNoticeSeen || ownKey;
+}
+
+// Answered: hidden at once, and remembered on the account. A failed save shows it again next visit, never more.
+function settleKeyNotice() {
+  if (state.boot?.prefs) state.boot.prefs.sharedKeyNoticeSeen = true;
+  paintKeyNotice();
+  api.savePrefs({ sharedKeyNoticeSeen: true }).catch(() => {
+    /* said once more next time, which is the right way round for a save nobody saw fail */
+  });
+}
+
+// The banner is gone with the button that had focus: focus goes to the conversation below it, not to the top of the page
+// (nor to the box people type in, which would open a phone's keyboard). The guide hands focus back there when it closes.
+const afterKeyNotice = () => /** @type {HTMLElement | null} */ (document.getElementById('thread'))?.focus({ preventScroll: true });
+
+$('key-notice-add').addEventListener('click', () => {
+  settleKeyNotice();
+  afterKeyNotice();
+  if (document.getElementById('onboarding')) onboarding.open(1);
+  else openSettings('providers');
+});
+$('key-notice-close').addEventListener('click', () => {
+  settleKeyNotice();
+  afterKeyNotice();
+});
+
 /* ── the suggested models changed (owner, 2026-11-10) ───────────────────
  *
  * Said once per change to everyone: at the next visit (the boot data carries it), or
@@ -7610,6 +7649,8 @@ async function takeKey(provider, value) {
   }
   // A new key can be what lifts a limit: the line above the composer hears now.
   usageAlert.refresh({ soon: true });
+  // A model key of the account's own: the notice that it needs one has nothing left to say.
+  paintKeyNotice();
   return result;
 }
 
