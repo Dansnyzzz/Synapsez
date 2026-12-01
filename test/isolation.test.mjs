@@ -2953,6 +2953,21 @@ section('a guest carried into an account: its conversations only, into that acco
   check('the sweep deletes an idle guest, and never an account as idle', swept >= 1 && !(await store.getUserById(other.id)) && !!(await store.getUserById(eve.id)) && !!(await store.getChat(eve.id, 'c-carry-eve')));
 }
 
+// A remembered sign-in renews itself (owner, 2026-12-01): its row's end moves with its cookie, for its own account only.
+section('a sign-in row is extended only for the account it is, and never once it is signed out');
+{
+  const owns = await store.createUser({ id: 'u-extend-own', email: 'own@extend.test', name: 'Own', passwordHash: 'x', role: 'user' });
+  const stranger = await store.createUser({ id: 'u-extend-other', email: 'other@extend.test', name: 'Other', passwordHash: 'x', role: 'user' });
+  const soon = new Date(Date.now() + 3_600_000).toISOString();
+  await store.createSession({ id: 's-extend', userId: owns.id, epoch: 1, expiresAt: soon });
+  const ends = async () => new Date((await store.getSession(owns.id, 's-extend')).expires_at).getTime();
+  const later = new Date(Date.now() + 30 * 86_400_000).toISOString();
+  check('another account cannot extend it', (await store.extendSession?.(stranger.id, 's-extend', later)) === false && Math.abs((await ends()) - Date.parse(soon)) < 1000);
+  check('  its own account can', (await store.extendSession?.(owns.id, 's-extend', later)) === true && Math.abs((await ends()) - Date.parse(later)) < 1000);
+  await store.revokeSession(owns.id, 's-extend');
+  check('  and once signed out, nothing extends it', (await store.extendSession?.(owns.id, 's-extend', new Date(Date.now() + 60 * 86_400_000).toISOString())) === false && Math.abs((await ends()) - Date.parse(later)) < 1000);
+}
+
 console.log(
   failures === 0
     ? '\n\u001b[32mAll isolation checks passed.\u001b[0m\n'

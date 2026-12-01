@@ -122,7 +122,8 @@ password*. Event emails go only to confirmed addresses.
 After that it is email and password, forever. A browser that signed in with the right password is
 remembered for the account (an HttpOnly signed note, never a session), so strangers guessing from
 many addresses cannot lock the owner out: the account-wide ceiling does not apply to it, the
-per-address ones still do.
+per-address ones still do. A remembered sign-in lasts 30 days from your last visit (renewed at most
+once a day, with that note renewed for a year), and one not remembered ends when the browser closes.
 
 Registration is open by default. Set `ALLOW_SIGNUP=false` on a public deployment once the people you
 want are in, and the door closes behind you — the very first account can always be created, or the

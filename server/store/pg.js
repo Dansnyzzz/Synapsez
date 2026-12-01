@@ -1936,6 +1936,15 @@ export function createPgStore(connectionString) {
         [userId, Number(epoch) || 1],
       );
     },
+    // A remembered sign-in renewed (auth.js `renewRemembered`): its row runs as long as its cookie. Only the account's
+    // own row, and never one signed out. Whether it was extended.
+    async extendSession(userId, id, expiresAt) {
+      const rows = await q(
+        `UPDATE sessions SET expires_at = $3::timestamptz WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL RETURNING id`,
+        [String(id), userId, new Date(expiresAt).toISOString()],
+      );
+      return rows.length > 0;
+    },
     /** Sign one device out. True if there was such a live session of this account. */
     async revokeSession(userId, id) {
       const rows = await q(

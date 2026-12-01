@@ -28,6 +28,8 @@ const DEVICE_COOKIE = 'eph_known';
 const DEVICE_MAX_AGE_SEC = 365 * 24 * 60 * 60;
 /** How many accounts one browser is remembered for. */
 const DEVICE_ACCOUNTS = 5;
+// A remembered session is renewed at most once in this long (owner, 2026-12-01: "Tự gia hạn").
+const RENEW_EVERY_SEC = 24 * 60 * 60;
 
 const RESET_TTL_MS = 60 * 60 * 1000;
 /** How long a sign-up's confirmation code works. */
@@ -134,19 +136,47 @@ async function issue(req, res, user, remember = true, sid = null, { known = fals
     rem: remember ? 1 : 0,
     ...(id ? { sid: id } : {}),
   });
-  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
-  const session = [
-    `${COOKIE}=${cookie}`,
-    'Path=/',
-    ...(remember ? [`Max-Age=${maxAgeSec}`] : []),
-    'HttpOnly',
-    'SameSite=Lax',
-    ...(secure ? ['Secure'] : []),
-  ].join('; ');
+  const session = sessionLine(req, cookie, remember ? maxAgeSec : null);
   // A sign-in with the right password marks this browser as known to the account (`knownDevice`),
   // only where the person asked to be remembered: on a borrowed computer it keeps nothing past
   // the session. A refreshed or adopted session is not a sign-in and marks nothing.
   res.setHeader('Set-Cookie', known && remember ? [session, deviceCookie(req, user.id)] : session);
+}
+
+// The session cookie's header line: HttpOnly, SameSite=Lax, Secure over TLS, and `Max-Age` only for a remembered one.
+/** @param {any} req @param {string} value @param {number | null} maxAgeSec */
+function sessionLine(req, value, maxAgeSec) {
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  return [`${COOKIE}=${value}`, 'Path=/', ...(maxAgeSec ? [`Max-Age=${maxAgeSec}`] : []), 'HttpOnly', 'SameSite=Lax', ...(secure ? ['Secure'] : [])].join('; ');
+}
+
+/**
+ * A remembered sign-in renews itself (owner, 2026-12-01: "Tự gia hạn"): it lasts thirty days from the person's last
+ * visit, not from the sign-in. Asked by `requireAuth` once `currentUser` has accepted the cookie, so a session signed
+ * out, or of an epoch a password change ended, is never renewed. At most once a day: only a cookie issued more than a day
+ * ago. The same sign-in (`sid`) and epoch, thirty days from now; its row's end moves with it first, so the sweep never
+ * removes a row whose cookie still works, and if that cannot be written nothing is renewed this time. The device note
+ * is renewed for a year at the same moment, naming this account first.
+ *
+ * Never for a sign-in not remembered, which still ends with the browser; nor a guest's, which stays seven days; nor a
+ * cookie from before sign-ins had rows (`adoptLegacySession` re-issues those). Never fails the request. Appended
+ * (`res.append`), so a route that sets a cookie of its own still does; requests at once each renew the same sign-in.
+ *
+ * @param {any} req @param {any} res @param {any} user
+ */
+async function renewRemembered(req, res, user) {
+  const payload = req.sessionPayload;
+  if (!payload?.sid || payload.rem !== 1 || !req.sessionId || isGuest(user)) return;
+  const now = Math.floor(Date.now() / 1000);
+  if (Number(payload.exp) - now >= MAX_AGE_SEC - RENEW_EVERY_SEC) return;
+  const exp = now + MAX_AGE_SEC;
+  try {
+    if (!(await getStore().extendSession(user.id, payload.sid, new Date(exp * 1000).toISOString()))) return;
+  } catch {
+    return;
+  }
+  const cookie = sign({ uid: user.id, epoch: Number(user.session_epoch) || 1, exp, rem: 1, sid: payload.sid });
+  res.append('Set-Cookie', [sessionLine(req, cookie, MAX_AGE_SEC), deviceCookie(req, user.id)]);
 }
 
 /**
@@ -755,6 +785,8 @@ export async function currentUser(req) {
   if (payload.sid && !session) return null;
 
   req.sessionId = session ? sid : null;
+  // What the accepted cookie says, for renewing a remembered one (`renewRemembered`).
+  req.sessionPayload = payload;
   return user;
 }
 
@@ -820,6 +852,7 @@ export async function requireAuth(req, res, next) {
     if (isGuest(user) && !(await guestModeOn())) return res.status(403).json(GUEST_SAID.off);
     req.user = user;
     if (!req.sessionId) await adoptLegacySession(req, res, user);
+    else await renewRemembered(req, res, user);
     next();
   } catch (err) {
     next(err);

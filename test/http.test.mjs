@@ -3009,6 +3009,79 @@ section('the final review of storage: a storage failure says so, a long text is 
 }
 
 // ── signing out ─────────────────────────────────────────────────────
+section('a remembered sign-in renews itself, at most once a day; nothing else does (owner, 2026-12-01: "Tự gia hạn")');
+{
+  const { __testing: signing } = await import('../server/auth.js');
+  const DAY = 86_400;
+  const MONTH = 30 * DAY;
+  const now = () => Math.floor(Date.now() / 1000);
+  const payloadOf = (pair) => JSON.parse(Buffer.from(String(pair).split('=')[1].split('.')[0], 'base64url').toString('utf8'));
+  const cookieOf = (payload) => `${signing.COOKIE}=${signing.sign(payload)}`;
+  const lines = (res) => res.headers.getSetCookie?.() || [];
+  const sessionLine = (res) => lines(res).find((line) => line.startsWith(`${signing.COOKIE}=`) && !line.startsWith(`${signing.COOKIE}=;`));
+  const deviceLine = (res) => lines(res).find((line) => line.startsWith('eph_known='));
+  const visit = (cookie) => fetch(`${base}/api/bootstrap`, { headers: { Cookie: cookie } });
+
+  // Its own addresses: the throttling section above has spent this machine's sign-in ceiling.
+  let address = 0;
+  const from = () => ({ headers: { 'x-real-ip': `203.0.113.${(address += 1) + 100}` } });
+  const { hashPassword } = await import('../server/crypto.js');
+  const slider = await store.createUser({ id: 'u-http-slider', email: 'slider@example.com', name: 'Slider', passwordHash: await hashPassword('a-long-enough-password'), role: 'user' });
+  await store.markEmailVerified(slider.id);
+  const remembered = jar();
+  await remembered.call('POST', '/api/login', { email: 'slider@example.com', password: 'a-long-enough-password' }, from());
+  const given = payloadOf(remembered.value);
+  check('a remembered sign-in gives a cookie of 30 days, with its row', given.rem === 1 && !!given.sid && Math.abs(given.exp - (now() + MONTH)) < 60, JSON.stringify(given));
+
+  const fresh = await visit(remembered.value);
+  check('a session issued a moment ago gets no new cookie', fresh.status === 200 && !sessionLine(fresh) && !deviceLine(fresh), lines(fresh).join(' | ').slice(0, 160));
+
+  const twoDaysOld = cookieOf({ ...given, exp: now() + MONTH - 2 * DAY });
+  // Its row as it was two days on, too.
+  await store.rawQuery("UPDATE sessions SET expires_at = NOW() + INTERVAL '28 days' WHERE id = $1", [given.sid]);
+  const renewed = await visit(twoDaysOld);
+  const next = sessionLine(renewed) ? payloadOf(sessionLine(renewed).split(';')[0]) : null;
+  check('a remembered session two days old is renewed: the same sign-in, 30 days from now', renewed.status === 200 && next?.sid === given.sid && next?.epoch === given.epoch && next?.rem === 1 && Math.abs(next.exp - (now() + MONTH)) < 60 && /Max-Age=2592000\b/.test(sessionLine(renewed)), lines(renewed).join(' | ').slice(0, 200));
+  const row = (await store.rawQuery('SELECT expires_at FROM sessions WHERE id = $1', [given.sid]))[0];
+  check('  its row runs as long, so the sweep never removes a row whose cookie still works', Math.abs(new Date(row?.expires_at).getTime() / 1000 - (now() + MONTH)) < 60, String(row?.expires_at));
+  check('  and the device note is renewed for a year, naming this account', /Max-Age=31536000\b/.test(deviceLine(renewed) || ''), deviceLine(renewed) || 'none');
+  const again = await visit((sessionLine(renewed) || twoDaysOld).split(';')[0]);
+  check('  the renewed cookie works, and is not renewed again the same day', again.status === 200 && !sessionLine(again));
+
+  const once = jar();
+  await once.call('POST', '/api/login', { email: 'slider@example.com', password: 'a-long-enough-password', remember: false }, from());
+  const unremembered = payloadOf(once.value);
+  const oldUnremembered = await visit(cookieOf({ ...unremembered, exp: now() + MONTH - 2 * DAY }));
+  check('a sign-in not remembered never slides: it still ends with the browser', unremembered.rem === 0 && oldUnremembered.status === 200 && !sessionLine(oldUnremembered) && !deviceLine(oldUnremembered), lines(oldUnremembered).join(' | ').slice(0, 160));
+
+  // A guest's cookie stays seven days: the time its conversations are kept.
+  process.env.TURNSTILE_SITE_KEY = 'site-placeholder';
+  process.env.TURNSTILE_SECRET_KEY = 'secret-placeholder';
+  const guest = await store.createGuest({ id: 'u-http-slide-guest' });
+  await store.createSession({ id: 'sid-http-slide-guest', userId: guest.id, epoch: 1, expiresAt: new Date((now() + 7 * DAY) * 1000).toISOString() });
+  const guestVisit = await visit(cookieOf({ uid: guest.id, epoch: 1, exp: now() + 5 * DAY, rem: 1, sid: 'sid-http-slide-guest' }));
+  delete process.env.TURNSTILE_SITE_KEY;
+  delete process.env.TURNSTILE_SECRET_KEY;
+  check('a guest never slides', guestVisit.status === 200 && !sessionLine(guestVisit) && !deviceLine(guestVisit), `${guestVisit.status} ${lines(guestVisit).join(' | ').slice(0, 120)}`);
+
+  // Refused sessions are refused, and nothing is renewed for them.
+  const other = jar();
+  await other.call('POST', '/api/login', { email: 'slider@example.com', password: 'a-long-enough-password' }, from());
+  const otherPayload = payloadOf(other.value);
+  await store.revokeSession(otherPayload.uid, otherPayload.sid);
+  const revoked = await visit(cookieOf({ ...otherPayload, exp: now() + MONTH - 2 * DAY }));
+  const oldEpoch = await visit(cookieOf({ ...given, epoch: given.epoch + 1, exp: now() + MONTH - 2 * DAY }));
+  check('a revoked session, or one on another epoch, is refused and never renewed', revoked.status === 401 && oldEpoch.status === 401 && !sessionLine(revoked) && !sessionLine(oldEpoch), `${revoked.status} ${oldEpoch.status}`);
+
+  // A renewed session still ends when the password changes somewhere else.
+  const renewedCookie = (sessionLine(renewed) || twoDaysOld).split(';')[0];
+  const elsewhere = jar();
+  await elsewhere.call('POST', '/api/login', { email: 'slider@example.com', password: 'a-long-enough-password' }, from());
+  const changed = await elsewhere.call('POST', '/api/account/password', { current: 'a-long-enough-password', next: 'a-different-long-password' });
+  const after = await visit(renewedCookie);
+  check('a password change still ends the other sessions, a renewed one included', changed.status === 200 && after.status === 401 && !sessionLine(after), `${changed.status} ${after.status}`);
+}
+
 section('signing out');
 {
   const out = await alice.call('POST', '/api/logout');
