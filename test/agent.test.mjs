@@ -405,7 +405,9 @@ section('look_at with nothing named looks at what was just attached');
     text: 'cái này là ảnh gì',
     attachments: [{ id: 'att-look', name: 'shot.png', kind: 'image', mime: 'image/png' }],
   });
-  const out = await executeTool({ user, name: 'look_at', input: { question: 'Mô tả ảnh này' }, chatId: chat.id });
+  // As a turn on a model that sees calls it: whether it sees is the turn's own word (`canSee`, fix round 2), never worked
+  // out again from the conversation's model.
+  const out = await executeTool({ user, name: 'look_at', input: { question: 'Mô tả ảnh này' }, chatId: chat.id, canSee: true });
   check('it is not an error', !out.isError, out.content.slice(0, 120));
   check('a model that can see is told the picture is already in front of it — no second model paid for', /already in front of you/.test(out.content), out.content.slice(0, 120));
   const none = await executeTool({ user, name: 'look_at', input: { question: 'x' }, chatId: null });

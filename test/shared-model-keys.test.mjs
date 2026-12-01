@@ -378,6 +378,23 @@ section('an ordinary account on Auto with only another provider\'s key: work bes
     const aside = await askAside({ user: await store.getUserById(orcaOnly.id), botId: bot.id, question: 'What day did we agree on?', stream }).catch((err) => ({ thrown: err.message }));
     check('a question aside answers on it, not "no model can answer"', !aside?.thrown && seen[0] === FREE, JSON.stringify([seen, aside?.thrown || '']));
 
+    // look_at with no file named, in a conversation with a picture (fix round 2, review 2 b): whether the model can see it is
+    // the turn's own word (`canSee`), never worked out again from the account's model, which may give way to another.
+    {
+      const EYES = 'orcarouter/lab/beside-eyes';
+      await store.upsertModels([{ id: EYES, provider: 'orcarouter', model: 'lab/beside-eyes', family: 'lab', label: 'Beside Eyes', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: true }]);
+      await recommend.setRecommended({ free: EYES, freeSecond: null, paid: null });
+      await store.createChat(orcaOnly.id, { id: 'c-5b-look', title: 'A picture' });
+      await store.appendMessage(orcaOnly.id, 'c-5b-look', { id: 'm-5b-look', role: 'user', text: 'What is this?', attachments: [{ id: 'att-5b-look', kind: 'image', name: 'photo.png', mime: 'image/png' }] });
+      const { executeTool } = await import('../server/tools/execute.js');
+      const look = async (canSee) => String((await executeTool({ user: await store.getUserById(orcaOnly.id), name: 'look_at', input: {}, chatId: 'c-5b-look', canSee }))?.content || '');
+      const blind = await look(false);
+      check('look_at: a turn whose model cannot see is never told the picture is already in front of it', !/already in front of you/.test(blind), blind.slice(0, 160));
+      const seeing = await look(true);
+      check('  and one whose model can, is', /already in front of you/.test(seeing), seeing.slice(0, 160));
+      await recommend.setRecommended({ free: FREE, freeSecond: null, paid: null });
+    }
+
     // A model pruned from the library (fix round 2): models.js hands it the OpenRouter free router, which this account cannot
     // run. Work beside a turn gives way from it as from Auto, and nothing is asked of OpenRouter.
     const PRUNED = 'orcarouter/lab/beside-pruned';

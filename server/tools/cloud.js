@@ -3348,18 +3348,6 @@ async function latestLookable(userId, chatId) {
   return null;
 }
 
-/** Whether the model this conversation runs on can see pictures. */
-async function chatModelSees(userId, chatId) {
-  try {
-    const chat = await getStore().getChat(userId, chatId);
-    const prefs = await getPrefs(userId);
-    const entry = await resolveRunnable(userId, chat?.model || prefs.defaultModel);
-    return entry?.vision === true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * A Word, Excel or PowerPoint file as it looks (owner, 2026-11-04): drawn, kept, and
  * either put in front of a model that can see (`pictures`, `withLookedPictures`) or
@@ -3541,8 +3529,10 @@ async function lookAtTool(
     const latest = chatId ? await latestLookable(userId, chatId) : null;
     if (!latest) throw new Error('Give a `file_id` (an attachment, a made file or a step screenshot) or a `url` of an image or PDF.');
     // A model that can see already has the picture in front of it; a second
-    // model reading it again is time and money spent on nothing.
-    if (latest.kind === 'image' && (await chatModelSees(userId, chatId))) {
+    // model reading it again is time and money spent on nothing. The turn's own word
+    // (`canSee`, agent.js), never worked out again from the account's model, which
+    // may have given way to another (fix round 2): without it, the safe answer, no.
+    if (latest.kind === 'image' && canSee === true) {
       return (
         `${latest.name || 'The picture'} is attached to this conversation and you can see it — it is already in front of you. ` +
         'Answer from the picture itself. (look_at is for an image or PDF by url, particular pages of a PDF, or a step screenshot.)'
