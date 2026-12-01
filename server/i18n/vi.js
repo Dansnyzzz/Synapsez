@@ -1995,8 +1995,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     'Chưa kiểm tra được bạn là người thật. Hãy tải lại trang rồi thử lại.',
   "Today's guest messages from this network are used up. Sign up free to keep going, or come back tomorrow.":
     'Mạng này đã dùng hết lượt nhắn của khách hôm nay. Hãy đăng ký miễn phí để dùng tiếp, hoặc quay lại vào ngày mai.',
-  "You've used today's guest messages. Sign up free to keep going, or come back tomorrow.":
-    'Bạn đã dùng hết lượt nhắn của khách hôm nay. Hãy đăng ký miễn phí để dùng tiếp, hoặc quay lại vào ngày mai.',
+  "You've had your free message. Sign up free to keep going: it takes a minute.":
+    'Bạn đã dùng lượt nhắn miễn phí của mình. Hãy đăng ký miễn phí để dùng tiếp: chỉ mất một phút.',
   'Guest messages are used up for today. Sign up free to keep going, or come back tomorrow.':
     'Lượt nhắn của khách hôm nay đã hết. Hãy đăng ký miễn phí để dùng tiếp, hoặc quay lại vào ngày mai.',
   'The guest limits could not be checked just now. Try again in a minute.':

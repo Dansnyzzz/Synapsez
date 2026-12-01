@@ -28,7 +28,7 @@ import {
   startGuestSession,
 } from './auth.js';
 import { limit as rateLimit, forgive, consume as consumeLimit, clientAddress, addressHash } from './ratelimit.js';
-import { GUEST_SAID, guestModeOn, guestModeChoice, guestModeFromEnv, setGuestMode, guestBoot, guestGate } from './guests.js';
+import { GUEST_SAID, guestModeOn, guestModeChoice, guestModeFromEnv, setGuestMode, guestBoot, guestGate, guestRefusal, isGuest } from './guests.js';
 import { verifyTurnstile, turnstileConfigured, TOKEN_MAX } from './turnstile.js';
 import { keepNewest } from './chatLimit.js';
 import { publicUrlFor } from './util/net.js';
@@ -311,6 +311,14 @@ const WEB_DIR = path.resolve(here, '../public');
 // routes pass on: never a database's or a socket's own (clientCode, security review of 1.33.3).
 const LOGIN_CODES = Object.freeze(['totp_required', 'email_unconfirmed', 'rate_limited']);
 const REGISTER_CODES = Object.freeze(['email_unconfirmed', 'email_pending', 'rate_limited']);
+
+// How a guest's turn ended when it had nothing of an answer, for which its one try is given back (1.36.0, Task 7): it
+// failed, the key card was all there was, or a check refused it before any model was asked.
+const TRY_GIVEN_BACK = new Set(['error', 'need_key', 'guest_free_only', 'quota_exceeded', 'no_model_picked']);
+// Whether a stream event gave the person something: words, thoughts shown as they come, a step, a question or an approval.
+const gaveSomething = (event, data) =>
+  ((event === 'text' || event === 'thinking') && /\S/.test(String(data?.delta ?? ''))) ||
+  ['tool_call', 'tool_result', 'question_required', 'approval_required'].includes(event);
 
 // What the body parser refused, in words for a person (CODE-078). Translated in server/i18n/vi.js.
 const BODY_REFUSED = {
@@ -2790,15 +2798,18 @@ export function createApp() {
        * heartbeat and aborts, so only one loop is ever appending to the
        * transcript. See `claimChatRun`.
        */
-      // A guest's message is counted here, as the turn it asks for (1.36.0, Task 7): against its day, its address's and every
-      // guest's together (freeTier.js GUEST_LIMITS), before anything runs, and given back if the turn does not start. The
-      // model it asked for was held to the free ones by the gate (guests.js).
+      // A guest's one message is counted here, as the turn it asks for (1.36.0, Task 7; owner, 2026-12-01: one message, then
+      // sign up): against the guest, its address's day and every guest's day together (freeTier.js GUEST_LIMITS), before
+      // anything runs. A second turn of any kind is refused (403 guest_signup): a new message, a retry, an answer to a
+      // question card. A reconnect into its own run, which still holds the lease, is that run, not a second turn, and is not
+      // counted (review M2). The model it asked for was held to the free ones by the gate (guests.js).
       let guestTaken = null;
-      if (req.user.role === 'guest') {
+      const reentry = target.run_lock_by === runId && isRunning(target);
+      if (isGuest(req.user) && !reentry) {
         guestTaken = await takeGuestMessage({ userId: req.user.id, address: addressHash(req) });
         if (!guestTaken.ok) {
-          if (guestTaken.cap === 'unread') return res.status(503).json(GUEST_SAID.unread);
-          return res.status(429).json(GUEST_SAID.cap[guestTaken.cap] || GUEST_SAID.cap.guest);
+          const refused = guestRefusal(guestTaken.cap);
+          return res.status(refused.status).json(refused.said);
         }
       }
       const runSeq = await store.claimChatRun(req.user.id, chatId, runId);
@@ -2865,8 +2876,13 @@ export function createApp() {
        */
       /** The turn stopped for time and said it is carrying on (agent.js, turnContinue.js). */
       let carryOn = false;
+      // What a guest's turn gave it, for giving back a try that got nothing (`answered`, `endedAs`).
+      let answered = false;
+      let endedAs = null;
       const emit = (event, data) => {
         if (event === 'done' && data?.stop?.continuing) carryOn = true;
+        if (event === 'done') endedAs = String(data?.stopReason || '');
+        if (gaveSomething(event, data)) answered = true;
         if (res.writableEnded || res.destroyed || res.closed) return false;
         try {
           res.write(`event: ${event}\ndata: ${JSON.stringify(translateEvent(data, language) ?? {})}\n\n`);
@@ -2958,6 +2974,9 @@ export function createApp() {
         await store.releaseChatRun(req.user.id, chatId, runId, runSeq).catch(() => {});
         // Whatever this run had is written, so whatever was waiting on it may go.
         if (controller.signal.reason !== 'superseded') await store.clearRunStop(req.user.id, chatId).catch(() => {});
+        // A guest's try that got no answer, words, thoughts or a step, and ended on a failure or the key card, is given
+        // back, so a provider being down does not use up its one message; any of those is an answer had, and is kept.
+        if (guestTaken?.ok && !answered && TRY_GIVEN_BACK.has(endedAs || 'error')) await guestTaken.giveBack();
         // Stopped for time and carrying on: the browser asks again at once; if it does not
         // (closed, gone), the next part starts on its own (turnContinue.js) — only now, with
         // the lease let go, so it can tell a browser that came back from nobody.

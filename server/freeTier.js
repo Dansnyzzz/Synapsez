@@ -707,11 +707,14 @@ export async function tavilyHint(report, now = new Date()) {
 }
 
 // ── guests (1.36.0, Task 7; server/guests.js) ───────────────────────────
-// What somebody trying Ephapse without an account may use in a day (owner, 2026-11-23): 20 messages each, 40 from one
-// address (a household or a classroom shares one), and all guests together no more than a fifth of the deployment's
-// free capacity, so signed-up accounts keep the rest. Counted once for every instance, in the database, by the UTC day.
-// A message is a turn asked for (POST /api/chats/:id/run): sending one past a limit is refused before it is kept.
-export const GUEST_LIMITS = Object.freeze({ perGuestDay: 20, perIpDay: 40, allGuestsShare: 0.2 });
+// What somebody trying Ephapse without an account may use (owner, 2026-12-01: "mỗi khách chỉ có 1 lượt gửi chat cố định
+// thôi và nếu tiếp tục thì bắt họ phải đăng kí"): one message in all, then sign up; no more than 40 a day from one address
+// (a household or a classroom shares one); and all guests together no more than a fifth of the deployment's free
+// capacity a day, so signed-up accounts keep the rest. Counted once for every instance, in the database, the days by UTC.
+// A message is a turn asked for (POST /api/chats/:id/run): one past a limit is refused before it is kept.
+export const GUEST_LIMITS = Object.freeze({ perGuest: 1, perIpDay: 40, allGuestsShare: 0.2 });
+// How long a guest's own count is kept: past the 7 days a guest is kept after its last message, so it outlives the guest.
+const GUEST_COUNT_MS = 15 * 24 * 3_600_000;
 
 // The deployment's free capacity for model requests in a day, which the all-guests limit is a share of: FREE_MODEL_DAILY
 // where the owner says it (each provider's free allowance on the deployment's model keys, added up); 50 where not,
@@ -720,13 +723,14 @@ export const GUEST_LIMITS = Object.freeze({ perGuestDay: 20, perIpDay: 40, allGu
 export const freeModelDaily = (env = process.env) => numIn(env, 'FREE_MODEL_DAILY', 50);
 export const allGuestsDaily = (env = process.env) => Math.max(0, Math.floor(GUEST_LIMITS.allGuestsShare * freeModelDaily(env) + 1e-9));
 
-// The day's buckets: one guest's, one address's (a keyed hash, never the address: ratelimit.js `addressHash`), every
-// guest's, and the refusals the administrators are shown. Each ends with its day.
+// The buckets: one guest's, for as long as it is kept, and the day's: one address's (a keyed hash, never the address:
+// ratelimit.js `addressHash`), every guest's, and the refusals the administrators are shown, each ending with its day.
 const guestBuckets = (userId, address, now) => {
   const { key, ends } = periodOf('day', now);
   return {
     ends,
-    user: `guestmsg:user:${userId}:${key}`,
+    userEnds: new Date(now.getTime() + GUEST_COUNT_MS),
+    user: `guestmsg:user:${userId}`,
     ip: `guestmsg:ip:${address}:${key}`,
     all: `guestmsg:all:${key}`,
     refused: (kind) => `guestmsg:refused:${kind}:${key}`,
@@ -736,21 +740,24 @@ const CAP_NAMES = { user: 'guest', ip: 'ip', all: 'all' };
 
 // Count one guest message against all three limits before the turn runs, in one upsert each, and take back what was
 // counted when one of them is over (as `take` does), so two at once at a limit cannot both pass. `ok: false` names the
-// limit (`guest`, `ip`, `all`), or `unread` when the count could not be kept: a guest is refused then, never let through
-// uncounted. `giveBack` takes the message back for a turn that did not start.
+// limit (`guest`: its one message had; `ip`, `all`), or `unread` when the count could not be kept: a guest is refused
+// then, never let through uncounted. `giveBack` takes the message back, from all three, for a turn that did not start or
+// that got no answer (app.js).
 /** @param {{ userId: string, address: string, now?: Date }} who @returns {Promise<{ ok: true, giveBack: () => Promise<void> } | { ok: false, cap: string }>} */
 export async function takeGuestMessage({ userId, address, now = new Date() }) {
   const buckets = guestBuckets(userId, address, now);
-  const limits = { user: GUEST_LIMITS.perGuestDay, ip: GUEST_LIMITS.perIpDay, all: allGuestsDaily() };
+  const limits = { user: GUEST_LIMITS.perGuest, ip: GUEST_LIMITS.perIpDay, all: allGuestsDaily() };
   const store = getStore();
+  /** @type {[string, Date][]} */
   const taken = [];
   const back = async () => {
-    for (const bucket of taken.splice(0)) await store.addToCounter(bucket, -1, buckets.ends).catch(() => {});
+    for (const [bucket, ends] of taken.splice(0)) await store.addToCounter(bucket, -1, ends).catch(() => {});
   };
   try {
     for (const name of /** @type {const} */ (['user', 'ip', 'all'])) {
-      const total = await store.addToCounter(buckets[name], 1, buckets.ends);
-      taken.push(buckets[name]);
+      const ends = name === 'user' ? buckets.userEnds : buckets.ends;
+      const total = await store.addToCounter(buckets[name], 1, ends);
+      taken.push([buckets[name], ends]);
       if (total > limits[name]) {
         await back();
         await noteGuestRefusal('cap', now);
@@ -765,8 +772,8 @@ export async function takeGuestMessage({ userId, address, now = new Date() }) {
   return { ok: true, giveBack: back };
 }
 
-// Whether a guest has room for one more message today, read and not counted: for a message about to be kept, so one
-// past a limit is refused before it is. `used` and `left` are the guest's own day.
+// Whether a guest has room for one more message, read and not counted: for a message about to be kept, so one past a
+// limit is refused before it is. `used` and `left` are the guest's own, of its one message.
 /** @param {{ userId: string, address?: string | null, now?: Date }} who */
 export async function guestRoom({ userId, address = null, now = new Date() }) {
   const buckets = guestBuckets(userId, address, now);
@@ -778,8 +785,8 @@ export async function guestRoom({ userId, address = null, now = new Date() }) {
     return { ok: false, cap: 'unread', used: 0, left: 0 };
   }
   const used = counts.get(buckets.user) || 0;
-  const left = Math.max(0, GUEST_LIMITS.perGuestDay - used);
-  if (used >= GUEST_LIMITS.perGuestDay) return { ok: false, cap: 'guest', used, left };
+  const left = Math.max(0, GUEST_LIMITS.perGuest - used);
+  if (used >= GUEST_LIMITS.perGuest) return { ok: false, cap: 'guest', used, left };
   if (address && (counts.get(buckets.ip) || 0) >= GUEST_LIMITS.perIpDay) return { ok: false, cap: 'ip', used, left };
   if ((counts.get(buckets.all) || 0) >= allGuestsDaily()) return { ok: false, cap: 'all', used, left };
   return { ok: true, used, left };

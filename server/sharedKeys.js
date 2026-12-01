@@ -38,9 +38,9 @@ export function spendWarning(env = process.env) {
   return [
     '  ┌─ Guests can use your shared model keys without an account.',
     `  │  In the environment: ${held.join(', ')}.`,
-    '  │  Guests run free models only, whatever FREE_TIER_ONLY says, and',
-    `  │  ${GUEST_LIMITS.perGuestDay} messages a day each, ${GUEST_LIMITS.perIpDay} from one address, ${Math.round(GUEST_LIMITS.allGuestsShare * 100)}% of the`,
-    '  │  free capacity you state in FREE_MODEL_DAILY for all of them.',
+    '  │  Guests run free models only, whatever FREE_TIER_ONLY says: one',
+    `  │  message each, ${GUEST_LIMITS.perIpDay} a day from one address, and ${Math.round(GUEST_LIMITS.allGuestsShare * 100)}% of the free`,
+    '  │  capacity a day for all of them (FREE_MODEL_DAILY).',
     ...(free.length ? [`  │  ${free.join(', ')}:`, '  │  guests use up their free allowance, which everyone shares.'] : []),
     ...(never.length ? [`  │  ${never.join(', ')}: never used for a guest.`] : []),
     ...table

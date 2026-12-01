@@ -14,7 +14,7 @@ import { getPrefs } from './settings.js';
 //   - free models only, never CoArena (`guestMayRun`), on the deployment's shared model keys (sharedModelKeys.js);
 //   - a few tools (tools/definitions.js GUEST_TOOLS), every other one withheld and refused (agent.js, tools/execute.js);
 //   - a few routes (`GUEST_ROUTES`), every other one refused with 403 and a sentence offering to sign up (`guestGate`);
-//   - three daily limits (freeTier.js GUEST_LIMITS);
+//   - one message, then sign up, within the address's and every guest's daily limits (freeTier.js GUEST_LIMITS);
 //   - kept 7 days from the last message (`GUEST_KEEP_MS`, scheduler.js), and carried into the account it signs up for
 //     or in to (app.js, store `adoptGuest`);
 //   - never a person in the administrators' lists, usage boards, billing or event mail (store, billing, themes).
@@ -33,8 +33,9 @@ export const GUEST_SAID = Object.freeze({
   off: Object.freeze({ error: 'Trying Ephapse without an account is switched off right now. Sign up free or sign in to carry on.', code: 'guest_off' }),
   turnstile: Object.freeze({ error: 'We could not check that you are a person. Reload the page and try again.', code: 'turnstile_failed' }),
   ipCap: Object.freeze({ error: "Today's guest messages from this network are used up. Sign up free to keep going, or come back tomorrow.", code: 'guest_ip_cap' }),
+  // Its one message had (owner, 2026-12-01): the page turns the box into this, a way to sign up.
+  signup: Object.freeze({ error: "You've had your free message. Sign up free to keep going: it takes a minute.", code: 'guest_signup' }),
   cap: Object.freeze({
-    guest: Object.freeze({ error: "You've used today's guest messages. Sign up free to keep going, or come back tomorrow.", code: 'guest_cap', cap: 'guest' }),
     ip: Object.freeze({ error: "Today's guest messages from this network are used up. Sign up free to keep going, or come back tomorrow.", code: 'guest_cap', cap: 'ip' }),
     all: Object.freeze({ error: 'Guest messages are used up for today. Sign up free to keep going, or come back tomorrow.', code: 'guest_cap', cap: 'all' }),
   }),
@@ -45,6 +46,19 @@ export const GUEST_SAID = Object.freeze({
 
 /** @param {{ role?: string } | null | undefined} user */
 export const isGuest = (user) => user?.role === 'guest';
+
+/**
+ * The answer for a guest's message refused by its limits (freeTier.js `takeGuestMessage`, `guestRoom`): its one message
+ * had, 403 `guest_signup`; its address's day or every guest's, 429 `guest_cap`; a count that could not be read, 503.
+ *
+ * @param {string | undefined} cap
+ * @returns {{ status: number, said: Record<string, any> }}
+ */
+export function guestRefusal(cap) {
+  if (cap === 'guest') return { status: 403, said: GUEST_SAID.signup };
+  if (cap === 'ip' || cap === 'all') return { status: 429, said: GUEST_SAID.cap[cap] };
+  return { status: 503, said: GUEST_SAID.unread };
+}
 
 // What the server's settings say, before any administrator has: on with Turnstile set, unless GUEST_MODE is off.
 export function guestModeFromEnv(env = process.env) {
@@ -82,7 +96,8 @@ export async function setGuestMode(on, by) {
 
 /**
  * What the page is told about guests (`/api/session` for a visitor, `/api/bootstrap`): whether they are on, the public
- * site key the widget is drawn with (never the secret), the limits, and for a guest its own day so far.
+ * site key the widget is drawn with (never the secret), the limits, and for a guest what it has of its one message
+ * (`allowance`: used, left, and the limit that holds it back where one does).
  *
  * @param {{ id: string, role?: string } | null} [user]
  * @param {{ address?: string | null }} [where]
@@ -92,10 +107,10 @@ export async function guestBoot(user = null, { address = null } = {}) {
   const out = { on, siteKey: on ? turnstileSiteKey() : null, limits: GUEST_LIMITS };
   if (!isGuest(user)) return out;
   const room = await guestRoom({ userId: user.id, address });
-  return { ...out, today: { used: room.used, left: room.ok ? room.left : 0, ...(room.ok ? {} : { cap: room.cap }) } };
+  return { ...out, allowance: { used: room.used, left: room.ok ? room.left : 0, ...(room.ok ? {} : { cap: room.cap }) } };
 }
 
-/** A guest's own count today, for the suites and the page. @param {string} userId */
+/** A guest's own count, for the suites and the page. @param {string} userId */
 export async function guestToday(userId) {
   const room = await guestRoom({ userId });
   return { used: room.used, left: room.left };
@@ -200,16 +215,17 @@ async function partRefusal(method, path, body, user, address) {
   const writing = (method === 'POST' && /^\/chats\/[^/]+\/messages$/.test(path)) || (method === 'PATCH' && /^\/chats\/[^/]+\/messages\/[^/]+$/.test(path));
   if (!writing) return null;
   if (Array.isArray(given.attachments) && given.attachments.length) return { status: 403, said: { ...GUEST_SAID.blocked, feature: 'uploads' } };
-  // Read, not counted: the turn this message asks for is what counts (app.js, freeTier.js takeGuestMessage).
+  // Read, not counted: the turn this message asks for is what counts (app.js, freeTier.js takeGuestMessage). A guest that
+  // has had its one message is told to sign up before a second is kept.
   const room = await guestRoom({ userId: user.id, address });
-  if (room.ok) return null;
-  return room.cap === 'unread' ? { status: 503, said: GUEST_SAID.unread } : { status: 429, said: GUEST_SAID.cap[room.cap] || GUEST_SAID.cap.guest };
+  return room.ok ? null : guestRefusal(room.cap);
 }
 
 /**
  * The gate after `requireAuth` on every session route: an account passes untouched; a guest passes only to what it may
  * reach, and is refused everything else on the server, whatever the page shows. 403 `guest_blocked` with `feature`
- * naming what it was; 403 `guest_free_only` for a model it may not run; 429 `guest_cap` past a daily limit.
+ * naming what it was; 403 `guest_free_only` for a model it may not run; 403 `guest_signup` once its one message is had;
+ * 429 `guest_cap` past its address's or every guest's day.
  *
  * @param {{ addressOf: (req: any) => string }} options  the address's keyed hash (ratelimit.js `addressHash`)
  */

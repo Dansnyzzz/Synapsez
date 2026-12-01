@@ -221,10 +221,10 @@ await part('getting in: off without Turnstile, off with GUEST_MODE=off, a bad to
   check('  and a signed-in account gets its own session back, not a guest', signedIn.status === 200 && signedIn.json?.user?.id === owner.id && signedIn.json?.user?.role === 'admin' && (await guestRows()) === before + 1, `${signedIn.status} ${JSON.stringify(signedIn.json)}`);
 
   const boot = await jar(freshIp()).call('GET', '/api/session');
-  check('the boot data: guest { on, siteKey, limits }', boot.json?.guest?.on === true && boot.json.guest.siteKey === SITE_KEY && boot.json.guest.limits?.perGuestDay === 20 && boot.json.guest.limits?.perIpDay === 40 && boot.json.guest.limits?.allGuestsShare === 0.2, JSON.stringify(boot.json?.guest));
+  check('the boot data: guest { on, siteKey, limits }', boot.json?.guest?.on === true && boot.json.guest.siteKey === SITE_KEY && boot.json.guest.limits?.perGuest === 1 && boot.json.guest.limits?.perIpDay === 40 && boot.json.guest.limits?.allGuestsShare === 0.2, JSON.stringify(boot.json?.guest));
   check('  and never the secret', !boot.text.includes(SECRET_KEY));
   const guestBoot = await first.j.call('GET', '/api/bootstrap');
-  check('a guest\'s bootstrap: its role, guest mode, and what is left of today', guestBoot.status === 200 && guestBoot.json?.user?.role === 'guest' && guestBoot.json?.guest?.on === true && guestBoot.json.guest.today?.left === 20 && !guestBoot.text.includes(SECRET_KEY), `${guestBoot.status} ${JSON.stringify(guestBoot.json?.guest)}`);
+  check('a guest\'s bootstrap: its role, guest mode, and its one message still to send', guestBoot.status === 200 && guestBoot.json?.user?.role === 'guest' && guestBoot.json?.guest?.on === true && guestBoot.json.guest.allowance?.left === 1 && guestBoot.json.guest.allowance?.used === 0 && !guestBoot.text.includes(SECRET_KEY), `${guestBoot.status} ${JSON.stringify(guestBoot.json?.guest)}`);
   check('  and never the notice that the shared model keys are for guests (Task 5b)', guestBoot.json?.sharedKeyNotice === false && guestBoot.json?.sharedModelKeys === true, JSON.stringify({ notice: guestBoot.json?.sharedKeyNotice, keys: guestBoot.json?.sharedModelKeys }));
   check('  nor a role an administrator has', JSON.stringify(guestBoot.json?.user?.permissions) === '[]' && guestBoot.json?.user?.isOwner === false);
 
@@ -283,10 +283,10 @@ await part('chat: a guest talks to a free model on the shared key; a paid model 
   check('  the turn streams a free model\'s answer, on the deployment\'s shared key', ran.status === 200 && /Hello from the guest stand-in/.test(ran.said) && onShared(from).length > 0, `${ran.status} ${ran.said} ${JSON.stringify(ran.last('error'))}`);
 
   const paid = 'anthropic/claude-opus-5';
-  const before = (await guests.guestToday?.(chatter.id))?.used;
+  const before = (await freeTier.guestRoom?.({ userId: chatter.id }))?.used;
   const refused = await chatter.j.call('POST', `/api/chats/${chatId}/run`, { model: paid });
   check('a paid model asked for in the request: 403 guest_free_only, with a sentence', refused.status === 403 && refused.json?.code === 'guest_free_only' && /free models/i.test(refused.json?.error || '') && /sign up/i.test(refused.json?.error || ''), `${refused.status} ${JSON.stringify(refused.json)}`);
-  check('  and it spends none of the day\'s messages', (await guests.guestToday?.(chatter.id))?.used === before && before != null, `${before}`);
+  check('  and it spends nothing of the guest\'s one message', (await freeTier.guestRoom?.({ userId: chatter.id }))?.used === before && before != null, `${before}`);
   const viRefused = await chatter.j.call('POST', `/api/chats/${chatId}/run`, { model: paid }, { lang: 'vi' });
   check('  in Vietnamese for a Vietnamese page', viRefused.json?.error && viRefused.json.error !== refused.json?.error && vi[refused.json?.error] === viRefused.json.error, viRefused.json?.error);
   const pick = await chatter.j.call('PUT', '/api/prefs', { defaultModel: paid });
@@ -355,12 +355,6 @@ await part('chat: a guest talks to a free model on the shared key; a paid model 
   const said = events.find((e) => e.type === 'error')?.payload;
   check('the turn refuses a paid model for a guest before any model is asked', said?.code === 'guest_free_only' && streamed === 0 && events.find((e) => e.type === 'done')?.payload?.stopReason === 'guest_free_only', JSON.stringify(events.map((e) => e.type)));
 
-  // Nothing can run: the key card's event says it is a guest's, so the page draws "sign up or try again later" (Task 8).
-  delete process.env.OPENROUTER_API_KEY;
-  rule.forgetSharedModelRule();
-  const nothing = await run(chatter.j, chatId, { model: 'auto' });
-  check('with nothing that can run, the turn ends on need_key, marked as a guest\'s', nothing.last('need_key')?.guest === true && nothing.last('done')?.stopReason === 'need_key', JSON.stringify({ need: nothing.last('need_key'), done: nothing.last('done'), error: nothing.last('error') }));
-  process.env.OPENROUTER_API_KEY = SHARED_OPENROUTER;
 });
 
 // ── blocked tools ─────────────────────────────────────────────────
@@ -468,9 +462,10 @@ await part('blocked routes: settings, keys, files, uploads, connectors, MCP, bot
   const compact = await chatter.j.call('POST', `/api/chats/${chatId}/compact`);
   const billing = await chatter.j.call('GET', '/api/billing');
   check('administration, billing and folding a conversation are refused too', [admin, compact, billing].every((r) => r.status === 403), [admin, compact, billing].map((r) => r.status).join());
-  const own = await chatter.j.call('GET', `/api/chats/${chatId}`);
+  // Its one message had, the guest still reads what it has (the conversation made above holds no message, so is not listed).
   const list = await chatter.j.call('GET', '/api/chats');
-  check('a guest\'s own conversations are still its own to read', own.status === 200 && list.status === 200 && list.json?.chats?.some((c) => c.id === chatId));
+  const own = list.json?.chats?.[0] ? await chatter.j.call('GET', `/api/chats/${list.json.chats[0].id}`) : null;
+  check('a guest\'s own conversations are still its own to read', own?.status === 200 && list.status === 200 && own.json?.messages?.length > 0, `${list.status} ${own?.status}`);
   const gone = await chatter.j.call('DELETE', `/api/chats/${chatId}`);
   check('  and to delete', gone.status === 200 && !(await store.getChat(chatter.id, chatId)));
   const exported = await chatter.j.call('GET', '/api/account/export');
@@ -479,38 +474,72 @@ await part('blocked routes: settings, keys, files, uploads, connectors, MCP, bot
 
 // ── limits ────────────────────────────────────────────────────────
 
-await part('limits: 20 a day per guest, 40 an address, a fifth of the free capacity for all guests; accounts unaffected', async () => {
-  check('GUEST_LIMITS, as the plan sets them', JSON.stringify(freeTier.GUEST_LIMITS) === JSON.stringify({ perGuestDay: 20, perIpDay: 40, allGuestsShare: 0.2 }), JSON.stringify(freeTier.GUEST_LIMITS));
+await part('limits: one message per guest, then sign up; 40 an address a day; a fifth of the free capacity for all guests; accounts unaffected', async () => {
+  check('GUEST_LIMITS, as the owner set them (2026-12-01)', JSON.stringify(freeTier.GUEST_LIMITS) === JSON.stringify({ perGuest: 1, perIpDay: 40, allGuestsShare: 0.2 }), JSON.stringify(freeTier.GUEST_LIMITS));
   const takeAs = (userId, address) => freeTier.takeGuestMessage?.({ userId, address }) ?? { ok: true };
   const hashOf = (ip) => ratelimit.addressHash?.({ headers: { 'x-real-ip': ip }, ip, socket: {} }) ?? ip;
+  const signupRefusal = (res) => res.status === 403 && res.json?.code === 'guest_signup' && /sign up free/i.test(res.json?.error || '');
 
-  // One guest: nineteen used elsewhere, the twentieth here, the twenty-first refused.
+  // One guest: its first message answered, then every second try refused, whatever it is.
   const counted = await newGuest();
-  for (let i = 0; i < 19; i += 1) await takeAs(counted.id, hashOf('192.0.2.200'));
-  const { chatId } = await newChat(counted.j, 'Message twenty.');
-  const twentieth = await run(counted.j, chatId, { model: 'auto' });
-  check('the twentieth message of the day is answered', twentieth.status === 200 && /Hello from the guest stand-in/.test(twentieth.said), `${twentieth.status} ${JSON.stringify(twentieth.json)}`);
-  const twentyFirst = await counted.j.call('POST', `/api/chats/${chatId}/messages`, { text: 'Message twenty-one.' });
-  check('the twenty-first: 429 guest_cap, with a plain sentence that offers signing up', twentyFirst.status === 429 && twentyFirst.json?.code === 'guest_cap' && twentyFirst.json?.cap === 'guest' && /today's guest messages/i.test(twentyFirst.json?.error || '') && /sign up free/i.test(twentyFirst.json?.error || ''), `${twentyFirst.status} ${JSON.stringify(twentyFirst.json)}`);
-  const twentyFirstRun = await counted.j.call('POST', `/api/chats/${chatId}/run`, { model: 'auto' });
-  check('  a run asked for without a new message is refused the same way', twentyFirstRun.status === 429 && twentyFirstRun.json?.code === 'guest_cap', `${twentyFirstRun.status} ${JSON.stringify(twentyFirstRun.json)}`);
-  const viCap = await counted.j.call('POST', `/api/chats/${chatId}/messages`, { text: 'Again.' }, { lang: 'vi' });
-  check('  in Vietnamese for a Vietnamese page', viCap.status === 429 && vi[twentyFirst.json?.error] === viCap.json?.error, viCap.json?.error);
-  check('  and the message was not kept', !(await store.listMessages(counted.id, chatId)).some((m) => /twenty-one/.test(m.text || '')));
+  const { chatId } = await newChat(counted.j, 'My one message.');
+  const runId = crypto.randomUUID();
+  const first = await run(counted.j, chatId, { model: 'auto', runId });
+  check('the first message is answered', first.status === 200 && /Hello from the guest stand-in/.test(first.said), `${first.status} ${JSON.stringify(first.json)}`);
+  const second = await counted.j.call('POST', `/api/chats/${chatId}/messages`, { text: 'A second message.' });
+  check('a second message: 403 guest_signup, with a sentence that offers to sign up free', signupRefusal(second), `${second.status} ${JSON.stringify(second.json)}`);
+  check('  and it is not kept', !(await store.listMessages(counted.id, chatId)).some((m) => /second message/.test(m.text || '')));
+  const elsewhere = await newChat(counted.j, 'In another conversation.');
+  check('  nor in another conversation: the one message is the guest\'s, not the conversation\'s', signupRefusal(elsewhere.sent), `${elsewhere.sent?.status} ${JSON.stringify(elsewhere.sent?.json)}`);
+  const retry = await counted.j.call('POST', `/api/chats/${chatId}/run`, { model: 'auto' });
+  check('a retry, a run with no new message: refused the same way', signupRefusal(retry), `${retry.status} ${JSON.stringify(retry.json)}`);
+  const answer = await counted.j.call('POST', `/api/chats/${chatId}/run`, { model: 'auto', answers: { toolCallId: 'call_q', given: [{ picks: ['Yes'] }] } });
+  check('an answer to a question card: refused the same way', signupRefusal(answer), `${answer.status} ${JSON.stringify(answer.json)}`);
+  const viSignup = await counted.j.call('POST', `/api/chats/${chatId}/messages`, { text: 'Again.' }, { lang: 'vi' });
+  check('  in Vietnamese for a Vietnamese page', viSignup.status === 403 && vi[second.json?.error] === viSignup.json?.error, viSignup.json?.error);
   const left = await counted.j.call('GET', '/api/bootstrap');
-  check('  the guest\'s boot data says none is left today', left.json?.guest?.today?.left === 0 && left.json.guest.today.used === 20, JSON.stringify(left.json?.guest?.today));
+  check('the guest\'s boot data says its message is used', left.json?.guest?.allowance?.left === 0 && left.json.guest.allowance.used === 1, JSON.stringify(left.json?.guest?.allowance));
+  // A reconnect to its own run, still holding the lease (a function cut off mid-turn), is that run, not a second try.
+  await store.claimChatRun(counted.id, chatId, runId);
+  const reconnect = await run(counted.j, chatId, { model: 'auto', runId });
+  check('a reconnect to the same run is never counted, nor refused', reconnect.status === 200 && (await freeTier.guestRoom?.({ userId: counted.id }))?.used === 1, `${reconnect.status} ${JSON.stringify(reconnect.json)}`);
 
-  // One address: forty between the guests behind it, then nobody new from there.
+  // A try that got no answer is given back: nothing could run, so nothing was had.
+  const unlucky = await newGuest();
+  const unluckyChat = await newChat(unlucky.j, 'Is anyone there?');
+  delete process.env.OPENROUTER_API_KEY;
+  rule.forgetSharedModelRule();
+  const nothing = await run(unlucky.j, unluckyChat.chatId, { model: 'auto' });
+  process.env.OPENROUTER_API_KEY = SHARED_OPENROUTER;
+  rule.forgetSharedModelRule();
+  check('with nothing that can run, the turn ends on need_key, marked as a guest\'s', nothing.last('need_key')?.guest === true && nothing.last('done')?.stopReason === 'need_key', JSON.stringify({ need: nothing.last('need_key'), done: nothing.last('done'), error: nothing.last('error') }));
+  check('  and the try is given back: the guest still has its one message', (await freeTier.guestRoom?.({ userId: unlucky.id }))?.used === 0, JSON.stringify(await freeTier.guestRoom?.({ userId: unlucky.id })));
+  const afterAll = await run(unlucky.j, unluckyChat.chatId, { model: 'auto' });
+  check('  which is then answered', afterAll.status === 200 && /Hello from the guest stand-in/.test(afterAll.said), `${afterAll.status} ${JSON.stringify(afterAll.json)}`);
+  const unluckyAgain = await unlucky.j.call('POST', `/api/chats/${unluckyChat.chatId}/run`, { model: 'auto' });
+  check('  and only once', signupRefusal(unluckyAgain), `${unluckyAgain.status}`);
+  // Words that came, then the connection lost: an answer was had, so nothing is given back.
+  const cutGuest = await newGuest();
+  const cutChat = await newChat(cutGuest.j, 'Tell me a long story.');
+  openrouter.queue({ chunks: [{ id: 'cut', object: 'chat.completion.chunk', created: 1, model: 'fake', choices: [{ index: 0, delta: { role: 'assistant', content: 'Once upon a time ' }, finish_reason: null }] }], dropped: true }, { text: 'Hello from the guest stand-in.' });
+  const cut = await run(cutGuest.j, cutChat.chatId, { model: 'auto' });
+  check('a try cut off after words came is not given back: it cannot buy a second answer', /Once upon a time/.test(cut.said) && (await freeTier.guestRoom?.({ userId: cutGuest.id }))?.used === 1, JSON.stringify({ said: cut.said, done: cut.last('done'), room: await freeTier.guestRoom?.({ userId: cutGuest.id }) }));
+
+  // One address: a different guest behind it still gets its one message, until the address has had 40 today.
   const shared = '192.0.2.77';
-  const first = await newGuest(shared);
-  const second = await newGuest(shared);
-  for (let i = 0; i < 20; i += 1) await takeAs(first.id, hashOf(shared));
-  for (let i = 0; i < 20; i += 1) await takeAs(second.id, hashOf(shared));
-  const third = await newGuest(shared);
-  check('a forty-first from one address: a new guest there is refused, 429 guest_ip_cap', third.res.status === 429 && third.res.json?.code === 'guest_ip_cap' && /sign up free/i.test(third.res.json?.error || ''), `${third.res.status} ${JSON.stringify(third.res.json)}`);
-  const elsewhere = await newGuest();
+  const neighbour = await newGuest(shared);
+  const sibling = await newGuest(shared);
+  const n1 = await newChat(neighbour.j, 'First from this address.');
+  const n2 = await newChat(sibling.j, 'Second from this address.');
+  const r1 = await run(neighbour.j, n1.chatId, { model: 'auto' });
+  const r2 = await run(sibling.j, n2.chatId, { model: 'auto' });
+  check('another guest from the same address still gets its one message', /Hello from the guest stand-in/.test(r1.said) && /Hello from the guest stand-in/.test(r2.said), `${r1.status} ${r2.status}`);
+  for (let i = 0; i < 38; i += 1) await takeAs(`u-guest-filler-${i}`, hashOf(shared));
+  const late = await newGuest(shared);
+  check('the forty-first from one address: a new guest there is refused, 429 guest_ip_cap', late.res.status === 429 && late.res.json?.code === 'guest_ip_cap' && /sign up free/i.test(late.res.json?.error || ''), `${late.res.status} ${JSON.stringify(late.res.json)}`);
+  const travelled = await newGuest();
   const moved = jar(shared);
-  moved.cookie = elsewhere.j.cookie;
+  moved.cookie = travelled.j.cookie;
   const fromThere = await newChat(moved, 'From the busy address.');
   check('  and a guest made elsewhere, writing from that address, is refused: 429 guest_cap (the address)', fromThere.sent?.status === 429 && fromThere.sent.json?.code === 'guest_cap' && fromThere.sent.json?.cap === 'ip', `${fromThere.sent?.status} ${JSON.stringify(fromThere.sent?.json)}`);
   const ipBuckets = await store.rawQuery("SELECT bucket FROM rate_limits WHERE bucket LIKE 'guest%'");
@@ -520,21 +549,21 @@ await part('limits: 20 a day per guest, 40 an address, a fifth of the free capac
   // All guests together: a fifth of the deployment's free capacity, then none, while accounts carry on.
   const used = (await freeTier.guestDay?.())?.messages ?? 0;
   process.env.FREE_MODEL_DAILY = String((used + 1) * 5);
-  check('the all-guests cap is a fifth of the free capacity', freeTier.allGuestsDaily?.() === used + 1, `${freeTier.allGuestsDaily?.()} for ${process.env.FREE_MODEL_DAILY}`);
+  check('the all-guests cap is a fifth of the free capacity', (await freeTier.allGuestsDaily?.()) === used + 1, `${await freeTier.allGuestsDaily?.()} for ${process.env.FREE_MODEL_DAILY}`);
   const lastOne = await newGuest();
   const lastChat = await newChat(lastOne.j, 'The last guest message today.');
   const allowed = await run(lastOne.j, lastChat.chatId, { model: 'auto' });
   check('  the last message within it is answered', allowed.status === 200 && /Hello from the guest stand-in/.test(allowed.said), `${allowed.status} ${JSON.stringify(allowed.json)}`);
-  const late = await newGuest();
-  const lateChat = await newChat(late.j, 'One too many.');
-  check('  past it, every guest is refused: 429 guest_cap (all guests)', lateChat.sent?.status === 429 && lateChat.sent.json?.code === 'guest_cap' && lateChat.sent.json?.cap === 'all', `${lateChat.sent?.status} ${JSON.stringify(lateChat.sent?.json)}`);
+  const over = await newGuest();
+  const overChat = await newChat(over.j, 'One too many.');
+  check('  past it, every guest is refused: 429 guest_cap (all guests)', overChat.sent?.status === 429 && overChat.sent.json?.code === 'guest_cap' && overChat.sent.json?.cap === 'all', `${overChat.sent?.status} ${JSON.stringify(overChat.sent?.json)}`);
   const adminChat = await newChat(owner.j, 'An account carries on.');
   const adminRan = await run(owner.j, adminChat.chatId, { model: 'auto' });
   check('  and a signed-up account is unaffected', adminChat.sent?.status === 201 && adminRan.status === 200 && /Hello from the guest stand-in/.test(adminRan.said), `${adminChat.sent?.status} ${adminRan.status}`);
   process.env.FREE_MODEL_DAILY = '100000';
 
   const day = await freeTier.guestDay?.();
-  check('the day\'s figures for the administrators: messages, and guests refused by Turnstile or a cap', day && day.messages >= 20 && day.refusedTurnstile >= 1 && day.refusedCap >= 1, JSON.stringify(day));
+  check('the day\'s figures for the administrators: messages, and guests refused by Turnstile or a cap', day && day.messages >= 4 && day.refusedTurnstile >= 1 && day.refusedCap >= 1, JSON.stringify(day));
 });
 
 // ── carry-over ────────────────────────────────────────────────────
@@ -650,7 +679,7 @@ await part('the administrators\' switch turns guests off at once, and on again; 
   const guest = await newGuest();
   const plain = await account();
   const read = await owner.j.call('GET', '/api/admin/guests');
-  check('an administrator reads it: on, why, the limits, today\'s figures', read.status === 200 && read.json?.on === true && read.json?.turnstile === true && read.json?.limits?.perGuestDay === 20 && typeof read.json?.today?.messages === 'number' && !read.text.includes(SECRET_KEY), `${read.status} ${read.text.slice(0, 200)}`);
+  check('an administrator reads it: on, why, the limits, today\'s figures', read.status === 200 && read.json?.on === true && read.json?.turnstile === true && read.json?.limits?.perGuest === 1 && typeof read.json?.today?.messages === 'number' && !read.text.includes(SECRET_KEY), `${read.status} ${read.text.slice(0, 200)}`);
   const byGuest = await guest.j.call('PUT', '/api/admin/guests', { on: false });
   const byPlain = await plain.j.call('PUT', '/api/admin/guests', { on: false });
   const readByPlain = await plain.j.call('GET', '/api/admin/guests');
