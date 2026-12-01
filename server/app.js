@@ -29,7 +29,7 @@ import {
   browserHasSignedIn,
 } from './auth.js';
 import { limit as rateLimit, forgive, consume as consumeLimit, clientAddress, addressHash } from './ratelimit.js';
-import { GUEST_SAID, guestModeOn, guestModeChoice, guestModeFromEnv, setGuestMode, guestBoot, guestGate, guestRefusal, isGuest } from './guests.js';
+import { GUEST_SAID, guestModeOn, guestModeChoice, guestModeFromEnv, setGuestMode, guestBoot, guestGate, guestRefusal, isGuest, sameGuestTurn, noteGuestTurn, forgetGuestTurn } from './guests.js';
 import { verifyTurnstile, turnstileConfigured, TOKEN_MAX, ownHostnames } from './turnstile.js';
 import { CHAT_LIMIT, PIN_LIMIT, unlimited } from './chatLimit.js';
 import { publicUrlFor } from './util/net.js';
@@ -2814,16 +2814,17 @@ export function createApp() {
       // A guest's one message is counted here, as the turn it asks for (1.36.0, Task 7; owner, 2026-12-01: one message, then
       // sign up): against the guest, its address's day and every guest's day together (freeTier.js GUEST_LIMITS), before
       // anything runs. A second turn of any kind is refused (403 guest_signup): a new message, a retry, an answer to a
-      // question card. A reconnect into its own run, which still holds the lease, is that run, not a second turn, and is not
-      // counted (review M2). The model it asked for was held to the free ones by the gate (guests.js).
+      // question card. The counted turn itself, carried on, resumed or reconnected with the same run's id and nothing new
+      // (guests.js `sameGuestTurn`), is that turn, and passes uncounted. The model it asked for was held to the free ones
+      // by the gate (guests.js).
       let guestTaken = null;
-      const reentry = target.run_lock_by === runId && isRunning(target);
-      if (isGuest(req.user) && !reentry) {
+      if (isGuest(req.user) && !(await sameGuestTurn(req.user.id, { runId, chatId, target, body: req.body }))) {
         guestTaken = await takeGuestMessage({ userId: req.user.id, address: addressHash(req) });
         if (!guestTaken.ok) {
           const refused = guestRefusal(guestTaken.cap);
           return res.status(refused.status).json(refused.said);
         }
+        await noteGuestTurn(req.user.id, { runId, chatId });
       }
       const runSeq = await store.claimChatRun(req.user.id, chatId, runId);
       if (!runSeq) {
@@ -2989,7 +2990,10 @@ export function createApp() {
         if (controller.signal.reason !== 'superseded') await store.clearRunStop(req.user.id, chatId).catch(() => {});
         // A guest's try that got no answer, words, thoughts or a step, and ended on a failure or the key card, is given
         // back, so a provider being down does not use up its one message; any of those is an answer had, and is kept.
-        if (guestTaken?.ok && !answered && TRY_GIVEN_BACK.has(endedAs || 'error')) await guestTaken.giveBack();
+        if (guestTaken?.ok && !answered && TRY_GIVEN_BACK.has(endedAs || 'error')) {
+          await guestTaken.giveBack();
+          await forgetGuestTurn(req.user.id);
+        }
         // Stopped for time and carrying on: the browser asks again at once; if it does not
         // (closed, gone), the next part starts on its own (turnContinue.js) — only now, with
         // the lease let go, so it can tell a browser that came back from nobody.

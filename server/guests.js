@@ -49,6 +49,45 @@ export const GUEST_SAID = Object.freeze({
 /** @param {{ role?: string } | null | undefined} user */
 export const isGuest = (user) => user?.role === 'guest';
 
+// The turn a guest's one message was counted for (fix round 2, re-review item 2): its run's id and its conversation,
+// and whether it is still open, that is, it stopped only to carry on by itself. Kept on the guest's own settings, so it
+// goes with the guest. Written when the message is counted (app.js), closed when a run of that conversation ends any
+// other way (agent.js `runAgent`), forgotten when the try is given back.
+const TURN_SETTING = 'guestTurn';
+/** @param {string} userId @param {{ runId: string, chatId: string }} turn */
+export async function noteGuestTurn(userId, { runId, chatId }) {
+  await getStore().setUserSetting(userId, TURN_SETTING, { runId: String(runId), chatId: String(chatId), open: true });
+}
+/** A run of this conversation ended: open while it stopped only to carry on. Never throws. @param {string} userId @param {string} chatId @param {{ continuing: boolean }} how */
+export async function guestTurnEnded(userId, chatId, { continuing }) {
+  try {
+    const turn = await getStore().getUserSetting(userId, TURN_SETTING);
+    if (turn?.chatId === String(chatId)) await getStore().setUserSetting(userId, TURN_SETTING, { ...turn, open: !!continuing });
+  } catch {
+    // Not kept: the guest's next request is counted, which refuses rather than gives.
+  }
+}
+/** @param {string} userId */
+export async function forgetGuestTurn(userId) {
+  await getStore().setUserSetting(userId, TURN_SETTING, {}).catch(() => {});
+}
+
+/**
+ * Whether a guest's `/run` is the turn its one message was counted for, so it passes uncounted: the same run's id, in
+ * the same conversation, with no new input (no `answers`, `decision`, `handoff` nor `follow`), and that turn not over:
+ * its lease still names the run (a reconnect, or a late resume of a run the host cut off), or it stopped only to carry
+ * on by itself (`open`). A turn that finished, was stopped or was given back is over, and its id starts nothing.
+ *
+ * @param {string} userId @param {{ runId: string, chatId: string, target: any, body: any }} asked
+ */
+export async function sameGuestTurn(userId, { runId, chatId, target, body }) {
+  const given = body && typeof body === 'object' ? body : {};
+  if (given.answers != null || given.decision != null || given.handoff === true || given.follow != null) return false;
+  const turn = await getStore().getUserSetting(userId, TURN_SETTING).catch(() => null);
+  if (!turn?.runId || turn.runId !== String(runId) || turn.chatId !== String(chatId)) return false;
+  return target?.run_lock_by === String(runId) || turn.open === true;
+}
+
 /**
  * The answer for a guest's message refused by its limits (freeTier.js `takeGuestMessage`, `guestRoom`): its one message
  * had, 403 `guest_signup`; its address's day or every guest's, 429 `guest_cap`; a count that could not be read, 503.

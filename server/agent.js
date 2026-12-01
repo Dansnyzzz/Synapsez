@@ -14,7 +14,7 @@ import { budgetStop, normaliseStop } from './providers/stop.js';
 import { AUTO_ID, isAuto, pickAutoModel, resolveForUser, PICK_A_MODEL } from './autoPick.js';
 import { settleAccountModel, goneModel, isModelGoneError, isLibraryModel, moveAccountToAuto } from './modelRetirement.js';
 import { availableTools, assessRisk, riskReason, TOOLS_BY_NAME, URL_ARGUMENT, guestWithheld, guestToolRefused } from './tools/definitions.js';
-import { guestMayRun, GUEST_SAID, isGuest } from './guests.js';
+import { guestMayRun, GUEST_SAID, isGuest, guestTurnEnded } from './guests.js';
 import { routeFor } from './dataRoute.js';
 import { heldByMonitor } from './actionMonitor.js';
 import { UNTRUSTED_RULE } from './tools/untrusted.js';
@@ -1767,11 +1767,16 @@ async function nextContinuation(chatId, messages) {
 export async function runAgent(options) {
   const turnId = crypto.randomUUID();
   let stopReason = '';
+  // Whether it stopped only to carry on by itself: a guest's counted turn stays open then (guests.js `sameGuestTurn`).
+  let continuing = false;
   let failed = false;
   /** Set by the turn: whether it was a bot's own conversation, which a memory review follows. */
   const turnInfo = { botOwnChat: false };
   const emit = (event, data) => {
-    if (event === 'done') stopReason = String(data?.stopReason || '');
+    if (event === 'done') {
+      stopReason = String(data?.stopReason || '');
+      continuing = !!data?.stop?.continuing;
+    }
     else if (event === 'error') failed = true;
     return options.emit?.(event, data);
   };
@@ -1790,6 +1795,8 @@ export async function runAgent(options) {
     failed = true;
     throw err;
   } finally {
+    // A guest's run of this conversation ended: its counted turn is open only if it stopped to carry on.
+    if (isGuest(options.user)) await guestTurnEnded(options.userId, options.chatId, { continuing: continuing && !failed && !options.signal?.aborted });
     if (failed || stopReason === 'aborted' || stopReason === 'error' || options.signal?.aborted) {
       await getStore()
         .dropTurnMemory(options.userId, turnId)

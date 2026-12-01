@@ -584,6 +584,46 @@ await part('limits: one message per guest, then sign up; 40 an address a day; a 
   const reconnect = await run(counted.j, chatId, { model: 'auto', runId });
   check('a reconnect to the same run is never counted, nor refused', reconnect.status === 200 && (await freeTier.guestRoom?.({ userId: counted.id }))?.used === 1, `${reconnect.status} ${JSON.stringify(reconnect.json)}`);
 
+  // Fix round 2 (re-review item 2): the guest's own counted turn, carried on, resumed or reconnected with no new input,
+  // is that turn; anything with new input, or a turn that finished, is a second one.
+  const sameTurnGuest = async () => {
+    const g = await newGuest();
+    const { chatId: c } = await newChat(g.j, 'A long job.');
+    const r = crypto.randomUUID();
+    const ran = await run(g.j, c, { model: 'auto', runId: r });
+    return { g, c, r, ran };
+  };
+  // A turn that ends continuing (the time one invocation may take): the browser asks again at once, the lease let go.
+  const carried = await sameTurnGuest();
+  let continued = null;
+  let step = 0;
+  await runAgent({
+    userId: carried.g.id, user: await store.getUserById(carried.g.id), chatId: carried.c, modelId: 'auto', canContinue: true, deadlineAt: Date.now() + 1_000,
+    stream: async function* () {
+      step += 1;
+      yield { type: 'done', stopReason: 'tool_use', toolCalls: [{ id: `calc-${step}`, name: 'calculate', input: { expression: '6*7' } }], usage: { input: 1, output: 1 } };
+    },
+    emit: (type, payload) => {
+      if (type === 'done') continued = payload;
+      return true;
+    },
+  }).catch(() => {});
+  const carryOn = await run(carried.g.j, carried.c, { model: 'auto', runId: carried.r });
+  check('a turn that ended continuing: the same run asked again carries on, uncounted, and the answer completes', continued?.stop?.continuing === true && carryOn.status === 200 && /Hello from the guest stand-in/.test(carryOn.said) && (await freeTier.guestRoom?.({ userId: carried.g.id }))?.used === 1, `${JSON.stringify(continued?.stop)} ${carryOn.status} ${JSON.stringify(carryOn.json)}`);
+  const finished = await carried.g.j.call('POST', `/api/chats/${carried.c}/run`, { model: 'auto', runId: carried.r });
+  check('  once it has finished, that run\'s id starts no new turn: 403 guest_signup', signupRefusal(finished), `${finished.status} ${JSON.stringify(finished.json)}`);
+  // A run cut off by the host, its lease gone stale, rejoined late by the page that started it.
+  const cutOff = await sameTurnGuest();
+  await store.claimChatRun(cutOff.g.id, cutOff.c, cutOff.r);
+  await store.rawQuery("UPDATE chats SET run_lock_at = NOW() - INTERVAL '5 minutes' WHERE id = $1", [cutOff.c]);
+  const lateResume = await run(cutOff.g.j, cutOff.c, { model: 'auto', runId: cutOff.r });
+  check('a late resume of its cut-off run passes, uncounted', lateResume.status === 200 && (await freeTier.guestRoom?.({ userId: cutOff.g.id }))?.used === 1, `${lateResume.status} ${JSON.stringify(lateResume.json)}`);
+  // The same run's id with an answer to a question card, inside the lease (re-review Minor 1): new input, a second turn.
+  const asking = await sameTurnGuest();
+  await store.claimChatRun(asking.g.id, asking.c, asking.r);
+  const withAnswer = await asking.g.j.call('POST', `/api/chats/${asking.c}/run`, { model: 'auto', runId: asking.r, answers: { toolCallId: 'call_q', given: [{ picks: ['Yes'], other: 'and tell me more' }] } });
+  check('the same run\'s id carrying an answer, while its lease is live: counted, so refused', signupRefusal(withAnswer), `${withAnswer.status} ${JSON.stringify(withAnswer.json)}`);
+
   // A try that got no answer is given back: nothing could run, so nothing was had.
   const unlucky = await newGuest();
   const unluckyChat = await newChat(unlucky.j, 'Is anyone there?');
