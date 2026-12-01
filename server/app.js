@@ -26,6 +26,7 @@ import {
   confirmAccount,
   resendConfirmation,
   startGuestSession,
+  browserHasSignedIn,
 } from './auth.js';
 import { limit as rateLimit, forgive, consume as consumeLimit, clientAddress, addressHash } from './ratelimit.js';
 import { GUEST_SAID, guestModeOn, guestModeChoice, guestModeFromEnv, setGuestMode, guestBoot, guestGate, guestRefusal, isGuest } from './guests.js';
@@ -514,7 +515,7 @@ export function createApp() {
         legal: LEGAL,
         // Whether a visitor may try Ephapse without an account, the public site key of the check that it is a person,
         // and the limits (guests.js, 1.36.0 Task 7). Never the secret.
-        guest: await guestBoot(user, { address: user?.role === 'guest' ? addressHash(req) : null }),
+        guest: await guestBoot(user, { address: isGuest(user) ? addressHash(req) : null, returning: browserHasSignedIn(req) }),
       });
     }),
   );
@@ -855,6 +856,8 @@ export function createApp() {
       if (held && held.role !== 'guest') return res.json({ user: { id: held.id, role: held.role } });
       if (!(await guestModeOn())) return res.status(403).json(GUEST_SAID.off);
       if (held) return res.json({ user: { id: held.id, role: 'guest' } });
+      // Only a newcomer (owner, 2026-12-01): a browser that has signed in here, and was remembered, signs in again.
+      if (browserHasSignedIn(req)) return res.status(403).json(GUEST_SAID.returning);
       const token = body(req).token;
       if (typeof token !== 'string' || !token.trim() || token.length > TOKEN_MAX) {
         await noteGuestRefusal('turnstile');
@@ -1228,7 +1231,7 @@ export function createApp() {
         // Never to a guest, whose turns ride the shared keys: not even when the rule could not be read just then.
         sharedKeyNotice: deploymentHasSharedModelKey() && !sharedModelKeys && req.user.role !== 'guest' && !Object.values(providers).some((provider) => provider?.own) && !prefs.sharedKeyNoticeSeen,
         // Guest mode, its public site key, the limits, and for a guest what is left of its day (guests.js, Task 7).
-        guest: await guestBoot(req.user, { address: req.user.role === 'guest' ? addressHash(req) : null }),
+        guest: await guestBoot(req.user, { address: isGuest(req.user) ? addressHash(req) : null, returning: browserHasSignedIn(req) }),
         // The key rows Settings draws — see OFFERED_KEY_PROVIDERS.
         providerMeta: keyProviderMeta(providers),
         // The administrators' two suggestions, marked in the model picker, and

@@ -33,6 +33,8 @@ export const GUEST_SAID = Object.freeze({
   off: Object.freeze({ error: 'Trying Ephapse without an account is switched off right now. Sign up free or sign in to carry on.', code: 'guest_off' }),
   turnstile: Object.freeze({ error: 'We could not check that you are a person. Reload the page and try again.', code: 'turnstile_failed' }),
   ipCap: Object.freeze({ error: "Today's guest messages from this network are used up. Sign up free to keep going, or come back tomorrow.", code: 'guest_ip_cap' }),
+  // A browser that has signed in here before, and was remembered (owner, 2026-12-01): only a newcomer may be a guest.
+  returning: Object.freeze({ error: 'This browser has signed in to Ephapse before. Sign in to carry on.', code: 'guest_returning' }),
   // Its one message had (owner, 2026-12-01): the page turns the box into this, a way to sign up.
   signup: Object.freeze({ error: "You've had your free message. Sign up free to keep going: it takes a minute.", code: 'guest_signup' }),
   cap: Object.freeze({
@@ -96,15 +98,16 @@ export async function setGuestMode(on, by) {
 
 /**
  * What the page is told about guests (`/api/session` for a visitor, `/api/bootstrap`): whether they are on, the public
- * site key the widget is drawn with (never the secret), the limits, and for a guest what it has of its one message
- * (`allowance`: used, left, and the limit that holds it back where one does).
+ * site key the widget is drawn with (never the secret), the limits, whether this browser has signed in here before
+ * (`returning`: the page offers Sign in, not a try), and for a guest what it has of its one message (`allowance`: used,
+ * left, and the limit that holds it back where one does).
  *
  * @param {{ id: string, role?: string } | null} [user]
- * @param {{ address?: string | null }} [where]
+ * @param {{ address?: string | null, returning?: boolean }} [where]  `returning`: auth.js `browserHasSignedIn`
  */
-export async function guestBoot(user = null, { address = null } = {}) {
+export async function guestBoot(user = null, { address = null, returning = false } = {}) {
   const on = await guestModeOn();
-  const out = { on, siteKey: on ? turnstileSiteKey() : null, limits: GUEST_LIMITS };
+  const out = { on, siteKey: on ? turnstileSiteKey() : null, limits: GUEST_LIMITS, returning: !!returning };
   if (!isGuest(user)) return out;
   const room = await guestRoom({ userId: user.id, address });
   return { ...out, allowance: { used: room.used, left: room.ok ? room.left : 0, ...(room.ok ? {} : { cap: room.cap }) } };

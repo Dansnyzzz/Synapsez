@@ -19,7 +19,7 @@ import { totpContext } from './secretContexts.js';
 import { sendEmail, resetEmail, confirmEmail, publicUrl, emailBackend } from './email.js';
 import { getPrefs } from './settings.js';
 import { networkOf, agentOf } from './audit.js';
-import { guestModeOn, GUEST_SAID } from './guests.js';
+import { guestModeOn, GUEST_SAID, GUEST_KEEP_MS } from './guests.js';
 
 const COOKIE = 'ai_remote_session';
 const MAX_AGE_SEC = 30 * 24 * 60 * 60;
@@ -108,8 +108,8 @@ export function parseCookies(header = '') {
  * row cannot be written the cookie carries none and works as cookies always
  * did — a sign-in is not refused for the sake of a list.
  */
-async function issue(req, res, user, remember = true, sid = null, { known = false } = {}) {
-  const exp = Math.floor(Date.now() / 1000) + MAX_AGE_SEC;
+async function issue(req, res, user, remember = true, sid = null, { known = false, maxAgeSec = MAX_AGE_SEC } = {}) {
+  const exp = Math.floor(Date.now() / 1000) + maxAgeSec;
   const epoch = Number(user.session_epoch) || 1;
   let id = sid;
   if (!id) {
@@ -138,7 +138,7 @@ async function issue(req, res, user, remember = true, sid = null, { known = fals
   const session = [
     `${COOKIE}=${cookie}`,
     'Path=/',
-    ...(remember ? [`Max-Age=${MAX_AGE_SEC}`] : []),
+    ...(remember ? [`Max-Age=${maxAgeSec}`] : []),
     'HttpOnly',
     'SameSite=Lax',
     ...(secure ? ['Secure'] : []),
@@ -167,6 +167,16 @@ export function knownDevice(req, accountKey) {
   if (!id) return false;
   return knownAccounts(req).includes(id);
 }
+
+/**
+ * Whether this browser has signed in to an account here before, and was remembered (1.36.0, Task 7; owner, 2026-12-01:
+ * only a newcomer may try Ephapse as a guest). The device note says so: written on a sign-in with "Remember me" and on
+ * signing up, kept through signing out. A sign-in that was not remembered leaves none, so on a computer that is not
+ * theirs a person leaves nothing behind, and the next visitor there is a newcomer.
+ *
+ * @param {any} req
+ */
+export const browserHasSignedIn = (req) => knownAccounts(req).length > 0;
 
 /** The account ids this browser's note names, or none. @param {any} req @returns {string[]} */
 function knownAccounts(req) {
@@ -757,7 +767,8 @@ export async function currentUser(req) {
  */
 export async function startGuestSession(req, res) {
   const guest = await getStore().createGuest({ id: crypto.randomUUID() });
-  await issue(req, res, guest, true);
+  // Seven days, the time a guest's conversations are kept after its last message: not an account's thirty.
+  await issue(req, res, guest, true, null, { maxAgeSec: Math.floor(GUEST_KEEP_MS / 1000) });
   return guest;
 }
 

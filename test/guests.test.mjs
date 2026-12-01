@@ -102,26 +102,35 @@ const server = createApp().listen(0);
 await new Promise((r) => server.once('listening', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
-/** A browser: its cookie, its address, its language. */
+/** A browser: its cookies (the session, and the device note a remembered sign-in leaves), its address, its language. */
 function jar(ip) {
-  let cookie = '';
+  /** @type {Map<string, string>} */
+  const cookies = new Map();
+  const header = () => [...cookies].map(([name, value]) => `${name}=${value}`).join('; ');
   return {
     ip,
     get cookie() {
-      return cookie;
+      return cookies.has('ai_remote_session') ? `ai_remote_session=${cookies.get('ai_remote_session')}` : '';
     },
     set cookie(value) {
-      cookie = value;
+      const pair = /^ai_remote_session=(.*)$/.exec(String(value || ''));
+      if (pair?.[1]) cookies.set('ai_remote_session', pair[1]);
+      else cookies.delete('ai_remote_session');
     },
+    has: (name) => cookies.has(name),
     async call(method, url, body, { lang = 'en', headers = {} } = {}) {
       const res = await realFetch(`${base}${url}`, {
         method,
-        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}), 'x-real-ip': ip, 'X-Language': lang, ...headers },
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookies.size ? { Cookie: header() } : {}), 'x-real-ip': ip, 'X-Language': lang, ...headers },
         body: body ? JSON.stringify(body) : undefined,
       });
       const set = res.headers.get('set-cookie');
-      const first = set ? set.split(';')[0] : '';
-      if (/^ai_remote_session=/.test(first)) cookie = /^ai_remote_session=$/.test(first) ? '' : first;
+      for (const line of res.headers.getSetCookie()) {
+        const [, name, value] = /^([^=]+)=([^;]*)/.exec(line) || [];
+        if (!name) continue;
+        if (!value || /Max-Age=0\b/i.test(line)) cookies.delete(name);
+        else cookies.set(name, value);
+      }
       const text = await res.text();
       let json = null;
       try {
@@ -239,6 +248,34 @@ await part('getting in: off without Turnstile, off with GUEST_MODE=off, a bad to
   check('  past it: 429 rate_limited', limited?.json?.code === 'rate_limited', JSON.stringify(limited?.json));
   const buckets = await store.rawQuery("SELECT bucket FROM rate_limits WHERE bucket LIKE 'guest%'");
   check('  and no bucket holds a raw address', buckets.length > 0 && !buckets.some((b) => /\d+\.\d+\.\d+\.\d+/.test(b.bucket)), buckets.map((b) => b.bucket).slice(0, 4).join(' '));
+});
+
+await part('only newcomers may be guests: a browser that has signed in, and was remembered, is sent to sign in', async () => {
+  const fresh = jar(freshIp());
+  const freshBoot = await fresh.call('GET', '/api/session');
+  check('a fresh browser is no returning one, and may be a guest', freshBoot.json?.guest?.returning === false && (await fresh.call('POST', '/api/guest', { token: GOOD })).status === 201, JSON.stringify(freshBoot.json?.guest));
+  const guestCookie = (await jar(freshIp()).call('POST', '/api/guest', { token: GOOD })).setCookie;
+  check('a guest\'s session cookie lasts 7 days, the time its data is kept, not 30', /Max-Age=604800\b/.test(guestCookie) && !/eph_known=/.test(guestCookie), guestCookie.slice(0, 160));
+
+  const person = await account();
+  const remembered = jar(freshIp());
+  const signedIn = await remembered.call('POST', '/api/login', { email: person.email, password: person.password });
+  check('a remembered sign-in leaves the device note', signedIn.status === 200 && remembered.has('eph_known'), signedIn.setCookie.slice(0, 120));
+  await remembered.call('POST', '/api/logout');
+  check('  which signing out keeps', !remembered.cookie && remembered.has('eph_known'));
+  const back = await remembered.call('POST', '/api/guest', { token: GOOD });
+  check('that browser is refused as a guest: 403 guest_returning, with a sentence that says to sign in', back.status === 403 && back.json?.code === 'guest_returning' && /sign in/i.test(back.json?.error || ''), `${back.status} ${JSON.stringify(back.json)}`);
+  const viBack = await remembered.call('POST', '/api/guest', { token: GOOD }, { lang: 'vi' });
+  check('  in Vietnamese for a Vietnamese page', viBack.status === 403 && vi[back.json?.error] === viBack.json?.error, viBack.json?.error);
+  const backBoot = await remembered.call('GET', '/api/session');
+  check('  and its boot data says it is returning, so the page offers Sign in', backBoot.json?.guest?.returning === true, JSON.stringify(backBoot.json?.guest));
+
+  const borrowed = jar(freshIp());
+  const once = await borrowed.call('POST', '/api/login', { email: person.email, password: person.password, remember: false });
+  check('a sign-in not remembered leaves no device note (the owner\'s rule for a computer that is not yours)', once.status === 200 && !borrowed.has('eph_known'), once.setCookie.slice(0, 120));
+  await borrowed.call('POST', '/api/logout');
+  const newcomer = await borrowed.call('POST', '/api/guest', { token: GOOD });
+  check('  so after signing out that browser is a newcomer again', newcomer.status === 201 && newcomer.json?.user?.role === 'guest', `${newcomer.status} ${JSON.stringify(newcomer.json)}`);
 });
 
 await part('Turnstile on the server: siteverify, secret + response + remoteip, 5 s, fail closed, a seam for tests', async () => {
