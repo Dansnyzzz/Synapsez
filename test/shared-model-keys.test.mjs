@@ -378,10 +378,24 @@ section('an ordinary account on Auto with only another provider\'s key: work bes
     const aside = await askAside({ user: await store.getUserById(orcaOnly.id), botId: bot.id, question: 'What day did we agree on?', stream }).catch((err) => ({ thrown: err.message }));
     check('a question aside answers on it, not "no model can answer"', !aside?.thrown && seen[0] === FREE, JSON.stringify([seen, aside?.thrown || '']));
 
+    // A model pruned from the library (fix round 2): models.js hands it the OpenRouter free router, which this account cannot
+    // run. Work beside a turn gives way from it as from Auto, and nothing is asked of OpenRouter.
+    const PRUNED = 'orcarouter/lab/beside-pruned';
+    const prunedFor = await resolveRunnable(orcaOnly.id, PRUNED).catch((err) => ({ thrown: err.message }));
+    check('a model pruned from the library: the free suggestion it can run, never the OpenRouter router it cannot', prunedFor?.id === FREE && !prunedFor.retiredFrom, JSON.stringify(prunedFor));
+    await settings.setPrefs(orcaOnly.id, { defaultModel: PRUNED });
+    seen.length = 0;
+    const askedBefore = asked.length;
+    const prunedParallel = await runParallel({ user: await store.getUserById(orcaOnly.id), chatId: null, tasks: ['Say hello.'], stream }).catch((err) => `threw: ${err.message}`);
+    check('  run_parallel runs its helpers on it, and nothing is asked of OpenRouter', seen.length > 0 && seen.every((id) => id === FREE) && !asked.slice(askedBefore).some((r) => r.url.startsWith(openrouter.base)), JSON.stringify([seen, String(prunedParallel).slice(0, 100)]));
+    await settings.setPrefs(orcaOnly.id, { defaultModel: 'auto' });
+
     // With nothing it can run instead: what Auto needs is said, as before.
     await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
     const none = await resolveRunnable(orcaOnly.id, 'auto').catch((err) => ({ thrown: err.message }));
     check('  with nothing it can run instead, the same sentence as before', none?.thrown === NO_AUTO_MESSAGE, JSON.stringify(none));
+    const prunedNone = await resolveRunnable(orcaOnly.id, PRUNED).catch((err) => ({ thrown: err.message, code: err.code }));
+    check('  and for the pruned model, that it is no longer offered: no provider named, no router handed out', prunedNone?.code === 'model_gone' && /no longer offered/.test(prunedNone.thrown || '') && !/openrouter|orcarouter/i.test(prunedNone.thrown || ''), JSON.stringify(prunedNone));
 
     // The class: every resolver of the account's model that may meet Auto either gives way (resolveRunnable) or is listed
     // here with why it may fail instead.
@@ -392,7 +406,8 @@ section('an ordinary account on Auto with only another provider\'s key: work bes
     const users = Object.fromEntries(walk(path.join(root, 'server')).map((file) => [path.relative(root, file).replace(/\\/g, '/'), (code(fs.readFileSync(file, 'utf8')).match(/\bresolveForUser\b/g) || []).length]).filter(([, n]) => n > 0));
     // [how many, why it may fail rather than give way]
     const MAY_FAIL = {
-      'server/autoPick.js': [2, 'the resolver itself, and resolveRunnable\'s first try'],
+      'server/autoPick.js': [3, 'the resolver itself, resolveRunnable\'s first try, and the candidates it gives way to (one that has gone is skipped)'],
+      'server/agent.js': [3, 'the turn itself, which gives way on model_gone before a word (`gone`), and its candidates (one that has gone is skipped)'],
       'server/memoryTidy.js': [3, 'the monthly tidy runs on Auto by its nature (the privacy notice names OpenRouter\'s Auto): with no Auto it fails quietly'],
       'server/bots/review.js': [2, 'a bot\'s memory review runs on Auto by its nature: with no Auto it fails quietly'],
       'server/roleModel.js': [2, 'a cheap model kept in preferences, inside a try: on failure the conversation\'s own model does the work'],

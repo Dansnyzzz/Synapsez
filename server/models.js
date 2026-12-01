@@ -710,7 +710,10 @@ export async function resolve(id) {
    * It moves to the free router, and carries `retiredFrom` so the turn says so
    * out loud. Never to the paid version of the same model: that would start
    * billing somebody without asking. The account itself is moved to Auto by
-   * `settleAccountModel` (modelRetirement.js) — this is the per-turn net.
+   * `settleAccountModel` (modelRetirement.js) — this is the per-turn net. The router
+   * runs only where Auto does: for an account it cannot run for, the door every
+   * caller goes through (autoPick.js `resolveForUser`, `isRouterNet`) says the model
+   * has gone instead, and the turn gives way (Task 5b fix round 2).
    *
    * "No longer listed" needs the library to know the provider: a row missing
    * from an empty library (a first deploy) is not a withdrawal. A `:free` id is

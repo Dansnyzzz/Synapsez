@@ -3133,6 +3133,49 @@ section('the shared model keys: the boot data says whether this account may spen
     const withKey = await keyed.call('GET', '/api/bootstrap');
     check('  and once it holds a model key of its own, it is not', withKey.json?.sharedKeyNotice === false && withKey.json?.providers?.orcarouter?.own === true && withKey.json?.providers?.openrouter?.shared === false, said(withKey));
 
+    // Fix round 2 (review 2): Compact now for that account (an OrcaRouter key, no OpenRouter key it may spend), on a long
+    // conversation, with every provider stood in for at fetch. Nothing is asked of OpenRouter, whose router it cannot run.
+    {
+      const keyedRow = await store.getUserByEmail('shared-5b-keyed@example.com');
+      const rec = await import('../server/recommend.js');
+      const recBefore = await rec.getRecommended();
+      const BESIDE = 'orcarouter/lab/http-beside-free';
+      await store.upsertModels([{ id: BESIDE, provider: 'orcarouter', model: 'lab/http-beside-free', family: 'lab', label: 'Beside Free', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
+      await rec.setRecommended({ free: BESIDE, freeSecond: null, paid: null });
+      const realFetch = globalThis.fetch;
+      const outside = [];
+      globalThis.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.startsWith(base)) return realFetch(input, init);
+        outside.push(url);
+        return new Response(JSON.stringify({ error: { message: 'No network in this check.' } }), { status: 404, headers: { 'content-type': 'application/json' } });
+      };
+      const heavy = async (extra = {}) => {
+        const chatId = `c-5b-compact-${Math.random().toString(36).slice(2, 8)}`;
+        await store.createChat(keyedRow.id, { id: chatId, title: 'Long', ...extra });
+        for (let i = 0; i < 12; i += 1) await store.appendMessage(keyedRow.id, chatId, { id: `${chatId}-${i}`, role: i % 2 ? 'assistant' : 'user', text: 'x'.repeat(40_000), ...(i === 11 ? { usage: { input: 60_000, output: 5 } } : {}) });
+        return chatId;
+      };
+      const compactNow = async (chatId) => {
+        const res = await fetch(`${base}/api/chats/${chatId}/compact`, { method: 'POST', headers: { Cookie: keyed.value } });
+        return { status: res.status, text: (await res.text()).slice(0, 300) };
+      };
+      try {
+        await keyed.call('PUT', '/api/prefs', { defaultModel: 'orcarouter/lab/http-pruned' });
+        outside.length = 0;
+        const pruned = await compactNow(await heavy());
+        check(
+          'Compact now on a model pruned from the library: folded on the model the turn gives way to, nothing asked of OpenRouter',
+          outside.some((url) => url.startsWith('https://api.orcarouter.ai/')) && !outside.some((url) => url.includes('openrouter.ai')),
+          JSON.stringify([pruned.status, outside.map((url) => new URL(url).host), pruned.text.slice(0, 160)]),
+        );
+      } finally {
+        globalThis.fetch = realFetch;
+        await rec.setRecommended(recBefore);
+        await keyed.call('PUT', '/api/prefs', { defaultModel: 'auto' });
+      }
+    }
+
     // Fix round 1 (review Minor 1; controller ruling): the notice explains a loss, so a deployment that shares no model key
     // tells nobody. Its key step says, to everyone, that nothing answers until a key is added: the guide's "no shared" line.
     const { deploymentHasSharedModelKey } = await import('../server/settings.js');

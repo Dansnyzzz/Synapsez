@@ -11,8 +11,7 @@ import { normaliseQuestions, askLayout } from './tools/askOptions.js';
 import { streamCompletion, cantRunReason } from './providers/index.js';
 import { withMarkup } from './pricing.js';
 import { budgetStop, normaliseStop } from './providers/stop.js';
-import { resolve as resolveModelId } from './models.js';
-import { AUTO_ID, isAuto, pickAutoModel, PICK_A_MODEL } from './autoPick.js';
+import { AUTO_ID, isAuto, pickAutoModel, resolveForUser, PICK_A_MODEL } from './autoPick.js';
 import { settleAccountModel, goneModel, isModelGoneError, isLibraryModel, moveAccountToAuto } from './modelRetirement.js';
 import { availableTools, assessRisk, riskReason, TOOLS_BY_NAME, URL_ARGUMENT } from './tools/definitions.js';
 import { routeFor } from './dataRoute.js';
@@ -1933,7 +1932,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     return;
   }
   let entry;
-  /** @type {'no_key' | 'out' | null} */
+  /** @type {'no_key' | 'out' | 'gone' | null} */
   let cantRunYet = null;
   if (isAuto(wantModel)) {
     entry = await pickAutoModel(userId);
@@ -1944,7 +1943,14 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       entry = { id: AUTO_ID, provider: 'openrouter', label: 'Auto' };
     }
   } else {
-    entry = await resolveModelId(wantModel);
+    // A model the library has dropped resolves to the free router, which runs only where Auto does (autoPick.js
+    // `isRouterNet`): where it cannot, the model is gone, and the turn gives way before a word (`gone`, fix round 2), never
+    // saying it uses that router. The same door every caller beside the turn goes through.
+    entry = await resolveForUser(userId, wantModel).catch((err) => {
+      if (err?.code !== 'model_gone') throw err;
+      cantRunYet = 'gone';
+      return { id: wantModel, provider: String(wantModel).split('/')[0], label: err.retiredFrom || String(wantModel) };
+    });
   }
 
   // A model that cannot run gives way (Task 5c, owner 2026-11-30, "Tự đổi sang gợi ý"): no key this account may use for
@@ -1978,7 +1984,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       return [];
     });
     for (const candidate of candidates) {
-      const next = isAuto(candidate.id) ? await pickAutoModel(userId) : await resolveModelId(candidate.id).catch(() => null);
+      const next = isAuto(candidate.id) ? await pickAutoModel(userId) : await resolveForUser(userId, candidate.id).catch(() => null);
       if (!next) continue;
       const shared = await usesSharedKey(userId, next.provider);
       if (!(await checkQuota(user, { usingSharedKey: shared })).allowed) continue;

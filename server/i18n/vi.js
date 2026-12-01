@@ -595,6 +595,7 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'The model you chose is out of requests for now.': 'Model bạn chọn đang hết lượt.',
   'The model you chose is not answering right now.': 'Model bạn chọn đang không trả lời.',
   'The model you chose is no longer offered.': 'Model bạn chọn không còn được cung cấp.',
+  'The model you chose is no longer offered. Pick another model.': 'Model bạn chọn không còn được cung cấp. Hãy chọn model khác.',
   'The model you chose has no key to run on yet, so this reply uses {0} (suggested). Your model stays as it is.':
     'Model bạn chọn chưa có key để chạy, nên câu này dùng {0} (gợi ý). Model của bạn vẫn giữ nguyên.',
   'The model you chose needs a key with credit, so this reply uses {0} (free, suggested). Your model stays as it is.':

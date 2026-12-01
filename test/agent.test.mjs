@@ -3301,6 +3301,42 @@ section('a model that cannot run gives way to the administrators\' free suggesti
       }
     }
 
+    // Task 5b fix round 2 (review 2, Important 1): the same account once the daily refresh has pruned its model from the
+    // library. models.js hands a model it no longer lists the OpenRouter free router (`retiredFrom`), which this account
+    // cannot run: the turn gives way before a word, as gone, and never says it uses that router, nor that there is no key.
+    {
+      process.env.OPENROUTER_API_KEY = 'sk-or-v1-gw-pruned-shared-placeholder';
+      try {
+        const PRUNED = 'orcarouter/lab/gw-orca-pruned';
+        const orcaOnly = await account({ orcarouter: KEYS.orcarouter }, { defaultModel: PRUNED });
+        await recommend.setRecommended({ free: 'orcarouter/lab/gw-orca-free', freeSecond: null, paid: null });
+        const said = (ran) => JSON.stringify([String(ran.thrown?.message || ''), ran.entries, ran.events.filter((e) => e.type === 'status').map((e) => e.payload?.message), ran.one('model_fallback'), ran.one('need_key')]).slice(0, 400);
+        const moved = await run(orcaOnly, [{}]);
+        check(
+          'a model pruned from the library, no Auto to run its net on: the turn gives way before a word, said as gone',
+          !moved.thrown && JSON.stringify(moved.entries) === JSON.stringify(['orcarouter/lab/gw-orca-free']) && moved.one('model_fallback')?.reason === 'gone' && moved.reply === 'Answered by orcarouter/lab/gw-orca-free.',
+          said(moved),
+        );
+        check(
+          '  never "shut down … using OpenRouter Free Router instead", never "no key" while it holds a key for the model\'s provider',
+          !moved.events.some((e) => e.type === 'status' && /shut down|Free Router/.test(e.payload?.message || '')) && !moved.events.some((e) => e.payload?.reason === 'no_key') && !moved.entries.includes('openrouter/openrouter/free'),
+          said(moved),
+        );
+        await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+        await recommend.setProviderPick('orcarouter', {});
+        const stuck = await run(orcaOnly, [{}]);
+        await recommend.setProviderPick('orcarouter', { free: 'orcarouter/lab/gw-orca-free', paid: 'orcarouter/lab/gw-orca-paid' });
+        check(
+          '  with nothing it can run instead: the key card, as gone, and nothing asked of any provider',
+          !stuck.thrown && stuck.one('need_key')?.reason === 'gone' && stuck.entries.length === 0 && !stuck.events.some((e) => e.type === 'status' && /Free Router/.test(e.payload?.message || '')),
+          said(stuck),
+        );
+        await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: 'openrouter/lab/gw-paid' });
+      } finally {
+        delete process.env.OPENROUTER_API_KEY;
+      }
+    }
+
     // The shared key's quota refuses a candidate: the next answers, the line names it, and nothing is asked of the first.
     process.env.OPENROUTER_API_KEY = 'sk-or-v1-gw-shared-placeholder';
     try {
