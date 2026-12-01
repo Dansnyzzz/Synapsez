@@ -34,6 +34,8 @@ export const AUDIT_KINDS = [
   'service_key_added', 'service_key_removed', 'service_paid_key_set', 'provider_key_checked',
   // Billing (owner, 2026-11-13): an order paid, money assigned or dismissed by hand, promo codes, a simulated transfer, billing information.
   'billing_order_paid', 'billing_transfer_assigned', 'billing_transfer_dismissed', 'billing_promo_created', 'billing_promo_disabled', 'billing_simulated', 'billing_profile_updated',
+  // An administrator turning guests off or on, or back to the server's settings (1.36.0, Task 7).
+  'guest_mode_changed',
 ];
 
 /** The network a request came from, never the address itself. */

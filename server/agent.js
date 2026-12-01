@@ -13,7 +13,8 @@ import { withMarkup } from './pricing.js';
 import { budgetStop, normaliseStop } from './providers/stop.js';
 import { AUTO_ID, isAuto, pickAutoModel, resolveForUser, PICK_A_MODEL } from './autoPick.js';
 import { settleAccountModel, goneModel, isModelGoneError, isLibraryModel, moveAccountToAuto } from './modelRetirement.js';
-import { availableTools, assessRisk, riskReason, TOOLS_BY_NAME, URL_ARGUMENT } from './tools/definitions.js';
+import { availableTools, assessRisk, riskReason, TOOLS_BY_NAME, URL_ARGUMENT, guestWithheld, guestToolRefused } from './tools/definitions.js';
+import { guestMayRun, GUEST_SAID } from './guests.js';
 import { routeFor } from './dataRoute.js';
 import { heldByMonitor } from './actionMonitor.js';
 import { UNTRUSTED_RULE } from './tools/untrusted.js';
@@ -40,7 +41,7 @@ import { warmPools } from './keyPool.js';
 import { lendEyes } from './vision.js';
 import { memoryForTurn, withheldTools, MEMORY_WRITE_TOOLS, changesRule, ruleNotesInReach, RULE_REASON } from './memory.js';
 import { botPersona } from './bots/prompt.js';
-import { botTools } from './bots/tools.js';
+import { botTools, BOT_TOOL_NAMES } from './bots/tools.js';
 import { carriesGoogleData, withGoogleData } from './googleData.js';
 import { withoutStrayTags } from '../public/js/model-text.js';
 import { splitChecks } from '../public/js/check-notes.js';
@@ -932,6 +933,12 @@ export function withheldRefusal(call) {
   };
 }
 
+// A guest's call to a tool it does not keep (1.36.0, Task 7): refused in words that tell the model what to say.
+/** @param {{ id: string, name: string }} call */
+export function guestRefusal(call) {
+  return { toolCallId: call.id, name: call.name, content: guestToolRefused(call.name), isError: true, ms: 0 };
+}
+
 /**
  * Refuse a call to a tool this conversation could not have been given at all (harness audit,
  * 2026-11-12). `policyRefusal` and `withheldRefusal` each close one way a name the model was
@@ -1442,7 +1449,7 @@ async function runToolCalls({ user, toolCalls, chatId, emit, signal, deviceHint,
       // it is what the catalogue promises, and only Anthropic will not emit a
       // name it was not offered.
       const refused =
-        (withhold?.has(call.name) ? withheldRefusal(call) : null) ||
+        (withhold?.has(call.name) ? (user?.role === 'guest' ? guestRefusal(call) : withheldRefusal(call)) : null) ||
         unofferedRefusal(call, callable) ||
         policyRefusal(call, policy) ||
         outboundRefusal(call, policy, sent);
@@ -1806,6 +1813,11 @@ export async function runAgent(options) {
  */
 async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, answers, handoff = false, emit, signal, deviceHint, origin = null, whereabouts = null, policy: policyOverride = null, unattended = false, unread = false, runNote = null, stream = streamCompletion, deadlineAt = Infinity, turnId = null, turnOrigin: originGiven = null, turnInfo = null, runControl = false, sideSpend = { tokens: 0 }, canContinue = false, follow = null }) {
   const store = getStore();
+  // A guest (1.36.0, Task 7): free models only, never CoArena, and only the tools it keeps (guests.js). Its role is read
+  // from the store where the caller passed the account without one, and carried on `user` from here, so every tool call
+  // of the turn is held to it too (tools/execute.js).
+  const guest = (user?.role ?? (await store.getUserById(userId).catch(() => null))?.role) === 'guest';
+  if (guest && user?.role !== 'guest') user = { ...(user || {}), id: userId, role: 'guest' };
   // This turn's deadline on this function, handed to every model call (HAR-015).
   // A group round runs several turns in one function's life, and hands each the time that is left (bots/rounds.js).
   const deadline = Math.min(Date.now() + TURN_BUDGET_MS, deadlineAt);
@@ -1953,6 +1965,14 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     });
   }
 
+  // A guest runs free models only, and never CoArena (guests.js `guestMayRun`), whatever was asked: refused before any
+  // model is, with the sentence the route says it in. A model that cannot run is given way from below, to free ones only.
+  if (guest && !cantRunYet && !guestMayRun(entry)) {
+    emit('error', { message: GUEST_SAID.freeOnly.error, code: GUEST_SAID.freeOnly.code });
+    emit('done', { stopReason: 'guest_free_only' });
+    return;
+  }
+
   // A model that cannot run gives way (Task 5c, owner 2026-11-30, "Tự đổi sang gợi ý"): no key this account may use for
   // it, a paid model refused for credit, out of requests, or its provider failing on every key — said by a code
   // (`cantRunReason`), before a word of the reply. The turn does not stop: it answers on the administrators' free
@@ -1985,7 +2005,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     });
     for (const candidate of candidates) {
       const next = isAuto(candidate.id) ? await pickAutoModel(userId) : await resolveForUser(userId, candidate.id).catch(() => null);
-      if (!next) continue;
+      if (!next || (guest && !guestMayRun(next))) continue;
       const shared = await usesSharedKey(userId, next.provider);
       if (!(await checkQuota(user, { usingSharedKey: shared })).allowed) continue;
       triedThisTurn.add(candidate.id);
@@ -2014,7 +2034,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       log.error('the key card was not kept', err, { chatId });
       return null;
     });
-    emit('need_key', { ...needKey, ...(kept ? { id: kept.id } : {}) });
+    // A guest's card is drawn without a box to paste into (Task 8: sign up, or try again later): `guest` says it is one.
+    // Not kept with the turn, so the account a guest becomes is offered the key it now needs.
+    emit('need_key', { ...needKey, ...(kept ? { id: kept.id } : {}), ...(guest ? { guest: true } : {}) });
     // A run nobody is watching has no box to paste into: its failure says the same in words, with the page that shows how.
     if (unattended) {
       const seen = origin || (await store.getSetting(`origin:${userId}`).catch(() => null));
@@ -2109,6 +2131,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   const openWaits = persona && !chat.bot_group_id ? await store.listBotWaits(userId, persona.bot.id).catch(() => []) : [];
   const withheldHere = () => {
     const out = withheldTools({ chat, prefs });
+    // A guest keeps a few helpers (definitions.js GUEST_TOOLS): every other tool, an MCP server's, a bot's or a
+    // scheduled run's included, is withheld, so it is neither offered nor listed in load_tools, and refused if named.
+    if (guest) for (const name of guestWithheld([...mcp.tools, ...BOT_TOOL_NAMES, ...RUN_CONTROL_NAMES])) out.add(name);
 
     if (persona) for (const name of MEMORY_WRITE_TOOLS) out.add(name);
     // A bot's own chat is the home chat, which draws question cards (owner, 2026-11-10); in a
@@ -2352,7 +2377,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     const readOutside = turnReadOutside(messages);
     // `rules`: a rule note is never written or changed unasked, under any policy (memory.js).
     const taint = { readPrivate: turnReadPrivate(messages), named: hostsNamed(messages), source: lastOutsideSource(messages), rules: await ruleNotesInReach(userId, chat, last.toolCalls) };
-    const stillPending = needsApproval(last.toolCalls, policy, { readOutside, groupOutside, ...taint });
+    // A guest is never asked to allow a tool it does not have: that call is refused when the batch runs (`guestRefusal`).
+    const stillPending = needsApproval(guest ? last.toolCalls.filter((c) => !withhold.has(c.name)) : last.toolCalls, policy, { readOutside, groupOutside, ...taint });
 
     /**
      * A question still waiting for its answer.
@@ -3374,8 +3400,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
 
     const readOutside = turnReadOutside(messages);
     const taint = { readPrivate: turnReadPrivate(messages), named: hostsNamed(messages), source: lastOutsideSource(messages), rules: await ruleNotesInReach(userId, chat, assistant.toolCalls) };
-    const pending = needsApproval(assistant.toolCalls, policy, { readOutside, groupOutside, ...taint });
-    const held = await monitorHolds({ toolCalls: assistant.toolCalls, pending, policy, readOutside, thought: assistant.thinking, prefs, entry, userId, chatId, messages, signal, googleData, stream });
+    // A guest is never asked to allow a tool it does not have, nor is one checked for it: the call is refused as it runs.
+    const askable = guest ? assistant.toolCalls.filter((c) => !withhold.has(c.name)) : assistant.toolCalls;
+    const pending = needsApproval(askable, policy, { readOutside, groupOutside, ...taint });
+    const held = await monitorHolds({ toolCalls: askable, pending, policy, readOutside, thought: assistant.thinking, prefs, entry, userId, chatId, messages, signal, googleData, stream });
     if (held.size) await store.holdToolCalls(userId, chatId, assistant.id, Object.fromEntries(held));
     if (pending.length || held.size) {
       emit('approval_required', {

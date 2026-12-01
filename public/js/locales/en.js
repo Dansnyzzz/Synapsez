@@ -2411,6 +2411,7 @@ export const en = {
   'activity.admin_theme_given': 'Gave someone a theme',
   'activity.admin_theme_taken': 'Took a theme back from someone',
   'activity.secrets_policy_changed': 'Changed how stored credentials from before 1.26.0 are opened',
+  'activity.guest_mode_changed': 'Changed whether people can try Ephapse without an account',
   'activity.skill_unshared': 'Stopped sharing a skill',
   'activity.admin_skill_hidden': 'Took a shared skill off Discover',
   'activity.admin_skill_shown': 'Put a shared skill back on Discover',

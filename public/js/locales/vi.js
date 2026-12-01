@@ -2394,6 +2394,7 @@ export const vi = {
   'activity.admin_theme_given': 'Tặng theme cho một người',
   'activity.admin_theme_taken': 'Thu hồi theme của một người',
   'activity.secrets_policy_changed': 'Đổi cách mở thông tin đăng nhập lưu từ trước bản 1.26.0',
+  'activity.guest_mode_changed': 'Đổi việc cho phép dùng thử Ephapse khi không có tài khoản',
   'activity.skill_unshared': 'Đã ngừng chia sẻ một kỹ năng',
   'activity.admin_skill_hidden': 'Đã gỡ một kỹ năng được chia sẻ khỏi Khám phá',
   'activity.admin_skill_shown': 'Đã đưa một kỹ năng được chia sẻ trở lại Khám phá',

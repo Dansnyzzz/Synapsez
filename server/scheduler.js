@@ -18,6 +18,7 @@ import { keepNewest, sweepChatLimit } from './chatLimit.js';
 import { waitUntil } from '@vercel/functions';
 import { tidyDueAccounts } from './memoryTidy.js';
 import { cutoverStep } from './secretsCutover.js';
+import { GUEST_KEEP_MS } from './guests.js';
 
 /**
  * Work that happens without anyone watching.
@@ -966,6 +967,10 @@ export async function sweep() {
     sweepChatLimit(store),
     // Jobs and research a conversation left behind from before every delete took them.
     store.pruneOrphanChatRows(),
+    // Guests seven days after their last message, with their conversations (1.36.0, Task 7): the promise the privacy
+    // notice makes. And the guests' counts once their day is over, which hold a keyed hash of an address.
+    store.sweepGuests(GUEST_KEEP_MS).then((n) => (n ? log.info('guests swept', { removed: n }) : 0)),
+    store.pruneGuestCounts(),
   ]);
 }
 

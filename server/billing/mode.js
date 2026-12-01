@@ -12,6 +12,7 @@ export function billingMode(env = process.env) {
 /** Whether this account sees billing at all. The server's word; the browser is only told. */
 export function billingVisible(user, env = process.env) {
   const mode = billingMode(env);
-  if (mode === 'off' || !user) return false;
+  // A guest is no account: billing is never shown to one (1.36.0, Task 7).
+  if (mode === 'off' || !user || user.role === 'guest') return false;
   return mode === 'live' ? true : user.role === 'admin';
 }

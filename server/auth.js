@@ -19,6 +19,7 @@ import { totpContext } from './secretContexts.js';
 import { sendEmail, resetEmail, confirmEmail, publicUrl, emailBackend } from './email.js';
 import { getPrefs } from './settings.js';
 import { networkOf, agentOf } from './audit.js';
+import { guestModeOn, GUEST_SAID } from './guests.js';
 
 const COOKIE = 'ai_remote_session';
 const MAX_AGE_SEC = 30 * 24 * 60 * 60;
@@ -747,6 +748,19 @@ export async function currentUser(req) {
   return user;
 }
 
+/**
+ * A guest's session (1.36.0, Task 7): a row with role `guest` and no email nor password, and the same signed cookie any
+ * account gets, HttpOnly and SameSite=Lax, Secure over TLS. Only POST /api/guest calls this, once Turnstile has passed
+ * (app.js). Not a sign-in: no known-device note, and no password to have checked.
+ *
+ * @param {any} req @param {any} res
+ */
+export async function startGuestSession(req, res) {
+  const guest = await getStore().createGuest({ id: crypto.randomUUID() });
+  await issue(req, res, guest, true);
+  return guest;
+}
+
 /** For the suites: a cookie signed the way this deployment signs them, and its name. */
 export const __testing = { sign, COOKIE };
 
@@ -790,6 +804,9 @@ export async function requireAuth(req, res, next) {
       clearSession(res);
       return res.status(403).json({ error: 'This account has been suspended.' });
     }
+    // A guest's session holds only while guest mode is on (1.36.0, Task 7): an administrator turning guests off is heard
+    // on the next request. The cookie is kept, so signing up or in from this browser still carries the conversations over.
+    if (user.role === 'guest' && !(await guestModeOn())) return res.status(403).json(GUEST_SAID.off);
     req.user = user;
     if (!req.sessionId) await adoptLegacySession(req, res, user);
     next();
@@ -798,6 +815,8 @@ export async function requireAuth(req, res, next) {
   }
 }
 
+// An administrator's routes: a guest's role is never 'admin', and the store keeps it so (schema 56: a guest has no
+// email nor password, and only a guest may lack them), so a guest never takes these paths, nor billing's (billing/mode.js).
 export function requireAdmin(req, res, next) {
   if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Admins only.' });
   next();

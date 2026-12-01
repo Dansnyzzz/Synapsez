@@ -421,6 +421,11 @@ export function resolveModel(id, sharedRow = null) {
 /** Whether a resolved model costs nothing: the library says so, or it is priced at nothing. */
 export const isFreeEntry = (entry) => !!entry?.tags?.includes('free') || (entry?.price?.in === 0 && entry?.price?.out === 0);
 
+// Whether a resolved model may run on the deployment's own key while FREE_TIER_ONLY holds (providers/index.js), and for
+// a guest whatever it says (guests.js): one priced at nothing, or Google's, whose free tier bills nothing unless the
+// project turns billing on, and whose catalogue prices are the paid tier's. The one rule both ask.
+export const freeOnDeploymentKey = (entry) => isFreeEntry(entry) || entry?.provider === 'google';
+
 /**
  * What a cached prompt token costs, as a multiple of the ordinary input rate.
  *

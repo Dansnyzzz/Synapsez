@@ -517,6 +517,8 @@ const MARKS = [...new Set([...TITLES, ...THEMES].map((t) => t.tokens).filter(Boo
  * @param {Account} user @param {{ store?: any, now?: Date }} [options]
  */
 export async function afterTurn(user, { store = getStore(), now = new Date() } = {}) {
+  // A guest earns nothing and takes no event place: themes, titles and places are an account's (1.36.0, Task 7).
+  if (user?.role === 'guest') return null;
   const running = THEMES.some((theme) => theme.event && now >= new Date(theme.event.from) && now < new Date(theme.event.to));
   if (!running) {
     // Anything earned by usage is earned at the end of a turn, not at the next page load

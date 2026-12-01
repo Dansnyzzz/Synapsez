@@ -1,0 +1,229 @@
+import { getStore } from './store/index.js';
+import { GUEST_LIMITS, guestRoom } from './freeTier.js';
+import { turnstileConfigured, turnstileSiteKey } from './turnstile.js';
+import { mayBeChosenFor } from './providers/registry.js';
+import { freeOnDeploymentKey } from './providers/catalog.js';
+import { resolve as resolveModelId } from './models.js';
+import { getPrefs } from './settings.js';
+
+// Guests: trying Ephapse without an account (1.36.0, Task 7; owner, 2026-11-23). A guest is an ordinary row in `users`
+// with role `guest` and no email and no password, made by POST /api/guest once Turnstile's token verifies (app.js), and
+// held in the same signed session cookie as any account. So every per-account rule applies to it unchanged: tenancy,
+// the twenty conversations, the shared-key quota, the confidentiality rules. On top of them:
+//
+//   - free models only, never CoArena (`guestMayRun`), on the deployment's shared model keys (sharedModelKeys.js);
+//   - a few tools (tools/definitions.js GUEST_TOOLS), every other one withheld and refused (agent.js, tools/execute.js);
+//   - a few routes (`GUEST_ROUTES`), every other one refused with 403 and a sentence offering to sign up (`guestGate`);
+//   - three daily limits (freeTier.js GUEST_LIMITS);
+//   - kept 7 days from the last message (`GUEST_KEEP_MS`, scheduler.js), and carried into the account it signs up for
+//     or in to (app.js, store `adoptGuest`);
+//   - never a person in the administrators' lists, usage boards, billing or event mail (store, billing, themes).
+//
+// Guest mode is on when Turnstile's two keys are set, unless GUEST_MODE says `off`; an administrator's switch, kept in
+// the database, overrides GUEST_MODE either way, at once, on every instance. Without Turnstile nothing can verify a
+// visitor, so guest mode is off whatever else is said.
+
+// How long a guest is kept after its last message.
+export const GUEST_KEEP_MS = 7 * 24 * 3600_000;
+const MODE_SETTING = 'guest_mode';
+
+// Every sentence a guest is turned away with, each saying what to do (server/i18n/vi.js has them in Vietnamese). None
+// names a service: the check that a visitor is a person is said as that.
+export const GUEST_SAID = Object.freeze({
+  off: Object.freeze({ error: 'Trying Ephapse without an account is switched off right now. Sign up free or sign in to carry on.', code: 'guest_off' }),
+  turnstile: Object.freeze({ error: 'We could not check that you are a person. Reload the page and try again.', code: 'turnstile_failed' }),
+  ipCap: Object.freeze({ error: "Today's guest messages from this network are used up. Sign up free to keep going, or come back tomorrow.", code: 'guest_ip_cap' }),
+  cap: Object.freeze({
+    guest: Object.freeze({ error: "You've used today's guest messages. Sign up free to keep going, or come back tomorrow.", code: 'guest_cap', cap: 'guest' }),
+    ip: Object.freeze({ error: "Today's guest messages from this network are used up. Sign up free to keep going, or come back tomorrow.", code: 'guest_cap', cap: 'ip' }),
+    all: Object.freeze({ error: 'Guest messages are used up for today. Sign up free to keep going, or come back tomorrow.', code: 'guest_cap', cap: 'all' }),
+  }),
+  unread: Object.freeze({ error: 'The guest limits could not be checked just now. Try again in a minute.', code: 'guest_unread' }),
+  blocked: Object.freeze({ error: 'Sign up free to use this. As a guest you can chat with free models.', code: 'guest_blocked' }),
+  freeOnly: Object.freeze({ error: 'As a guest you can chat with free models only. Pick a free model, or sign up free to use this one.', code: 'guest_free_only' }),
+});
+
+/** @param {{ role?: string } | null | undefined} user */
+export const isGuest = (user) => user?.role === 'guest';
+
+// What the server's settings say, before any administrator has: on with Turnstile set, unless GUEST_MODE is off.
+export function guestModeFromEnv(env = process.env) {
+  return turnstileConfigured(env) && !/^(0|off|false|no)$/i.test(String(env.GUEST_MODE ?? '').trim());
+}
+
+// The administrators' switch: true or false as one set it, or null where none has (the settings decide).
+export async function guestModeChoice() {
+  const stored = await getStore().getSetting(MODE_SETTING);
+  return typeof stored?.on === 'boolean' ? stored.on : null;
+}
+
+/**
+ * Whether guests may come in and carry on right now. Read on every guest's request, so a switch turned off is heard at
+ * once; a switch that cannot be read is off (fail closed).
+ *
+ * @param {Record<string, string | undefined>} [env]
+ */
+export async function guestModeOn(env = process.env) {
+  if (!turnstileConfigured(env)) return false;
+  let choice;
+  try {
+    choice = await guestModeChoice();
+  } catch {
+    return false;
+  }
+  return choice ?? guestModeFromEnv(env);
+}
+
+/** Set (true, false) or clear (null) the administrators' switch. @param {boolean | null} on @param {string} by */
+export async function setGuestMode(on, by) {
+  await getStore().setSetting(MODE_SETTING, on === null ? null : { on, by: String(by || ''), at: new Date().toISOString() });
+  return guestModeOn();
+}
+
+/**
+ * What the page is told about guests (`/api/session` for a visitor, `/api/bootstrap`): whether they are on, the public
+ * site key the widget is drawn with (never the secret), the limits, and for a guest its own day so far.
+ *
+ * @param {{ id: string, role?: string } | null} [user]
+ * @param {{ address?: string | null }} [where]
+ */
+export async function guestBoot(user = null, { address = null } = {}) {
+  const on = await guestModeOn();
+  const out = { on, siteKey: on ? turnstileSiteKey() : null, limits: GUEST_LIMITS };
+  if (!isGuest(user)) return out;
+  const room = await guestRoom({ userId: user.id, address });
+  return { ...out, today: { used: room.used, left: room.ok ? room.left : 0, ...(room.ok ? {} : { cap: room.cap }) } };
+}
+
+/** A guest's own count today, for the suites and the page. @param {string} userId */
+export async function guestToday(userId) {
+  const room = await guestRoom({ userId });
+  return { used: room.used, left: room.left };
+}
+
+/**
+ * Whether a guest may run this model: one that runs on the deployment's key under the free-only rule
+ * (catalog.js `freeOnDeploymentKey`, the check the provider door asks), and never CoArena (`mayBeChosenFor`; owner,
+ * 2026-11-23: CoArena keeps and may license what it is sent), whatever FREE_TIER_ONLY says.
+ *
+ * @param {any} entry  a resolved model
+ */
+export const guestMayRun = (entry) => !!entry && mayBeChosenFor(entry.id) && freeOnDeploymentKey(entry);
+
+/**
+ * Whether a guest may ask for this model by id: Auto (the free router), or one `guestMayRun` lets through. An id that
+ * cannot be resolved is left to the turn, which says what is wrong with it; a provider people pick for themselves is
+ * refused before anything is looked up.
+ *
+ * @param {unknown} modelId
+ */
+export async function guestModelAllowed(modelId) {
+  if (modelId == null || modelId === '' || modelId === 'auto') return true;
+  const id = String(modelId);
+  if (!mayBeChosenFor(id)) return false;
+  let entry;
+  try {
+    entry = await resolveModelId(id);
+  } catch {
+    return true;
+  }
+  return guestMayRun(entry);
+}
+
+// What a guest may reach, by method and path under /api: its own conversations, its turns, the model list, the few
+// preferences a guest has, agreeing to the documents, the presence poll and its data. Anything else, a route added
+// later included, is refused (`guestGate`).
+/** @type {Array<[string, RegExp]>} */
+const GUEST_ROUTES = [
+  ['GET', /^\/bootstrap$/],
+  ['POST', /^\/consent$/],
+  ['GET', /^\/devices\/status$/],
+  ['GET', /^\/models$/],
+  ['GET', /^\/models\/resolve$/],
+  ['PUT', /^\/prefs$/],
+  ['GET', /^\/chats(?:\/archived|\/search)?$/],
+  ['POST', /^\/chats$/],
+  ['GET', /^\/chats\/[^/]+(?:\/files)?$/],
+  ['PATCH', /^\/chats\/[^/]+$/],
+  ['DELETE', /^\/chats\/[^/]+$/],
+  ['POST', /^\/chats\/[^/]+\/(?:messages|run|stop)$/],
+  ['PATCH', /^\/chats\/[^/]+\/messages\/[^/]+$/],
+  // The one export of what is held about a person (Decree 13): a guest's is its conversations.
+  ['GET', /^\/account\/export$/],
+];
+
+// The preferences a guest may set: its model, its effort and its language, and that it has seen the guide.
+export const GUEST_PREFS = Object.freeze(['defaultModel', 'effort', 'language', 'onboarded', 'guidePassed']);
+
+// Which feature a refused path belongs to, for the page to say "Sign up free to use this" beside the right thing.
+const FEATURE_OF = {
+  providers: 'keys', 'provider-keys': 'keys', 'service-keys': 'keys', models: 'keys',
+  prefs: 'settings', account: 'settings', memory: 'settings', usage: 'settings', privacy: 'settings', activity: 'settings',
+  skills: 'settings', themes: 'settings', titles: 'settings', ranking: 'settings', feedback: 'settings', data: 'settings',
+  devices: 'settings', billing: 'settings',
+  files: 'files', workspace: 'files', attachments: 'files', favicon: 'files', image: 'files', map: 'files',
+  connectors: 'connectors', mcp: 'mcp',
+  bots: 'bots', 'bot-groups': 'bots', 'bot-tasks': 'bots', telegram: 'bots',
+  tasks: 'automations', workflows: 'automations', automations: 'automations', heartbeat: 'automations',
+  projects: 'projects', 'shared-chat': 'sharing',
+  screen: 'computer', 'cloud-browser': 'computer', 'cloud-computer': 'computer',
+  admin: 'admin',
+};
+/** @param {string} method @param {string} path */
+function featureOf(method, path) {
+  if (/^\/(?:chats|attachments)\/[^/]+\/share$/.test(path)) return 'sharing';
+  if (method === 'POST' && /^\/attachments(?:\/uploads|\/direct)?(?:\/|$)/.test(path) && !/^\/attachments\/[^/]+\/(?!done|finish)/.test(path)) return 'uploads';
+  return FEATURE_OF[path.split('/')[1]] || 'other';
+}
+
+/**
+ * A refusal for a request a guest may make only in part, or null: a preference a guest does not have, a model it may
+ * not run, a file sent with a message, a conversation filed under a project, a message past the day's limits.
+ *
+ * @param {string} method @param {string} path @param {any} body @param {{ id: string }} user @param {string | null} address
+ * @returns {Promise<{ status: number, said: Record<string, any> } | null>}
+ */
+async function partRefusal(method, path, body, user, address) {
+  const given = body && typeof body === 'object' ? body : {};
+  if (method === 'PUT' && path === '/prefs') {
+    if (Object.keys(given).some((key) => !GUEST_PREFS.includes(key))) return { status: 403, said: { ...GUEST_SAID.blocked, feature: 'settings' } };
+    if ('defaultModel' in given && !(await guestModelAllowed(given.defaultModel))) return { status: 403, said: GUEST_SAID.freeOnly };
+    return null;
+  }
+  if (method === 'POST' && path === '/chats') return given.projectId ? { status: 403, said: { ...GUEST_SAID.blocked, feature: 'projects' } } : null;
+  if (method === 'PATCH' && /^\/chats\/[^/]+$/.test(path)) return given.projectId ? { status: 403, said: { ...GUEST_SAID.blocked, feature: 'projects' } } : null;
+  if (method === 'POST' && /^\/chats\/[^/]+\/run$/.test(path)) {
+    const asked = given.model || (await getPrefs(user.id)).defaultModel;
+    return (await guestModelAllowed(asked)) ? null : { status: 403, said: GUEST_SAID.freeOnly };
+  }
+  const writing = (method === 'POST' && /^\/chats\/[^/]+\/messages$/.test(path)) || (method === 'PATCH' && /^\/chats\/[^/]+\/messages\/[^/]+$/.test(path));
+  if (!writing) return null;
+  if (Array.isArray(given.attachments) && given.attachments.length) return { status: 403, said: { ...GUEST_SAID.blocked, feature: 'uploads' } };
+  // Read, not counted: the turn this message asks for is what counts (app.js, freeTier.js takeGuestMessage).
+  const room = await guestRoom({ userId: user.id, address });
+  if (room.ok) return null;
+  return room.cap === 'unread' ? { status: 503, said: GUEST_SAID.unread } : { status: 429, said: GUEST_SAID.cap[room.cap] || GUEST_SAID.cap.guest };
+}
+
+/**
+ * The gate after `requireAuth` on every session route: an account passes untouched; a guest passes only to what it may
+ * reach, and is refused everything else on the server, whatever the page shows. 403 `guest_blocked` with `feature`
+ * naming what it was; 403 `guest_free_only` for a model it may not run; 429 `guest_cap` past a daily limit.
+ *
+ * @param {{ addressOf: (req: any) => string }} options  the address's keyed hash (ratelimit.js `addressHash`)
+ */
+export function guestGate({ addressOf }) {
+  return async (req, res, next) => {
+    try {
+      if (!isGuest(req.user)) return next();
+      const path = String(req.path || '');
+      const allowed = GUEST_ROUTES.some(([method, pattern]) => method === req.method && pattern.test(path));
+      if (!allowed) return res.status(403).json({ ...GUEST_SAID.blocked, feature: featureOf(req.method, path) });
+      const refused = await partRefusal(req.method, path, req.body, req.user, addressOf(req));
+      if (!refused) return next();
+      return res.status(refused.status).json(refused.said);
+    } catch (err) {
+      next(err);
+    }
+  };
+}

@@ -19,7 +19,7 @@ import {
   keyCap,
   CAP_ASK_MS,
 } from '../settings.js';
-import { resolveModel, PROVIDERS, isFreeEntry } from './catalog.js';
+import { resolveModel, PROVIDERS, isFreeEntry, freeOnDeploymentKey } from './catalog.js';
 import { providerEntry, readRefusal, resetMoment, statedWait, statusIn } from './registry.js';
 import { readGoogleError } from './googleErrors.js';
 import { normaliseStop, callsMayRun } from './stop.js';
@@ -844,8 +844,9 @@ async function* streamAny(opts) {
       // free-only rule; harness audit, 2026-11-12): on its own key only a model priced at
       // nothing runs. A key with credit on it would otherwise bill the owner for every
       // account's paid model. Google's keys are the exception — their free tier bills nothing
-      // unless the project turns billing on, and its catalogue prices are the paid tier's.
-      if (shared && !freeModel && provider !== 'google' && freeTierOnly()) {
+      // unless the project turns billing on, and its catalogue prices are the paid tier's. One rule (catalog.js
+      // freeOnDeploymentKey), which a guest's model is held to as well (guests.js), whatever FREE_TIER_ONLY says.
+      if (shared && !freeOnDeploymentKey(entry) && freeTierOnly()) {
         gaveUp.add(key);
         otherRefusal = true;
         refused = 'the deployment key serves free models only — add your own key in Settings → Providers for this one';

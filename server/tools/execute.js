@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { getStore } from '../store/index.js';
 import { usesInProcessTools, inProcessImplementations, workerStatus } from '../localTools.js';
 import { getPrefs } from '../settings.js';
-import { TOOLS_BY_NAME, returnsExternalContent, externalSource } from './definitions.js';
+import { TOOLS_BY_NAME, returnsExternalContent, externalSource, GUEST_TOOLS, guestToolRefused } from './definitions.js';
 import { CLOUD_IMPLEMENTATIONS } from './cloud.js';
 import { isMcpTool, callMcpTool, splitMcpName } from '../mcp/registry.js';
 import { BOT_TOOL_NAMES, runBotTool } from '../bots/tools.js';
@@ -166,7 +166,7 @@ async function runViaWorker({ user, userId, name, input, chatId, timeoutMs, sign
  * markers those calls read as missing four required arguments.
  *
  * @typedef {{
- *   user: { id: string },
+ *   user: { id: string, role?: string },
  *   name: string,
  *   input?: any,
  *   chatId?: string|null,
@@ -220,6 +220,11 @@ async function runViaWorker({ user, userId, name, input, chatId, timeoutMs, sign
  * @returns {Promise<ToolResult>}
  */
 export async function executeTool(args) {
+  // A guest (1.36.0, Task 7) runs only what it keeps (definitions.js GUEST_TOOLS), however the call got here: the turn
+  // withholds the rest from its catalogue and refuses a name it was not offered, and this is the door every call passes.
+  if (args?.user?.role === 'guest' && !GUEST_TOOLS.has(String(args?.name))) {
+    return { isError: true, content: guestToolRefused(String(args?.name)) };
+  }
   /**
    * A tool call whose arguments did not parse is refused, not run.
    *

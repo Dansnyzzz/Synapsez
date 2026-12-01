@@ -25,8 +25,12 @@ import {
   endSession,
   confirmAccount,
   resendConfirmation,
+  startGuestSession,
 } from './auth.js';
-import { limit as rateLimit, forgive, consume as consumeLimit } from './ratelimit.js';
+import { limit as rateLimit, forgive, consume as consumeLimit, clientAddress, addressHash } from './ratelimit.js';
+import { GUEST_SAID, guestModeOn, guestModeChoice, guestModeFromEnv, setGuestMode, guestBoot, guestGate } from './guests.js';
+import { verifyTurnstile, turnstileConfigured, TOKEN_MAX } from './turnstile.js';
+import { keepNewest } from './chatLimit.js';
 import { publicUrlFor } from './util/net.js';
 import { emailBackend, senderAddress } from './email.js';
 import { summary as usageSummary, limitFor } from './usage.js';
@@ -52,7 +56,7 @@ import {
   resolve as resolveModelId,
   auditCatalog,
 } from './models.js';
-import { TOOLS } from './tools/definitions.js';
+import { TOOLS, GUEST_TOOLS } from './tools/definitions.js';
 import { executeTool } from './tools/execute.js';
 import { runAgent } from './agent.js';
 import {
@@ -96,7 +100,7 @@ import { mountThemeRoutes } from './routes/themes.js';
 import { mountSceneAssets } from './sceneAssets.js';
 import { checkDomain } from './domainCheck.js';
 import { afterTurn, titleShown } from './themes.js';
-import { freeTierReport, tavilyHint, clearKeyRefused, spentMark, clearSpent } from './freeTier.js';
+import { freeTierReport, tavilyHint, clearKeyRefused, spentMark, clearSpent, GUEST_LIMITS, takeGuestMessage, guestAddressSpent, noteGuestRefusal, guestDay } from './freeTier.js';
 import { POOLED, isPooled, envKeyOf, keysFor, checkKey, markKey, paidKeyOf, setPaidKey, bumpKeysVersion, refreshLive, freeAmountOf, readsPlan } from './keyPool.js';
 import { currentKeyId, encryptSecret, sha256 } from './crypto.js';
 import { serviceKeyContext } from './secretContexts.js';
@@ -500,9 +504,38 @@ export function createApp() {
         insights: insightsConfig(),
         // The versions the sign-up tick agrees to, sent back with it — server/legal.js.
         legal: LEGAL,
+        // Whether a visitor may try Ephapse without an account, the public site key of the check that it is a person,
+        // and the limits (guests.js, 1.36.0 Task 7). Never the secret.
+        guest: await guestBoot(user, { address: user?.role === 'guest' ? addressHash(req) : null }),
       });
     }),
   );
+
+  // A guest who signs up or signs in from its own browser (1.36.0, Task 7): the guest session still in the request's
+  // cookie is read before the account's session replaces it in the answer, and its conversations move into the account
+  // in one store operation that deletes the guest row (store `adoptGuest`). Only the browser that holds both may do it:
+  // the guest by its signed cookie, the account by its password or its code. The shared-key rule forgets both at once,
+  // so the account's next turn is decided as the account's (sharedModelKeys.js); and the account keeps its twenty newest
+  // conversations, as after any new one (chatLimit.js), saying how many went.
+  const guestBehind = async (req) => {
+    const held = await currentUser(req).catch(() => null);
+    return held?.role === 'guest' ? held : null;
+  };
+  async function carryGuestOver(guest, account) {
+    if (!guest || !account?.id || account.role === 'guest' || guest.id === account.id) return null;
+    try {
+      const store = getStore();
+      const { chats, adopted } = await store.adoptGuest(guest.id, account.id);
+      forgetSharedModelRule(guest.id);
+      forgetSharedModelRule(account.id);
+      if (!adopted) return null;
+      const removed = chats ? await keepNewest(account, store) : 0;
+      return { chats, removed };
+    } catch (err) {
+      log.error('a guest\'s conversations could not be carried over', err);
+      return null;
+    }
+  }
 
   /**
    * One ceiling per account, however it is named (SEC-058): its email or its
@@ -531,6 +564,7 @@ export function createApp() {
     rateLimit('login', (req) => accountKey(req.body?.email)),
     wrap(async (req, res) => {
       try {
+        const guest = await guestBehind(req);
         const user = await loginUser(body(req), req, res, { meter: meterFor(req) });
         if (!user) {
           /*
@@ -551,7 +585,8 @@ export function createApp() {
         // cost somebody their afternoon.
         await forgive(req, 'login', await accountKey(req.body?.email));
         await audit(req, user.id, 'sign_in');
-        res.json({ user: publicUser(user) });
+        const carriedOver = await carryGuestOver(guest, user);
+        res.json({ user: publicUser(user), ...(carriedOver ? { carriedOver } : {}) });
       } catch (err) {
         // Only the codes the page acts on (clientCode): a database's own ("57P01", "ECONNREFUSED") said
         // what the server runs on (security review of 1.33.3). `sent`: whether a new code went out, or
@@ -736,6 +771,7 @@ export function createApp() {
     rateLimit('register'),
     wrap(async (req, res) => {
       try {
+        const guest = await guestBehind(req);
         // An address waiting for its code answers like a sign-in (1.33.3), so it is counted like
         // one: the password in the sign-in buckets, a fresh code in the resend buckets.
         const { user, confirm } = await registerUser(body(req), req, res, { meter: meterFor(req) });
@@ -746,9 +782,11 @@ export function createApp() {
         // is asked by the banner once it signs in (`/api/consent`).
         const agreed = agreement(body(req));
         if (Object.keys(agreed).length) await audit(req, user.id, 'consent_given', agreed);
-        // Waiting for its email to be confirmed: no session yet, and the page asks for the code.
+        // Waiting for its email to be confirmed: no session yet, and the page asks for the code. A guest behind it keeps
+        // its session, and its conversations come over when the code is given (/api/register/confirm).
         if (confirm) return res.status(202).json({ confirm: true, email: user.email, emailBackend: emailBackend() });
-        res.status(201).json({ user: publicUser(user), emailBackend: emailBackend() });
+        const carriedOver = await carryGuestOver(guest, user);
+        res.status(201).json({ user: publicUser(user), emailBackend: emailBackend(), ...(carriedOver ? { carriedOver } : {}) });
       } catch (err) {
         // A closed deployment is a 403, not a bad request — the client can tell
         // "you may not" from "you got that wrong" and say something useful.
@@ -773,9 +811,11 @@ export function createApp() {
     rateLimit('confirm', (req) => (req.body?.token ? '' : accountKey(req.body?.email))),
     wrap(async (req, res) => {
       try {
+        const guest = await guestBehind(req);
         const user = await confirmAccount({ email: req.body?.email, code: req.body?.code, token: req.body?.token }, req, res);
         await audit(req, user.id, 'email_confirmed');
-        res.json({ user: publicUser(user) });
+        const carriedOver = await carryGuestOver(guest, user);
+        res.json({ user: publicUser(user), ...(carriedOver ? { carriedOver } : {}) });
       } catch (err) {
         res.status(err.status || 400).json({ error: clientError(err) });
       }
@@ -789,6 +829,44 @@ export function createApp() {
     wrap(async (req, res) => {
       await resendConfirmation(req.body?.email, req);
       res.json({ ok: true });
+    }),
+  );
+
+  // A guest session (1.36.0, Task 7): trying Ephapse without an account, once the check that the visitor is a person
+  // passes on this server (turnstile.js). Unauthenticated, so rate-limited by a keyed hash of the address. A visitor who
+  // already holds a session gets that one back, never a second row: an account its own, a guest its guest. Refused with
+  // 403 `guest_off` while guest mode is off, 400 `turnstile_failed` for a token that does not pass (nothing is made), and
+  // 429 `guest_ip_cap` from an address that has used its day. What the page shows the visitor agreeing to (the line
+  // above the first message, Task 8) is kept with the guest, as a sign-up keeps it.
+  app.post(
+    '/api/guest',
+    rateLimit('guest'),
+    wrap(async (req, res) => {
+      const held = await currentUser(req).catch(() => null);
+      if (held?.suspended_at) return res.status(403).json({ error: 'This account has been suspended.' });
+      if (held && held.role !== 'guest') return res.json({ user: { id: held.id, role: held.role } });
+      if (!(await guestModeOn())) return res.status(403).json(GUEST_SAID.off);
+      if (held) return res.json({ user: { id: held.id, role: 'guest' } });
+      const token = body(req).token;
+      if (typeof token !== 'string' || !token.trim() || token.length > TOKEN_MAX) {
+        await noteGuestRefusal('turnstile');
+        return res.status(400).json(GUEST_SAID.turnstile);
+      }
+      if (await guestAddressSpent(addressHash(req))) {
+        await noteGuestRefusal('cap');
+        return res.status(429).json(GUEST_SAID.ipCap);
+      }
+      const checked = await verifyTurnstile(token, { remoteip: clientAddress(req) });
+      if (!checked.ok) {
+        // Why, for the log: never the token, nor the secret.
+        log.info('a guest was refused by the check that it is a person', { reason: checked.reason });
+        await noteGuestRefusal('turnstile');
+        return res.status(400).json(GUEST_SAID.turnstile);
+      }
+      const guest = await startGuestSession(req, res);
+      const agreed = agreement(body(req));
+      if (Object.keys(agreed).length) await audit(req, guest.id, 'consent_given', agreed);
+      res.status(201).json({ user: { id: guest.id, role: 'guest' } });
     }),
   );
 
@@ -1085,6 +1163,9 @@ export function createApp() {
   // ── everything below requires a session ─────────────────────────────
   const api = express.Router();
   api.use(requireAuth);
+  // A guest reaches only what it may (guests.js `guestGate`): everything else, a route added later included, answers
+  // 403 with a sentence that offers signing up. Accounts pass untouched.
+  api.use(guestGate({ addressOf: (req) => addressHash(req) }));
 
   api.get(
     '/bootstrap',
@@ -1136,7 +1217,10 @@ export function createApp() {
         // Said once, to an account that may not spend the shared model keys and holds no model key of its own (owner,
         // 2026-11-30): from 1.36.0 it needs one. Only where the deployment has a model key to share: it explains a loss, and
         // where there is none nothing was lost. Closed or answered, `prefs.sharedKeyNoticeSeen` keeps it from coming back.
-        sharedKeyNotice: deploymentHasSharedModelKey() && !sharedModelKeys && !Object.values(providers).some((provider) => provider?.own) && !prefs.sharedKeyNoticeSeen,
+        // Never to a guest, whose turns ride the shared keys: not even when the rule could not be read just then.
+        sharedKeyNotice: deploymentHasSharedModelKey() && !sharedModelKeys && req.user.role !== 'guest' && !Object.values(providers).some((provider) => provider?.own) && !prefs.sharedKeyNoticeSeen,
+        // Guest mode, its public site key, the limits, and for a guest what is left of its day (guests.js, Task 7).
+        guest: await guestBoot(req.user, { address: req.user.role === 'guest' ? addressHash(req) : null }),
         // The key rows Settings draws — see OFFERED_KEY_PROVIDERS.
         providerMeta: keyProviderMeta(providers),
         // The administrators' two suggestions, marked in the model picker, and
@@ -1146,7 +1230,8 @@ export function createApp() {
         // The suggested models changed since this account last looked: said once (owner, 2026-11-10).
         suggestionNotice: await suggestionNotice(req.user, { recommended, suggestion: suggestion ? { ...suggestion, inUse: !chose || prefs.defaultModel === suggestion.id } : null }).catch(() => null),
         library,
-        tools: TOOLS.map(({ name, scope, readOnly, description }) => ({
+        // A guest's are the few it keeps (definitions.js GUEST_TOOLS).
+        tools: TOOLS.filter((tool) => req.user.role !== 'guest' || GUEST_TOOLS.has(tool.name)).map(({ name, scope, readOnly, description }) => ({
           name,
           scope,
           readOnly,
@@ -2705,8 +2790,20 @@ export function createApp() {
        * heartbeat and aborts, so only one loop is ever appending to the
        * transcript. See `claimChatRun`.
        */
+      // A guest's message is counted here, as the turn it asks for (1.36.0, Task 7): against its day, its address's and every
+      // guest's together (freeTier.js GUEST_LIMITS), before anything runs, and given back if the turn does not start. The
+      // model it asked for was held to the free ones by the gate (guests.js).
+      let guestTaken = null;
+      if (req.user.role === 'guest') {
+        guestTaken = await takeGuestMessage({ userId: req.user.id, address: addressHash(req) });
+        if (!guestTaken.ok) {
+          if (guestTaken.cap === 'unread') return res.status(503).json(GUEST_SAID.unread);
+          return res.status(429).json(GUEST_SAID.cap[guestTaken.cap] || GUEST_SAID.cap.guest);
+        }
+      }
       const runSeq = await store.claimChatRun(req.user.id, chatId, runId);
       if (!runSeq) {
+        if (guestTaken?.ok) await guestTaken.giveBack();
         return res.status(409).json({
           error: 'This conversation is already running somewhere else. Wait for it, or stop it there.',
           code: 'already_running',
@@ -3006,6 +3103,40 @@ export function createApp() {
     }),
   );
 
+  // Guests (1.36.0, Task 7): whether they are on, and why; the switch that turns them off or on at once, over what the
+  // server's settings say (GUEST_MODE, and Turnstile's two keys, without which nothing can let a guest in); the limits;
+  // and the day so far: guests' messages, and guests turned away by the check that they are a person or by a limit.
+  // Administrators who manage people or the free allowances; a guest or an ordinary account is refused (requireAdmin).
+  // The page's control is Task 8's.
+  const guestsNow = async () => ({
+    on: await guestModeOn(),
+    choice: await guestModeChoice().catch(() => null),
+    // What the server's settings say on their own (GUEST_MODE with Turnstile), and whether Turnstile's keys are set at all.
+    settings: guestModeFromEnv(),
+    turnstile: turnstileConfigured(),
+    limits: GUEST_LIMITS,
+    today: { ...(await guestDay()), guests: await getStore().countGuests().catch(() => null) },
+  });
+  admin.get(
+    '/guests',
+    requirePermission('users', 'free_tier'),
+    wrap(async (req, res) => {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json(await guestsNow());
+    }),
+  );
+  admin.put(
+    '/guests',
+    requirePermission('users', 'free_tier'),
+    wrap(async (req, res) => {
+      const on = body(req).on;
+      if (on !== true && on !== false && on !== null) return res.status(400).json({ error: 'Say on: true, on: false, or on: null to follow the server\'s settings.' });
+      await setGuestMode(on, req.user.id);
+      await audit(req, req.user.id, 'guest_mode_changed', { on });
+      res.json(await guestsNow());
+    }),
+  );
+
   /**
    * "Check again now" on a provider whose account refused the deployment's key (freeTier.js): the
    * refusal is cleared, so the next free turn asks it, and the key itself is checked where its
@@ -3209,7 +3340,7 @@ export function createApp() {
     wrap(async (req, res) => {
       const store = getStore();
       const target = await store.getUserById(req.params.id);
-      if (!target) return res.status(404).json({ error: 'No such account.' });
+      if (!target || target.role === 'guest') return res.status(404).json({ error: 'No such account.' });
       if (isOwner(target)) return res.status(400).json({ error: 'The owner holds every permission already.' });
       const permissions = cleanPermissions(body(req).permissions);
       if (!permissions.length) return res.status(400).json({ error: 'Choose at least one thing this administrator may do.' });
@@ -3235,7 +3366,7 @@ export function createApp() {
     wrap(async (req, res) => {
       const store = getStore();
       const target = await store.getUserById(req.params.id);
-      if (!target) return res.status(404).json({ error: 'No such account.' });
+      if (!target || target.role === 'guest') return res.status(404).json({ error: 'No such account.' });
       if (target.role !== 'admin' || target.suspended_at || target.id === req.user.id) {
         return res.status(400).json({ error: 'The deployment can only be handed to another active administrator.' });
       }
@@ -3254,7 +3385,7 @@ export function createApp() {
     wrap(async (req, res) => {
       const store = getStore();
       const target = await store.getUserById(req.params.id);
-      if (!target) return res.status(404).json({ error: 'No such account.' });
+      if (!target || target.role === 'guest') return res.status(404).json({ error: 'No such account.' });
       if (isOwner(target)) return res.status(400).json({ error: 'The owner cannot be removed as an administrator.' });
       await store.setUserRole(target.id, 'user');
       forgetMcp(target.id);
@@ -3282,7 +3413,7 @@ export function createApp() {
       // Who may be touched, before anything about what to change. A role is the
       // owner's to give, here as under /admins, and the owner's own is not for anyone.
       const target = await getStore().getUserById(req.params.id);
-      if (!target) return res.status(404).json({ error: 'No such account.' });
+      if (!target || target.role === 'guest') return res.status(404).json({ error: 'No such account.' });
       // An administrator's own limit is the owner's to lift, as theirs is to set.
       const mayChange = req.params.id === req.user.id ? isOwner(req.user) : mayActOn(req.user, target);
       if (!mayChange) {
@@ -3315,6 +3446,7 @@ export function createApp() {
         return res.status(400).json({ error: 'You cannot delete your own account.' });
       }
       const target = await getStore().getUserById(req.params.id);
+      if (target?.role === 'guest') return res.status(404).json({ error: 'No such account.' });
       if (target && !mayActOn(req.user, target)) {
         return res.status(403).json({ error: 'Only the owner can change another administrator, and nobody can change the owner.' });
       }

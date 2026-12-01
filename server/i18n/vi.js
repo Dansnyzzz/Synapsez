@@ -1987,4 +1987,26 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     'Đây không phải tệp bạn vừa tải lên, hoặc tệp chưa tải lên xong.',
   'That file is already a source on one of your projects. Upload it again to add it here too.':
     'Tệp này đã là nguồn trong một dự án của bạn. Hãy tải nó lên lần nữa để thêm vào đây.',
+
+  /* ── dùng thử không cần tài khoản (khách, 1.36.0) ─────────────── */
+  'Trying Ephapse without an account is switched off right now. Sign up free or sign in to carry on.':
+    'Hiện chưa thể dùng thử Ephapse khi không có tài khoản. Hãy đăng ký miễn phí hoặc đăng nhập để tiếp tục.',
+  'We could not check that you are a person. Reload the page and try again.':
+    'Chưa kiểm tra được bạn là người thật. Hãy tải lại trang rồi thử lại.',
+  "Today's guest messages from this network are used up. Sign up free to keep going, or come back tomorrow.":
+    'Mạng này đã dùng hết lượt nhắn của khách hôm nay. Hãy đăng ký miễn phí để dùng tiếp, hoặc quay lại vào ngày mai.',
+  "You've used today's guest messages. Sign up free to keep going, or come back tomorrow.":
+    'Bạn đã dùng hết lượt nhắn của khách hôm nay. Hãy đăng ký miễn phí để dùng tiếp, hoặc quay lại vào ngày mai.',
+  'Guest messages are used up for today. Sign up free to keep going, or come back tomorrow.':
+    'Lượt nhắn của khách hôm nay đã hết. Hãy đăng ký miễn phí để dùng tiếp, hoặc quay lại vào ngày mai.',
+  'The guest limits could not be checked just now. Try again in a minute.':
+    'Lúc này chưa kiểm tra được giới hạn dành cho khách. Hãy thử lại sau một phút.',
+  'Sign up free to use this. As a guest you can chat with free models.':
+    'Hãy đăng ký miễn phí để dùng tính năng này. Là khách, bạn trò chuyện được với các model miễn phí.',
+  'As a guest you can chat with free models only. Pick a free model, or sign up free to use this one.':
+    'Là khách, bạn chỉ trò chuyện được với model miễn phí. Hãy chọn một model miễn phí, hoặc đăng ký miễn phí để dùng model này.',
+  'Set SESSION_SECRET — refusing to count guests without one.':
+    'Hãy đặt SESSION_SECRET — máy chủ từ chối đếm lượt của khách khi thiếu nó.',
+  "Say on: true, on: false, or on: null to follow the server's settings.":
+    'Hãy gửi on: true, on: false, hoặc on: null để theo cài đặt của máy chủ.',
 };

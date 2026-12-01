@@ -3911,6 +3911,34 @@ function loadToolsTool(deferred) {
   };
 }
 
+// What a guest keeps (1.36.0, Task 7; owner, 2026-11-23: free models only, and no web search, page reading, files or
+// uploads, cloud computer, pictures, connectors, MCP, bots, automations, projects, sharing, settings or keys): the
+// helpers that work inside this server and keep nothing on an account, and the built-in skills to read. Everything
+// else is withheld, a tool added later included, so a new tool is never a guest's until it is named here. Two of these
+// may ask a public reference with no key of the deployment's: today's exchange rate (convert_units) and a country's
+// public holidays (date_calc).
+export const GUEST_TOOLS = new Set([
+  'load_tools', 'ask_options', 'update_plan', 'calculate', 'convert_units', 'date_calc', 'text_tools', 'analyze_data',
+  'chart', 'show_widget', 'show_card', 'skill_read',
+]);
+
+// The names a guest's turn withholds through `availableTools` (`withhold`): every tool in the catalogue a guest does
+// not keep, and every one of `extra` too — an MCP server's, a bot's, a scheduled run's — given as names or as tools.
+/** @param {Iterable<string | { name: string }>} [extra] @returns {Set<string>} */
+export function guestWithheld(extra = []) {
+  const out = new Set(TOOLS.map((t) => t.name).filter((name) => !GUEST_TOOLS.has(name)));
+  for (const one of extra) {
+    const name = typeof one === 'string' ? one : one?.name;
+    if (name && !GUEST_TOOLS.has(name)) out.add(name);
+  }
+  return out;
+}
+
+// What the model reads for a call to a tool a guest does not have (agent.js, tools/execute.js): what to tell the person.
+/** @param {string} name */
+export const guestToolRefused = (name) =>
+  `"${name}" is not available to guests, so it was not run. Answer without it, and if the person asked for it, tell them they can sign up free to use it.`;
+
 export function availableTools({
   workerOnline,
   desktopOnline,

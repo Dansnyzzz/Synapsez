@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { getStore } from './store/index.js';
 import { knownDevice } from './auth.js';
 // Every level redacts its fields before emitting, which matters here: a store
@@ -95,6 +96,10 @@ export const LIMITS = {
   // address is thirty people opening a hundred pictures in the same minute, and still a ceiling for
   // a script, because the route is open to anyone holding the link.
   'share-thumb': { limit: 3000, windowMs: 60_000 },
+  // A guest session asked for (POST /api/guest, 1.36.0 Task 7): each is a Turnstile check and, when it passes, a row.
+  // Twenty an hour from one address is a classroom arriving at once; the guests' daily limits do the rest (freeTier.js).
+  // `hashed`: counted by a keyed hash of the address, never the address itself (`addressHash`).
+  guest: { limit: 20, windowMs: 60 * 60_000, hashed: true },
 };
 
 /**
@@ -111,9 +116,35 @@ export const LIMITS = {
  * expensive, not to identify anyone.
  */
 function clientKey(req) {
-  const platform = req.headers['x-vercel-forwarded-for'] || req.headers['x-real-ip'];
-  if (typeof platform === 'string' && platform.trim()) return addressGroup(platform.trim().split(',')[0].trim());
-  return addressGroup(req.ip || req.socket?.remoteAddress || 'unknown');
+  return addressGroup(clientAddress(req) || 'unknown');
+}
+
+/**
+ * The caller's address as it arrived, before it is grouped — what Turnstile is told the visitor's address is
+ * (server/turnstile.js). Read the one way the limits read it, above; '' when there is none.
+ *
+ * @param {any} req
+ */
+export function clientAddress(req) {
+  const platform = req?.headers?.['x-vercel-forwarded-for'] || req?.headers?.['x-real-ip'];
+  if (typeof platform === 'string' && platform.trim()) return platform.trim().split(',')[0].trim();
+  return String(req?.ip || req?.socket?.remoteAddress || '');
+}
+
+/**
+ * The caller's address as a keyed hash, for the guests' counts (1.36.0, Task 7): no raw address is kept for them.
+ * An HMAC of the address group with a key derived from SESSION_SECRET, which every deployment that issues sessions
+ * holds (auth.js), and the UTC day — so the hash names one address for one day, cannot be followed from one day to
+ * the next, and cannot be reversed by trying every address without the secret. Its buckets end with that day.
+ *
+ * @param {any} req
+ * @param {Date} [now]
+ */
+export function addressHash(req, now = new Date()) {
+  const secret = process.env.SESSION_SECRET || process.env.ACCESS_TOKEN;
+  if (!secret) throw new Error('Set SESSION_SECRET — refusing to count guests without one.');
+  const key = crypto.createHash('sha256').update(`ai-remote:guest-address:${secret}`).digest();
+  return crypto.createHmac('sha256', key).update(`${now.toISOString().slice(0, 10)}|${clientKey(req)}`).digest('base64url').slice(0, 22);
 }
 
 /**
@@ -222,7 +253,7 @@ export async function forgive(req, action, extra = '') {
  */
 function bucketsFor(req, action, extra) {
   const rule = LIMITS[action] || { limit: 0 };
-  const address = clientKey(req);
+  const address = rule.hashed ? addressHash(req) : clientKey(req);
   const second = String(extra ?? '').trim().toLowerCase().slice(0, 120);
   if (rule.accountOnly && second) return [{ bucket: `${action}:id:${second}`, limit: rule.limit }];
   const buckets = [{ bucket: `${action}:ip:${address}`, limit: rule.limit }];

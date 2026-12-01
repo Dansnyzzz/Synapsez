@@ -65,7 +65,8 @@ export async function isBillable(userId, { now = new Date(), user } = {}) {
   const hit = billableCache.get(id);
   if (hit && hit.until > Date.now() && hit.mode === mode) return hit.value;
   const account = user ?? (await getStore().getUserById(id));
-  if (!account) return false;
+  // A guest is no account, and billing meters none (1.36.0, Task 7).
+  if (!account || account.role === 'guest') return false;
   let value = false;
   if (mode === 'live' || account.role === 'admin') {
     // Done before the plan is read, so an ended period is ended and a due renewal is made (at most once: the answer is kept).

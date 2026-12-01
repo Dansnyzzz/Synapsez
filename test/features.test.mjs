@@ -2210,7 +2210,7 @@ section('the guide says only what is true: the key first, then the model picked 
       /const state = ownKey\(\) \? \['is-done', 'onb\.2\.done'\] : sharedKey\(\) && suggestion\(\)\?\.id \? \['is-todo', 'onb\.2\.noKeyShared'\] : \['is-todo', 'onb\.2\.noKeyNone'\];/.test(guideSource) &&
         /const sharedKey = \(\) => Object\.values\(status\(\)\)\.some\(\(p\) => p\?\.shared\);/.test(guideSource) &&
         /shared: list\.length === 0 && shared,/.test(settingsSource) && /const shared = mayShare && !!process\.env\[envName\];/.test(settingsSource) && /const mayShare = [^;]*\(await sharedModelKeysFor\(userId\)\);/.test(settingsSource) &&
-        /if \(shared && !freeModel && provider !== 'google' && freeTierOnly\(\)\) \{/.test(shared) &&
+        /if \(shared && !freeOnDeploymentKey\(entry\) && freeTierOnly\(\)\) \{/.test(shared) && /export const freeOnDeploymentKey = \(entry\) => isFreeEntry\(entry\) \|\| entry\?\.provider === 'google';/.test(fs.readFileSync(new URL('../server/providers/catalog.js', import.meta.url), 'utf8')) &&
         !rec.runnable('auto', {}) && /\{where\}/.test(en['onb.2.noKeyNone']) && /\{where\}/.test(vi['onb.2.noKeyNone']) && /nothing can answer until you add one/.test(en['onb.2.noKeyNone']),
     );
     check('  "done" is a key of the account\'s own: the shared one is not', /const ownKey = \(\) => Object\.values\(status\(\)\)\.some\(\(p\) => p\?\.own\);/.test(guideSource) && /own: list\.length > 0,/.test(settingsSource));
@@ -2226,8 +2226,8 @@ section('the guide says only what is true: the key first, then the model picked 
           en['keyNotice.add'] === 'Add a key' && vi['keyNotice.add'] === 'Thêm key',
       );
       check(
-        '    said to an account that may not spend them and holds no model key of its own, where the deployment has one to share, once: closed or answered, it is kept on the account',
-        /sharedKeyNotice: deploymentHasSharedModelKey\(\) && !sharedModelKeys && !Object\.values\(providers\)\.some\(\(provider\) => provider\?\.own\) && !prefs\.sharedKeyNoticeSeen,/.test(appServer) &&
+        '    said to an account that may not spend them and holds no model key of its own, where the deployment has one to share, once: closed or answered, it is kept on the account; never to a guest (Task 7)',
+        /sharedKeyNotice: deploymentHasSharedModelKey\(\) && !sharedModelKeys && req\.user\.role !== 'guest' && !Object\.values\(providers\)\.some\(\(provider\) => provider\?\.own\) && !prefs\.sharedKeyNoticeSeen,/.test(appServer) &&
           /export function deploymentHasSharedModelKey\(\) \{\s*return Object\.values\(ENV_KEYS\)\.some\(\(name\) => !!process\.env\[name\]\);/.test(settingsSource) &&
           /const sharedModelKeys = await sharedModelKeysFor\(req\.user\.id\);/.test(appServer) && /'sharedKeyNoticeSeen',/.test(appServer) &&
           /sharedKeyNoticeSeen: false,/.test(settingsSource) && /'sharedKeyNoticeSeen'\]\) if \(flag in patch\)/.test(settingsSource) && /api\.savePrefs\(\{ sharedKeyNoticeSeen: true \}\)/.test(appJs),
@@ -4564,7 +4564,7 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
       '  the model is chosen in the top bar; Auto picks a free one; Free costs nothing; a paid one goes on your own key, since the deployment\'s keys run free models only',
       'features/chat',
       { vi: `Model trả lời được chọn ở thanh trên cùng. Chọn "${say('vi', 'models.autoName')}" thì một model miễn phí được chọn sẵn cho bạn. Model có nhãn "${say('vi', 'models.free')}" không tốn tiền, và nhà cung cấp của nó giới hạn số yêu cầu; một model trả phí bạn tự chọn được tính vào key của chính bạn.`, en: `The model that answers is chosen in the top bar. Choose "${say('en', 'models.autoName')}" and a free model is picked for you. A model marked "${say('en', 'models.free')}" costs nothing, and its provider limits how many requests it answers; a paid model you pick yourself is billed to your own key.` },
-      /id="model-chip"/.test(indexHtml) && indexHtml.indexOf('id="model-chip"') < indexHtml.indexOf('id="dock"') && /free router/.test(say('en', 'models.autoName')) && /if \(shared && !freeModel && provider !== 'google' && freeTierOnly\(\)\) \{/.test(shared) && /the deployment key serves free models only/.test(shared),
+      /id="model-chip"/.test(indexHtml) && indexHtml.indexOf('id="model-chip"') < indexHtml.indexOf('id="dock"') && /free router/.test(say('en', 'models.autoName')) && /if \(shared && !freeOnDeploymentKey\(entry\) && freeTierOnly\(\)\) \{/.test(shared) && /export const freeOnDeploymentKey = \(entry\) => isFreeEntry\(entry\) \|\| entry\?\.provider === 'google';/.test(fs.readFileSync(new URL('../server/providers/catalog.js', import.meta.url), 'utf8')) && /the deployment key serves free models only/.test(shared),
     );
     const { CHAT_LIMIT, PIN_LIMIT, unlimited } = await import('../server/chatLimit.js');
     const pg = read('server/store/pg.js');
@@ -4699,7 +4699,7 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
       const { MAX_DIRECT_BYTES } = await import('../server/attachments.js');
       check('  the counts it gives are the code\'s: 20 outside projects and 20 in each, 10 pins, 0.5 GB, 25 MB a file and 2 GB straight to the machine, 6 with a message', counts && MAX_DIRECT_BYTES === 2 * 1024 ** 3 && gone.length === 0, gone.join(' | '));
     }
-    says('  free models within their provider\'s limits; a paid one billed by its provider to the account\'s own key', 'plans', { vi: 'Model miễn phí của các nhà cung cấp bạn thêm key, trong giới hạn của nhà cung cấp đó. Một model trả phí bạn tự chọn được nhà cung cấp tính vào key của chính bạn.', en: "Free models of the providers you add a key for, within that provider's limits. A paid model you pick yourself is billed by its provider to your own key." }, /if \(shared && !freeModel && provider !== 'google' && freeTierOnly\(\)\) \{/.test(read('server/providers/index.js')));
+    says('  free models within their provider\'s limits; a paid one billed by its provider to the account\'s own key', 'plans', { vi: 'Model miễn phí của các nhà cung cấp bạn thêm key, trong giới hạn của nhà cung cấp đó. Một model trả phí bạn tự chọn được nhà cung cấp tính vào key của chính bạn.', en: "Free models of the providers you add a key for, within that provider's limits. A paid model you pick yourself is billed by its provider to your own key." }, /if \(shared && !freeOnDeploymentKey\(entry\) && freeTierOnly\(\)\) \{/.test(read('server/providers/index.js')) && /export const freeOnDeploymentKey = \(entry\) => isFreeEntry\(entry\) \|\| entry\?\.provider === 'google';/.test(fs.readFileSync(new URL('../server/providers/catalog.js', import.meta.url), 'utf8')));
     says('  a share of searches and of machine time each month, and a daily limit on the cloud computer\'s actions', 'plans', { vi: 'Tìm trên web: một phần số lần tìm kiếm mỗi tháng. Máy tính đám mây: một phần thời gian máy mỗi tháng, và giới hạn số thao tác mỗi ngày.', en: 'Web search: a share of searches each month. The cloud computer: a share of machine time each month, and a daily limit on its actions.' }, /export const searchBucket/.test(shares) && /export const machineBucket/.test(shares) && /hitRateLimit\(`cloud:acct:\$\{userId\}`, perAccount, DAY_MS\)/.test(read('server/sandbox.js')));
     // BILLING_MODE is `preview` unless set, so paid plans are for administrators only: a public page names none, nor a price.
     const { billingMode } = await import('../server/billing/mode.js');
