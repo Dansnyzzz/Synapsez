@@ -1938,7 +1938,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   if (isAuto(wantModel)) {
     entry = await pickAutoModel(userId);
     if (!entry) {
-      // Every OpenRouter key resting is out of requests; none at all, no key.
+      // Every OpenRouter key resting is out of requests; none at all, no key. The deployment's key counts only for an
+      // account that may spend it (sharedModelKeys.js, through getApiKeys): for any other, a resting shared key is no key.
       cantRunYet = (await getApiKeys(userId, 'openrouter', { includeResting: true }).catch(() => [])).length ? 'out' : 'no_key';
       entry = { id: AUTO_ID, provider: 'openrouter', label: 'Auto' };
     }

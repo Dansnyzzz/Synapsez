@@ -1,0 +1,428 @@
+// The deployment's shared model keys are for guests, administrators and paid plans (1.36.0, Task 5b; owner, 2026-11-30:
+// "khi user có account rồi thì tôi muốn không được sử dụng key dùng chung"). An ordinary account brings a model key of
+// its own: with none, nothing is asked of a provider on the shared key, on any path, and a turn ends on the key card.
+// The tools' keys (search, page reading, Firecrawl, the cloud computer) are not part of this.
+//
+// Every key here is a placeholder, and no request leaves this process: each one is answered or refused at `fetch`.
+//
+//   node test/shared-model-keys.test.mjs
+import os from 'node:os';
+import path from 'node:path';
+import { removeTemp } from './lib/tmp.mjs';
+import { fakeOpenAI } from './helpers/fakeOpenAI.mjs';
+
+process.env.ENCRYPTION_KEY ||= 'shared-model-keys-test-encryption-key';
+process.env.SESSION_SECRET ||= 'shared-model-keys-test-session-secret';
+process.env.DATA_DIR = path.join(os.tmpdir(), `ai-remote-shared-model-keys-${process.pid}`);
+for (const name of ['DATABASE_URL', 'POSTGRES_URL', 'VERCEL', 'FREE_TIER_ONLY', 'BILLING_MODE', 'MAX_TURN_TOKENS', 'DEFAULT_MONTHLY_TOKEN_LIMIT', 'GEMINI_API_KEY', 'OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL']) delete process.env[name];
+removeTemp(process.env.DATA_DIR);
+
+// The deployment's model keys (settings.js ENV_KEYS), each a placeholder that says what it is.
+const SHARED = {
+  OPENROUTER_API_KEY: 'sk-or-v1-shared-5b-placeholder',
+  ORCAROUTER_API_KEY: 'sk-orca-shared-5b-placeholder',
+  RUNCRATE_API_KEY: `rc_live_${'Sh4r3dK3y5b'.repeat(5)}`,
+  COARENA_API_KEY: `coa_${'Sh4r3dK3y5b'.repeat(3)}`,
+  ANTHROPIC_API_KEY: 'sk-ant-shared-5b-placeholder',
+  OPENAI_API_KEY: 'sk-shared-5b-placeholder',
+  GOOGLE_API_KEY: 'AIza-shared-5b-placeholder',
+};
+const setShared = (names = Object.keys(SHARED)) => {
+  for (const name of Object.keys(SHARED)) delete process.env[name];
+  for (const name of names) process.env[name] = SHARED[name];
+};
+setShared();
+
+// Every request the code makes, with whatever key it carried; OpenRouter's stand-in answers, everything else is refused.
+const openrouter = fakeOpenAI({ base: 'https://openrouter.ai/api/v1', turns: [{ text: 'Hello from the stand-in.' }] });
+/** @type {{ url: string, keys: string[] }[]} */
+const asked = [];
+globalThis.fetch = async (input, init = {}) => {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const headers = new Headers(init.headers || (typeof input === 'object' && 'headers' in input ? input.headers : undefined));
+  const keys = ['authorization', 'x-api-key', 'x-goog-api-key', 'api-key'].map((name) => headers.get(name)).filter(Boolean).map(String);
+  const query = /[?&]key=([^&]+)/.exec(url)?.[1];
+  if (query) keys.push(decodeURIComponent(query));
+  asked.push({ url, keys });
+  if (url.startsWith(`${openrouter.base}/`)) return openrouter.handle(url, init);
+  return new Response(JSON.stringify({ error: { message: 'Nothing here in this suite.' } }), { status: 404, headers: { 'content-type': 'application/json' } });
+};
+// Whether a request carried one of the deployment's keys.
+const sharedKeyIn = (request) => request.keys.some((value) => Object.values(SHARED).some((key) => value.includes(key)));
+const onShared = (from) => asked.slice(from).filter(sharedKeyIn);
+
+let failures = 0;
+let passed = 0;
+const section = (name) => console.log(`\n\x1b[1m${name}\x1b[0m`);
+const check = (label, pass, detail = '') => {
+  console.log(`  ${pass ? '\x1b[32m✓\x1b[0m' : '\x1b[31m✗ FAIL\x1b[0m'}  ${label}${detail ? ` — ${detail}` : ''}`);
+  if (pass) passed += 1;
+  else failures += 1;
+};
+
+const { initStore } = await import('../server/store/index.js');
+const store = await initStore();
+const rule = await import('../server/sharedModelKeys.js');
+const settings = await import('../server/settings.js');
+const { runAgent } = await import('../server/agent.js');
+const { streamCompletion } = await import('../server/providers/index.js');
+const { forgetBillable } = await import('../server/billing/billable.js');
+
+const PROVIDERS = ['anthropic', 'openai', 'google', 'openrouter', 'orcarouter', 'runcrate', 'coarena'];
+
+let made = 0;
+const account = async (role = 'user', keys = {}) => {
+  made += 1;
+  const id = `u-5b-${made}`;
+  const user = await store.createUser({ id, email: `${id}@example.com`, name: `Account ${made}`, passwordHash: 'x', role });
+  for (const [provider, key] of Object.entries(keys)) await settings.setApiKey(id, provider, key);
+  return user;
+};
+// A plan in force from an hour ago, for most of a year.
+const withPlan = (user, plan = 'plus') =>
+  store.createSubscription({ userId: user.id, plan, period: 'year', status: 'active', periodStart: new Date(Date.now() - 3_600_000), periodEnd: new Date(Date.now() + 300 * 86_400_000), paidVnd: 1000, anchorAt: new Date(Date.now() - 3_600_000) });
+
+let chats = 0;
+// One whole turn in a conversation of its own, through the real provider door: what the page was told.
+async function turn(user, { model = undefined, ask = 'Say hello.' } = {}) {
+  chats += 1;
+  const chatId = `c-5b-${chats}`;
+  await store.createChat(user.id, { id: chatId, title: 'Shared keys' });
+  await store.appendMessage(user.id, chatId, { id: `m-5b-${chats}`, role: 'user', text: ask });
+  const events = [];
+  let thrown = null;
+  await runAgent({ userId: user.id, user: await store.getUserById(user.id), chatId, ...(model ? { modelId: model } : {}), emit: (type, payload) => (events.push({ type, payload }), true) }).catch((err) => {
+    thrown = err;
+  });
+  const last = (type) => events.filter((e) => e.type === type).at(-1)?.payload;
+  return { events, thrown, last, text: events.filter((e) => e.type === 'text').map((e) => e.payload.delta).join('') };
+}
+
+// The first account made an administrator is the deployment's owner (store createUser).
+const owner = await account('admin');
+
+/* ── the rule ─────────────────────────────────────────────────────── */
+
+section('one rule: guests, administrators and paid plans may spend the shared model keys; nobody else');
+{
+  const admin = await account('admin');
+  const ordinary = await account('user');
+  const guest = await account('guest');
+  const paid = await account('user');
+  await withPlan(paid, 'pro');
+  check('the owner is an administrator who is the owner', owner.role === 'admin' && owner.is_owner === true && admin.is_owner === false, `${owner.is_owner} ${admin.is_owner}`);
+  check('the owner: yes', (await rule.maySpendSharedModelKeys(owner)) === true);
+  check('an administrator: yes', (await rule.maySpendSharedModelKeys(admin)) === true);
+  check('a guest: yes', (await rule.maySpendSharedModelKeys(guest)) === true);
+  check('an ordinary free account: no', (await rule.maySpendSharedModelKeys(ordinary)) === false);
+  check('nobody, or an account with no id: no', (await rule.maySpendSharedModelKeys(null)) === false && (await rule.maySpendSharedModelKeys(/** @type {any} */ ({ role: 'admin' }))) === false);
+  check('an account whose role is not known: no', (await rule.maySpendSharedModelKeys(/** @type {any} */ ({ id: ordinary.id }))) === false);
+  check('an id no account has: no (and the lookup is not kept)', (await rule.sharedModelKeysFor('u-5b-nobody')) === false && (await rule.sharedModelKeysFor('')) === false && (await rule.sharedModelKeysFor(null)) === false);
+
+  // A paid plan counts as billing.meter's billedPlanOf counts it: in force once billing is live; in preview, for nobody but an administrator.
+  process.env.BILLING_MODE = 'live';
+  forgetBillable();
+  check('a paid plan, billing live: yes', (await rule.maySpendSharedModelKeys(paid)) === true);
+  check('  a free account, billing live: still no', (await rule.maySpendSharedModelKeys(ordinary)) === false);
+  process.env.BILLING_MODE = 'preview';
+  forgetBillable();
+  check('a paid plan in preview, held by an ordinary account: no, as billedPlanOf has it (billing is the administrators\' alone)', (await rule.maySpendSharedModelKeys(paid)) === false);
+  await withPlan(admin, 'plus');
+  check('  held by an administrator in preview: yes', (await rule.maySpendSharedModelKeys(admin)) === true);
+  process.env.BILLING_MODE = 'off';
+  forgetBillable();
+  check('billing off: a paid plan is no plan, so no', (await rule.maySpendSharedModelKeys(paid)) === false);
+  delete process.env.BILLING_MODE;
+  forgetBillable();
+
+  // When it cannot tell, no: a store that throws is refused, never let through.
+  const realGet = store.getUserById;
+  rule.forgetSharedModelRule();
+  store.getUserById = async () => {
+    throw new Error('the database is away');
+  };
+  try {
+    check('a store that cannot be read: no, even for the owner (fail closed)', (await rule.sharedModelKeysFor(owner.id)) === false);
+  } finally {
+    store.getUserById = realGet;
+  }
+  check('  and that refusal is not kept: asked again, the owner may', (await rule.sharedModelKeysFor(owner.id)) === true);
+  rule.forgetSharedModelRule();
+}
+
+/* ── every path ───────────────────────────────────────────────────── */
+
+section('an ordinary account with only the shared keys: no shared entry anywhere, nothing configured, nothing asked');
+{
+  setShared();
+  const ordinary = await account('user');
+  for (const provider of PROVIDERS) {
+    const keys = await settings.getApiKeys(ordinary.id, provider);
+    const resting = await settings.getApiKeys(ordinary.id, provider, { includeResting: true });
+    check(`${provider}: getApiKeys has no shared entry, resting or not`, keys.length === 0 && resting.length === 0, JSON.stringify([keys.length, resting.length]));
+    check(`${provider}: getApiKey is empty`, (await settings.getApiKey(ordinary.id, provider)) === '');
+    check(`${provider}: usesSharedKey is false`, (await settings.usesSharedKey(ordinary.id, provider)) === false);
+  }
+  const status = await settings.providerStatus(ordinary.id);
+  check('providerStatus: nothing configured, nothing shared, no spare', PROVIDERS.every((id) => status[id] && status[id].configured === false && status[id].shared === false && status[id].spare === 0), JSON.stringify(Object.fromEntries(PROVIDERS.map((id) => [id, [status[id]?.configured, status[id]?.shared, status[id]?.spare]]))));
+
+  // With a key of its own for one provider: that one, and only its own; the shared key is no spare behind it.
+  const own = await account('user', { orcarouter: 'sk-orca-own-5b-placeholder' });
+  const ownKeys = await settings.getApiKeys(own.id, 'orcarouter');
+  const ownStatus = await settings.providerStatus(own.id);
+  check('an own key: getApiKeys holds it and nothing shared', ownKeys.length === 1 && ownKeys[0].shared === false && ownKeys[0].key === 'sk-orca-own-5b-placeholder');
+  check('  providerStatus: its provider configured, own, with no spare; the others not configured', ownStatus.orcarouter.configured && ownStatus.orcarouter.own && !ownStatus.orcarouter.shared && ownStatus.orcarouter.spare === 0 && !ownStatus.openrouter.configured && !ownStatus.anthropic.configured);
+  check('  usesSharedKey: false on its own provider and on the rest', (await settings.usesSharedKey(own.id, 'orcarouter')) === false && (await settings.usesSharedKey(own.id, 'openrouter')) === false);
+
+  // The turn: Auto, a model never chosen (the built-in default), and a chosen Anthropic model.
+  for (const [label, model] of [['Auto', 'auto'], ['a model never chosen', undefined], ['a chosen Anthropic model', 'anthropic/claude-opus-5']]) {
+    const from = asked.length;
+    const ran = await turn(ordinary, { model });
+    const need = ran.last('need_key');
+    check(`${label}: the turn ends on the key card, as no key`, need?.reason === 'no_key' && ran.last('done')?.stopReason === 'need_key', JSON.stringify({ need, done: ran.last('done'), error: ran.last('error'), thrown: String(ran.thrown || '') }).slice(0, 240));
+    check(`  and asks no provider anything on the shared key`, onShared(from).length === 0 && !ran.text, JSON.stringify(onShared(from).map((r) => r.url)));
+  }
+
+  // The provider's own door, called straight: refused for want of a key, with nothing sent.
+  const from = asked.length;
+  let error = null;
+  try {
+    for await (const _ of streamCompletion({ userId: ordinary.id, entry: { id: 'openrouter/lab/free:free', provider: 'openrouter', model: 'lab/free:free', label: 'Free', context: 64_000, maxOutput: 4_000, price: { in: 0, out: 0 }, tags: ['free'] }, system: 'Be brief.', messages: [{ role: 'user', text: 'Hi.' }], tools: [], privacy: 'standard', maskPersonal: false, effort: 'low' })) void _;
+  } catch (err) {
+    error = err;
+  }
+  check('streamCompletion for the account: no_key, and nothing sent', error?.code === 'no_key' && onShared(from).length === 0 && asked.length === from, `${error?.code} ${asked.length - from}`);
+}
+
+section('Auto with only a resting shared key: still "no key" for an ordinary account, "out" for one that may spend it (Task 5c review)');
+{
+  setShared(['OPENROUTER_API_KEY']);
+  const ordinary = await account('user');
+  const admin = await account('admin');
+  const until = Date.now() + 3_600_000;
+  settings.markKeyLimited(ordinary.id, 'openrouter', -1, until);
+  settings.markKeyLimited(admin.id, 'openrouter', -1, until);
+  const forOrdinary = await turn(ordinary, { model: 'auto' });
+  check('an ordinary account: the card says no key, not out of requests', forOrdinary.last('need_key')?.reason === 'no_key', JSON.stringify(forOrdinary.last('need_key')));
+  const forAdmin = await turn(admin, { model: 'auto' });
+  check('an administrator, whose shared key rests: out of requests', forAdmin.last('need_key')?.reason === 'out', JSON.stringify(forAdmin.last('need_key')));
+  settings.clearKeyRest(ordinary.id, 'openrouter');
+  settings.clearKeyRest(admin.id, 'openrouter');
+  setShared();
+}
+
+section('exempt accounts keep the shared keys, and the shared key\'s quota still applies to them');
+{
+  setShared(['OPENROUTER_API_KEY']);
+  const admin = await account('admin');
+  const status = await settings.providerStatus(admin.id);
+  check('an administrator: providerStatus shows OpenRouter shared and configured', status.openrouter.configured && status.openrouter.shared && !status.openrouter.own);
+  check('  getApiKeys holds the shared key, usesSharedKey is true', (await settings.getApiKeys(admin.id, 'openrouter')).some((k) => k.shared && k.key === SHARED.OPENROUTER_API_KEY) && (await settings.usesSharedKey(admin.id, 'openrouter')));
+  let from = asked.length;
+  const ran = await turn(admin, { model: 'auto' });
+  check('  a turn on Auto runs, on the shared key', /Hello from the stand-in/.test(ran.text) && onShared(from).some((r) => r.url.startsWith(openrouter.base)), JSON.stringify({ text: ran.text, error: ran.last('error') }).slice(0, 200));
+
+  process.env.BILLING_MODE = 'live';
+  forgetBillable();
+  const paid = await account('user');
+  await withPlan(paid, 'plus');
+  from = asked.length;
+  const paidRan = await turn(paid, { model: 'auto' });
+  check('a paid plan, billing live: a turn on Auto runs, on the shared key', /Hello from the stand-in/.test(paidRan.text) && onShared(from).length > 0, JSON.stringify({ text: paidRan.text, need: paidRan.last('need_key') }).slice(0, 200));
+
+  // checkQuota with usingSharedKey: the month's shared allowance, spent, stops the turn before anything is asked.
+  const capped = await account('admin');
+  await store.updateUser(capped.id, { monthlyTokenLimit: 100 });
+  await store.recordUsage(capped.id, { id: 'usage-5b-capped', chatId: null, model: 'openrouter/auto', inputTokens: 100, outputTokens: 50, costUsd: 0 });
+  from = asked.length;
+  const stopped = await turn(capped, { model: 'auto' });
+  check('an administrator over the shared allowance: stopped by the quota, nothing asked', stopped.last('error')?.code === 'quota_exceeded' && asked.length === from, JSON.stringify(stopped.last('error')));
+  const cappedPaid = await account('user');
+  await withPlan(cappedPaid, 'max');
+  await store.updateUser(cappedPaid.id, { monthlyTokenLimit: 100 });
+  await store.recordUsage(cappedPaid.id, { id: 'usage-5b-capped-paid', chatId: null, model: 'openrouter/auto', inputTokens: 100, outputTokens: 50, costUsd: 0 });
+  from = asked.length;
+  const stoppedPaid = await turn(cappedPaid, { model: 'auto' });
+  check('a paid plan over the shared allowance: stopped by the quota too', stoppedPaid.last('error')?.code === 'quota_exceeded' && asked.length === from, JSON.stringify(stoppedPaid.last('error')));
+  delete process.env.BILLING_MODE;
+  forgetBillable();
+  setShared();
+}
+
+/* ── background calls ─────────────────────────────────────────────── */
+
+section('work with no one watching: a summary, a memory tidy and an automation ask nothing on the shared key');
+{
+  setShared();
+  const ordinary = await account('user');
+  const entry = { id: 'openrouter/lab/free:free', provider: 'openrouter', model: 'lab/free:free', label: 'Free', context: 100_000, maxOutput: 4_000, price: { in: 0, out: 0 }, tags: ['free'] };
+
+  // A conversation long enough to fold, folded on the real provider door.
+  const { compact } = await import('../server/compact.js');
+  await store.createChat(ordinary.id, { id: 'c-5b-fold', title: 'Long' });
+  const messages = [];
+  for (let i = 0; i < 16; i += 1) messages.push({ id: `fold-${i}`, seq: i + 1, role: i % 2 ? 'assistant' : 'user', text: `${i} ${'word '.repeat(2_400)}` });
+  let from = asked.length;
+  let folded = null;
+  let foldError = null;
+  try {
+    folded = await compact({ userId: ordinary.id, chatId: 'c-5b-fold', entry, prefs: {}, messages });
+  } catch (err) {
+    foldError = err;
+  }
+  check('a summary: not written, nothing asked on the shared key', !folded?.text && onShared(from).length === 0, `${foldError?.code || ''} ${String(foldError?.message || '').slice(0, 80)} ${onShared(from).length}`);
+
+  // The monthly tidy of the notes, which runs on Auto: it fails quietly.
+  const { stampNote } = await import('../server/memory.js');
+  await settings.setPrefs(ordinary.id, { memoryTidy: true });
+  await store.mergeUserSetting(ordinary.id, 'memory', { coffee: stampNote('Coffee black.', { by: 'assistant' }), sugar: stampNote('No sugar.', { by: 'assistant' }) });
+  from = asked.length;
+  const tidied = await (await import('../server/memoryTidy.js')).proposeTidy({ userId: ordinary.id });
+  check('a memory tidy: fails quietly, nothing asked on the shared key', tidied.status === 'failed' && onShared(from).length === 0 && asked.length === from, JSON.stringify(tidied));
+
+  // An automation: its step ends as the key card's words say it (Task 5c), with the page that shows how.
+  const { normaliseSteps, startRun, advanceRun } = await import('../server/workflows.js');
+  const workflow = await store.createWorkflow(ordinary.id, { id: 'wf-5b', title: 'Every morning', steps: normaliseSteps(['say good morning']), nextRunAt: null });
+  from = asked.length;
+  const run = await startRun(ordinary.id, workflow);
+  const after = await advanceRun(run, { deadline: Date.now() + 60_000 });
+  const said = String(after.steps[0].error || '');
+  check('an automation: its step fails in the key card\'s words, with the page to add a key', after.status === 'failed' && /has no key to run on yet/.test(said) && /\/docs\/keys\/[a-z]+\.html/.test(said), said.slice(0, 200));
+  check('  and asks nothing on the shared key', onShared(from).length === 0 && asked.length === from, String(asked.length - from));
+
+  // Reading a picture (look_at) looks only for engines this account can reach: none on the shared keys.
+  const { visionEngines } = await import('../server/vision.js');
+  await store.upsertModels([{ id: 'openrouter/lab/eyes:free', provider: 'openrouter', model: 'lab/eyes:free', family: 'lab', label: 'Eyes', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: true }]);
+  (await import('../server/vision.js')).__testing.resetCache();
+  const engines = await visionEngines(ordinary.id);
+  check('reading a picture: no engine on a shared key', engines.length === 0, JSON.stringify(engines.map((e) => e.id)));
+  const admin = await account('admin');
+  (await import('../server/vision.js')).__testing.resetCache();
+  check('  where an administrator has one', (await visionEngines(admin.id)).some((e) => e.provider === 'openrouter'));
+
+  // Embedding a project's sources runs an OpenAI or Google model, on a model key: the same rule (rag.js embedderFor).
+  const { embedderFor } = await import('../server/rag.js');
+  check('embedding a project\'s sources: no embedder on the shared keys for an ordinary account; an administrator\'s is the deployment\'s', (await embedderFor(ordinary.id)) === null && (await embedderFor(admin.id))?.provider === 'openai');
+
+  // A title is the first words of the message, never a model's (agent.js deriveTitle): nothing to ask anyone.
+  const { deriveTitle } = await import('../server/agent.js');
+  from = asked.length;
+  check('a title: made from the message itself, with nothing asked', deriveTitle('Plan a trip to Huế for three days') === 'Plan a trip to Huế for three days' && asked.length === from);
+}
+
+/* ── the cache ────────────────────────────────────────────────────── */
+
+section('the answer is kept, and a role or plan change is heard on the next turn');
+{
+  setShared(['OPENROUTER_API_KEY']);
+  const person = await account('user');
+  check('an ordinary account: no', (await rule.sharedModelKeysFor(person.id)) === false);
+  // Made an administrator the way the owner's page does it (app.js PUT /admins/:id), which forgets the answer.
+  await store.setAdminPermissions(person.id, ['feedback']);
+  check('  the answer is kept until it is forgotten (one read a turn, not one a call)', (await rule.sharedModelKeysFor(person.id)) === false);
+  rule.forgetSharedModelRule(person.id);
+  let from = asked.length;
+  const promoted = await turn(person, { model: 'auto' });
+  check('made an administrator: the next turn runs on the shared key', /Hello from the stand-in/.test(promoted.text) && onShared(from).length > 0, JSON.stringify(promoted.last('need_key')));
+  await store.setUserRole(person.id, 'user');
+  rule.forgetSharedModelRule(person.id);
+  from = asked.length;
+  const demoted = await turn(person, { model: 'auto' });
+  check('no longer one: the next turn ends on the key card, nothing asked', demoted.last('need_key')?.reason === 'no_key' && onShared(from).length === 0);
+
+  // A plan that starts forgets billing's answer (sepay.js, promo.js, routes/billing.js: forgetBillable), and this one with it.
+  process.env.BILLING_MODE = 'live';
+  forgetBillable();
+  const buyer = await account('user');
+  check('a free account, billing live: no', (await rule.sharedModelKeysFor(buyer.id)) === false);
+  await withPlan(buyer, 'plus');
+  forgetBillable(buyer.id);
+  from = asked.length;
+  const bought = await turn(buyer, { model: 'auto' });
+  check('a plan bought: the next turn runs on the shared key', /Hello from the stand-in/.test(bought.text) && onShared(from).length > 0, JSON.stringify(bought.last('need_key')));
+  delete process.env.BILLING_MODE;
+  forgetBillable();
+  check('billing back in preview: the plan no longer counts for an ordinary account', (await rule.sharedModelKeysFor(buyer.id)) === false);
+  setShared();
+}
+
+/* ── the scan: every reader of a model key, by what it is ─────────── */
+
+section('every caller of getApiKeys/getApiKey, and every read of a model key\'s variable, is one of these, each said for what it is');
+{
+  const fs = await import('node:fs');
+  const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+  // Source without its comments, so a sentence about a key is not a read of one.
+  const code = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+  const walk = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? (d.name === 'node_modules' ? [] : walk(path.join(dir, d.name))) : /\.(m?js|cjs)$/.test(d.name) ? [path.join(dir, d.name)] : [])) : []);
+  const files = ['server', 'worker', 'api', 'scripts'].flatMap((dir) => walk(path.join(root, dir))).map((file) => ({ file: path.relative(root, file).replace(/\\/g, '/'), text: code(fs.readFileSync(file, 'utf8')) }));
+
+  // The model keys are the providers' (settings.js ENV_KEYS), as providerStatus names them; the tools' keys are another list.
+  const status = await settings.providerStatus(owner.id);
+  const MODEL_VARS = Object.values(status).map((one) => one.envVar).sort();
+  const { POOLED } = await import('../server/keyPool.js');
+  const TOOL_VARS = [...Object.values(POOLED).flatMap((service) => service.env), 'GEMINI_API_KEY', 'STACKEXCHANGE_KEY', 'THESPORTSDB_KEY'].sort();
+  check('the model keys are the seven providers\' and nothing else', MODEL_VARS.join() === ['ANTHROPIC_API_KEY', 'COARENA_API_KEY', 'GOOGLE_API_KEY', 'OPENAI_API_KEY', 'OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'RUNCRATE_API_KEY'].join(), MODEL_VARS.join());
+  check('no tool key is a model key, and no model key a tool key: the rule is never asked of a tool', !TOOL_VARS.some((name) => MODEL_VARS.includes(name)), TOOL_VARS.join());
+
+  // [how many, what kind, why]. 'model': a model runs on what it returns, so it obeys the rule (it does, by going through
+  // getApiKeys). 'tool': a tool's own key, which stays on the system's keys (owner, 2026-11-30). 'deployment': the
+  // deployment's own key, read for the deployment (its figures, its list of models, its refusals), never spent on an
+  // account's behalf. 'rule': settings.js, where the rule is asked. 'name': a variable's name, not its value. 'operator':
+  // a script somebody runs by hand on their own machine, not the server.
+  const CALLERS = {
+    'server/settings.js': [1, 'rule', 'getApiKey is the first of getApiKeys, which asks the rule (sharedKeyFor)'],
+    'server/providers/index.js': [2, 'model', 'the one door every model call goes through: a turn, a summary, research, sub-agents, the Bot page, memory, the action check, extraction'],
+    'server/agent.js': [1, 'model', 'Auto that cannot run: no key, or only resting ones (Task 5c review)'],
+    'server/autoPick.js': [1, 'model', 'whether Auto can run, for a turn and for everything that resolves the account\'s model'],
+    'server/models.js': [1, 'model', 'the catalogue check: one model call per built-in model'],
+    'server/vision.js': [1, 'model', 'reading a picture (look_at): the engines this account can reach'],
+    'server/rag.js': [2, 'model', 'embedding a project\'s sources: an OpenAI or Google model, on a model key'],
+    'server/tools/cloud.js': [1, 'model', 'making a picture: a Gemini image model, on a Google model key'],
+    'server/usageReport.js': [4, 'model', 'the Usage page: the account\'s own keys\' figures; a shared entry is skipped'],
+    'server/search.js': [1, 'tool', 'Gemini search grounding: the deployment\'s search key is read first, directly (below); this adds the account\'s own Google key where the deployment has none'],
+  };
+  const ENV_READS = {
+    'server/settings.js': [12, 'rule', 'ENV_KEYS (its names, and which providers a key may be kept for), sharedKeyFor and providerStatus: the only reads made on an account\'s behalf, each behind the rule'],
+    'server/search.js': [1, 'tool', 'Gemini search grounding on GEMINI_API_KEY or GOOGLE_API_KEY: search stays on the system\'s keys'],
+    'server/app.js': [1, 'deployment', 'the owner\'s "Check again now" of a refused deployment key'],
+    'server/freeTier.js': [3, 'deployment', 'the deployment key\'s refusals and what was counted on it'],
+    'server/models.js': [1, 'deployment', 'reading a provider\'s list of models for the library'],
+    'server/providerLive.js': [6, 'deployment', 'what each provider says of the deployment\'s own account'],
+    'server/usageReport.js': [2, 'deployment', 'the administrators\' Free allowances page: the deployment key\'s figures'],
+    'server/sharedKeys.js': [9, 'deployment', 'the boot warning to whoever runs the server: which keys are set'],
+    'server/providers/registry.js': [4, 'name', 'each OpenAI-compatible provider\'s variable, named'],
+    'scripts/orca-probe.mjs': [5, 'operator', 'a probe of OrcaRouter run by hand'],
+    'scripts/providers-check.mjs': [2, 'operator', 'a check of Runcrate and CoArena run by hand'],
+    'scripts/usage-probe.mjs': [6, 'operator', 'a probe of usage figures run by hand'],
+  };
+  const varPattern = new RegExp(`\\b(?:${MODEL_VARS.join('|')})\\b|\\.envKey\\b|\\bENV_KEYS\\b`, 'g');
+  const found = { callers: {}, reads: {} };
+  for (const { file, text } of files) {
+    const calls = (text.replace(/\bfunction getApiKeys?\(/g, '').match(/\bgetApiKeys?\(/g) || []).length;
+    const reads = (text.match(varPattern) || []).length;
+    if (calls) found.callers[file] = calls;
+    if (reads) found.reads[file] = reads;
+  }
+  const differ = (table, seen) => [...new Set([...Object.keys(table), ...Object.keys(seen)])].filter((file) => table[file]?.[0] !== seen[file]).map((file) => `${file}: ${seen[file] || 0} (listed ${table[file]?.[0] || 0})`);
+  check('every caller of getApiKeys and getApiKey is listed, as many times as it calls', differ(CALLERS, found.callers).length === 0, differ(CALLERS, found.callers).join('; ') || 'a new one: list it here, as a model path (it obeys) or a tool path (it stays), and say why');
+  check('every read of a model key\'s variable is listed, as many times as it reads', differ(ENV_READS, found.reads).length === 0, differ(ENV_READS, found.reads).join('; ') || 'a new one: list it here, and say whose behalf it is read on');
+  for (const [kind, title] of [['model', 'model paths (obey the rule, through getApiKeys)'], ['tool', 'tool paths (stay on the system\'s keys)'], ['deployment', 'the deployment\'s own key, for the deployment'], ['rule', 'the rule'], ['name', 'names'], ['operator', 'scripts run by hand']]) {
+    const rows = [...Object.entries(CALLERS).map(([file, row]) => ['calls', file, row]), ...Object.entries(ENV_READS).map(([file, row]) => ['reads', file, row])].filter(([, , row]) => row[1] === kind);
+    if (rows.length) console.log(`    ${title}:\n${rows.map(([what, file, row]) => `      ${file} (${what} ×${row[0]}): ${row[2]}`).join('\n')}`);
+  }
+
+  // The rule is asked where the keys are handed out, and for the boot payload; nowhere a tool's key is.
+  const askers = files.filter(({ file, text }) => file !== 'server/sharedModelKeys.js' && /sharedModelKeys\.js['"]/.test(text)).map(({ file }) => file).sort();
+  check('only settings.js and the boot payload ask the rule: no tool path does', askers.join() === ['server/app.js', 'server/settings.js'].join(), askers.join());
+  const settingsCode = files.find(({ file }) => file === 'server/settings.js').text;
+  check('settings.js reads a model key\'s variable for an account only behind the rule', /async function sharedKeyFor\(userId, provider\) \{[\s\S]{0,200}sharedModelKeysFor\(userId\)/.test(settingsCode) && /const mayShare = [^;]*sharedModelKeysFor\(userId\)/.test(settingsCode) && /const shared = mayShare && /.test(settingsCode) && (settingsCode.match(/process\.env\[/g) || []).length === 3);
+}
+
+console.log(`\n${passed} passed, ${failures} failed.`);
+const leaked = asked.filter(sharedKeyIn).filter((r) => !r.url.startsWith(openrouter.base));
+if (leaked.length) {
+  console.log(`\x1b[31m${leaked.length} request(s) carried a shared key somewhere other than the stand-in: ${leaked.map((r) => r.url).slice(0, 3).join(' | ')}\x1b[0m`);
+  failures += 1;
+}
+process.exit(failures ? 1 : 0);

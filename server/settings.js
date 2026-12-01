@@ -6,6 +6,7 @@ import { openAiCompatibleIds, providerEntry, mayBeChosenFor } from './providers/
 import { catalogueAt } from './providerLive.js';
 import { PLUGIN_IDS } from '../public/js/plugins.js';
 import { suggestionFor, runnable } from './recommend.js';
+import { sharedModelKeysFor } from './sharedModelKeys.js';
 
 const PREFS_KEY = 'prefs';
 const KEYS_KEY = 'providerKeys';
@@ -185,11 +186,9 @@ const LANGUAGES = new Set(['vi', 'en']);
 export const RETENTION_DAYS = [0, 30, 90, 180, 365];
 export const PROVIDER_PRIVACY = ['standard', 'strict'];
 
-/**
- * Deployment-wide keys. These act as a shared fallback: handy for a private
- * deployment, but in a multi-user setup every account should bring its own, or
- * one person's key pays for everyone.
- */
+// Deployment-wide model keys: a shared fallback for the accounts that may spend them (sharedModelKeys.js: guests,
+// administrators, paid plans); every other account brings its own. Model keys only: the tools' keys (search, page
+// reading, Firecrawl, the cloud computer) are not here, and an account's own model key is read through `getApiKeys`.
 const ENV_KEYS = {
   anthropic: 'ANTHROPIC_API_KEY',
   openai: 'OPENAI_API_KEY',
@@ -646,7 +645,8 @@ export const __testing = { isResting };
  * Every key this account can try for a provider, in the order to try them.
  *
  * Their own first — nobody should silently spend somebody else's budget — and
- * the deployment-wide key last, as the final fallback. The list starts at
+ * the deployment-wide key last, as the final fallback, for an account that may
+ * spend it (sharedModelKeys.js) and for no other. The list starts at
  * whichever key last worked, then wraps, so a dead first key costs one failed
  * request per process rather than one per turn.
  *
@@ -678,7 +678,7 @@ export async function getApiKeys(userId, provider, { includeResting = false, fre
   const from = own.findIndex((entry) => entry.index === start);
   const ordered = from > 0 ? [...own.slice(from), ...own.slice(0, from)] : own;
 
-  const environment = process.env[ENV_KEYS[provider]];
+  const environment = await sharedKeyFor(userId, provider);
   if (environment && (includeResting || !isResting(userId, provider, -1, { free, model, ownPot }))) {
     ordered.push({ key: environment, index: -1, shared: true });
   }
@@ -698,7 +698,15 @@ export async function getApiKey(userId, provider) {
 export async function usesSharedKey(userId, provider) {
   const own = keyList(await storedKeys(userId), provider).some((entry) => decryptSecret(entry.cipher, providerKeyContext(userId, provider)));
   if (own) return false;
-  return !!process.env[ENV_KEYS[provider]];
+  return !!(await sharedKeyFor(userId, provider));
+}
+
+// The deployment's key for a model provider, when there is one and this account may spend it (sharedModelKeys.js), else ''.
+// The one read of a model key's variable on an account's behalf: `getApiKeys`, `getApiKey`, `usesSharedKey` come through here.
+async function sharedKeyFor(userId, provider) {
+  const environment = Object.hasOwn(ENV_KEYS, provider) ? process.env[ENV_KEYS[provider]] : '';
+  if (!environment) return '';
+  return (await sharedModelKeysFor(userId)) ? environment : '';
 }
 
 /** The last four characters, which is how everybody tells one key from another. */
@@ -927,10 +935,14 @@ export async function removeApiKey(userId, provider, index) {
 export async function providerStatus(userId) {
   const stored = await storedKeys(userId);
   const out = {};
+  // Whether this account may ride the deployment's model keys at all (sharedModelKeys.js): asked once, and only when there is one.
+  const mayShare = Object.values(ENV_KEYS).some((name) => process.env[name]) && (await sharedModelKeysFor(userId));
 
   for (const [provider, envName] of Object.entries(ENV_KEYS)) {
     const list = keyList(stored, provider);
-    const shared = !!process.env[envName];
+    // The deployment's key counts only for an account that may spend it: for anyone else the provider is as unconfigured
+    // as it is to the guide, the suggestion, the fallback, the picker and Auto, which all read this.
+    const shared = mayShare && !!process.env[envName];
     out[provider] = {
       configured: list.length > 0 || shared,
       own: list.length > 0,

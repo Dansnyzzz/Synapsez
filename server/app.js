@@ -34,6 +34,7 @@ import { getPrefs, setPrefs, setApiKey, addApiKey, removeApiKey, providerStatus,
 import { MODEL_GONE, isModelGoneError, settleAccountModel } from './modelRetirement.js';
 import { stdioPlace } from './mcp/cloud.js';
 import { forgetMcp } from './mcp/registry.js';
+import { forgetSharedModelRule } from './sharedModelKeys.js';
 import { getStore, initStore, isServerless } from './store/index.js';
 import { RUN_LEASE_STALE_MS } from './store/pg.js';
 import { workerStatus, usesInProcessTools, handleIndexPayload } from './localTools.js';
@@ -3204,6 +3205,8 @@ export function createApp() {
       await store.setAdminPermissions(target.id, permissions);
       // An account's MCP connections are decided as they start. Its powers just changed.
       forgetMcp(target.id);
+      // An administrator may spend the shared model keys: from its next turn, not half a minute on.
+      forgetSharedModelRule(target.id);
       await audit(req, req.user.id, 'admin_changed', { target: target.id, permissions });
       res.json({ ok: true, permissions });
     }),
@@ -3244,6 +3247,8 @@ export function createApp() {
       if (isOwner(target)) return res.status(400).json({ error: 'The owner cannot be removed as an administrator.' });
       await store.setUserRole(target.id, 'user');
       forgetMcp(target.id);
+      // No longer an administrator, nor one who may spend the shared model keys: from its next turn.
+      forgetSharedModelRule(target.id);
       await audit(req, req.user.id, 'admin_removed', { target: target.id });
       res.json({ ok: true });
     }),

@@ -53,7 +53,8 @@ export const PICK_A_MODEL = 'No model could be chosen for you. Pick one yourself
  * The router entry when the account can reach OpenRouter right now, else null.
  *
  * `getApiKeys` already leaves out resting keys, so this is null only when every
- * OpenRouter key (and the deployment's shared one) is rate limited or absent.
+ * OpenRouter key (and the deployment's shared one, for an account that may spend
+ * it: sharedModelKeys.js) is rate limited or absent.
  */
 export async function pickAutoModel(userId) {
   const keys = await getApiKeys(userId, 'openrouter').catch(() => []);
