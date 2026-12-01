@@ -3571,7 +3571,7 @@ export function createApp() {
     // route, never a generic 500. translateErrors puts the sentence in the reader's language.
     if (isStorageError(err)) return res.status(err.status).json({ error: clientError(err) });
     // A setting this deployment was set up without: 503, naming it (api-conventions). The sentence is the server's own.
-    if (err?.missingSetting && Number(err.status) === 503) return res.status(503).json({ error: err.message, code: 'not_configured' });
+    if (err?.missingSetting && Number(err.status) === 503) return res.status(503).json({ error: clientError(err), code: 'not_configured' });
     // The request's own fault, which the body parser marks `expose` with a 4xx —
     // too large, not JSON — is said as that (CODE-078): "try again" cannot help.
     const status = Number(err?.status);
