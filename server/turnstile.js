@@ -9,6 +9,8 @@
 // The test seam (`__testing.standIn`) answers in place of Cloudflare, so no suite sends anything there. It is set only
 // by a suite; a deployment never sets it.
 
+import { publicUrlFor } from './util/net.js';
+
 // Cloudflare's server-side check for a token (developers.cloudflare.com/turnstile/get-started/server-side-validation).
 export const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 // How long the check may take before the visitor is refused.
@@ -86,25 +88,20 @@ function judged(data, { hostnames = null, action = null } = {}) {
 }
 
 /**
- * This deployment's own hosts, which a token must have been solved on: PUBLIC_URL's, and the request's own as the
- * deployment reads it (util/net.js `publicUrlFor`, without PUBLIC_URL), without a port.
+ * This deployment's own host, which a token must have been solved on, decided as everything else here decides it
+ * (util/net.js `publicUrlFor`): PUBLIC_URL's when set, otherwise the request's own, the proxy's first; without a port.
+ * Never both: with PUBLIC_URL set, no host a request names is taken as this site's. Empty when no host can be read.
  *
- * @param {any} req @param {Record<string, string | undefined>} [env]
+ * @param {any} req
+ * @returns {string[]}
  */
-export function ownHostnames(req, env = process.env) {
-  const hosts = new Set();
-  const add = (url) => {
-    try {
-      if (url) hosts.add(new URL(url).hostname.toLowerCase());
-    } catch {
-      // not an address: nothing to add
-    }
-  };
-  add(String(env.PUBLIC_URL || '').trim());
-  const forwarded = String(req?.headers?.['x-forwarded-host'] || '').split(',')[0].trim();
-  const host = forwarded || String(req?.headers?.host || '');
-  if (host) add(`http://${host}`);
-  return [...hosts];
+export function ownHostnames(req) {
+  const url = publicUrlFor(req);
+  try {
+    return url ? [new URL(url).hostname.toLowerCase()] : [];
+  } catch {
+    return [];
+  }
 }
 
 // For the suites: answer in Cloudflare's place (`fn(token, remoteip)` resolves to `{ success }`), or null to stop.

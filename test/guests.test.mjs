@@ -325,6 +325,29 @@ await part('Turnstile on the server: siteverify, secret + response + remoteip, 5
   check('POST /api/guest refuses a token solved on another site, or for another action: 400 turnstile_failed', copied.status === 400 && copied.json?.code === 'turnstile_failed' && misused.status === 400 && right.status === 201, `${copied.status} ${misused.status} ${right.status}`);
   standIn?.(async (token) => ({ success: token === GOOD }));
 
+  // Fix round 2, item 3: the host is decided as util/net.js `publicUrlFor` decides it: PUBLIC_URL when set, otherwise the
+  // request's own. Never both, so with PUBLIC_URL set no host a request names is taken as this site's.
+  const { publicUrlFor } = await import('../server/util/net.js');
+  const stated = process.env.PUBLIC_URL;
+  const viaProxy = { headers: { host: '127.0.0.1:3000', 'x-forwarded-host': 'preview-123.example.app' } };
+  const plain = { headers: { host: '127.0.0.1:3000' } };
+  try {
+    process.env.PUBLIC_URL = 'https://ephapse.example/';
+    const withStated = [turnstile.ownHostnames?.(viaProxy), turnstile.ownHostnames?.(plain)];
+    check('ownHostnames with PUBLIC_URL set: its host alone, as publicUrlFor says, whatever host the request names', JSON.stringify(withStated) === JSON.stringify([['ephapse.example'], ['ephapse.example']]) && new URL(publicUrlFor(viaProxy)).hostname === 'ephapse.example', JSON.stringify(withStated));
+    standIn?.(async () => ({ success: true, hostname: '127.0.0.1', action: 'guest' }));
+    const onRequestHost = await jar(freshIp()).call('POST', '/api/guest', { token: GOOD });
+    standIn?.(async () => ({ success: true, hostname: 'ephapse.example', action: 'guest' }));
+    const onStated = await jar(freshIp()).call('POST', '/api/guest', { token: GOOD });
+    check('  so POST /api/guest refuses a token solved on the request\'s host, and takes one solved on PUBLIC_URL\'s', onRequestHost.status === 400 && onRequestHost.json?.code === 'turnstile_failed' && onStated.status === 201, `${onRequestHost.status} ${onStated.status}`);
+    delete process.env.PUBLIC_URL;
+    const without = [turnstile.ownHostnames?.(viaProxy), turnstile.ownHostnames?.(plain)];
+    check('  without it: the request\'s own host, the proxy\'s first, with no port, as publicUrlFor says', JSON.stringify(without) === JSON.stringify([['preview-123.example.app'], ['127.0.0.1']]) && without.every((hosts, i) => hosts?.[0] === new URL(publicUrlFor([viaProxy, plain][i])).hostname), JSON.stringify(without));
+  } finally {
+    if (stated == null) delete process.env.PUBLIC_URL;
+    else process.env.PUBLIC_URL = stated;
+    standIn?.(async (token) => ({ success: token === GOOD }));
+  }
 
   // A store that fails after the check passed: a sentence and 503, no row, no session (review M7).
   const realCreate = store.createGuest;
