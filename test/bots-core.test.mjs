@@ -610,6 +610,8 @@ section("after other bots' lines, a save that outlives the group asks first");
   check("  and to the account's notes", needsApproval(notes, 'guarded', { groupOutside: true }).length === 1);
   check("  the group's own memory, read only there, is saved", needsApproval(group, 'guarded', { groupOutside: true }).length === 0);
   check('  and with no bot line in the turn, nothing changes', needsApproval(own, 'guarded', {}).length === 0);
+  // Auto-run, the default, keeps this hold (owner, 2026-12-01).
+  check("  auto asks for the bot's own memory and the notes too, and not for the group's", needsApproval(own, 'auto', { groupOutside: true }).length === 1 && needsApproval(notes, 'auto', { groupOutside: true }).length === 1 && needsApproval(group, 'auto', { groupOutside: true }).length === 0 && needsApproval(own, 'auto', {}).length === 0);
 }
 
 section('a round tells each turn who started it');

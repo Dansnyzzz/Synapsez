@@ -327,6 +327,7 @@ section('a bot that is not Chief cannot make bots, and keeps its own memory');
   const planting = [{ id: 'a', name: 'update_bot', input: {} }, { id: 'b', name: 'create_bot', input: {} }, { id: 'c', name: 'remember', input: {} }, { id: 'd', name: 'list_bots', input: {} }];
   check('after reading a page, writing a bot\'s instructions or memory asks first', needsApproval(planting, 'guarded', { readOutside: true }).map((c) => c.name).join() === 'update_bot,create_bot,remember');
   check('  and runs unasked when nothing was read from outside', needsApproval(planting, 'guarded', { readOutside: false }).length === 0);
+  check('  Auto-run, the default, asks the same way after reading outside, and runs unasked otherwise', needsApproval(planting, 'auto', { readOutside: true }).map((c) => c.name).join() === 'update_bot,create_bot,remember' && needsApproval(planting, 'auto', { readOutside: false }).length === 0);
 }
 
 let blog;
@@ -700,6 +701,8 @@ section('needs you, read marks, pins, pause, duplicate, export and import (spec 
   check('the team read carries unread, pinned and paused', 'unread' in member && 'pinned' in member && 'paused' in member && team.groups.every((g) => 'unread' in g && 'pinned' in g));
 
   // A step waiting for a yes in a bot's own chat, and a group question nobody answered.
+  // An outgoing email waits for a yes under Guarded; the default is Auto-run now, so this account chooses Guarded.
+  await setPrefs(aliceId, { toolPolicy: 'guarded' });
   const own = (await alice.call('GET', `/api/bots/${member.id}/chat?light=1`)).body;
   await store.appendMessage(aliceId, own.chatId, { id: crypto.randomUUID(), role: 'assistant', text: '', toolCalls: [{ id: 'gate-1', name: 'send_email', input: { to: 'x@y.z', subject: 's', body: 'b' } }] });
   const g = team.groups[0];

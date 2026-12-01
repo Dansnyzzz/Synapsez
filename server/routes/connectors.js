@@ -4,7 +4,7 @@ import { limit as rateLimit } from '../ratelimit.js';
 import { languageOf, translateMessage } from '../i18n/index.js';
 import { authUrl, finishAuth, googleConfigured, googleGrants, pickProducts, readState, dropGoogleProduct, pickerToken, GOOGLE_PRODUCTS } from '../google.js';
 import { getStore } from '../store/index.js';
-import { getPrefs } from '../settings.js';
+import { getPrefs, DEFAULT_PREFS } from '../settings.js';
 import { needsApproval } from '../agent.js';
 import { driveFileForAttachment } from '../tools/google.js';
 import { saveUpload, LIMITS } from '../attachments.js';
@@ -74,7 +74,7 @@ export function mountConnectorRoutes(api, { wrap }) {
         };
         const linked = new Map(rows.map((r) => [r.service, r]));
         const off = new Set(Array.isArray(prefs.connectorsOff) ? prefs.connectorsOff : []);
-        const policy = prefs.toolPolicy || 'guarded';
+        const policy = prefs.toolPolicy || DEFAULT_PREFS.toolPolicy;
         const asks = (name, input) => needsApproval([{ id: 'catalog', name, input }], policy).length > 0;
         const toolsFor = (need) =>
           TOOLS.filter((t) => t.needs === need).flatMap((t) => {

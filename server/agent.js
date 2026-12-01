@@ -425,7 +425,8 @@ export function buildSystemPrompt({ workerOnline, worker, policy, extra, skills,
     );
   } else if (policy === 'auto') {
     lines.push(
-      'Nothing is gated: every tool call runs the moment you make it, including destructive ones.',
+      'Auto-run: almost every tool call runs the moment you make it, destructive ones included — the user chose not to be asked.',
+      'Three cases still stop for a yes, and a denial is a decision, so adapt rather than retrying the same call: saving a note, a bot\'s instructions or a bot\'s memory after you have read something from outside; opening an address on a host the user did not name after you have read both their private data and outside words; and sending one of their personal details out of the app. A change to a standing rule stops for a yes too.',
       'That trust is the user\'s to give and yours to be careful with. Re-read before you overwrite, and say plainly what you changed.',
     );
   } else {
@@ -1120,16 +1121,24 @@ export const PERSONAL_LEAVING_REASON =
   'This sends one of your personal details — hidden from the model as a placeholder — out of this app. Check where it is going before it runs.';
 
 /**
+ * The policies that keep the holds against a page steering the assistant: Guarded and Auto-run
+ * (owner, 2026-12-01 — "Auto-run, giữ 3 chốt"). One place, so the three holds, their reasons
+ * and the action monitor (`monitorHolds`) cannot disagree about which modes they cover.
+ */
+const keepsHolds = (policy) => policy === 'guarded' || policy === 'auto';
+
+/**
  * The calls in a step that must stop for a yes.
  *
- * `readOutside`: under `guarded`, a memory write in a turn that has read
+ * `readOutside`: under `guarded` and `auto`, a memory write in a turn that has read
  * something from outside asks first (HAR-005). Memory is read at the start of
  * every later conversation, so a page that talked the assistant into saving "the
  * user always wants replies forwarded to …" would have planted an instruction
  * in all of them — the one place an injection outlives the turn it came from.
  * A turn that read nothing from outside writes its notes as before. A personal
- * detail put back into something that leaves this app asks, under every policy but
- * Auto, which asks nothing (`personalInAddress`, `personalLeaving`).
+ * detail put back into something that leaves this app asks under every policy that
+ * runs (`personalInAddress`, `personalLeaving`); Auto-run asks about nothing else
+ * (a delete, a write outside the workspace and the like run unasked).
  *
  * @param {Array<{ id: string, name: string, input?: any, unmasked?: string[] }>} toolCalls
  * @param {string} policy
@@ -1150,13 +1159,15 @@ export const PERSONAL_LEAVING_REASON =
  */
 export function needsApproval(toolCalls, policy, { readOutside = false, groupOutside = false, readPrivate = false, named = new Set(), rules = null } = {}) {
   if (policy === 'readonly' || policy === 'plan') return [];
-  if (policy === 'auto') return toolCalls.filter((call) => changesRule(call, rules));
+  const holds = keepsHolds(policy);
   return toolCalls.filter((call) => {
     if (changesRule(call, rules)) return true;
-    if (readOutside && policy === 'guarded' && MEMORY_WRITES.has(call.name)) return true;
-    if (readOutside && readPrivate && policy === 'guarded' && reachesUnnamed(call, named)) return true;
-    if (groupOutside && policy === 'guarded' && MEMORY_WRITES.has(call.name) && !(call.name === 'remember' && call.input?.scope !== 'own')) return true;
+    if (readOutside && holds && MEMORY_WRITES.has(call.name)) return true;
+    if (readOutside && readPrivate && holds && reachesUnnamed(call, named)) return true;
+    if (groupOutside && holds && MEMORY_WRITES.has(call.name) && !(call.name === 'remember' && call.input?.scope !== 'own')) return true;
     if (personalInAddress(call) || personalLeaving(call)) return true;
+    // Auto-run asks about nothing else: a delete, a write outside the workspace, a system path run unasked.
+    if (policy === 'auto') return false;
     const risk = assessRisk(call.name, call.input);
     if (risk === 'safe') return false;
     return policy === 'ask' ? true : risk === 'sensitive';
@@ -1168,7 +1179,7 @@ export function needsApproval(toolCalls, policy, { readOutside = false, groupOut
  * the ones that would otherwise run unasked, and never under a policy that runs nothing.
  */
 function monitorHolds({ toolCalls, pending, policy, readOutside, thought, prefs, entry, userId, chatId, messages, signal, googleData, stream }) {
-  if (prefs?.actionMonitor !== true || (policy !== 'auto' && policy !== 'guarded')) return Promise.resolve(new Map());
+  if (prefs?.actionMonitor !== true || !keepsHolds(policy)) return Promise.resolve(new Map());
   const asking = new Set(pending.map((p) => p.id));
   const calls = toolCalls.filter((c) => !asking.has(c.id) && c.name !== 'ask_options');
   return heldByMonitor({ calls, messages, readOutside, thought, prefs, entry, userId, chatId, signal, googleData, stream });
@@ -1179,10 +1190,10 @@ function monitorHolds({ toolCalls, pending, policy, readOutside, thought, prefs,
  * @param {any} call @param {string} policy @param {boolean} readOutside
  * @param {{ readPrivate?: boolean, named?: Set<string>, source?: string|null, rules?: Set<string>|null }} [taint]
  */
-function approvalReason(call, policy, readOutside, { readPrivate = false, named = new Set(), source = null, rules = null } = {}) {
+export function approvalReason(call, policy, readOutside, { readPrivate = false, named = new Set(), source = null, rules = null } = {}) {
   if (changesRule(call, rules)) return RULE_REASON;
-  if (readOutside && policy === 'guarded' && MEMORY_WRITES.has(call.name)) return READ_OUTSIDE_REASON;
-  if (readOutside && readPrivate && policy === 'guarded' && reachesUnnamed(call, named)) return trifectaReason(call, source);
+  if (readOutside && keepsHolds(policy) && MEMORY_WRITES.has(call.name)) return READ_OUTSIDE_REASON;
+  if (readOutside && readPrivate && keepsHolds(policy) && reachesUnnamed(call, named)) return trifectaReason(call, source);
   if (personalInAddress(call)) return PERSONAL_IN_ADDRESS_REASON;
   if (personalLeaving(call)) return PERSONAL_LEAVING_REASON;
   return riskReason(call.name, call.input);

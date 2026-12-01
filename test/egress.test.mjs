@@ -282,6 +282,7 @@ section('with masking on, the provider never sees the personal data, and the per
   check('a personal detail restored into a web address asks first', needsApproval([fetchCall], 'guarded').length === 1 && /web address/.test(PERSONAL_IN_ADDRESS_REASON));
   check('  so does one going to a search engine, which is somebody else too', needsApproval([searchCall], 'guarded').length === 1);
   check('  while one staying in this app follows the ordinary rule', needsApproval([mailCall], 'guarded').length === 0);
+  check('  Auto-run, the default, asks about the first two as well, and not about the third', needsApproval([fetchCall, searchCall], 'auto').length === 2 && needsApproval([mailCall], 'auto').length === 0);
 }
 
 section('with masking on, a PDF goes as its text — masked — not as the file (PRV-003)');

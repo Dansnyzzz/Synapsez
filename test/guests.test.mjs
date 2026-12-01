@@ -571,6 +571,11 @@ await part('blocked routes: settings, keys, files, uploads, connectors, MCP, bot
     const wrong = answers.filter(([, res]) => !(res.status === 403 && res.json?.code === 'guest_blocked' && /sign up free/i.test(res.json?.error || '')));
     check(`${family}: 403 guest_blocked, with a sentence that offers signing up`, wrong.length === 0, wrong.map(([route, res]) => `${route} → ${res.status} ${JSON.stringify(res.json)?.slice(0, 80)}`).join(' | '));
   }
+  // The mode of the chat is not a preference a guest has (Task 7b): it runs in the default, Auto-run, and cannot change it.
+  const modeTry = await chatter.j.call('PUT', '/api/prefs', { toolPolicy: 'ask' });
+  const modeMixed = await chatter.j.call('PUT', '/api/prefs', { language: 'vi', toolPolicy: 'readonly' });
+  const modeSeen = (await chatter.j.call('GET', '/api/bootstrap')).json?.prefs?.toolPolicy;
+  check('a guest cannot change the mode, alone or among its allowed preferences, and runs in Auto-run', [modeTry, modeMixed].every((r) => r.status === 403 && r.json?.code === 'guest_blocked') && modeSeen === 'auto', JSON.stringify({ a: modeTry.status, b: modeMixed.status, seen: modeSeen }));
   const viBlocked = await chatter.j.call('GET', '/api/projects', null, { lang: 'vi' });
   check('  the sentence in Vietnamese for a Vietnamese page', viBlocked.status === 403 && viBlocked.json?.error && /đăng ký/i.test(viBlocked.json.error), viBlocked.json?.error);
   const admin = await chatter.j.call('GET', '/api/admin/users');
