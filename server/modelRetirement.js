@@ -134,10 +134,14 @@ export async function settleAccountModel(userId, prefs) {
   try {
     const gone = await goneModel(prefs?.defaultModel);
     if (!gone) return prefs;
-    // Only where Auto can run: it needs an OpenRouter key. Without one the
-    // account is left as it is, and the turn says the model has gone and to pick
-    // another (`readableFailure`) — better than a notice saying it carries on on
-    // Auto, followed by "Auto needs an OpenRouter key" on every message.
+    // Only where Auto can run: it needs an OpenRouter key this account may spend
+    // (Task 5b: an ordinary account never rides the shared one). Without one the
+    // account is left as it is, and each turn gives way for itself (Task 5b fix
+    // round 2): it answers on a free model the administrators suggest, with the
+    // line that the model is no longer offered and a button to keep the one that
+    // answered, or ends on the key card (`gone`, agent.js and autoPick.js
+    // `resolveForUser`) — better than a notice saying it carries on on Auto,
+    // followed by "Auto needs an OpenRouter key" on every message.
     if (!(await pickAutoModel(userId))) return prefs;
     return { ...prefs, ...(await moveAccountToAuto(userId, gone.label)) };
   } catch {
