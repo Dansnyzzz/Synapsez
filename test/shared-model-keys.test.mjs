@@ -520,7 +520,7 @@ section('every caller of getApiKeys/getApiKey, and every read of a model key\'s 
     'server/settings.js': [12, 'rule', 'ENV_KEYS (its names, and which providers a key may be kept for), sharedKeyFor and providerStatus: the only reads made on an account\'s behalf, each behind the rule; deploymentHasSharedModelKey, a yes or no for the notice'],
     'server/search.js': [1, 'tool', 'Gemini search grounding on GEMINI_API_KEY or GOOGLE_API_KEY: search stays on the system\'s keys'],
     'server/app.js': [1, 'deployment', 'the owner\'s "Check again now" of a refused deployment key'],
-    'server/freeTier.js': [3, 'deployment', 'the deployment key\'s refusals and what was counted on it'],
+    'server/freeTier.js': [4, 'deployment', 'the deployment key\'s refusals and what was counted on it, and whether the shared OpenRouter key has bought credit, which all guests\' daily share follows (Task 7)'],
     'server/models.js': [1, 'deployment', 'reading a provider\'s list of models for the library'],
     'server/providerLive.js': [6, 'deployment', 'what each provider says of the deployment\'s own account'],
     'server/usageReport.js': [2, 'deployment', 'the administrators\' Free allowances page: the deployment key\'s figures'],

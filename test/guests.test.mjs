@@ -603,6 +603,38 @@ await part('limits: one message per guest, then sign up; 40 an address a day; a 
   check('the day\'s figures for the administrators: messages, and guests refused by Turnstile or a cap', day && day.messages >= 4 && day.refusedTurnstile >= 1 && day.refusedCap >= 1, JSON.stringify(day));
 });
 
+await part('the all-guests cap follows the shared OpenRouter key: 50 a day before it bought credit, 1,000 after, FREE_MODEL_DAILY over both', async () => {
+  delete process.env.FREE_MODEL_DAILY;
+  const figures = async () => [await freeTier.freeModelDaily?.(), await freeTier.allGuestsDaily?.()];
+  const before = asked.length;
+  check('with no status read yet: 50 a day, so 10 guest messages', JSON.stringify(await figures()) === '[50,10]', JSON.stringify(await figures()));
+  await freeTier.noteSharedOpenRouterPaid?.(SHARED_OPENROUTER, false);
+  check('  a key that never bought credit: the same', JSON.stringify(await figures()) === '[50,10]', JSON.stringify(await figures()));
+  await freeTier.noteSharedOpenRouterPaid?.(SHARED_OPENROUTER, true);
+  check('  a key that bought credit: 1,000 a day, so 200', JSON.stringify(await figures()) === '[1000,200]', JSON.stringify(await figures()));
+  await freeTier.noteSharedOpenRouterPaid?.('sk-or-v1-another-key-placeholder', true);
+  check('  what was read of another key says nothing of this one: unknown, so 50', JSON.stringify(await figures()) === '[50,10]', JSON.stringify(await figures()));
+  process.env.FREE_MODEL_DAILY = '300';
+  check('  and FREE_MODEL_DAILY, where set, over all of them', JSON.stringify(await figures()) === '[300,60]', JSON.stringify(await figures()));
+  delete process.env.FREE_MODEL_DAILY;
+  check('none of that asked OpenRouter anything', asked.length === before, String(asked.length - before));
+
+  // The status is what the administrators' Free allowances page already reads of the deployment's key, kept from there.
+  const { deploymentFigures } = await import('../server/usageReport.js');
+  const stub = async (url) =>
+    String(url).endsWith('/key')
+      ? new Response(JSON.stringify({ data: { label: 'shared', usage: 0, limit: null, is_free_tier: false, free_model_daily_requests: { used: 0, limit: 1000, remaining: 1000 } } }), { status: 200, headers: { 'content-type': 'application/json' } })
+      : new Response('{}', { status: 404 });
+  await deploymentFigures({ env: { OPENROUTER_API_KEY: SHARED_OPENROUTER }, fetchImpl: stub });
+  check('the Free allowances page reading the key keeps its status: credit bought, so 200', JSON.stringify(await figures()) === '[1000,200]', JSON.stringify(await figures()));
+  const guest = await newGuest();
+  const { chatId } = await newChat(guest.j, 'Hello.');
+  const from = asked.length;
+  await run(guest.j, chatId, { model: 'auto' });
+  check('  and a guest\'s message asks OpenRouter only for its answer, never for the key\'s status', asked.slice(from).every((r) => !/\/key$|\/credits$/.test(r.url)) && asked.slice(from).some((r) => /chat\/completions/.test(r.url)), asked.slice(from).map((r) => r.url).join(' '));
+  process.env.FREE_MODEL_DAILY = '100000';
+});
+
 // ── carry-over ────────────────────────────────────────────────────
 
 await part('carry-over: signing up or in from a guest session moves its conversations, and the guest row goes', async () => {

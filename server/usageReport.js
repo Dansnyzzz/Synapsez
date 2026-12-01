@@ -6,7 +6,7 @@ import { withMarkup } from './pricing.js';
 import { usageShare } from './billing/meter.js';
 import { storageOf } from './storageQuota.js';
 import { openAiCompatibleIds, orcaBalance, orcaStanding, orcaWallet, providerEntry, moment, keyAnswer } from './providers/registry.js';
-import { PROVIDER_TIERS, providerCounts, deploymentRefusals } from './freeTier.js';
+import { PROVIDER_TIERS, providerCounts, deploymentRefusals, noteSharedOpenRouterPaid } from './freeTier.js';
 import { periodOf } from './freeTierPeriod.js';
 import { ORCA_FREE_SETTING } from './models.js';
 import { pacificDay } from './providerOutcomes.js';
@@ -482,6 +482,8 @@ export async function deploymentFigures({ env = process.env, fetchImpl = fetch }
         // OpenRouter's balance, beside what its `/key` says: below nothing, even its free models stop (Task 2c, Step 8).
         id === 'openrouter' ? askOpenRouterCredits(key, fetchImpl) : null,
       ]);
+      // Whether the shared OpenRouter key has bought credit, kept for the guests' daily share (freeTier.js `freeModelDaily`).
+      if (id === 'openrouter' && ok && typeof figures.neverPaid === 'boolean') await noteSharedOpenRouterPaid(key, !figures.neverPaid);
       return { provider: id, label: providerEntry(id).label, ok, reason, ...(why ? { why } : {}), ...(status ? { status } : {}), figures: ok ? { ...figures, ...(credits ? { credits } : {}) } : null, refusal: refusals.get(id) || null };
     }),
   );

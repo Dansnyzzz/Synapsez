@@ -101,7 +101,7 @@ import { mountThemeRoutes } from './routes/themes.js';
 import { mountSceneAssets } from './sceneAssets.js';
 import { checkDomain } from './domainCheck.js';
 import { afterTurn, titleShown } from './themes.js';
-import { freeTierReport, tavilyHint, clearKeyRefused, spentMark, clearSpent, GUEST_LIMITS, takeGuestMessage, guestAddressSpent, noteGuestRefusal, guestDay } from './freeTier.js';
+import { freeTierReport, tavilyHint, clearKeyRefused, spentMark, clearSpent, GUEST_LIMITS, takeGuestMessage, guestAddressSpent, noteGuestRefusal, guestDay, noteSharedOpenRouterPaid } from './freeTier.js';
 import { POOLED, isPooled, envKeyOf, keysFor, checkKey, markKey, paidKeyOf, setPaidKey, bumpKeysVersion, refreshLive, freeAmountOf, readsPlan } from './keyPool.js';
 import { currentKeyId, encryptSecret, sha256 } from './crypto.js';
 import { serviceKeyContext } from './secretContexts.js';
@@ -3178,6 +3178,8 @@ export function createApp() {
         return res.status(429).json({ error: 'You have tried a lot of keys in the last hour. Try again a little later.' });
       }
       const checked = await inspectKey(provider, key);
+      // OpenRouter says whether the key has bought credit: kept for the guests' daily share (freeTier.js `freeModelDaily`).
+      if (provider === 'openrouter' && checked.ok && typeof checked.paid === 'boolean') await noteSharedOpenRouterPaid(key, checked.paid);
       const refused = await clearKeyRefused(provider);
       // Held back as spent: until the date its provider gave, which asking again cannot change and is said; a date this
       // app fell back on is let go, and the next free turn asks.

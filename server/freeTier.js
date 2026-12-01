@@ -716,12 +716,40 @@ export const GUEST_LIMITS = Object.freeze({ perGuest: 1, perIpDay: 40, allGuests
 // How long a guest's own count is kept: past the 7 days a guest is kept after its last message, so it outlives the guest.
 const GUEST_COUNT_MS = 15 * 24 * 3_600_000;
 
-// The deployment's free capacity for model requests in a day, which the all-guests limit is a share of: FREE_MODEL_DAILY
-// where the owner says it (each provider's free allowance on the deployment's model keys, added up); 50 where not,
-// OpenRouter's own for an account that has never bought credit (its docs; 1,000 once it has), the provider Auto runs on.
-// Low on purpose: a figure too high would let guests take more than their share; one too low only turns them away sooner.
-export const freeModelDaily = (env = process.env) => numIn(env, 'FREE_MODEL_DAILY', 50);
-export const allGuestsDaily = (env = process.env) => Math.max(0, Math.floor(GUEST_LIMITS.allGuestsShare * freeModelDaily(env) + 1e-9));
+// Whether the deployment's shared OpenRouter key has ever bought credit, as last read for the administrators
+// (usageReport.js `deploymentFigures`, the Free allowances page; app.js "Check again now"): kept in the database against a
+// hash of the key, never the key, so no instance asks OpenRouter anything for a guest's message. null where it was never
+// read, or was read of another key than the one set now.
+const OPENROUTER_STATUS = 'shared_openrouter_status';
+/** @param {string} key  the deployment's OpenRouter key, as read @param {boolean} paid  whether it has bought credit */
+export async function noteSharedOpenRouterPaid(key, paid) {
+  if (!key || typeof paid !== 'boolean') return;
+  await getStore()
+    .setSetting(OPENROUTER_STATUS, { hash: keyHash(key), paid, at: new Date().toISOString() })
+    .catch((err) => {
+      if (!noDatabase(err)) log.warn('free tier: the shared key\'s status was not kept', { error: String(err?.message || err).slice(0, 160) });
+    });
+}
+/** @returns {Promise<boolean | null>} */
+export async function sharedOpenRouterPaid(env = process.env) {
+  const key = env[providerEntry('openrouter').envKey];
+  if (!key) return null;
+  const held = await getStore().getSetting(OPENROUTER_STATUS).catch(() => null);
+  return held?.hash === keyHash(key) && typeof held.paid === 'boolean' ? held.paid : null;
+}
+
+// The deployment's free capacity for model requests in a day, which the all-guests limit is a share of (owner,
+// 2026-12-01: "IP + tổng khách"): FREE_MODEL_DAILY where the owner says it; else what the shared OpenRouter key's own
+// account allows its free models, the provider Auto runs on (its docs: 50 a day before any credit is bought, 1,000 once
+// it has), by the status kept above; 50 where that is not known. Low when unsure: a figure too high would let guests take
+// more than their share, one too low only turns them away sooner. In requests, against a count of guests' messages: a
+// guest's turn with steps is several requests, so the share is a ceiling on messages, not an exact fifth of requests.
+export async function freeModelDaily(env = process.env) {
+  const set = numIn(env, 'FREE_MODEL_DAILY', null);
+  if (set !== null) return set;
+  return (await sharedOpenRouterPaid(env)) === true ? 1_000 : 50;
+}
+export const allGuestsDaily = async (env = process.env) => Math.max(0, Math.floor(GUEST_LIMITS.allGuestsShare * (await freeModelDaily(env)) + 1e-9));
 
 // The buckets: one guest's, for as long as it is kept, and the day's: one address's (a keyed hash, never the address:
 // ratelimit.js `addressHash`), every guest's, and the refusals the administrators are shown, each ending with its day.
@@ -746,7 +774,7 @@ const CAP_NAMES = { user: 'guest', ip: 'ip', all: 'all' };
 /** @param {{ userId: string, address: string, now?: Date }} who @returns {Promise<{ ok: true, giveBack: () => Promise<void> } | { ok: false, cap: string }>} */
 export async function takeGuestMessage({ userId, address, now = new Date() }) {
   const buckets = guestBuckets(userId, address, now);
-  const limits = { user: GUEST_LIMITS.perGuest, ip: GUEST_LIMITS.perIpDay, all: allGuestsDaily() };
+  const limits = { user: GUEST_LIMITS.perGuest, ip: GUEST_LIMITS.perIpDay, all: await allGuestsDaily() };
   const store = getStore();
   /** @type {[string, Date][]} */
   const taken = [];
@@ -788,7 +816,7 @@ export async function guestRoom({ userId, address = null, now = new Date() }) {
   const left = Math.max(0, GUEST_LIMITS.perGuest - used);
   if (used >= GUEST_LIMITS.perGuest) return { ok: false, cap: 'guest', used, left };
   if (address && (counts.get(buckets.ip) || 0) >= GUEST_LIMITS.perIpDay) return { ok: false, cap: 'ip', used, left };
-  if ((counts.get(buckets.all) || 0) >= allGuestsDaily()) return { ok: false, cap: 'all', used, left };
+  if ((counts.get(buckets.all) || 0) >= (await allGuestsDaily())) return { ok: false, cap: 'all', used, left };
   return { ok: true, used, left };
 }
 
@@ -815,7 +843,7 @@ export async function guestDay(now = new Date()) {
     messages: counts.get(names[0]) || 0,
     refusedTurnstile: counts.get(names[1]) || 0,
     refusedCap: counts.get(names[2]) || 0,
-    limit: allGuestsDaily(),
-    capacity: freeModelDaily(),
+    limit: await allGuestsDaily(),
+    capacity: await freeModelDaily(),
   };
 }
