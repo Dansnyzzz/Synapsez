@@ -183,6 +183,16 @@ section('an ordinary account with only the shared keys: no shared entry anywhere
     check(`  and asks no provider anything on the shared key`, onShared(from).length === 0 && !ran.text, JSON.stringify(onShared(from).map((r) => r.url)));
   }
 
+  // The Usage page and the line above the composer (usageReport, `part: 'limits'` for the latter): no shared allowance, no
+  // count of the deployment's keys, for an account that does not ride them; an administrator's shows both.
+  const { usageReport } = await import('../server/usageReport.js');
+  const { knownLimits } = await import('../public/js/usage-math.js');
+  await store.updateUser(ordinary.id, { monthlyTokenLimit: 1_000 });
+  const plainUsage = await usageReport(await store.getUserById(ordinary.id), { part: 'limits' });
+  check('the Usage page and the near-limit line: no shared key, no shared allowance, no deployment count', Object.values(plainUsage.sharedKey).every((on) => on === false) && Object.keys(plainUsage.deployment).length === 0 && !knownLimits(plainUsage, 'all').some((row) => row.kind === 'shared' || row.kind === 'deploy'), JSON.stringify({ sharedKey: plainUsage.sharedKey, deployment: Object.keys(plainUsage.deployment) }));
+  const riderUsage = await usageReport(await store.updateUser((await account('admin')).id, { monthlyTokenLimit: 1_000 }), { part: 'limits' });
+  check('  where an administrator riding them is shown the month\'s shared allowance and the deployment\'s counts', riderUsage.sharedKey.openrouter === true && 'runcrate' in riderUsage.deployment && knownLimits(riderUsage, 'all').some((row) => row.kind === 'shared'), JSON.stringify({ sharedKey: riderUsage.sharedKey, deployment: Object.keys(riderUsage.deployment) }));
+
   // The provider's own door, called straight: refused for want of a key, with nothing sent.
   const from = asked.length;
   let error = null;
@@ -405,8 +415,10 @@ section('every caller of getApiKeys/getApiKey, and every read of a model key\'s 
     if (reads) found.reads[file] = reads;
   }
   const differ = (table, seen) => [...new Set([...Object.keys(table), ...Object.keys(seen)])].filter((file) => table[file]?.[0] !== seen[file]).map((file) => `${file}: ${seen[file] || 0} (listed ${table[file]?.[0] || 0})`);
-  check('every caller of getApiKeys and getApiKey is listed, as many times as it calls', differ(CALLERS, found.callers).length === 0, differ(CALLERS, found.callers).join('; ') || 'a new one: list it here, as a model path (it obeys) or a tool path (it stays), and say why');
-  check('every read of a model key\'s variable is listed, as many times as it reads', differ(ENV_READS, found.reads).length === 0, differ(ENV_READS, found.reads).join('; ') || 'a new one: list it here, and say whose behalf it is read on');
+  const callersOff = differ(CALLERS, found.callers);
+  const readsOff = differ(ENV_READS, found.reads);
+  check('every caller of getApiKeys and getApiKey is listed, as many times as it calls', callersOff.length === 0, callersOff.length ? `${callersOff.join('; ')}: list each in CALLERS, as a model path (it obeys) or a tool path (it stays), and say why` : '');
+  check('every read of a model key\'s variable is listed, as many times as it reads', readsOff.length === 0, readsOff.length ? `${readsOff.join('; ')}: list each in ENV_READS, and say whose behalf it is read on` : '');
   for (const [kind, title] of [['model', 'model paths (obey the rule, through getApiKeys)'], ['tool', 'tool paths (stay on the system\'s keys)'], ['deployment', 'the deployment\'s own key, for the deployment'], ['rule', 'the rule'], ['name', 'names'], ['operator', 'scripts run by hand']]) {
     const rows = [...Object.entries(CALLERS).map(([file, row]) => ['calls', file, row]), ...Object.entries(ENV_READS).map(([file, row]) => ['reads', file, row])].filter(([, , row]) => row[1] === kind);
     if (rows.length) console.log(`    ${title}:\n${rows.map(([what, file, row]) => `      ${file} (${what} ×${row[0]}): ${row[2]}`).join('\n')}`);
