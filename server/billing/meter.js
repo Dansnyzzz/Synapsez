@@ -94,9 +94,9 @@ async function tellFromHere(userId, changes, now) {
 
 /**
  * The paid plan a billable account holds, for the storage room (storageQuota.js); null for everybody else.
- * Never throws: a room that cannot be worked out is the account's usual one.
+ * Never throws, unless asked to (`throws`): a room that cannot be worked out is the account's usual one.
  */
-export async function billedPlanOf(user, { now = new Date() } = {}) {
+export async function billedPlanOf(user, { now = new Date(), throws = false } = {}) {
   try {
     if (!user?.id || billingMode() === 'off') return null;
     if (billingMode() === 'preview' && user.role !== 'admin') return null;
@@ -104,6 +104,8 @@ export async function billedPlanOf(user, { now = new Date() } = {}) {
     const { plan } = await planInForce(user.id, { now });
     return plan === 'free' ? null : PLANS[plan];
   } catch (err) {
+    // `throws`: a caller that must tell "no plan" from "could not be read" (sharedModelKeys.js, which keeps its answer) hears it.
+    if (throws) throw err;
     log.warn('billing: storage plan could not be read', { error: String(err?.message || err).slice(0, 160) });
     return null;
   }

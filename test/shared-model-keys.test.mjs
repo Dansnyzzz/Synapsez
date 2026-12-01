@@ -148,6 +148,27 @@ section('one rule: guests, administrators and paid plans may spend the shared mo
   }
   check('  and that refusal is not kept: asked again, the owner may', (await rule.sharedModelKeysFor(owner.id)) === true);
   rule.forgetSharedModelRule();
+
+  // Billing that fails for a moment is refused for that call only, not kept for 30 s (fix round 1, review Minor 3).
+  process.env.BILLING_MODE = 'live';
+  forgetBillable();
+  const buyer = await account('user');
+  await withPlan(buyer, 'pro');
+  const realSubscription = store.getSubscription;
+  store.getSubscription = async () => {
+    throw new Error('billing is away for a moment');
+  };
+  let during;
+  try {
+    during = await rule.sharedModelKeysFor(buyer.id);
+  } finally {
+    store.getSubscription = realSubscription;
+  }
+  check('a paid plan whose billing cannot be read just now: no, for that call (fail closed)', during === false);
+  check('  and not kept: asked again within the 30 s, billing back, yes', (await rule.sharedModelKeysFor(buyer.id)) === true);
+  delete process.env.BILLING_MODE;
+  forgetBillable();
+  rule.forgetSharedModelRule();
 }
 
 /* ── every path ───────────────────────────────────────────────────── */
