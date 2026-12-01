@@ -44,7 +44,7 @@ import { getStore, initStore, isServerless } from './store/index.js';
 import { RUN_LEASE_STALE_MS } from './store/pg.js';
 import { workerStatus, usesInProcessTools, handleIndexPayload } from './localTools.js';
 import { publish, subscribe, poll, forget as forgetScreen } from './screenHub.js';
-import { keyProviderMeta, CATALOG } from './providers/catalog.js';
+import { keyProviderMeta, CATALOG, googleFreeTier } from './providers/catalog.js';
 import { intakeKey } from './keyIntake.js';
 import { getRecommended, setRecommended, setProviderPick, PICK_PROVIDERS, NO_CREDIT_SIGNAL, followable, suggestable, suggestionFor, recommendedWithLabels } from './recommend.js';
 import { suggestionNotice, markSuggestionSeen, recommendedVersion } from './suggestionNotice.js';
@@ -3045,12 +3045,13 @@ export function createApp() {
       // Which router it is through: the same model is often listed by both.
       const option = (m) => ({ id: m.id, label: m.label || m.model, family: m.family || null, provider: m.provider });
       // Each provider's own models for its pick (owner, 2026-11-30): free ones for the free pick, paid
-      // ones for the paid one. Google's are built in: its free tier is every Gemini model but the Pro ones.
+      // ones for the paid one. Google's are built in: its free tier is every Gemini model but the Pro ones, by the one rule
+      // the pick itself and a guest's models are held to (key-guides.js `googleFreeTier`), so the list cannot differ from them.
       // A provider whose keys never say whether they have credit (Google) is offered no paid pick: null.
       const byProvider = Object.fromEntries(
         PICK_PROVIDERS.map((provider) => {
           if (provider === 'google') {
-            const gemini = CATALOG.filter((m) => m.provider === 'google' && !/(^|-)pro(-|$)/.test(m.model)).map((m) => ({ id: m.id, label: m.label, family: null, provider: 'google' }));
+            const gemini = CATALOG.filter((m) => m.provider === 'google' && googleFreeTier(m)).map((m) => ({ id: m.id, label: m.label, family: null, provider: 'google' }));
             return [provider, { free: gemini, paid: null }];
           }
           const own = (rows) => suggestable(rows.filter((m) => m.provider === provider)).map(option);

@@ -434,6 +434,17 @@ await part('chat: a guest talks to a free model on the shared key; a paid model 
   const fs = await import('node:fs');
   const recommendSource = fs.readFileSync(new URL('../server/recommend.js', import.meta.url), 'utf8');
   check('  the administrators\' Google pick reads it, and gives the same answers it gave', /free: googleFreeTier\(builtIn\)/.test(recommendSource) && catalog.CATALOG.filter((m) => m.provider === 'google').every((m) => keyGuides.googleFreeTier?.(m) === !/(^|-)pro(-|$)/.test(m.model)));
+  // Fix round 2, item 4: the list the administrators pick Google's free model from (GET /api/admin/recommended) is built by
+  // the same predicate, so it and what the pick and a guest accept cannot differ: no copy of the rule is left in the server.
+  const copies = fs.readdirSync(new URL('../server/', import.meta.url), { recursive: true }).filter((file) => /\.js$/.test(String(file)) && /\(\^\|-\)pro\(-\|\$\)/.test(fs.readFileSync(new URL(`../server/${String(file).replace(/\\/g, '/')}`, import.meta.url), 'utf8')));
+  const appSource = fs.readFileSync(new URL('../server/app.js', import.meta.url), 'utf8');
+  check('no copy of the not-Pro rule is left in the server: the administrators\' Google list is built with googleFreeTier', copies.length === 0 && /provider === 'google' && googleFreeTier\(m\)/.test(appSource), copies.join(', '));
+  const listed = await owner.j.call('GET', '/api/admin/recommended');
+  const offered = (listed.json?.options?.byProvider?.google?.free || []).map((m) => m.id).sort();
+  const builtIns = catalog.CATALOG.filter((m) => m.provider === 'google');
+  const pickable = builtIns.filter((m) => keyGuides.googleFreeTier(m)).map((m) => m.id).sort();
+  const guestRuns = builtIns.filter((m) => guests.guestMayRun?.(m)).map((m) => m.id).sort();
+  check('  the list offered is the one the pick and a guest accept, with Pro left out', listed.status === 200 && offered.length > 0 && JSON.stringify(offered) === JSON.stringify(pickable) && JSON.stringify(offered) === JSON.stringify(guestRuns) && builtIns.some((m) => !offered.includes(m.id)), `${listed.status} ${offered.join(' ')} | ${guestRuns.join(' ')}`);
 
   // CoArena keeps and may license what it is sent: a guest never reaches it, even a free model named in a crafted request.
   await store.upsertModels([{ id: 'coarena/lab/guest-free', provider: 'coarena', model: 'lab/guest-free', family: 'lab', label: 'Guest Free', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
