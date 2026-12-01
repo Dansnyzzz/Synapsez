@@ -534,13 +534,7 @@ export async function refreshLibrary() {
   const sources = readableSources();
   // Beside the lists: what each provider's key says of its limits and the models it has off (providerLive.js).
   const live = readProviderLive();
-  // And whether the shared OpenRouter key bought credit, which all guests' daily share follows, read the way the Free allowances
-  // page reads it (usageReport.js `keepSharedOpenRouterStatus`). Loaded here, once a day: that module reads this one's settings.
-  const openRouterStatus = import('./usageReport.js')
-    .then(({ keepSharedOpenRouterStatus }) => keepSharedOpenRouterStatus())
-    .catch((err) => log.warn('the shared OpenRouter key\'s status was not read', { error: String(err?.message || err).slice(0, 160) }));
   const lists = await Promise.allSettled(sources.map(({ provider, url, headers }) => fetchCatalogue(url, provider, headers)));
-  await openRouterStatus;
   const listOf = (name) => {
     const at = sources.findIndex((source) => source.provider === name);
     return lists[at]?.status === 'fulfilled' ? lists[at].value : null;

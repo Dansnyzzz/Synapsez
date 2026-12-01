@@ -756,21 +756,24 @@ await part('the all-guests cap follows the shared OpenRouter key: 50 a day befor
   process.env.FREE_MODEL_DAILY = '100000';
 });
 
-// Fix round 2, item 2: the status is read by the once-a-day catalogue refresh too, with the reader the Free allowances page
-// uses, so the cap follows the key with no administrator opening that page.
-await part('the daily catalogue refresh reads the shared OpenRouter key\'s status by itself, and the all-guests cap follows it', async () => {
+// Fix round 2, item 2, and fix round 3: the status is read by itself, once a day, with the reader the Free allowances page
+// uses (usageReport.js keepSharedOpenRouterStatus): by the daily cron, by a refresh asked for by hand, and by a local run's
+// own scheduler. Never while a person waits: refreshIfStale, which GET /models awaits, does not ask it.
+await part('the shared OpenRouter key\'s status is read by itself once a day, never while a person waits, and the all-guests cap follows it', async () => {
   delete process.env.FREE_MODEL_DAILY;
-  const { refreshLibrary } = await import('../server/models.js');
+  const usage = await import('../server/usageReport.js');
+  const { refreshLibrary, refreshIfStale } = await import('../server/models.js');
+  const scheduler = await import('../server/scheduler.js');
   const figures = async () => JSON.stringify([await freeTier.freeModelDaily?.(), await freeTier.allGuestsDaily?.()]);
   const KEY_AT = 'https://openrouter.ai/api/v1/key';
   const suiteFetch = globalThis.fetch;
-  // One refresh, with OpenRouter's `/key` answering `said` (its `data`, a status code, or 'throw'); the rest of the suite's
-  // stand-ins answer the rest. A new function each time, so no answer kept from the one before is reused.
-  const refreshWith = async (said) => {
+  // A stand-in for OpenRouter's /key answering `said` (its `data`, a status code, or 'throw'), the other providers' lists
+  // answering empty, and the suite's own stand-ins the rest; with what was asked of /key. A new function each time, so no
+  // answer kept from the one before is reused.
+  const keyStandIn = (said) => {
     const reads = [];
-    globalThis.fetch = async (input, init = {}) => {
+    const fetchImpl = async (input, init = {}) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      // The other providers' lists answer empty, so a refresh here is quiet: only OpenRouter's key is in question.
       if (/^https:\/\/(api\.orcarouter\.ai|api\.runcrate\.ai|coarena\.ai)\//.test(url)) return new Response(JSON.stringify({ object: 'list', data: /\/models(\?|$)/.test(url) ? [] : null }), { status: 200, headers: { 'content-type': 'application/json' } });
       if (url !== KEY_AT) return suiteFetch(input, init);
       reads.push(new Headers(init.headers || undefined).get('authorization'));
@@ -778,45 +781,94 @@ await part('the daily catalogue refresh reads the shared OpenRouter key\'s statu
       if (typeof said === 'number') return new Response(JSON.stringify({ error: { message: 'Down for a moment.' } }), { status: said, headers: { 'content-type': 'application/json' } });
       return new Response(JSON.stringify({ data: said }), { status: 200, headers: { 'content-type': 'application/json' } });
     };
+    return { fetchImpl, reads };
+  };
+  // What `act` asks of /key while the stand-in answers `said`, on the global fetch every route reads through.
+  const during = async (said, act) => {
+    const { fetchImpl, reads } = keyStandIn(said);
+    globalThis.fetch = fetchImpl;
     try {
-      await refreshLibrary();
+      await act(fetchImpl);
     } finally {
       globalThis.fetch = suiteFetch;
     }
     return reads;
   };
+  // The reader itself, at its seam.
+  const read = (said) => during(said, (fetchImpl) => usage.keepSharedOpenRouterStatus?.({ fetchImpl }));
   const bought = { label: 'shared', usage: 0.4, limit: null, is_free_tier: false, free_model_daily_requests: { used: 0, limit: 1000, remaining: 1000 } };
   const neverBought = { ...bought, usage: 0, is_free_tier: true, free_model_daily_requests: { used: 0, limit: 50, remaining: 50 } };
   const forget = () => store.setSetting('shared_openrouter_status', {});
 
   await forget();
-  const reads = await refreshWith(bought);
-  check('one refresh with "bought credit" at its /key: 1,000 a day, so the cap is 200, with no administrator action', (await figures()) === '[1000,200]', await figures());
+  const reads = await read(bought);
+  check('one read with "bought credit" at its /key: 1,000 a day, so the cap is 200, with no administrator action', (await figures()) === '[1000,200]', await figures());
   check('  asked once, on the shared key', reads.length === 1 && reads[0] === `Bearer ${SHARED_OPENROUTER}`, String(reads.length));
-  await refreshWith(neverBought);
+  await read(neverBought);
   check('one with "never bought": 50 a day, so 10', (await figures()) === '[50,10]', await figures());
 
-  await refreshWith(bought);
-  await refreshWith(503);
-  check('a refresh whose /key read fails leaves the last known status: still 200', (await figures()) === '[1000,200]', await figures());
-  await refreshWith('throw');
+  await read(bought);
+  await read(503);
+  check('a read that fails leaves the last known status: still 200', (await figures()) === '[1000,200]', await figures());
+  await read('throw');
   check('  and one that does not answer at all, the same', (await figures()) === '[1000,200]', await figures());
   await forget();
-  await refreshWith(503);
+  await read(503);
   check('  with no status known, a failed read is 50 a day, so 10', (await figures()) === '[50,10]', await figures());
 
-  await refreshWith(bought);
+  await read(bought);
   const ROTATED = 'sk-or-v1-guests-rotated-placeholder';
   process.env.OPENROUTER_API_KEY = ROTATED;
   try {
     check('a key rotation: what was read of the old key says nothing of the new one, 50 until it is read', (await figures()) === '[50,10]', await figures());
-    const rotated = await refreshWith(bought);
-    check('  the next refresh reads the new key\'s status, on the new key: 200', (await figures()) === '[1000,200]' && rotated.length === 1 && rotated[0] === `Bearer ${ROTATED}`, `${await figures()} ${rotated.length}`);
+    const rotated = await read(bought);
+    check('  the next read is of the new key\'s status, on the new key: 200', (await figures()) === '[1000,200]' && rotated.length === 1 && rotated[0] === `Bearer ${ROTATED}`, `${await figures()} ${rotated.length}`);
   } finally {
     process.env.OPENROUTER_API_KEY = SHARED_OPENROUTER;
-    await forget();
-    process.env.FREE_MODEL_DAILY = '100000';
   }
+
+  // Where it is read (fix round 3). Never while a person waits: a page load that finds the library stale refreshes it, and
+  // that refresh asks /key nothing.
+  const onPageLoad = await during(bought, () => refreshIfStale({ now: new Date(Date.now() + 3 * 86400_000) }));
+  const onRefresh = await during(bought, () => refreshLibrary());
+  check('a person\'s page load never waits on it: refreshing a stale library (GET /models) asks /key nothing, nor does the refresh itself', onPageLoad.length === 0 && onRefresh.length === 0, `${onPageLoad.length} ${onRefresh.length}`);
+
+  const cronSecret = process.env.CRON_SECRET;
+  const billing = process.env.BILLING_MODE;
+  process.env.CRON_SECRET = 'guests-cron-placeholder';
+  // The day's exchange rate is the cron's other read; billing off leaves it out of this.
+  process.env.BILLING_MODE = 'off';
+  try {
+    await forget();
+    let cron;
+    const byCron = await during(bought, async () => {
+      cron = await jar(freshIp()).call('GET', '/api/cron/refresh-models', undefined, { headers: { authorization: 'Bearer guests-cron-placeholder' } });
+    });
+    check('the daily cron reads it, once, on the shared key: 200 with no administrator action', cron?.status === 200 && byCron.length === 1 && byCron[0] === `Bearer ${SHARED_OPENROUTER}` && (await figures()) === '[1000,200]', `${cron?.status} ${byCron.length} ${await figures()}`);
+  } finally {
+    if (cronSecret == null) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = cronSecret;
+    if (billing == null) delete process.env.BILLING_MODE;
+    else process.env.BILLING_MODE = billing;
+  }
+
+  await forget();
+  let byHand;
+  const handReads = await during(bought, async () => {
+    byHand = await owner.j.call('POST', '/api/models/refresh');
+  });
+  check('  and so does a refresh of the library asked for by hand (POST /api/models/refresh)', byHand?.status === 200 && handReads.length === 1 && (await figures()) === '[1000,200]', `${byHand?.status} ${handReads.length} ${await figures()}`);
+
+  // A local run has no cron: its own scheduler reads it, at its first minute and then once a day.
+  await forget();
+  scheduler.__sharedStatus?.reset();
+  const now = Date.now();
+  const first = await during(bought, () => scheduler.__sharedStatus?.tick(now));
+  const sameDay = await during(bought, () => scheduler.__sharedStatus?.tick(now + 3600_000));
+  const nextDay = await during(neverBought, () => scheduler.__sharedStatus?.tick(now + 25 * 3600_000));
+  check('a local run\'s scheduler reads it by itself: at its first minute, not again that day, then the next day', first.length === 1 && sameDay.length === 0 && nextDay.length === 1 && (await figures()) === '[50,10]', `${first.length} ${sameDay.length} ${nextDay.length} ${await figures()}`);
+  await forget();
+  process.env.FREE_MODEL_DAILY = '100000';
 });
 
 // ── carry-over ────────────────────────────────────────────────────

@@ -1017,6 +1017,21 @@ async function applyRetention(store, now = Date.now()) {
 }
 export const __retention = { applyRetention, reset: () => { retentionAt = 0; } };
 
+// The shared OpenRouter key's status, which all guests' daily share follows (usageReport.js `keepSharedOpenRouterStatus`), read by a
+// local run's own minute tick: at its first minute, then once a day. A deployment has no tick; its daily cron reads it (app.js).
+// Per process, like the retention sweep's hour: a second local process reads it a second time, which is harmless.
+const STATUS_EVERY_MS = 24 * 3600_000;
+let statusReadAt = 0;
+/** @param {number} [now] @returns {Promise<void>} */
+function readSharedStatus(now = Date.now()) {
+  if (now - statusReadAt < STATUS_EVERY_MS) return Promise.resolve();
+  statusReadAt = now;
+  return import('./usageReport.js')
+    .then((m) => m.keepSharedOpenRouterStatus())
+    .catch((err) => log.error('the shared key status read failed', err));
+}
+export const __sharedStatus = { tick: readSharedStatus, reset: () => { statusReadAt = 0; } };
+
 let timer = null;
 
 /**
@@ -1040,6 +1055,7 @@ export function startScheduler() {
     // `taking`, plans near an end), the heavy part claimed once per Vietnamese day. Loaded when first needed: it reaches mail and
     // sign-in code that this file is itself reached from.
     import('./billing/daily.js').then((m) => m.billingTick()).catch((err) => log.error('billing tick failed', err));
+    readSharedStatus();
   }, 60_000);
   timer.unref?.();
 }

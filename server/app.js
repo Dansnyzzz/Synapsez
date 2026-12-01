@@ -92,7 +92,7 @@ import { redactSecrets } from './redact.js';
 import { clientError, clientCode, fromTheDatabase, SERVER_TROUBLE, NO_KEY_SAID } from './util/clientError.js';
 import { audit, networkOf, agentOf } from './audit.js';
 import { LEGAL, agreement, agreedToCurrent } from './legal.js';
-import { usageReport, deploymentFigures } from './usageReport.js';
+import { usageReport, deploymentFigures, keepSharedOpenRouterStatus } from './usageReport.js';
 import { inspectKey } from './keyIntake.js';
 import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
 import { mountAccountRoutes } from './routes/account.js';
@@ -642,12 +642,14 @@ export function createApp() {
   // Called by Vercel Cron, not a browser, so it authenticates with a secret.
   // It runs around 06:00 Vietnam time (a Hobby cron fires somewhere within its hour), so it is also when the day's USD to VND rate
   // is read: the cron that already exists, not a second one. The two never hold each other up: a library that cannot
-  // be read is still an error, as before, but only after the rate has had its turn.
+  // be read is still an error, as before, but only after the rate has had its turn. And the shared OpenRouter key's status, which
+  // all guests' daily share follows (usageReport.js `keepSharedOpenRouterStatus`, never throws): read here, beside the rest, and
+  // never on a person's page load, which may wait for the lists (`refreshIfStale`) but not for this.
   app.get(
     '/api/cron/refresh-models',
     requireCron,
     wrap(async (req, res) => {
-      const [library, rate] = await Promise.allSettled([refreshLibrary(), billingMode() === 'off' ? null : refreshRate()]);
+      const [library, rate] = await Promise.allSettled([refreshLibrary(), billingMode() === 'off' ? null : refreshRate(), keepSharedOpenRouterStatus()]);
       if (library.status === 'rejected') throw library.reason;
       const read = rate.status === 'fulfilled' ? rate.value : null;
       const off = billingMode() === 'off';
@@ -1740,7 +1742,9 @@ export function createApp() {
     '/models/refresh',
     wrap(async (req, res) => {
       try {
-        res.json(await refreshLibrary());
+        // Asked for by hand, so the shared key's status is read beside the lists, as the daily cron reads it.
+        const [library] = await Promise.all([refreshLibrary(), keepSharedOpenRouterStatus()]);
+        res.json(library);
       } catch (err) {
         res.status(502).json({ error: clientError(err) });
       }

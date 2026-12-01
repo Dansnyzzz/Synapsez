@@ -474,9 +474,11 @@ const keepOpenRouterPaid = async (key, { ok, neverPaid }) => {
 
 /**
  * The shared OpenRouter key's status, read at its `/key` by the reader the Free allowances page uses (`USAGE_SOURCES`), and
- * kept as that page keeps it. Asked by the once-a-day catalogue refresh (models.js `refreshLibrary`), so the guests' daily
- * share follows the key with no administrator opening that page, and a rotated key is read on the next refresh. Never per
- * message, never for an account, and never throws: a read that fails leaves the last status known.
+ * kept as that page keeps it. Asked once a day by itself: by the daily cron on a deployment (app.js), by a local run's own
+ * scheduler (scheduler.js), and by a refresh of the library asked for by hand; so the guests' daily share follows the key with
+ * no administrator opening that page, and a rotated key is read on the next of them. Never on a person's page load (a stale
+ * library's refresh, `refreshIfStale`, does not ask it), never per message, never for an account, and never throws: a read
+ * that fails leaves the last status known.
  *
  * @param {{ env?: Record<string, string | undefined>, fetchImpl?: typeof fetch }} [options]
  */
