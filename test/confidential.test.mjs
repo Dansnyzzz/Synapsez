@@ -926,6 +926,15 @@ section('"No API key for {provider}" never reaches a person (Task 5c, the bug cl
   check('  the throw carries its code, which is what a turn reads', /throw Object\.assign\(new Error\(`No API key for \$\{label\}\. Add one in Settings → Providers\.`\), \{ code: 'no_key' \}\);/.test(dispatcher));
   const agent = fs.readFileSync(path.join(root, 'server/agent.js'), 'utf8');
   check('  no status line of a turn names the model that failed: the old fallback sentence is gone', !/is not answering right now, so this reply comes from/.test(agent) && /emit\('model_fallback', \{ \.\.\.pendingFallback, \.\.\.fallbackSaid\(pendingFallback\) \}\);/.test(agent));
+  // Task 5b fix round 2 (controller ruling): a withdrawn model's own line, said as it is said for every reason, names no
+  // model and no provider; the one that answers is the only name in it.
+  const { CANT_RUN_LINE, fallbackSaid, needKeySaid } = await import('../server/cantRun.js');
+  const goneLines = [CANT_RUN_LINE.gone?.message, fallbackSaid({ reason: 'gone', to: { id: 'x/answering', label: 'ANSWERING' } }).message, needKeySaid({ reason: 'gone', provider: null }, '').message];
+  check(
+    '  a withdrawn model has its own line, which names no provider nor the model that went, only the one that answers',
+    goneLines.every((line) => /no longer offered/.test(line || '') && !/openrouter|orcarouter|anthropic|claude|openai|gpt|google|gemini|runcrate|coarena/i.test(line)) && /uses ANSWERING/.test(goneLines[1]),
+    JSON.stringify(goneLines),
+  );
   const rounds = fs.readFileSync(path.join(root, 'server/bots/rounds.js'), 'utf8');
   const telegram = fs.readFileSync(path.join(root, 'server/telegramInbound.js'), 'utf8');
   check('  the Bot page\'s group notices and Telegram\'s replies read what is thrown through clientError', /failed = clientError\(err\);/.test(rounds) && /failed = clientError\(err\);/.test(telegram));

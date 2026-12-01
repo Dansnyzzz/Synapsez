@@ -1965,12 +1965,13 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   let firstFailed = null;
   /** @type {{ reason: string, to: { id: string, label: string } } | null} */
   let pendingFallback = null;
-  /** @param {'no_key' | 'no_credit' | 'out' | 'down'} reason */
+  /** @param {'no_key' | 'no_credit' | 'out' | 'down' | 'gone'} reason */
   const giveWay = async (reason) => {
     firstReason ??= reason;
     firstFailed ??= entry.id;
     triedThisTurn.add(entry.id);
-    if (reason !== 'no_credit') avoidThisTurn.add(entry.provider || String(entry.id).split('/')[0]);
+    // A model that has gone says nothing of its provider, whose other models still answer: only the others leave it out.
+    if (reason !== 'no_credit' && reason !== 'gone') avoidThisTurn.add(entry.provider || String(entry.id).split('/')[0]);
     if (chat.incognito || movedThisTurn >= 2) return null;
     const candidates = await fallbackFor(await providerStatus(userId), { failed: entry.id, reason, follow: followed, googleData: carriesGoogleData(messages), tried: [...triedThisTurn], avoid: [...avoidThisTurn] }).catch((err) => {
       log.error('no fallback could be worked out', err);
@@ -3104,8 +3105,10 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       // The model cannot run (Task 5c; see `giveWay` above): before a word of the reply, the turn gives way to the
       // administrators' free suggestion, or ends with the key card. A fallback that has gone from its provider gives way too:
       // moving the account to Auto on its word would write the account's model, which a fallback never does. So does the
-      // account's own model gone with no Auto to move to: for this turn only, the account's model is not written.
-      const reason = !assistant.text ? cantRunReason(err) ?? ((movedThisTurn > 0 || goneWithoutAuto) && isModelGoneError(err) ? 'down' : null) : null;
+      // account's own model gone with no Auto to move to: for this turn only, the account's model is not written, and the line
+      // says it is no longer offered (`gone`, fix round 2), not that it is not answering.
+      const gone = !assistant.text && isModelGoneError(err);
+      const reason = !assistant.text ? cantRunReason(err) ?? (gone && goneWithoutAuto ? 'gone' : gone && movedThisTurn > 0 ? 'down' : null) : null;
       if (reason) {
         const moved = await giveWay(reason);
         if (moved) {

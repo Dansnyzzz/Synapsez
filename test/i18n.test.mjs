@@ -230,24 +230,27 @@ section('every way a reply can stop short has a sentence');
 // card's other lines name only the provider whose key it offers, the person's own.
 section('a model that cannot run: the notice and the key card, in both languages, naming no provider that failed');
 {
-  const REASONS = ['no_key', 'no_credit', 'out', 'down'];
+  // `gone` (Task 5b fix round 2, controller ruling): a model withdrawn, which will not answer again, has a line of its own.
+  const REASONS = ['no_key', 'no_credit', 'out', 'down', 'gone'];
   const NOTICE = {
     vi: {
       no_key: 'Model bạn chọn chưa có key để chạy, nên câu này dùng {model} (gợi ý). Model của bạn vẫn giữ nguyên.',
       no_credit: 'Model bạn chọn cần key đã nạp tiền, nên câu này dùng {model} (miễn phí, gợi ý). Model của bạn vẫn giữ nguyên.',
       out: 'Model bạn chọn đang hết lượt, nên câu này dùng {model} (gợi ý). Model của bạn vẫn giữ nguyên.',
       down: 'Model bạn chọn đang không trả lời, nên câu này dùng {model} (gợi ý). Model của bạn vẫn giữ nguyên.',
+      gone: 'Model bạn chọn không còn được cung cấp, nên câu này dùng {model} (gợi ý). Bấm nút để dùng model này từ giờ.',
     },
     en: {
       no_key: 'The model you chose has no key to run on yet, so this reply uses {model} (suggested). Your model stays as it is.',
       no_credit: 'The model you chose needs a key with credit, so this reply uses {model} (free, suggested). Your model stays as it is.',
       out: 'The model you chose is out of requests for now, so this reply uses {model} (suggested). Your model stays as it is.',
       down: 'The model you chose is not answering right now, so this reply uses {model} (suggested). Your model stays as it is.',
+      gone: 'The model you chose is no longer offered, so this reply uses {model} (suggested). The button keeps it from now on.',
     },
   };
   const TITLE = {
-    vi: { no_key: 'Model bạn chọn chưa có key để chạy.', no_credit: 'Model bạn chọn cần key đã nạp tiền.', out: 'Model bạn chọn đang hết lượt.', down: 'Model bạn chọn đang không trả lời.' },
-    en: { no_key: 'The model you chose has no key to run on yet.', no_credit: 'The model you chose needs a key with credit.', out: 'The model you chose is out of requests for now.', down: 'The model you chose is not answering right now.' },
+    vi: { no_key: 'Model bạn chọn chưa có key để chạy.', no_credit: 'Model bạn chọn cần key đã nạp tiền.', out: 'Model bạn chọn đang hết lượt.', down: 'Model bạn chọn đang không trả lời.', gone: 'Model bạn chọn không còn được cung cấp.' },
+    en: { no_key: 'The model you chose has no key to run on yet.', no_credit: 'The model you chose needs a key with credit.', out: 'The model you chose is out of requests for now.', down: 'The model you chose is not answering right now.', gone: 'The model you chose is no longer offered.' },
   };
   const DICT = { vi, en };
   const off = ['vi', 'en'].flatMap((lang) => REASONS.filter((r) => DICT[lang][`fallback.${r}`] !== NOTICE[lang][r] || DICT[lang][`needKey.title.${r}`] !== TITLE[lang][r]).map((r) => `${lang}:${r}`));
@@ -263,7 +266,10 @@ section('a model that cannot run: the notice and the key card, in both languages
   const named = ['vi', 'en'].flatMap((lang) => Object.entries(DICT[lang]).filter(([key, text]) => /^(fallback|needKey)\./.test(key) && PROVIDERS.test(text)).map(([key]) => `${lang}:${key}`));
   check('  none names a provider: the model answering is {model}, the key offered {provider}', named.length === 0, named.join(', '));
   const every = ['vi', 'en'].map((lang) => Object.keys(DICT[lang]).filter((key) => /^(fallback|needKey)\./.test(key)).sort().join());
-  check('  and both languages hold the same of them', every[0] === every[1] && every[0].split(',').length === 17, every[1]);
+  check('  and both languages hold the same of them', every[0] === every[1] && every[0].split(',').length === 19, every[1]);
+  // The browser draws a reason only from the ones it knows (key-card.js); `gone` is one of them, not drawn as `down`.
+  const drawn = (/CANT_RUN_REASONS = new Set\(\[([^\]]*)\]\)/.exec(fs.readFileSync(new URL('../public/js/key-card.js', import.meta.url), 'utf8'))?.[1] || '').match(/[a-z_]+/g) || [];
+  check('  and the page draws every one of them, `gone` included, not as another', REASONS.every((r) => drawn.includes(r)), drawn.join());
 }
 
 console.log(

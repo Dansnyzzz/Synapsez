@@ -3280,16 +3280,19 @@ section('a model that cannot run gives way to the administrators\' free suggesti
         await recommend.setRecommended({ free: 'orcarouter/lab/gw-orca-free', freeSecond: null, paid: null });
         const moved = await run(orcaOnly, [{ fail: gone() }, {}]);
         check(
-          'a gone library model, no Auto to move to: the turn gives way to a free model the account can run, and nothing throws',
-          !moved.thrown && JSON.stringify(moved.entries) === JSON.stringify(['orcarouter/lab/gw-orca-gone', 'orcarouter/lab/gw-orca-free']) && moved.one('model_fallback')?.reason === 'down' && moved.reply === 'Answered by orcarouter/lab/gw-orca-free.' && !moved.one('model_switched'),
+          'a gone library model, no Auto to move to: the turn gives way to a free model the account can run, said as gone, and nothing throws',
+          !moved.thrown && JSON.stringify(moved.entries) === JSON.stringify(['orcarouter/lab/gw-orca-gone', 'orcarouter/lab/gw-orca-free']) && moved.one('model_fallback')?.reason === 'gone' && /no longer offered/.test(moved.one('model_fallback')?.message || '') && moved.reply === 'Answered by orcarouter/lab/gw-orca-free.' && !moved.one('model_switched'),
           JSON.stringify([String(moved.thrown?.message || ''), moved.entries, moved.one('model_fallback'), moved.one('error')]),
         );
         check('  and the account\'s model is not written', (await getPrefs(orcaOnly.id)).defaultModel === 'orcarouter/lab/gw-orca-gone');
+        // Nothing it can run: no deployment choice, and no OrcaRouter pick (a gone model leaves its provider's other picks in).
         await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
+        await recommend.setProviderPick('orcarouter', {});
         const stuck = await run(orcaOnly, [{ fail: gone() }]);
+        await recommend.setProviderPick('orcarouter', { free: 'orcarouter/lab/gw-orca-free', paid: 'orcarouter/lab/gw-orca-paid' });
         check(
-          '  with nothing it can run instead, it ends on the key card, never a throw nor the gone error',
-          !stuck.thrown && stuck.one('need_key')?.reason === 'down' && stuck.events.at(-1)?.payload?.stopReason === 'need_key' && !stuck.one('error'),
+          '  with nothing it can run instead, it ends on the key card, its title the gone line, never a throw nor the provider\'s error',
+          !stuck.thrown && stuck.one('need_key')?.reason === 'gone' && stuck.events.at(-1)?.payload?.stopReason === 'need_key' && !stuck.one('error'),
           JSON.stringify([String(stuck.thrown?.message || ''), stuck.one('need_key'), stuck.one('error')]),
         );
         await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: 'openrouter/lab/gw-paid' });

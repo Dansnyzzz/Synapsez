@@ -1520,7 +1520,8 @@ tidy of notes, reading a picture), since every model call goes through the provi
 - **Where Auto cannot run for the account**, work beside a turn (`web_extract`, `run_parallel`, `deep_research`, a question
   aside on the Bot page, Compact now, the context gauge) runs on the model the turn gives way to (`autoPick.js`
   `resolveRunnable`, the first of `fallbackFor`'s), and a chosen library model that has gone, with no Auto to move the account
-  to, gives way for that turn as one that is not answering does. The monthly tidy and a bot's memory review run on Auto by
+  to, gives way for that turn with a line of its own (`gone`): the model is no longer offered, and the button keeps the one
+  that answered; its provider's other models stay in the running. The monthly tidy and a bot's memory review run on Auto by
   their nature, and fail quietly without it.
 - **Tools are not part of it.** Search (Gemini grounding included), page reading, Firecrawl and the cloud computer stay on
   the deployment's own keys for every account. A test lists every caller of `getApiKeys` and `getApiKey` and every read of a

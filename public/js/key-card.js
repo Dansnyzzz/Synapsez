@@ -10,7 +10,7 @@ import { createKeyRows } from './onboarding-keys.js';
 // nobody can paste into ended on, is its first line alone.
 
 // The reasons a card is drawn for; anything else reads as the provider not answering.
-export const CANT_RUN_REASONS = new Set(['no_key', 'no_credit', 'out', 'down']);
+export const CANT_RUN_REASONS = new Set(['no_key', 'no_credit', 'out', 'down', 'gone']);
 let drawn = 0;
 // Each live card's way to put its controls away (`retire`), by the card.
 const RETIRING = new WeakMap();

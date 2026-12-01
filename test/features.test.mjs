@@ -2923,6 +2923,9 @@ section('keys: recognised wherever pasted, checked with their provider, one Open
     }
     const credit = await ids(both, { failed: 'orcarouter/anthropic/claude-best', reason: 'no_credit' });
     check('  no_credit: the same provider\'s free pick is allowed, and comes first', credit[0] === 'orcarouter/lab/free-only-here-free' && credit.includes('openrouter/nvidia/nemotron:free'), JSON.stringify(credit));
+    // Task 5b fix round 2: a model that has gone says nothing of its provider, whose other models still answer.
+    const goneFrom = await ids(both, { failed: 'orcarouter/lab/withdrawn', reason: 'gone' });
+    check('  gone: the same provider\'s free pick is allowed, and comes first', goneFrom[0] === 'orcarouter/lab/free-only-here-free' && goneFrom.includes('openrouter/nvidia/nemotron:free'), JSON.stringify(goneFrom));
     const autoGone = await ids(both, { failed: 'openrouter/anthropic/claude-best', reason: 'down' });
     check('  a model on OpenRouter whose provider failed still moves to Auto, as before; OpenRouter\'s own pick is what is left out', autoGone.includes('auto') && !autoGone.includes('openrouter/nvidia/nemotron:free'), JSON.stringify(autoGone));
     check('  the failed model itself never, even for no_credit', !(await ids(both, { failed: 'orcarouter/lab/free-only-here-free', reason: 'no_credit' })).includes('orcarouter/lab/free-only-here-free'));

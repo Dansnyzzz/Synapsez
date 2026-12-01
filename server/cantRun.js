@@ -10,6 +10,8 @@ export const CANT_RUN_LINE = {
   no_credit: { message: 'The model you chose needs a key with credit.' },
   out: { message: 'The model you chose is out of requests for now.' },
   down: { message: 'The model you chose is not answering right now.' },
+  // Withdrawn by its provider (Task 5b fix round 2, controller ruling): it will not answer again, so not said as `down`.
+  gone: { message: 'The model you chose is no longer offered.' },
 };
 
 // The line above a reply another model wrote, by its reason, naming the model that answers.
@@ -18,6 +20,7 @@ const FALLBACK_SAID = {
   no_credit: (name) => ({ message: `The model you chose needs a key with credit, so this reply uses ${name} (free, suggested). Your model stays as it is.` }),
   out: (name) => ({ message: `The model you chose is out of requests for now, so this reply uses ${name} (suggested). Your model stays as it is.` }),
   down: (name) => ({ message: `The model you chose is not answering right now, so this reply uses ${name} (suggested). Your model stays as it is.` }),
+  gone: (name) => ({ message: `The model you chose is no longer offered, so this reply uses ${name} (suggested). The button keeps it from now on.` }),
 };
 
 /** @param {{ reason: string, to: { id: string, label: string } }} fallback @returns {{ message: string }} */

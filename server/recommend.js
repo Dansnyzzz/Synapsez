@@ -362,7 +362,7 @@ export async function suggestionFor(status, recommended = null, options = {}) {
  * data gives way only to a provider that may receive it (googleData.js). An incognito one never gives way (PRV-022).
  *
  * @param {Record<string, any>} status  providerStatus(userId)
- * @param {{ failed?: string | null, reason?: 'no_key' | 'no_credit' | 'out' | 'down' | null, follow?: string | null, incognito?: boolean, googleData?: boolean, tried?: string[], avoid?: string[] }} [about]
+ * @param {{ failed?: string | null, reason?: 'no_key' | 'no_credit' | 'out' | 'down' | 'gone' | null, follow?: string | null, incognito?: boolean, googleData?: boolean, tried?: string[], avoid?: string[] }} [about]
  * @param {any} [recommended]  the administrators' choices, when the caller has them already
  * @returns {Promise<{ id: string, label: string }[]>}
  */
@@ -370,7 +370,8 @@ export async function fallbackFor(status, { failed = null, reason = null, follow
   if (incognito) return [];
   const rec = { freeSecond: null, byProvider: {}, ...(recommended || (await getRecommended())) };
   const away = new Set(avoid);
-  if (failed && reason !== 'no_credit') away.add(providerOf(failed));
+  // A model that has gone (`gone`) leaves its provider in: its other models still answer.
+  if (failed && reason !== 'no_credit' && reason !== 'gone') away.add(providerOf(failed));
   const reach = Object.fromEntries(Object.entries(status || {}).filter(([id]) => !away.has(id)));
   const skip = new Set([failed, ...tried].filter(Boolean));
   const allowed = (id, keys = status) => mayBeChosenFor(id) && runnable(id, keys) && (!googleData || mayReceiveGoogleData(providerOf(id)));
