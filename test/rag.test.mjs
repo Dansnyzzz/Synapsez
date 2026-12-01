@@ -76,6 +76,9 @@ const { chunk, isSecretFile } = await import('../worker/indexer.js');
 const store = getStore();
 const alice = await store.createUser({ id: 'u-alice', email: 'alice@example.com', passwordHash: 'x', role: 'admin' });
 const bob = await store.createUser({ id: 'u-bob', email: 'bob@example.com', passwordHash: 'x', role: 'user' });
+// An OpenAI key of Bob's own: an ordinary account does not embed on the deployment's model key (Task 5b), and the boundary
+// below is between two accounts that can both index.
+await (await import('../server/settings.js')).setApiKey(bob.id, 'openai', 'sk-bob-own-embedding-placeholder');
 
 // ── chunking ──────────────────────────────────────────────────────────
 section('text is cut into passages you can read on their own');

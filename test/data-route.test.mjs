@@ -519,6 +519,9 @@ section('the overview has what it says');
 section('the deployment key serves free models only');
 {
   const user = await makeUser('u-shared-free-only');
+  // An administrator: only guests, administrators and paid plans ride the deployment's key (Task 5b), so only one of them
+  // can show what that key will and will not run.
+  await store.setUserRole(user.id, 'admin');
   const saved = { or: process.env.OPENROUTER_API_KEY, g: process.env.GOOGLE_API_KEY, only: process.env.FREE_TIER_ONLY };
   process.env.OPENROUTER_API_KEY = 'sk-or-v1-deployment-shared-placeholder';
   process.env.GOOGLE_API_KEY = 'AIza-deployment-shared-placeholder';

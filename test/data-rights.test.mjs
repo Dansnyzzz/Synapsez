@@ -103,6 +103,9 @@ await alice.call('POST', '/api/register', { name: 'Alice', email: 'alice@rights.
 await bob.call('POST', '/api/register', { name: 'Bob', email: 'bob@rights.test', password: 'another-long-password' });
 const aliceId = (await alice.call('GET', '/api/bootstrap')).body.user.id;
 const bobId = (await bob.call('GET', '/api/bootstrap')).body.user.id;
+// An OpenAI key of Bob's own: an ordinary account does not embed on the deployment's model key (Task 5b), and Bob's
+// documents are indexed below.
+await (await import('../server/settings.js')).setApiKey(bobId, 'openai', 'sk-bob-own-embedding-placeholder');
 const aliceUser = await store.getUserById(aliceId);
 
 const { executeTool } = await import('../server/tools/execute.js');

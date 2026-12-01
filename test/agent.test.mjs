@@ -3049,8 +3049,9 @@ section('a model that has gone is replaced by Auto, at the start of a turn or in
   // What a model that cannot run gives way to is in its own section below (Task 5c).
 
   // An account on its own OrcaRouter key, moved to Auto mid-turn, lands on the
-  // deployment's OpenRouter key: the shared key's limits apply from there.
-  const orca = await store.createUser({ id: 'u-orca', email: 'orca@example.com', name: 'Orca', passwordHash: 'x', role: 'user' });
+  // deployment's OpenRouter key: the shared key's limits apply from there. An
+  // administrator, since only guests, administrators and paid plans may land there (Task 5b).
+  const orca = await store.createUser({ id: 'u-orca', email: 'orca@example.com', name: 'Orca', passwordHash: 'x', role: 'admin' });
   await setApiKey(orca.id, 'orcarouter', 'sk-orca-agent-suite-placeholder');
   await store.upsertModels([
     {
@@ -3272,6 +3273,9 @@ section('a model that cannot run gives way to the administrators\' free suggesti
       await store.upsertModels([lib('orcarouter/lab/gw-orca-other', 'Orca Other', true)]);
       await recommend.setRecommended({ free: 'orcarouter/lab/gw-orca-other', freeSecond: null, paid: null });
       const capped = await account({ orcarouter: KEYS.orcarouter }, { defaultModel: 'orcarouter/lab/gw-orca-free' });
+      // An administrator: only guests, administrators and paid plans ride the shared key (Task 5b), so only one of them has
+      // a candidate on it for the quota to refuse.
+      await store.setUserRole(capped.id, 'admin');
       await store.updateUser(capped.id, { monthlyTokenLimit: 100 });
       await store.recordUsage(capped.id, { id: 'usage-gw-capped', chatId: null, model: 'orcarouter/lab/gw-orca-free', inputTokens: 100, outputTokens: 50, costUsd: 0 });
       const over = await run(await store.getUserById(capped.id), [{ fail: coded(null, { upstream: true }) }, {}]);

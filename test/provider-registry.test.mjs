@@ -447,9 +447,10 @@ section('what each router is actually sent');
     check('  a private chat, or a request that is part of none, is told nothing either', !!none && !!unsaid && same(sessionIn(none), { body: null, header: null }) && same(sessionIn(unsaid), { body: null, header: null }));
   }
   {
-    // The deployment's own keys, for an account with none, on a free model (the only kind they run).
+    // The deployment's own keys, for an account with none, on a free model (the only kind they run). An administrator: since
+    // Task 5b only guests, administrators and paid plans ride them, and an ordinary account never reaches them.
     const rider = 'u-registry-wire-rider';
-    await wireStore.createUser({ id: rider, email: 'rider@example.com', name: 'Rider', passwordHash: 'x', role: 'user' });
+    await wireStore.createUser({ id: rider, email: 'rider@example.com', name: 'Rider', passwordHash: 'x', role: 'admin' });
     const had = { or: process.env.OPENROUTER_API_KEY, orca: process.env.ORCAROUTER_API_KEY };
     process.env.OPENROUTER_API_KEY = 'sk-or-v1-wire-deployment-placeholder';
     process.env.ORCAROUTER_API_KEY = 'sk-orca-wire-deployment-placeholder';

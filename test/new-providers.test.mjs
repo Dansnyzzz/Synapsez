@@ -76,6 +76,13 @@ const newUser = async (keys = {}) => {
   for (const [provider, key] of Object.entries(keys)) await setApiKey(id, provider, key).catch((err) => console.log(`  (no ${provider} key kept: ${err.message})`));
   return id;
 };
+// An account the deployment's model keys are spent for: guests, administrators and paid plans (Task 5b); an administrator here.
+// Every check of what the deployment's key does is made with one: an ordinary account never reaches it.
+const rider = async (keys = {}) => {
+  const id = await newUser(keys);
+  await store.setUserRole(id, 'admin');
+  return id;
+};
 const freeEntry = (provider, model = 'lab/free-model') => ({ id: `${provider}/${model}`, provider, model, label: 'Free model', context: 128_000, maxOutput: 8_000, price: { in: 0, out: 0 }, tags: ['free'] });
 
 // One turn through the real dispatcher; what came out, and what it threw.
@@ -444,8 +451,8 @@ section('refusals of what is not the key: the model, the account, a long prompt,
   const card = fakeOpenAI({ base: BASE.runcrate, turns: [refusal(402, { error: { code: 'free_tier_card_required', message: VENDOR } })] });
   const restoreCard = serve([card]);
   try {
-    const told = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
-    const next = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const told = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
+    const next = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     check('the deployment key refused for free models (card required) is not asked again, by any account, and both say what a person can do', card.chats().length === 1 && [told, next].every((run) => run.error?.message === 'The shared key for Runcrate cannot answer this. Add your own key in Settings → Providers, or pick another model.') && noVendor(next.error?.message), `${card.chats().length} ${next.error?.message}`);
     const refusedSetting = await store.getSetting('deployment_key_refused');
     check('  kept against a hash of the key, never the key', refusedSetting?.runcrate?.reason === 'free_tier_card_required' && !JSON.stringify(refusedSetting).includes(process.env.RUNCRATE_API_KEY), JSON.stringify(refusedSetting));
@@ -460,22 +467,22 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     const refusedKey = process.env.RUNCRATE_API_KEY;
     process.env.RUNCRATE_API_KEY = `rc_live_${'Nw8kE7yV6b'.repeat(6)}Nw8k`;
     card.queue({ text: 'Another account.' });
-    const replaced = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const replaced = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     check('  a replaced deployment key is asked at once, and nobody is told it is refused', !replaced.error && replaced.text === 'Another account.' && card.chats().length === 2 && !(await tiers.deploymentRefusals()).length, replaced.error?.message);
     process.env.RUNCRATE_API_KEY = refusedKey;
     card.seen.length = 1;
     // A day later: as if it had been written then.
     await store.setSetting('deployment_key_refused', { ...refusedSetting, runcrate: { ...refusedSetting.runcrate, at: new Date(Date.now() - 25 * 3_600_000).toISOString(), until: new Date(Date.now() - 3_600_000).toISOString() } });
     card.queue({ text: 'Free again.' });
-    const dayLater = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const dayLater = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     check('  a day later the deployment key is asked again', !dayLater.error && dayLater.text === 'Free again.' && card.chats().length === 2, dayLater.error?.message);
     // Refused again, then "check again now": asked again at once.
     card.queue(refusal(402, { error: { code: 'github_link_required', message: VENDOR } }), { text: 'Linked now.' });
-    await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     const again = await store.getSetting('deployment_key_refused');
     check('  refused again: marked again, with the new reason', again?.runcrate?.reason === 'github_link_required' && Date.parse(again.runcrate.until) > Date.now(), JSON.stringify(again?.runcrate));
     await tiers.clearKeyRefused?.('runcrate');
-    const cleared = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const cleared = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     check('  and "check again now" lets the next turn ask at once', !cleared.error && cleared.text === 'Linked now.' && card.chats().length === 4 && !(await tiers.deploymentRefusals?.())?.length, `${card.chats().length} ${cleared.error?.message}`);
   } finally {
     restoreCard();
@@ -559,12 +566,12 @@ section('refusals of what is not the key: the model, the account, a long prompt,
     const shared = `Bearer ${process.env.COARENA_API_KEY}`;
     const lone = fakeOpenAI({ base: BASE.coarena, turns: [refusal(400, { error: { code: 'model_off', message: VENDOR } }), { text: 'From everyone\'s key.' }] });
     const restoreLone = serve([lone]);
-    const alone = await turn({ userId: await newUser({ coarena: KEYS.coarena }), entry: freeEntry('coarena', 'kimi-k3') });
+    const alone = await turn({ userId: await rider({ coarena: KEYS.coarena }), entry: freeEntry('coarena', 'kimi-k3') });
     restoreLone();
     check('  nor is the deployment\'s key asked for one that is off on a person\'s own: said at once', alone.error?.code === 'model_off' && lone.chats().length === 1 && lone.chats().every((one) => one.headers.get('authorization') !== shared) && !alone.events.some((e) => e.type === 'notice'), `${lone.chats().length} ${alone.error?.message}`);
     const several = fakeOpenAI({ base: BASE.coarena, turns: [refusal(400, { error: { code: 'model_off', message: VENDOR } }), refusal(400, { error: { code: 'model_off', message: VENDOR } }), { text: 'From everyone\'s key.' }] });
     const restoreSeveral = serve([several]);
-    const many = await newUser({ coarena: KEYS.coarena });
+    const many = await rider({ coarena: KEYS.coarena });
     await addApiKey(many, 'coarena', second);
     const none = await turn({ userId: many, entry: freeEntry('coarena', 'kimi-k3') });
     restoreSeveral();
@@ -767,15 +774,15 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
   const restore = serve([fake]);
   try {
     await steadyMinute();
-    const own = await newUser({ coarena: KEYS.coarena });
+    const own = await rider({ coarena: KEYS.coarena });
     await turn({ userId: own, entry: freeEntry('coarena') });
     check('CoArena: an account with its own key uses it, not the deployment\'s', fake.chats()[0]?.headers.get('authorization') === `Bearer ${KEYS.coarena}`, fake.chats()[0]?.headers.get('authorization'));
-    const none = await newUser();
+    const none = await rider();
     const first = await turn({ userId: none, entry: freeEntry('coarena') });
     const second = await turn({ userId: none, entry: freeEntry('coarena') });
     const deployed = fake.chats().filter((r) => r.headers.get('authorization') === `Bearer ${coarenaDeploy}`);
     check('  an account with none uses the deployment\'s, under its minute\'s ceiling', !first.error && !second.error && deployed.length === 2, `${deployed.length} ${first.error?.message || second.error?.message || ''}`);
-    const third = await turn({ userId: await newUser(), entry: freeEntry('coarena') });
+    const third = await turn({ userId: await rider(), entry: freeEntry('coarena') });
     const minute = new Date(Math.floor(Date.now() / 60_000 + 1) * 60_000).toISOString();
     check('  past it, nobody\'s turn asks CoArena: held until the minute turns', fake.chats().length === 3 && third.error?.message === `CoArena: every key is rate limited until ${minute}.` && third.error?.code === 'rate_limited', third.error?.message);
     check('  while an account\'s own key still answers', !(await turn({ userId: own, entry: freeEntry('coarena') })).error && fake.chats().length === 4);
@@ -783,11 +790,11 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
     // The day's ceiling: the two above counted, so one more fits and the next does not.
     process.env.COARENA_FREE_MINUTE = '1000';
     process.env.COARENA_FREE_DAILY = '3';
-    const fits = await turn({ userId: await newUser(), entry: freeEntry('coarena') });
-    const over = await turn({ userId: await newUser(), entry: freeEntry('coarena') });
+    const fits = await turn({ userId: await rider(), entry: freeEntry('coarena') });
+    const over = await turn({ userId: await rider(), entry: freeEntry('coarena') });
     check('CoArena\'s day: under its ceiling the deployment\'s key answers, past it the day is said spent', !fits.error && fake.chats().length === 5 && /^CoArena: today's free allowance is used\. It comes back after 00:00 UTC, /.test(over.error?.message || ''), over.error?.message);
 
-    const paid = await turn({ userId: await newUser(), entry: { ...freeEntry('coarena', 'kimi-k3'), price: { in: 0.6, out: 2.5 }, tags: [] } });
+    const paid = await turn({ userId: await rider(), entry: { ...freeEntry('coarena', 'kimi-k3'), price: { in: 0.6, out: 2.5 }, tags: [] } });
     check('  and the deployment\'s key never runs a paid model', /free models only/.test(paid.error?.message || '') && fake.chats().length === 5, paid.error?.message);
   } finally {
     restore();
@@ -801,11 +808,11 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
   const runcrate = fakeOpenAI({ base: BASE.runcrate, turns: [{ text: 'Hello.' }] });
   const restoreRuncrate = serve([runcrate]);
   try {
-    await turn({ userId: await newUser({ runcrate: KEYS.runcrate }), entry: freeEntry('runcrate') });
+    await turn({ userId: await rider({ runcrate: KEYS.runcrate }), entry: freeEntry('runcrate') });
     check('Runcrate: an account with its own key uses it', runcrate.chats()[0]?.headers.get('authorization') === `Bearer ${KEYS.runcrate}`);
-    const shared = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const shared = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     check('  one with none, the deployment\'s', !shared.error && runcrate.chats()[1]?.headers.get('authorization') === `Bearer ${process.env.RUNCRATE_API_KEY}`, shared.error?.message);
-    const paid = await turn({ userId: await newUser(), entry: { ...freeEntry('runcrate', 'deepseek-ai/DeepSeek-V4.1'), price: { in: 0.5, out: 2 }, tags: [] } });
+    const paid = await turn({ userId: await rider(), entry: { ...freeEntry('runcrate', 'deepseek-ai/DeepSeek-V4.1'), price: { in: 0.5, out: 2 }, tags: [] } });
     check('  and the deployment\'s key never runs a paid model', /free models only/.test(paid.error?.message || '') && runcrate.chats().length === 2, paid.error?.message);
   } finally {
     restoreRuncrate();
@@ -821,8 +828,8 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
   const weekCount = async () => Number(await store.readCounter(weekBucket)) || 0;
   const countedBefore = await weekCount();
   try {
-    const first = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
-    const next = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const first = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
+    const next = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     check('a spent week on the deployment\'s key is said as one', /this week's free allowance is used/.test(first.error?.message || ''), first.error?.message);
     check('  and the next account is told the same without Runcrate being asked', week.chats().length === 1 && /this week's free allowance is used\. It comes back next Monday/.test(next.error?.message || ''), `${week.chats().length} ${next.error?.message}`);
 
@@ -838,32 +845,32 @@ section('a person\'s own key first, the deployment\'s kept under its ceiling');
     const kept = JSON.stringify(await store.getSetting('deployment_key_spent'));
     check('  kept against a hash of the key, never the key', /runcrate/.test(kept) && !kept.includes(process.env.RUNCRATE_API_KEY), kept);
     // Let go by the owner, the next free turn asks — the same account's too, in the same process.
-    const rider = await newUser();
-    await turn({ userId: rider, entry: freeEntry('runcrate') });
+    const riding = await rider();
+    await turn({ userId: riding, entry: freeEntry('runcrate') });
     const askedSoFar = week.chats().length;
     const marksNow = await store.getSetting('deployment_key_spent');
     await store.setSetting('deployment_key_spent', {});
     week.queue({ refuse: { status: 429, body: { error: { code: 'free_allowance_used', message: VENDOR } } } }, { text: 'Let go.' });
-    const spentAgain = await turn({ userId: rider, entry: freeEntry('runcrate') });
+    const spentAgain = await turn({ userId: riding, entry: freeEntry('runcrate') });
     await store.setSetting('deployment_key_spent', {});
-    const letGo = await turn({ userId: rider, entry: freeEntry('runcrate') });
+    const letGo = await turn({ userId: riding, entry: freeEntry('runcrate') });
     check('  once the mark is let go the next free turn asks, the account that was refused included', week.chats().length === askedSoFar + 2 && /this week's free allowance is used/.test(spentAgain.error?.message || '') && letGo.text === 'Let go.', `${week.chats().length - askedSoFar} ${spentAgain.error?.message} ${letGo.error?.message}`);
     await store.setSetting('deployment_key_spent', marksNow);
     // Another key is another account: it is asked at once, and the count goes on.
     process.env.RUNCRATE_API_KEY = 'rc_live_another_deployment_placeholder';
     week.queue({ text: 'Another account.' });
-    const other = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const other = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     check('  a replaced key is asked at once: the word was of the old one', !other.error && other.text === 'Another account.' && (await counts.providerCounts('runcrate'))[0]?.spentUntil === null, other.error?.message);
     // And the same key again once its time has come.
     process.env.RUNCRATE_API_KEY = 'rc_live_deployment_week_placeholder';
     const marks = await store.getSetting('deployment_key_spent');
     await store.setSetting('deployment_key_spent', { ...marks, runcrate: { ...marks.runcrate, until: new Date(Date.now() - 1_000).toISOString() } });
-    const back = await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    const back = await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     check('  and the same key once its time has come', !back.error && back.text === 'Another account.' && (await counts.providerCounts('runcrate'))[0]?.spentUntil === null, back.error?.message);
     // When the provider names the moment, that is the moment — not the end of our own week.
     const named = new Date(Date.now() + 2 * 86_400_000);
     week.queue({ refuse: { status: 429, body: { error: { code: 'free_allowance_used', message: VENDOR, free_tier: { resets_at: named.toISOString() } } } } });
-    await turn({ userId: await newUser(), entry: freeEntry('runcrate') });
+    await turn({ userId: await rider(), entry: freeEntry('runcrate') });
     check('  when the provider names the moment, that is until when', Math.abs(Date.parse((await counts.providerCounts('runcrate'))[0]?.spentUntil) - named.getTime()) < 1_500, JSON.stringify(await counts.providerCounts('runcrate')));
     check('  and then the date is its own', (await counts.providerCounts('runcrate'))[0]?.spentStated === true, JSON.stringify(await counts.providerCounts('runcrate')));
     // One further off than a week's allowance can mean is held to eight days, which Runcrate did not say either.
@@ -907,7 +914,7 @@ section('the deployment key\'s short ceilings: waited for, counted per attempt, 
     process.env.COARENA_FREE_MINUTE = String((await counted()) + 1);
     const fake = fakeOpenAI({ base: BASE.coarena, turns: [{ text: 'First.' }] });
     const restore = serve([fake]);
-    const uid = await newUser();
+    const uid = await rider();
     const first = await turn({ userId: uid, entry: freeEntry('coarena') });
     // Asleep while the minute turns: here, the count is taken back, as a new minute would have none.
     const events = [];
@@ -942,7 +949,7 @@ section('the deployment key\'s short ceilings: waited for, counted per attempt, 
     const restoreBusy = serve([busyThenFine]);
     await steady();
     const before = await counted();
-    const retried = await turn({ userId: await newUser(), entry: freeEntry('coarena') });
+    const retried = await turn({ userId: await rider(), entry: freeEntry('coarena') });
     const after = await counted();
     restoreBusy();
     check('each attempt on the deployment key is counted: two requests, two in the minute\'s count', !retried.error && busyThenFine.chats().length === 2 && after - before === 2, `${busyThenFine.chats().length} requests, counted ${after - before}`);
@@ -978,7 +985,7 @@ section('a model off on the deployment\'s key, and an own key that is only resti
   try {
     const fake = fakeOpenAI({ base: BASE.coarena, turns: [{ refuse: { status: 400, body: { error: { code: 'model_off', message: VENDOR } } } }, { text: 'On for this one.' }] });
     const restore = serve([fake]);
-    const uid = await newUser({ coarena: KEYS.coarena });
+    const uid = await rider({ coarena: KEYS.coarena });
     markKeyLimited(uid, 'coarena', 0, Date.now() + 20_000, { free: true });
     const run = await turn({ userId: uid, entry: freeEntry('coarena', 'kimi-k3') });
     restore();
@@ -987,7 +994,7 @@ section('a model off on the deployment\'s key, and an own key that is only resti
     // The other way round: theirs has it off, and the deployment's is the one resting. It is not asked in its place, so it is not waited for.
     const lone = fakeOpenAI({ base: BASE.coarena, turns: [{ refuse: { status: 400, body: { error: { code: 'model_off', message: VENDOR } } } }, { text: 'From everyone\'s key.' }] });
     const restoreLone = serve([lone]);
-    const other = await newUser({ coarena: KEYS.coarena });
+    const other = await rider({ coarena: KEYS.coarena });
     markKeyLimited(other, 'coarena', -1, Date.now() + 20_000, { free: true });
     const alone = await turn({ userId: other, entry: freeEntry('coarena', 'kimi-k3') });
     restoreLone();

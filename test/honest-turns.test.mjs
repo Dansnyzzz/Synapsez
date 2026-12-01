@@ -71,13 +71,16 @@ const plainly = (sentence, body) => {
 };
 
 let users = 0;
-const newUser = async (keys = {}) => {
+const newUser = async (keys = {}, role = 'user') => {
   users += 1;
   const id = `u-honest-${users}`;
-  const user = await store.createUser({ id, email: `${id}@example.com`, name: 'Honest', passwordHash: 'x', role: 'user' });
+  const user = await store.createUser({ id, email: `${id}@example.com`, name: 'Honest', passwordHash: 'x', role });
   for (const [provider, key] of Object.entries(keys)) await setApiKey(id, provider, key);
   return user;
 };
+// An account the deployment's model keys are spent for: guests, administrators and paid plans (Task 5b); an administrator here.
+// Every check of what the deployment's key does, or says, is made with one: an ordinary account never reaches it.
+const rider = (keys = {}) => newUser(keys, 'admin');
 const freeEntry = (provider, model = 'lab/free-model') => ({ id: `${provider}/${model}`, provider, model, label: 'Free model', context: 128_000, maxOutput: 8_000, price: { in: 0, out: 0 }, tags: ['free'] });
 const paidEntry = (provider, model = 'lab/paid-model') => ({ id: `${provider}/${model}`, provider, model, label: 'Paid model', context: 128_000, maxOutput: 8_000, price: { in: 1, out: 5 }, tags: [] });
 
@@ -1103,7 +1106,7 @@ section('OpenRouter: a 402 or a 403 is read for what it says, and a good key sta
       // The deployment's key beside it: what there is to raise is their own key's limit, said on this turn and the next.
       process.env.OPENROUTER_API_KEY = 'sk-or-v1-the-deployments-own';
       try {
-        const own = await newUser({ openrouter: KEYS.openrouter });
+        const own = await rider({ openrouter: KEYS.openrouter });
         fake.queue(refusal(402, with_({ limit_source: 'openrouter_key_limit' })));
         const now = await call({ userId: own.id, entry: paidEntry('openrouter') });
         const later = await call({ userId: own.id, entry: paidEntry('openrouter') });
@@ -1410,7 +1413,7 @@ section('a spent budget or limit is asked about again within the hour, and lifte
     process.env.OPENROUTER_API_KEY = 'sk-or-v1-the-deployments-own';
     process.env.FREE_TIER_ONLY = 'false';
     try {
-      const people = [await newUser({}), await newUser({}), await newUser({})];
+      const people = [await rider(), await rider(), await rider()];
       fake.queue(spent);
       const said = [];
       for (const person of people) said.push(await ask(person));
@@ -1418,7 +1421,7 @@ section('a spent budget or limit is asked about again within the hour, and lifte
       check('  and nobody is told of its budget, nor to wait for it: a key of their own, or another model', said.every((one) => /^The shared key for OpenRouter cannot answer this\. Add your own key in Settings → Providers, or pick another model\.$/.test(one.error?.message || '') && plainly(one.error.message)), said.map((one) => one.error?.message).join(' | '));
       process.env.OPENROUTER_API_KEY = 'sk-or-v1-another-of-the-deployments';
       fake.queue(WHOLE);
-      const replaced = await ask(await newUser({}));
+      const replaced = await ask(await rider());
       check('  another key put in its place is asked at once', replaced.text === 'Hello there.' && replaced.requests === 1, JSON.stringify([replaced.requests, replaced.error?.message]));
       process.env.OPENROUTER_API_KEY = 'sk-or-v1-the-deployments-own';
       later(61 * 60_000);
@@ -1464,7 +1467,7 @@ section('what was said of the deployment\'s key is not this account\'s business 
       const said = [];
       for (const entry of id === 'orcarouter' ? [freeEntry(id)] : [paidEntry(id), freeEntry(id)]) {
         another();
-        const user = await newUser({});
+        const user = await rider();
         fake.queue(refusal(status, body));
         const run = await call({ userId: user.id, entry });
         said.push(run.error?.message || run.text);
@@ -1472,29 +1475,29 @@ section('what was said of the deployment\'s key is not this account\'s business 
       const label = id === 'openrouter' ? 'OpenRouter' : 'OrcaRouter';
       check(`${name}: the shared key cannot answer, and what the person can do`, said.every((one) => one === `The shared key for ${label} cannot answer this. Add your own key in Settings → Providers, or pick another model.` && plainly(one, body)), JSON.stringify(said));
     }
-    const tier = await newUser({});
+    const tier = await rider();
     orca.queue(refusal(429, cases['a free tier that will not take it'][2]));
     const moved = await call({ userId: tier.id, entry: freeEntry('orcarouter') });
     check('  a free tier\'s no still lets the turn move to another free model', moved.error?.upstream === true, JSON.stringify([moved.error?.message, moved.error?.upstream]));
     // The message itself is the person's, whoever's key it went out on.
     another();
-    const author = await newUser({});
+    const author = await rider();
     router.queue(refusal(403, of({ error_type: 'content_policy_violation' }, 403)));
     const filtered = await call({ userId: author.id, entry: freeEntry('openrouter') });
     check('a message a filter declined is said as that: it is theirs to change', filtered.error?.code === 'declined' && /a content filter flagged it\. Change what it says/.test(filtered.error.message), filtered.error?.message);
     // Beside a key of their own, theirs is what there is to act on.
     another();
-    const own = await newUser({ openrouter: KEYS.openrouter });
+    const own = await rider({ openrouter: KEYS.openrouter });
     router.queue(refusal(402, of({ limit_source: 'openrouter_credits' })));
     const mine = await call({ userId: own.id, entry: paidEntry('openrouter') });
     check('with a key of their own beside it, its own reason is what is said', mine.error?.code === 'refused_credits' && /Add credit there/.test(mine.error.message), mine.error?.message);
     another();
-    const dead = await newUser({ openrouter: KEYS.openrouter });
+    const dead = await rider({ openrouter: KEYS.openrouter });
     router.queue(refusal(401, of({ error_type: 'authentication' }, 401)), refusal(402, of({ limit_source: 'openrouter_credits' })));
     const gone = await call({ userId: dead.id, entry: paidEntry('openrouter') });
     check('  and where it was itself refused, that, and what to do', /^OpenRouter: every key was refused \(key 1 was refused\)\. Check your keys in Settings → Providers\.$/.test(gone.error?.message || '') && plainly(gone.error.message), gone.error?.message);
     another();
-    const resting = await newUser({ openrouter: KEYS.openrouter });
+    const resting = await rider({ openrouter: KEYS.openrouter });
     router.queue({ refuse: { status: 429, body: { error: { code: 429, message: VENDOR } }, headers: { 'Retry-After': '900' } } }, refusal(402, of({ limit_source: 'openrouter_credits' })));
     const waits = await call({ userId: resting.id, entry: paidEntry('openrouter') });
     check('  and while it only rests, when it is back, not to add one', waits.error?.code === 'rate_limited' && /rate limited until \d{4}-/.test(waits.error.message) && plainly(waits.error.message), waits.error?.message);
@@ -1547,7 +1550,7 @@ section('Google: a limit of 0 is no limit to wait out, and a real one is waited 
     {
       process.env.GOOGLE_API_KEY = 'AIza-the-deployments-own';
       try {
-        const run = await ask(await newUser({}), gemini('gemini-4-neon', 'Gemini 4 Neon'), refusal(429, NOT_FREE));
+        const run = await ask(await rider(), gemini('gemini-4-neon', 'Gemini 4 Neon'), refusal(429, NOT_FREE));
         check('  on the deployment\'s key it says what the person can do: a key of their own', run.error?.code === 'refused_billing' && /the deployment's key cannot run it\. Add your own key with billing on/.test(run.error.message) && plainly(run.error.message, NOT_FREE), run.error?.message);
       } finally {
         delete process.env.GOOGLE_API_KEY;
@@ -1897,7 +1900,7 @@ section('what a broken reply had said it cost is booked, once, by everything tha
     await runAgent({ userId: night.id, user: night, chatId: first.chatId, modelId: 'openrouter/lab/spent', emit: () => true, unattended: true, unread: true });
     const sent = fake.chats().at(-1)?.body?.messages || [];
     check('  nor a scheduled one, on whichever provider', first.stored[0]?.thinking === 'Weighing it up.' && sent.length > 0 && sent.every((m) => m.role !== 'assistant' || String(m.content || '').trim()), JSON.stringify(sent.slice(1)).slice(0, 300));
-    const shared = await newUser();
+    const shared = await rider();
     process.env.GOOGLE_API_KEY = 'AIza-honest-deployment';
     google.queue({ chunks: malformed });
     await turn({ user: shared, model: 'google/gemini-flash-latest' });

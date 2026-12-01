@@ -394,10 +394,12 @@ section('a dead key of your own is no way past the deployment key\'s ceiling');
 {
   // A deployment that pays for a paid model on its own key — what these ceilings exist for.
   // With FREE_TIER_ONLY on (the default) that key serves free models only (data-route.test).
+  // Each account that rides it is an administrator: since Task 5b only guests, administrators and paid plans may, and an
+  // ordinary account never reaches the deployment's key, so its ceilings would be proved of nothing.
   const freeOnlyWas = process.env.FREE_TIER_ONLY;
   process.env.FREE_TIER_ONLY = 'false';
   process.env.OPENAI_API_KEY = 'sk-deployment-key';
-  await store.createUser({ id: 'u-over', email: 'over@example.com', name: 'Over', passwordHash: await hashPassword(password), role: 'user' });
+  await store.createUser({ id: 'u-over', email: 'over@example.com', name: 'Over', passwordHash: await hashPassword(password), role: 'admin' });
   await store.updateUser('u-over', { monthlyTokenLimit: 10 });
   await store.recordUsage('u-over', { id: 'over-1', chatId: null, model: 'm', inputTokens: 5000, outputTokens: 0, cacheReadTokens: 0, costUsd: 0, role: 'turn' });
   await setApiKey('u-over', 'openai', 'sk-refuse-key-3');
@@ -411,7 +413,7 @@ section('a dead key of your own is no way past the deployment key\'s ceiling');
   check('over the ceiling, the deployment key is not used', reached.length > 0 && !reached.some((a) => a.includes('deployment')), JSON.stringify(reached.map((a) => a.slice(-12))));
   check('it says the key was refused', run.events.some((e) => e.name === 'error' && /refused/.test(e.data?.message || '')), JSON.stringify(run.events.filter((e) => e.name === 'error')));
 
-  await store.createUser({ id: 'u-under', email: 'under@example.com', name: 'Under', passwordHash: await hashPassword(password), role: 'user' });
+  await store.createUser({ id: 'u-under', email: 'under@example.com', name: 'Under', passwordHash: await hashPassword(password), role: 'admin' });
   await store.updateUser('u-under', { monthlyTokenLimit: 1_000_000 });
   await setApiKey('u-under', 'openai', 'sk-refuse-key-4');
   await setPrefs('u-under', { policy: 'auto', qualityGate: false });
@@ -424,7 +426,7 @@ section('a dead key of your own is no way past the deployment key\'s ceiling');
 
   // Owner, 2026-11-08: the monthly ceiling applied from the moment the deployment's key did, the per-turn limit did not.
   delete process.env.MAX_TURN_TOKENS;
-  await store.createUser({ id: 'u-huge', email: 'huge@example.com', name: 'Huge', passwordHash: await hashPassword(password), role: 'user' });
+  await store.createUser({ id: 'u-huge', email: 'huge@example.com', name: 'Huge', passwordHash: await hashPassword(password), role: 'admin' });
   await store.updateUser('u-huge', { monthlyTokenLimit: 100_000_000 });
   await setApiKey('u-huge', 'openai', 'sk-refuse-key-5');
   await setPrefs('u-huge', { policy: 'auto', qualityGate: false });
@@ -443,7 +445,7 @@ section('a dead key of your own is no way past the deployment key\'s ceiling');
 
   // What a provider says about the deployment's key is not this account's to read.
   process.env.OPENAI_API_KEY = 'sk-refuse-key-deployment';
-  await store.createUser({ id: 'u-plain', email: 'plain@example.com', name: 'Plain', passwordHash: await hashPassword(password), role: 'user' });
+  await store.createUser({ id: 'u-plain', email: 'plain@example.com', name: 'Plain', passwordHash: await hashPassword(password), role: 'admin' });
   await setPrefs('u-plain', { policy: 'auto', qualityGate: false });
   const plain = await login('plain@example.com');
   const plainRun = startRun(await newChat('Hello', plain), { model: 'openai/quick-plain' }, plain);

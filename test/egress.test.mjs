@@ -324,6 +324,8 @@ section('strict privacy reaches the wire, standard does not');
   process.env.OPENROUTER_API_KEY ||= 'sk-or-v1-egress-test-shared-key';
   const strict = await makeUser('u-egress-strict');
   const standard = await makeUser('u-egress-standard');
+  // Both on the deployment's shared key, so both are administrators: only guests, administrators and paid plans ride it (Task 5b).
+  for (const user of [strict, standard]) await store.setUserRole(user.id, 'admin');
   await setPrefs(strict.id, { providerPrivacy: 'strict' });
   const sent = [];
   const streamOne = async function* dispatch(entry, common) {

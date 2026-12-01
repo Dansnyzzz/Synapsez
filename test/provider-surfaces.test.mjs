@@ -69,6 +69,13 @@ const newUser = async (keys = {}) => {
   for (const [provider, key] of Object.entries(keys)) await setApiKey(id, provider, key);
   return { ...user, monthly_token_limit: null };
 };
+// An account the deployment's model keys are spent for: guests, administrators and paid plans (Task 5b); an administrator here.
+// Every check of what an account riding the deployment's key sees is made with one: an ordinary account never rides it.
+const newRider = async (keys = {}) => {
+  const user = await newUser(keys);
+  await store.setUserRole(user.id, 'admin');
+  return { ...user, role: 'admin' };
+};
 // In the shapes measured live on 2026-11-23; none of them is a key.
 const KEYS = { runcrate: `rc_live_${'Ab3dE6gH9k'.repeat(6)}Ab3d`, coarena: `coa_${'Pq7rS2tU5v'.repeat(3)}Pq`, openrouter: `sk-or-v1-${'a1'.repeat(32)}`, orcarouter: `sk-orca-${'Ab3dE6gH9k'.repeat(4)}Ab3` };
 
@@ -228,7 +235,7 @@ section('Usage, live: a person\'s own keys, read from each provider, each figure
   process.env.COARENA_FREE_MINUTE = '1000';
   const { takeProviderCall, PROVIDER_TIERS } = await load('../server/freeTier.js');
   for (const id of ['runcrate', 'runcrate', 'runcrate', 'coarena', 'coarena']) await (await takeProviderCall(id)).release?.();
-  const rider = await newUser();
+  const rider = await newRider();
   asked.length = 0;
   const riding = await usage.usageReport(rider, { fetchImpl: uncached() });
   check('an account on the deployment\'s keys: no provider is asked about them', asked.length === 0 && same(riding.live?.runcrate, []) && same(riding.live?.coarena, []), asked.map((one) => one.url).join());
@@ -886,7 +893,7 @@ section('choosing a model: the live minute\'s ceiling, and models the provider h
     check('  and nothing of the kind where there is none', !/K tokens/.test(models.priceLine?.({ isFree: false, price: { in: 1, out: 2 }, priceOver: null }) ?? '128K tokens'));
 
     // Models it has off are hidden from whoever is choosing, and stay in the library: off is not gone.
-    const rider = await newUser();
+    const rider = await newRider();
     check('the models it has off are hidden from the browser', same(await shown(rider), ['gemini-3-8-flash', 'gpt-6-luna']), (await shown(rider)).join());
     check('  and are not taken for withdrawn: nobody is moved off one', (await resolve('coarena/kimi-k3')).id === 'coarena/kimi-k3' && !(await resolve('coarena/kimi-k3')).retiredFrom);
 
@@ -922,7 +929,7 @@ section('choosing a model: the live minute\'s ceiling, and models the provider h
     const refusedOwn = await turn(own, 'kimi-k3');
     check('a model_off refusal on a person\'s key hides that model for them', refusedOwn?.code === 'model_off' && same(await shown(own), ['glm-5-3-flash', 'gpt-6-luna']), (await shown(own)).join());
     await turn(rider, 'gpt-6-luna');
-    check('  on the shared key, for everyone who rides it', same(await shown(rider), ['gemini-3-8-flash']) && same(await shown(await newUser()), ['gemini-3-8-flash']), (await shown(rider)).join());
+    check('  on the shared key, for everyone who rides it', same(await shown(rider), ['gemini-3-8-flash']) && same(await shown(await newRider()), ['gemini-3-8-flash']), (await shown(rider)).join());
     routes['/key'] = keyAnswer([]);
     await refreshLibrary();
     check('  until the catalogue is refreshed: then it is shown again', same(await shown(rider), ['gemini-3-8-flash', 'glm-5-3-flash', 'gpt-6-luna', 'kimi-k3']) && same(await shown(own), ['gemini-3-8-flash', 'glm-5-3-flash', 'gpt-6-luna', 'kimi-k3']), `${await shown(rider)} | ${await shown(own)}`);
@@ -1154,7 +1161,7 @@ section('CoArena is used only when a person picks it: one check for every choose
   process.env.COARENA_FREE_MINUTE = '1000';
   try {
     const entry = { id: LUNA, provider: 'coarena', model: 'gpt-6-luna', label: 'Luna', context: 128_000, maxOutput: 1_000, price: { in: 0.1, out: 0.2 }, tags: ['free'] };
-    const none = await newUser();
+    const none = await newRider();
     for (const person of [only, none]) for await (const _ of streamCompletion({ userId: person.id, entry, system: 'x', messages: [{ role: 'user', text: 'Hi' }], privacy: 'standard', maskPersonal: false, effort: 'low' })) { /* read */ }
   } finally {
     restore();
