@@ -73,7 +73,10 @@ export async function verifyTurnstile(token, { remoteip = '', hostnames = null, 
 
 // What an answer says, held to this deployment: a clear yes, on one of its own hosts where it names one, and for the
 // action asked where it says one (an empty action is not "guest").
-/** @param {any} data @param {{ hostnames?: string[] | null, action?: string | null }} expected */
+/**
+ * @param {any} data @param {{ hostnames?: string[] | null, action?: string | null }} expected
+ * @returns {{ ok: boolean, reason?: 'refused' | 'hostname' | 'action' }}
+ */
 function judged(data, { hostnames = null, action = null } = {}) {
   if (data?.success !== true) return { ok: false, reason: 'refused' };
   const host = typeof data.hostname === 'string' ? data.hostname.trim().toLowerCase() : '';
