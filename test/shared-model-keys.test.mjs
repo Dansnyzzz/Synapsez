@@ -524,7 +524,7 @@ section('every caller of getApiKeys/getApiKey, and every read of a model key\'s 
     'server/models.js': [1, 'deployment', 'reading a provider\'s list of models for the library'],
     'server/providerLive.js': [6, 'deployment', 'what each provider says of the deployment\'s own account'],
     'server/usageReport.js': [2, 'deployment', 'the administrators\' Free allowances page: the deployment key\'s figures'],
-    'server/sharedKeys.js': [9, 'deployment', 'the boot warning to whoever runs the server: which keys are set'],
+    'server/sharedKeys.js': [10, 'deployment', 'the boot warning to whoever runs the server: which keys are set, and which of them guests reach (Task 7)'],
     'server/providers/registry.js': [4, 'name', 'each OpenAI-compatible provider\'s variable, named'],
     'scripts/orca-probe.mjs': [5, 'operator', 'a probe of OrcaRouter run by hand'],
     'scripts/providers-check.mjs': [2, 'operator', 'a check of Runcrate and CoArena run by hand'],

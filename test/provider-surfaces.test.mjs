@@ -1221,13 +1221,18 @@ section('the boot warning: every deployment key, said honestly');
   check('  with the three of the first-party adapters', ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY'].every((name) => names.includes(name)), names.join());
   check('  and index.js types no list of its own', !/SHARED_KEYS = \[/.test(read('server/index.js')) && /spendWarning\(/.test(read('server/index.js')));
   const warn = (env) => (shared.spendWarning?.(env) || []).join('\n');
-  const free = warn({ RUNCRATE_API_KEY: 'x', COARENA_API_KEY: 'x', OPENROUTER_API_KEY: 'x' });
+  // Task 7 (Task 5b's follow-up): only guests reach the shared model keys by finding this address, so the warning is said
+  // where guest mode is on by the server's settings: Turnstile's two keys set, GUEST_MODE not off.
+  const GUESTS = { TURNSTILE_SITE_KEY: 'site-placeholder', TURNSTILE_SECRET_KEY: 'secret-placeholder' };
+  const free = warn({ ...GUESTS, RUNCRATE_API_KEY: 'x', COARENA_API_KEY: 'x', OPENROUTER_API_KEY: 'x' });
   check('free-only keys: they spend a free allowance, and not one word says credit or money is spent', /free allowance/i.test(free) && ['RUNCRATE_API_KEY', 'COARENA_API_KEY', 'OPENROUTER_API_KEY'].every((name) => free.includes(name)) && !/spend your API credit|with no ceiling/i.test(free), free);
   check('  one that can still bill an account with credit or a card past its allowance (Runcrate\'s) is said to', TABLE.filter((id) => ENTRY(id).billsPastFree).join() === 'runcrate' && /RUNCRATE_API_KEY: past its free allowance/.test(free) && !/COARENA_API_KEY: past/.test(free), free);
-  const paying = warn({ OPENROUTER_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', FREE_TIER_ONLY: 'false' });
-  check('with the free-only rule off: they spend credit, and that is said', /can spend your API credit/i.test(paying) && /OPENROUTER_API_KEY/.test(paying) && /ANTHROPIC_API_KEY/.test(paying), paying);
-  check('nothing to say with no key, with sign-ups closed, or with a limit set', warn({}) === '' && warn({ COARENA_API_KEY: 'x', ALLOW_SIGNUP: 'false' }) === '' && warn({ OPENAI_API_KEY: 'x', FREE_TIER_ONLY: 'false', DEFAULT_MONTHLY_TOKEN_LIMIT: '1000' }) === '');
-  check('  and no key text is ever in it', !warn({ COARENA_API_KEY: KEYS.coarena }).includes(KEYS.coarena));
+  check('  the one a person must pick for themselves (CoArena\'s) is said never to serve a guest', TABLE.filter((id) => ENTRY(id).onlyWhenPicked).join() === 'coarena' && /COARENA_API_KEY: never used for a guest/.test(free), free);
+  const paying = warn({ ...GUESTS, OPENROUTER_API_KEY: 'x', ANTHROPIC_API_KEY: 'x', FREE_TIER_ONLY: 'false' });
+  check('with the free-only rule off: guests still run free models only, and that is said, with no word of credit spent', /Guests run free models only, whatever FREE_TIER_ONLY says/.test(paying) && /OPENROUTER_API_KEY/.test(paying) && /ANTHROPIC_API_KEY/.test(paying) && !/spend your API credit|with no ceiling/i.test(paying), paying);
+  check('nothing to say with no key, or with guests off (no Turnstile, or GUEST_MODE=off)', warn({}) === '' && warn(GUESTS) === '' && warn({ COARENA_API_KEY: 'x' }) === '' && warn({ ...GUESTS, OPENAI_API_KEY: 'x', GUEST_MODE: 'off' }) === '');
+  check('  and sign-ups or a monthly limit change nothing: a new account spends none of these keys (Task 5b)', [warn({ ...GUESTS, OPENROUTER_API_KEY: 'x', ALLOW_SIGNUP: 'false' }), warn({ ...GUESTS, OPENROUTER_API_KEY: 'x', DEFAULT_MONTHLY_TOKEN_LIMIT: '1000' })].every((said) => said !== '' && !/ALLOW_SIGNUP|sign[- ]?up|new account/i.test(said)));
+  check('  and no key text is ever in it', warn({ ...GUESTS, COARENA_API_KEY: KEYS.coarena }) !== '' && !warn({ ...GUESTS, COARENA_API_KEY: KEYS.coarena }).includes(KEYS.coarena));
 }
 
 section('redaction: a leaked key of any provider is stripped');

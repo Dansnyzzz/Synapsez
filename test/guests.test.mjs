@@ -639,6 +639,17 @@ await part('the administrators\' switch turns guests off at once, and on again; 
   delete process.env.GUEST_MODE;
 });
 
+// ── the boot warning ──────────────────────────────────────────────
+
+await part('the boot warning: guests, not sign-ups, are who spend the shared model keys (Task 5b)', async () => {
+  const { spendWarning } = await import('../server/sharedKeys.js');
+  const env = { OPENROUTER_API_KEY: 'x', TURNSTILE_SITE_KEY: 'a', TURNSTILE_SECRET_KEY: 'b' };
+  const on = spendWarning(env).join('\n');
+  check('guest mode on: guests are said to use the shared model keys', /guest/i.test(on) && /OPENROUTER_API_KEY/.test(on), on);
+  check('  nothing about sign-ups or new accounts', !/sign(?:ing)?[- ]?up|new account|ALLOW_SIGNUP/i.test(on), on);
+  check('guest mode off (GUEST_MODE=off, or no Turnstile): nothing to say', spendWarning({ ...env, GUEST_MODE: 'off' }).length === 0 && spendWarning({ OPENROUTER_API_KEY: 'x' }).length === 0);
+});
+
 console.log(`\n${passed} passed, ${failures} failed.`);
 if (toCloudflare.length) {
   console.log(`\x1b[31m${toCloudflare.length} request(s) went to Cloudflare\x1b[0m`);

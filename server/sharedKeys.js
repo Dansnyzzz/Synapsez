@@ -1,4 +1,6 @@
 import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
+import { guestModeFromEnv } from './guests.js';
+import { GUEST_LIMITS } from './freeTier.js';
 
 // The deployment's own provider keys, and what having them in the environment means for whoever
 // finds this address — said once at boot (index.js). Apart from index.js because that file starts
@@ -8,24 +10,20 @@ import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
 const FIRST_PARTY = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY'];
 const TABLE = () => openAiCompatibleIds().map((id) => providerEntry(id));
 
-// Every environment variable that is a key everyone without one of their own can spend against.
+// Every environment variable that is a model key the deployment shares (settings.js ENV_KEYS, sharedModelKeys.js).
 export const sharedKeyNames = () => [...FIRST_PARTY, ...TABLE().map((entry) => entry.envKey)];
 
-const freeOnly = (env) => !/^(0|false|no|off)$/i.test(String(env.FREE_TIER_ONLY || '').trim());
-
 /**
- * What to say at boot about the deployment's keys, as lines; none when there is nothing to say.
+ * What to say at boot about the deployment's model keys, as lines; none when there is nothing to say.
  *
- * Three permissive defaults that are each reasonable and together are not: signing up is open
- * unless ALLOW_SIGNUP says otherwise, a provider key in the environment is a fallback any account
- * without its own key uses, and DEFAULT_MONTHLY_TOKEN_LIMIT is blank in .env.example. Each is
- * documented where it is set; nothing else puts the three together. No default limit is imposed:
- * inventing one would start refusing turns on deployments that work today.
+ * Since 1.36.0 (Task 5b) only guests, administrators and paid plans spend the shared model keys: a new account brings a
+ * key of its own, so signing up spends nothing of them. Who reaches them by finding this address is a guest (Task 7),
+ * so the warning follows guest mode as the server's settings have it (guests.js `guestModeFromEnv`: Turnstile's two
+ * keys set, and GUEST_MODE not `off`). An administrator's switch can still turn guests off later; the boot cannot read it.
  *
- * What those keys spend depends on FREE_TIER_ONLY, which holds unless it is switched off
- * (freeTier.js): under it the deployment's keys run free models only (providers/index.js), so
- * they use up free allowances rather than money — with two exceptions, both said. Google's free
- * tier bills a project that has billing on; and a provider whose entry says so (`billsPastFree`,
+ * Guests run free models only whatever FREE_TIER_ONLY says (guests.js `guestMayRun`), and never CoArena, within their
+ * daily limits (freeTier.js GUEST_LIMITS): they use up free allowances rather than money, with two exceptions, both
+ * said. Google's free tier bills a project that has billing on; and a provider whose entry says so (`billsPastFree`,
  * registry.js) bills an account with credit or a card once its free allowance is used (1.36.0, Task 2b).
  *
  * @param {Record<string, string | undefined>} [env]
@@ -33,34 +31,24 @@ const freeOnly = (env) => !/^(0|false|no|off)$/i.test(String(env.FREE_TIER_ONLY 
  */
 export function spendWarning(env = process.env) {
   const held = sharedKeyNames().filter((name) => env[name]);
-  const capped = Number(env.DEFAULT_MONTHLY_TOKEN_LIMIT) > 0;
-  const signupOpen = !/^(0|false|no)$/i.test(env.ALLOW_SIGNUP ?? 'true');
-  if (!held.length || capped || !signupOpen) return [];
-  const toDo = [
-    '  │',
-    '  │  Set ALLOW_SIGNUP=false once your own accounts exist, or',
-    '  │  DEFAULT_MONTHLY_TOKEN_LIMIT to a number of tokens per account.',
-    '  └─ Neither applies to anyone using their own key.\n',
-  ];
-  if (!freeOnly(env)) {
-    return [
-      '  ┌─ Anyone who reaches this address can spend your API credit.',
-      `  │  Shared key in the environment: ${held.join(', ')}.`,
-      '  │  Signing up is open, and no monthly token limit is set, so a new',
-      '  │  account spends against that key with no ceiling.',
-      ...toDo,
-    ];
-  }
-  const free = TABLE().map((entry) => entry.envKey).filter((name) => held.includes(name));
+  if (!held.length || !guestModeFromEnv(env)) return [];
+  const table = TABLE().filter((entry) => held.includes(entry.envKey));
+  const free = table.filter((entry) => !entry.onlyWhenPicked).map((entry) => entry.envKey);
+  const never = table.filter((entry) => entry.onlyWhenPicked).map((entry) => entry.envKey);
   return [
-    '  ┌─ Anyone who reaches this address can use your shared keys.',
+    '  ┌─ Guests can use your shared model keys without an account.',
     `  │  In the environment: ${held.join(', ')}.`,
-    '  │  FREE_TIER_ONLY holds, so they run free models only.',
-    ...(free.length ? [`  │  ${free.join(', ')}:`, '  │  a new account uses up their free allowance, which everyone shares.'] : []),
-    ...TABLE()
-      .filter((entry) => entry.billsPastFree && held.includes(entry.envKey))
+    '  │  Guests run free models only, whatever FREE_TIER_ONLY says, and',
+    `  │  ${GUEST_LIMITS.perGuestDay} messages a day each, ${GUEST_LIMITS.perIpDay} from one address, ${Math.round(GUEST_LIMITS.allGuestsShare * 100)}% of the`,
+    '  │  free capacity you state in FREE_MODEL_DAILY for all of them.',
+    ...(free.length ? [`  │  ${free.join(', ')}:`, '  │  guests use up their free allowance, which everyone shares.'] : []),
+    ...(never.length ? [`  │  ${never.join(', ')}: never used for a guest.`] : []),
+    ...table
+      .filter((entry) => entry.billsPastFree)
       .flatMap((entry) => [`  │  ${entry.envKey}: past its free allowance its free models bill an`, '  │  account that holds credit or a card, so keep neither on it.']),
     ...(held.includes('GOOGLE_API_KEY') ? ['  │  GOOGLE_API_KEY: its free tier bills a project with billing on.'] : []),
-    ...toDo,
+    '  │',
+    '  │  Set GUEST_MODE=off, or turn guests off as an administrator, to keep',
+    '  └─ these keys to administrators and paid plans.\n',
   ];
 }
