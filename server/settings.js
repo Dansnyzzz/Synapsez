@@ -704,6 +704,12 @@ export async function usesSharedKey(userId, provider) {
   return !!(await sharedKeyFor(userId, provider));
 }
 
+// Whether the deployment holds any model key to share at all: read here, as every model key's variable is. The notice
+// that an account no longer rides one (app.js) is said only where there is one to ride.
+export function deploymentHasSharedModelKey() {
+  return Object.values(ENV_KEYS).some((name) => !!process.env[name]);
+}
+
 // The deployment's key for a model provider, when there is one and this account may spend it (sharedModelKeys.js), else ''.
 // The one read of a model key's variable on an account's behalf: `getApiKeys`, `getApiKey`, `usesSharedKey` come through here.
 async function sharedKeyFor(userId, provider) {
@@ -939,7 +945,7 @@ export async function providerStatus(userId) {
   const stored = await storedKeys(userId);
   const out = {};
   // Whether this account may ride the deployment's model keys at all (sharedModelKeys.js): asked once, and only when there is one.
-  const mayShare = Object.values(ENV_KEYS).some((name) => process.env[name]) && (await sharedModelKeysFor(userId));
+  const mayShare = deploymentHasSharedModelKey() && (await sharedModelKeysFor(userId));
 
   for (const [provider, envName] of Object.entries(ENV_KEYS)) {
     const list = keyList(stored, provider);

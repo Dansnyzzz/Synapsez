@@ -30,7 +30,7 @@ import { limit as rateLimit, forgive, consume as consumeLimit } from './ratelimi
 import { publicUrlFor } from './util/net.js';
 import { emailBackend, senderAddress } from './email.js';
 import { summary as usageSummary, limitFor } from './usage.js';
-import { getPrefs, setPrefs, setApiKey, addApiKey, removeApiKey, providerStatus, DEFAULT_PREFS } from './settings.js';
+import { getPrefs, setPrefs, setApiKey, addApiKey, removeApiKey, providerStatus, deploymentHasSharedModelKey, DEFAULT_PREFS } from './settings.js';
 import { MODEL_GONE, isModelGoneError, settleAccountModel } from './modelRetirement.js';
 import { stdioPlace } from './mcp/cloud.js';
 import { forgetMcp } from './mcp/registry.js';
@@ -1133,8 +1133,9 @@ export function createApp() {
         providers,
         sharedModelKeys,
         // Said once, to an account that may not spend the shared model keys and holds no model key of its own (owner,
-        // 2026-11-30): from 1.36.0 it needs one. Closed or answered, `prefs.sharedKeyNoticeSeen` keeps it from coming back.
-        sharedKeyNotice: !sharedModelKeys && !Object.values(providers).some((provider) => provider?.own) && !prefs.sharedKeyNoticeSeen,
+        // 2026-11-30): from 1.36.0 it needs one. Only where the deployment has a model key to share: it explains a loss, and
+        // where there is none nothing was lost. Closed or answered, `prefs.sharedKeyNoticeSeen` keeps it from coming back.
+        sharedKeyNotice: deploymentHasSharedModelKey() && !sharedModelKeys && !Object.values(providers).some((provider) => provider?.own) && !prefs.sharedKeyNoticeSeen,
         // The key rows Settings draws — see OFFERED_KEY_PROVIDERS.
         providerMeta: keyProviderMeta(providers),
         // The administrators' two suggestions, marked in the model picker, and

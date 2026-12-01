@@ -456,7 +456,7 @@ section('every caller of getApiKeys/getApiKey, and every read of a model key\'s 
     'server/search.js': [1, 'tool', 'Gemini search grounding: the deployment\'s search key is read first, directly (below); this adds the account\'s own Google key where the deployment has none'],
   };
   const ENV_READS = {
-    'server/settings.js': [12, 'rule', 'ENV_KEYS (its names, and which providers a key may be kept for), sharedKeyFor and providerStatus: the only reads made on an account\'s behalf, each behind the rule'],
+    'server/settings.js': [12, 'rule', 'ENV_KEYS (its names, and which providers a key may be kept for), sharedKeyFor and providerStatus: the only reads made on an account\'s behalf, each behind the rule; deploymentHasSharedModelKey, a yes or no for the notice'],
     'server/search.js': [1, 'tool', 'Gemini search grounding on GEMINI_API_KEY or GOOGLE_API_KEY: search stays on the system\'s keys'],
     'server/app.js': [1, 'deployment', 'the owner\'s "Check again now" of a refused deployment key'],
     'server/freeTier.js': [3, 'deployment', 'the deployment key\'s refusals and what was counted on it'],

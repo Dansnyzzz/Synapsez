@@ -3117,6 +3117,19 @@ section('the shared model keys: the boot data says whether this account may spen
     await keyed.call('PUT', '/api/providers/orcarouter/key', { apiKey: 'sk-orca-http-own-5b-placeholder' });
     const withKey = await keyed.call('GET', '/api/bootstrap');
     check('  and once it holds a model key of its own, it is not', withKey.json?.sharedKeyNotice === false && withKey.json?.providers?.orcarouter?.own === true && withKey.json?.providers?.openrouter?.shared === false, said(withKey));
+
+    // Fix round 1 (review Minor 1; controller ruling): the notice explains a loss, so a deployment that shares no model key
+    // tells nobody. Its key step says, to everyone, that nothing answers until a key is added: the guide's "no shared" line.
+    const { deploymentHasSharedModelKey } = await import('../server/settings.js');
+    delete process.env.OPENROUTER_API_KEY;
+    const lone = jar();
+    await lone.call('POST', '/api/register', { email: 'shared-5b-none@example.com', password: 'a-long-enough-password' }, { headers: { 'x-real-ip': '10.90.0.8' } });
+    const noShared = await lone.call('GET', '/api/bootstrap');
+    check('a deployment that shares no model key: an ordinary account with no key is not told', deploymentHasSharedModelKey?.() === false && noShared.json?.sharedKeyNotice === false && noShared.json?.sharedModelKeys === false, said(noShared));
+    const ownerNone = await ownerJar.call('GET', '/api/bootstrap');
+    check('  and nothing is shared with anyone, an administrator included, so the key step says nothing answers without a key', Object.values(ownerNone.json?.providers || {}).every((one) => one.shared === false) && ownerNone.json?.sharedKeyNotice === false, said(ownerNone));
+    process.env.OPENROUTER_API_KEY = 'sk-or-v1-http-shared-5b-placeholder';
+    check('  with one, the helper says so', deploymentHasSharedModelKey?.() === true);
   } finally {
     for (const [name, value] of [['OPENROUTER_API_KEY', had.router], ['KEY_CHECKS', had.checks]]) {
       if (value === undefined) delete process.env[name];

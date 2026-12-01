@@ -1538,8 +1538,20 @@ section('the shared model keys are for guests: the notice once, by keyboard, at 
     const exempt = await guideAt();
     check('  and its key step says free models answer on the key Ephapse shares until it adds one', exempt.line === WORDS.en['onb.2.noKeyShared'], exempt.line);
     await page.evaluate(() => /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).close());
+    // A deployment that shares no model key (fix round 1): even an administrator's key step says nothing answers without one.
+    delete process.env.OPENROUTER_API_KEY;
+    await fresh();
+    await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+    await page.waitForSelector('#onb-body .onb__state', { timeout: 6000 }).catch(() => {});
+    const unshared = await guideAt();
+    check('  with no model key to share, its key step says nothing can answer until a key is added', unshared.line === fill(WORDS.en['onb.2.noKeyNone'], { where }), unshared.line);
+    await page.evaluate(() => /** @type {HTMLDialogElement} */ (document.getElementById('onboarding')).close());
     await store.setUserRole('u-usage', 'user');
     forgetSharedModelRule('u-usage');
+    // And an ordinary account there is not told it lost a key the deployment never shared.
+    await fresh();
+    check('a deployment that shares no model key: an ordinary account with no key of its own is not told', !(await banner()).shown);
+    process.env.OPENROUTER_API_KEY = 'sk-or-v1-' + 'g'.repeat(64);
 
     // An ordinary account that holds a model key of its own is not told either.
     await setApiKey('u-usage', 'orcarouter', 'sk-orca-' + 'n'.repeat(40));

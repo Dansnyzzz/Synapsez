@@ -2226,8 +2226,9 @@ section('the guide says only what is true: the key first, then the model picked 
           en['keyNotice.add'] === 'Add a key' && vi['keyNotice.add'] === 'Thêm key',
       );
       check(
-        '    said to an account that may not spend them and holds no model key of its own, once: closed or answered, it is kept on the account',
-        /sharedKeyNotice: !sharedModelKeys && !Object\.values\(providers\)\.some\(\(provider\) => provider\?\.own\) && !prefs\.sharedKeyNoticeSeen,/.test(appServer) &&
+        '    said to an account that may not spend them and holds no model key of its own, where the deployment has one to share, once: closed or answered, it is kept on the account',
+        /sharedKeyNotice: deploymentHasSharedModelKey\(\) && !sharedModelKeys && !Object\.values\(providers\)\.some\(\(provider\) => provider\?\.own\) && !prefs\.sharedKeyNoticeSeen,/.test(appServer) &&
+          /export function deploymentHasSharedModelKey\(\) \{\s*return Object\.values\(ENV_KEYS\)\.some\(\(name\) => !!process\.env\[name\]\);/.test(settingsSource) &&
           /const sharedModelKeys = await maySpendSharedModelKeys\(req\.user\);/.test(appServer) && /'sharedKeyNoticeSeen',/.test(appServer) &&
           /sharedKeyNoticeSeen: false,/.test(settingsSource) && /'sharedKeyNoticeSeen'\]\) if \(flag in patch\)/.test(settingsSource) && /api\.savePrefs\(\{ sharedKeyNoticeSeen: true \}\)/.test(appJs),
       );
