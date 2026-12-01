@@ -273,7 +273,9 @@ section('schema.sql and SCHEMA_VERSION move together');
   // .words_etag, a kept-back document's words stored once.
   // 55: shared_models.price_over — what a long prompt costs, where a provider's list says so (1.36.0, Task 2b). Restamped
   // without a bump before 55 left its branch (2026-11-25, Task 2b review N-3): chats.fold_refused.
-  const STAMPED = { version: 55, fingerprint: 'f2935dc2ac3dffc3' };
+  // 56: guests (1.36.0, Task 7) — users.email and .password_hash may be NULL for a guest and only for one
+  // (users_credentials_unless_guest), and users_role_idx for the guests' sweep.
+  const STAMPED = { version: 56, fingerprint: 'c2a9dea9c9aad81a' };
 
   check(
     'the recorded version matches the code',

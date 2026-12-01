@@ -290,8 +290,9 @@ export function splitStatements(sql) {
  *      object storage (server/blobs/), and no deletion that leaves an object behind
  *  55  shared_models.price_over — what a long prompt costs, where a provider's list says so (models.js);
  *      chats.fold_refused — a fold that could not finish, so it is not asked again at once (compact.js)
+ *  56  users.email and .password_hash may be NULL for a guest, and only for one; users_role_idx (guests.js)
  */
-export const SCHEMA_VERSION = 55;
+export const SCHEMA_VERSION = 56;
 
 /** How long a forgotten bot memory entry waits for Undo before it is deleted for good. */
 export const FORGOTTEN_KEEP_MS = 10 * 60_000;
@@ -751,9 +752,75 @@ export function createPgStore(connectionString) {
     },
 
     // ── users ───────────────────────────────────────────────────────
+    // Accounts, never guests (1.36.0, Task 7): this count decides whether the deployment still needs its first
+    // account, the one made its owner, and a visitor trying it out must not take that place.
     async countUsers() {
-      const rows = await q('SELECT COUNT(*)::int AS n FROM users');
+      const rows = await q("SELECT COUNT(*)::int AS n FROM users WHERE role <> 'guest'");
       return rows[0]?.n ?? 0;
+    },
+    // ── guests (1.36.0, Task 7; server/guests.js) ───────────────────
+    // A guest: no email, no password, no name, made once Turnstile has passed.
+    async createGuest({ id }) {
+      await q("INSERT INTO users (id, email, name, password_hash, role) VALUES ($1, NULL, NULL, NULL, 'guest')", [id]);
+      return this.getUserById(id);
+    },
+    async countGuests() {
+      const rows = await q("SELECT COUNT(*)::int AS n FROM users WHERE role = 'guest'");
+      return Number(rows[0]?.n ?? 0);
+    },
+    // A guest's conversations moved into the account it signed up for or in to, and the guest row deleted, in one
+    // statement: the move and the delete happen together or not at all. Only from a guest, only into an account that
+    // is not one, and never to itself, so no call can move one account's conversations into another. What belongs to
+    // a conversation and carries its own `user_id` (its files, its research, its worker jobs) moves with it; a run in
+    // progress loses its lease, so it stops rather than writing on under the guest's id. The deleted row takes the rest
+    // (its settings, its sessions, its counts) with it, by the database's own cascade, which runs after the move.
+    async adoptGuest(guestId, accountId) {
+      if (!guestId || !accountId || guestId === accountId) return { chats: 0, adopted: false };
+      const rows = await q(
+        `WITH guest AS (
+           SELECT g.id FROM users g, users a
+            WHERE g.id = $1 AND g.role = 'guest' AND a.id = $2 AND a.role <> 'guest'
+         ), moved AS (
+           UPDATE chats c SET user_id = $2, run_lock_at = NULL, run_lock_by = NULL
+            WHERE c.user_id IN (SELECT id FROM guest)
+        RETURNING c.id
+         ), files AS (
+           UPDATE attachments f SET user_id = $2
+            WHERE f.user_id IN (SELECT id FROM guest) AND f.chat_id IN (SELECT id FROM moved)
+         ), research AS (
+           UPDATE research_runs r SET user_id = $2
+            WHERE r.user_id IN (SELECT id FROM guest) AND r.chat_id IN (SELECT id FROM moved)
+         ), jobs AS (
+           UPDATE tool_jobs t SET user_id = $2
+            WHERE t.user_id IN (SELECT id FROM guest) AND t.chat_id IN (SELECT id FROM moved)
+         ), gone AS (
+           DELETE FROM users u WHERE u.id IN (SELECT id FROM guest) RETURNING u.id
+         )
+         SELECT (SELECT COUNT(*)::int FROM moved) AS chats, (SELECT COUNT(*)::int FROM gone) AS gone`,
+        [String(guestId), String(accountId)],
+      );
+      return { chats: Number(rows[0]?.chats || 0), adopted: Number(rows[0]?.gone || 0) > 0 };
+    },
+    // Guests whose last message is older than `olderThanMs` (7 days: guests.js GUEST_KEEP_MS), deleted with everything
+    // that was theirs: the conversations, their messages and files go by the database's cascade. One made that long ago
+    // and never used goes too; one with a turn running now stays for the next sweep. Never an account.
+    async sweepGuests(olderThanMs, limit = 500) {
+      const cutoff = String(Math.max(0, Number(olderThanMs) || 0));
+      const rows = await q(
+        `DELETE FROM users u
+          WHERE u.role = 'guest' AND u.id IN (
+            SELECT g.id FROM users g
+             WHERE g.role = 'guest' AND g.created_at <= NOW() - ($1 || ' milliseconds')::interval
+               AND NOT EXISTS (
+                 SELECT 1 FROM chats c
+                  WHERE c.user_id = g.id
+                    AND (c.updated_at > NOW() - ($1 || ' milliseconds')::interval
+                         OR (c.run_lock_by IS NOT NULL AND c.run_lock_at > NOW() - ($3 || ' milliseconds')::interval)))
+             LIMIT $2)
+        RETURNING u.id`,
+        [cutoff, Math.max(1, Math.floor(Number(limit) || 500)), String(RUN_LEASE_STALE_MS)],
+      );
+      return rows.length;
     },
     async createUser(user) {
       await q(
@@ -786,7 +853,7 @@ export function createPgStore(connectionString) {
                 COALESCE((SELECT SUM(e.input_tokens + e.output_tokens) FROM usage_events e
                            WHERE e.user_id = u.id
                              AND e.created_at >= date_trunc('month', NOW())), 0)::bigint AS tokens_this_month
-           FROM users u ORDER BY u.created_at ASC`,
+           FROM users u WHERE u.role <> 'guest' ORDER BY u.created_at ASC`,
       );
     },
     /**
@@ -806,7 +873,7 @@ export function createPgStore(connectionString) {
                              WHERE e.user_id = u.id
                                AND e.created_at >= date_trunc('month', NOW())), 0)::bigint AS tokens_this_month,
                   COUNT(*) OVER ()::int AS total_rows
-             FROM users u
+             FROM users u WHERE u.role <> 'guest'
          ) t
          ORDER BY t.tokens_this_month DESC, lower(COALESCE(NULLIF(t.name, ''), t.email)) ASC, t.id ASC
          LIMIT $1 OFFSET $2`,
@@ -814,7 +881,7 @@ export function createPgStore(connectionString) {
       );
       if (rows.length > 0) return { users: rows.map(({ total_rows: _t, ...u }) => u), total: rows[0].total_rows };
       // Past the last page there is no row to carry the count.
-      const [{ n }] = await q('SELECT COUNT(*)::int AS n FROM users');
+      const [{ n }] = await q("SELECT COUNT(*)::int AS n FROM users WHERE role <> 'guest'");
       return { users: [], total: n };
     },
     /**
@@ -827,7 +894,7 @@ export function createPgStore(connectionString) {
       return q(
         `SELECT u.id, u.email, u.username, u.name, u.role, u.suspended_at
            FROM users u
-          WHERE u.role <> 'admin' AND NOT u.is_owner AND u.suspended_at IS NULL
+          WHERE u.role NOT IN ('admin', 'guest') AND NOT u.is_owner AND u.suspended_at IS NULL
             AND (lower(u.email) LIKE $1 ESCAPE '\\' OR lower(u.name) LIKE $1 ESCAPE '\\' OR lower(u.username) LIKE $1 ESCAPE '\\')
           ORDER BY lower(COALESCE(NULLIF(u.name, ''), u.email)) ASC, u.id ASC
           LIMIT $2`,
@@ -1775,11 +1842,12 @@ export function createPgStore(connectionString) {
         [userId, Math.min(Math.max(Number(limit) || 50, 1), 200)],
       );
     },
-    /** Across every account, for an administrator — with whose account it was. */
+    /** Across every account, for an administrator — with whose account it was. A guest is no account (Task 7). */
     async listAuditAll(limit = 200) {
       return q(
         `SELECT e.id, e.kind, e.detail, e.network, e.agent, e.created_at, u.email, u.name
            FROM audit_events e JOIN users u ON u.id = e.user_id
+          WHERE u.role <> 'guest'
           ORDER BY e.created_at DESC LIMIT $1`,
         [Math.min(Math.max(Number(limit) || 200, 1), 500)],
       );
@@ -3727,7 +3795,7 @@ export function createPgStore(connectionString) {
     },
 
     // ── themes, ranking, titles (server/themes.js) ──────────────────
-    /** Everyone's usage in a period, administrators left out: they are on no board. */
+    /** Everyone's usage in a period, administrators left out: they are on no board. Nor are guests, who are no account (Task 7). */
     async rankingRows(from, to) {
       const rows = await q(
         `SELECT e.user_id AS id,
@@ -3736,7 +3804,7 @@ export function createPgStore(connectionString) {
                 MIN(e.created_at) AS first_at
            FROM usage_events e
            JOIN users u ON u.id = e.user_id
-          WHERE e.created_at >= $1 AND e.created_at < $2 AND u.role <> 'admin'
+          WHERE e.created_at >= $1 AND e.created_at < $2 AND u.role NOT IN ('admin', 'guest')
           GROUP BY e.user_id`,
         [from.toISOString(), to.toISOString()],
       );
@@ -3866,6 +3934,7 @@ export function createPgStore(connectionString) {
            FROM users u
            LEFT JOIN user_settings s ON s.user_id = u.id AND s.key = 'prefs'
           WHERE u.email IS NOT NULL AND u.email <> '' AND u.suspended_at IS NULL AND u.email_verified_at IS NOT NULL
+            AND u.role <> 'guest'
             AND NOT EXISTS (SELECT 1 FROM event_mail m WHERE m.event = $1 AND m.user_id = u.id
                               AND (m.ok OR m.sent_at > NOW() - INTERVAL '1 hour'))
           ORDER BY u.created_at`,
@@ -3960,9 +4029,9 @@ export function createPgStore(connectionString) {
     async listSettledPeriods() {
       return q('SELECT scope, period FROM ranking_settled');
     },
-    /** The accounts a theme can be given to. Administrators hold them all already. */
+    /** The accounts a theme can be given to. Administrators hold them all already; a guest is no account. */
     async listPeopleNames() {
-      return q(`SELECT id, username, name FROM users WHERE role <> 'admin' ORDER BY COALESCE(username, name, '') LIMIT 5000`);
+      return q(`SELECT id, username, name FROM users WHERE role NOT IN ('admin', 'guest') ORDER BY COALESCE(username, name, '') LIMIT 5000`);
     },
     async themeHolders(themeId) {
       return q(
@@ -7584,6 +7653,11 @@ export function createPgStore(connectionString) {
     /** Housekeeping, so the table cannot grow without bound. */
     async pruneRateLimits() {
       await q('DELETE FROM rate_limits WHERE expires_at < NOW() - INTERVAL \'1 day\'');
+    },
+    // The guests' counts as soon as their day is over (1.36.0, Task 7): they hold a keyed hash of an address, which is
+    // kept no longer than the day it counts for — not the day's grace the other counters have.
+    async pruneGuestCounts() {
+      await q("DELETE FROM rate_limits WHERE (bucket LIKE 'guestmsg:%' OR bucket LIKE 'guest:ip:%') AND expires_at <= NOW()");
     },
 
     // ── market data (schema 45) ─────────────────────────────────────

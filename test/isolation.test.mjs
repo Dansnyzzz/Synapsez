@@ -2876,6 +2876,46 @@ section('your data: each list is the account\'s own, shared apart from the rest'
   await store.deleteFeedback('fb-data-bob');
 }
 
+// A guest's conversations move into the account it signs up for or in to, in one statement that deletes the guest
+// (1.36.0, Task 7). The move is the boundary to prove: only from a guest, only into an account, and nobody else's.
+section('a guest carried into an account: its conversations only, into that account only, and the guest gone');
+{
+  const dan = await store.createUser({ id: 'u-carry-dan', email: 'dan@carry.test', name: 'Dan', passwordHash: 'x', role: 'user' });
+  const eve = await store.createUser({ id: 'u-carry-eve', email: 'eve@carry.test', name: 'Eve', passwordHash: 'x', role: 'user' });
+  const guest = await store.createGuest({ id: 'u-carry-guest' });
+  const other = await store.createGuest({ id: 'u-carry-other' });
+  check('a guest row has no email and no password', guest.role === 'guest' && guest.email == null && guest.password_hash == null);
+  let refused = false;
+  try {
+    await store.updateUser(guest.id, { role: 'user' });
+  } catch {
+    refused = true;
+  }
+  check('  and only a guest may lack them: one cannot be made an account without credentials', refused && (await store.getUserById(guest.id)).role === 'guest');
+  await store.createChat(guest.id, { id: 'c-carry-1', title: 'Guest one', model: null });
+  await store.appendMessage(guest.id, 'c-carry-1', { id: 'm-carry-1', role: 'user', text: 'The guest asked this.' });
+  await store.createChat(other.id, { id: 'c-carry-other', title: 'Another guest', model: null });
+  await store.createChat(eve.id, { id: 'c-carry-eve', title: 'Eve own', model: null });
+
+  const fromAccount = await store.adoptGuest(eve.id, dan.id);
+  check('an account is never carried: Eve\'s conversation stays hers, and she stays', fromAccount.chats === 0 && !fromAccount.adopted && !!(await store.getChat(eve.id, 'c-carry-eve')) && !!(await store.getUserById(eve.id)));
+  const intoGuest = await store.adoptGuest(guest.id, other.id);
+  check('  nor is a guest carried into another guest', intoGuest.chats === 0 && !!(await store.getChat(guest.id, 'c-carry-1')) && !!(await store.getUserById(guest.id)));
+  const intoNobody = await store.adoptGuest(guest.id, 'u-nobody');
+  check('  nor into an account that does not exist', intoNobody.chats === 0 && !!(await store.getUserById(guest.id)));
+
+  const moved = await store.adoptGuest(guest.id, dan.id);
+  check('carried into Dan: its one conversation, with its message', moved.chats === 1 && moved.adopted && (await store.listMessages(dan.id, 'c-carry-1')).some((m) => m.text === 'The guest asked this.'));
+  check('  the guest row is gone, and nothing is left under its id', !(await store.getUserById(guest.id)) && !(await store.getChat(guest.id, 'c-carry-1')));
+  check('  Eve sees none of it, and the other guest keeps its own', !(await store.getChat(eve.id, 'c-carry-1')) && !!(await store.getChat(other.id, 'c-carry-other')) && !(await store.getChat(dan.id, 'c-carry-other')));
+
+  // The sweep deletes guests and nothing else, however old an account is.
+  await store.rawQuery("UPDATE users SET created_at = NOW() - INTERVAL '30 days' WHERE id = ANY($1)", [[eve.id, other.id]]);
+  await store.rawQuery("UPDATE chats SET updated_at = NOW() - INTERVAL '30 days' WHERE id = ANY($1)", [['c-carry-eve', 'c-carry-other']]);
+  const swept = await store.sweepGuests(7 * 24 * 3600_000);
+  check('the sweep deletes an idle guest, and never an account as idle', swept >= 1 && !(await store.getUserById(other.id)) && !!(await store.getUserById(eve.id)) && !!(await store.getChat(eve.id, 'c-carry-eve')));
+}
+
 console.log(
   failures === 0
     ? '\n\u001b[32mAll isolation checks passed.\u001b[0m\n'

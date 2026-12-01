@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   email         TEXT NOT NULL UNIQUE,
   name          TEXT,
   password_hash TEXT NOT NULL,
-  role          TEXT NOT NULL DEFAULT 'user',   -- 'admin' | 'user'
+  role          TEXT NOT NULL DEFAULT 'user',   -- 'admin' | 'user' | 'guest' (schema 56)
   -- sha256 of the user's worker token; the token itself is shown once and never stored.
   worker_token  TEXT UNIQUE,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -1754,6 +1754,21 @@ ALTER TABLE shared_models ADD COLUMN IF NOT EXISTS price_over TEXT;
 -- A fold of this conversation that could not finish (compact.js): which models, how many tokens there were by the estimate,
 -- why, until when it is not asked again, and whether that was said. NULL once one has been made, and before any was refused.
 ALTER TABLE chats ADD COLUMN IF NOT EXISTS fold_refused JSONB;
+
+-- ── Schema 56 ────────────────────────────────────────────────────────────────
+-- Guests (1.36.0, Task 7): somebody trying Ephapse without an account is a row with role 'guest' and no
+-- email and no password (server/guests.js), made once Turnstile has passed. Only a guest may lack them.
+ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_credentials_unless_guest') THEN
+    ALTER TABLE users ADD CONSTRAINT users_credentials_unless_guest
+      CHECK (role = 'guest' OR (email IS NOT NULL AND password_hash IS NOT NULL));
+  END IF;
+END $$;
+-- The guests' sweep reads them by role and age, and the people lists leave them out by role.
+CREATE INDEX IF NOT EXISTS users_role_idx ON users (role, created_at);
 
 -- ── Schema 49 ────────────────────────────────────────────────────────────────
 -- Row-level security on every table here (harness audit, 2026-11-12). On Supabase the
