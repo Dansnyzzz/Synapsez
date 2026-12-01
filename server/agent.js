@@ -3075,8 +3075,12 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
        */
       const accountOnAuto = isAuto(prefs.defaultModel);
       const switchable = followsAccount ? !accountOnAuto : accountOnAuto;
+      // Gone, and Auto cannot run for this account (Task 5b: an ordinary account never rides the shared OpenRouter key):
+      // it gives way below as a model that is not answering does, rather than failing on the provider's word.
+      let goneWithoutAuto = false;
       if (switchable && !movedToAuto && !movedThisTurn && isLibraryModel(entry) && !assistant.text && isModelGoneError(err)) {
         const auto = await pickAutoModel(userId);
+        goneWithoutAuto = !auto;
         if (auto) {
           movedToAuto = true;
           const from = entry?.label || String(prefs.defaultModel || '');
@@ -3099,8 +3103,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       }
       // The model cannot run (Task 5c; see `giveWay` above): before a word of the reply, the turn gives way to the
       // administrators' free suggestion, or ends with the key card. A fallback that has gone from its provider gives way too:
-      // moving the account to Auto on its word would write the account's model, which a fallback never does.
-      const reason = !assistant.text ? cantRunReason(err) ?? (movedThisTurn > 0 && isModelGoneError(err) ? 'down' : null) : null;
+      // moving the account to Auto on its word would write the account's model, which a fallback never does. So does the
+      // account's own model gone with no Auto to move to: for this turn only, the account's model is not written.
+      const reason = !assistant.text ? cantRunReason(err) ?? ((movedThisTurn > 0 || goneWithoutAuto) && isModelGoneError(err) ? 'down' : null) : null;
       if (reason) {
         const moved = await giveWay(reason);
         if (moved) {
