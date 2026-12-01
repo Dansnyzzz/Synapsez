@@ -399,8 +399,9 @@ section('a run uses the model the account is on now, not the one it was made on'
   // The owner's workflow failed every morning with "404 No endpoints found for
   // stealth/space-bunny-alpha": the model it was made on was pinned to it and
   // kept being called after it was withdrawn. Pinned to OpenRouter here, with
-  // the account on an Anthropic model — and no key for either in this suite, so
-  // the step's error names whichever provider it actually tried.
+  // the account on an Anthropic model. A stand-in at the provider's door records
+  // which model the step's turn asked for, so the proof does not lean on the
+  // words of an error (which never name the provider that failed).
   const { setPrefs } = await import('../server/settings.js');
   await setPrefs(aliceId, { defaultModel: 'anthropic/claude-opus-5' });
   const workflow = await store.createWorkflow(aliceId, {
@@ -410,10 +411,40 @@ section('a run uses the model the account is on now, not the one it was made on'
     model: 'openrouter/stealth/space-bunny-alpha',
     nextRunAt: null,
   });
-  const run = await startRun(aliceId, workflow);
-  const after = await advanceRun(run, { deadline: Date.now() + 60_000 });
-  const said = String(after.steps[0].error || '');
-  check('the step is run on the account\'s model', /Anthropic/i.test(said) && !/OpenRouter/i.test(said), said.slice(0, 120));
+  const asked = [];
+  const realFetch = globalThis.fetch;
+  const hadKey = process.env.ANTHROPIC_API_KEY;
+  const hadFree = process.env.FREE_TIER_ONLY;
+  // A key for the pinned model's provider too, so a step that wrongly used it would reach the stand-in rather than stop for want of a key.
+  const hadRouter = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = 'sk-or-stand-in-not-a-real-key';
+  process.env.ANTHROPIC_API_KEY = 'sk-ant-stand-in-not-a-real-key';
+  // A paid model is refused on a shared key while the deployment is free-only; the stand-in answers it, so lift that for this window.
+  process.env.FREE_TIER_ONLY = 'false';
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith(base)) return realFetch(input, init);
+    let body = {};
+    try { body = JSON.parse(String(init?.body ?? '{}')); } catch { /* not JSON */ }
+    asked.push({ url, model: body.model });
+    return new Response(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'stand-in' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+  };
+  let after;
+  try {
+    const run = await startRun(aliceId, workflow);
+    after = await advanceRun(run, { deadline: Date.now() + 60_000 });
+  } finally {
+    globalThis.fetch = realFetch;
+    if (hadKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+    else process.env.ANTHROPIC_API_KEY = hadKey;
+    if (hadRouter === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = hadRouter;
+    if (hadFree === undefined) delete process.env.FREE_TIER_ONLY;
+    else process.env.FREE_TIER_ONLY = hadFree;
+  }
+  const models = asked.map((a) => a.model).filter(Boolean);
+  check("the step is run on the account's model", models.length > 0 && models.every((m) => /claude-opus-5/.test(m)) && !asked.some((a) => /openrouter/i.test(a.url) || /space-bunny/.test(String(a.model))), JSON.stringify(asked).slice(0, 160));
+  check('and the step ended one way or the other', !!after.steps[0].status, after.steps[0].status);
 
   // And a workflow made now is not pinned to anything at all.
   const made = await alice.call('POST', '/api/workflows', { title: 'Fresh', steps: ['do a thing'] });
