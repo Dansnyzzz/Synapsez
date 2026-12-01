@@ -37,20 +37,29 @@ section("E2B's credit: all of it used, none of it overspent (owner, 2026-11-02)"
   check('and nothing at all once both are spent', cap(110_000, '2028-03-01T00:00:00Z') === 0);
   check('each figure can be set', tiers.e2bMonthCap({ usedBefore: 0, now: at('2026-11-15T00:00:00Z'), env: { E2B_CREDIT_MILLS: '13000', E2B_CREDIT_EXPIRES: '2027-12-01' } }) === Math.floor(12_610 / 13));
 
-  const now = at('2026-11-15T00:00:00Z');
+  // The month's count is stored with an expiry at the next 1st on the real clock, so "now" is the middle of the real
+  // month, and the credit is set to lapse thirteen months on, as the default did when this was written.
+  const real = new Date();
+  const now = new Date(Date.UTC(real.getUTCFullYear(), real.getUTCMonth(), 15));
+  const monthKey = now.toISOString().slice(0, 7);
+  const lapses = new Date(Date.UTC(real.getUTCFullYear(), real.getUTCMonth() + 13, 1)).toISOString();
+  const earlier = process.env.E2B_CREDIT_EXPIRES;
+  process.env.E2B_CREDIT_EXPIRES = lapses;
   const fresh = await tiers.allowance('e2b', now);
   check("the month's allowance is that ceiling", fresh.limit === Math.floor(97_000 / 13) && fresh.left === fresh.limit, JSON.stringify(fresh));
   await tiers.spend('e2b', 25, now);
   const after = await tiers.allowance('e2b', now);
   check('  and what is spent comes off it', after.left === fresh.limit - 25, JSON.stringify(after));
-  check('  counted for the month and for the whole credit', (await store.readCounter('free:e2b:2026-11')) === 25 && (await store.readCounter('free:e2b:total')) === 25);
-  const next = await tiers.allowance('e2b', at('2026-12-02T00:00:00Z'));
+  check('  counted for the month and for the whole credit', (await store.readCounter(`free:e2b:${monthKey}`)) === 25 && (await store.readCounter('free:e2b:total')) === 25);
+  const next = await tiers.allowance('e2b', new Date(Date.UTC(real.getUTCFullYear(), real.getUTCMonth() + 1, 2)));
   check("next month's ceiling is worked out from what is left", next.limit === Math.floor((97_000 - 25) / 12), JSON.stringify(next));
   await tiers.exhaust('e2b', now);
   check('E2B saying it is spent closes the month, without counting against the credit', (await tiers.allowance('e2b', now)).left === 0 && (await store.readCounter('free:e2b:total')) === 25);
   const report = await tiers.freeTierReport(now);
   const row = report.services.find((s) => s.service === 'e2b');
   check("the administrators' view has it, with this month's ceiling", row?.limit === Math.floor(97_000 / 13) && row?.per === 'month', JSON.stringify(row));
+  if (earlier === undefined) delete process.env.E2B_CREDIT_EXPIRES;
+  else process.env.E2B_CREDIT_EXPIRES = earlier;
 }
 
 /**
@@ -569,7 +578,7 @@ section('the Vercel stand-in stops at the free Hobby hours, so it can never bill
   check('  not even with the free-tier ceilings switched off', (await sandbox.machineForUser('u-e2b').then(() => 'made', () => 'refused')) === 'refused' && starts === 0);
   delete process.env.FREE_TIER_ONLY;
 
-  check('the count starts again on the 1st', (await left(at('2026-12-01T00:00:00Z'))) === 16_200 && (await left(at(`${month}-15T00:00:00Z`))) === 100);
+  check('the count starts again on the 1st', (await left(new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)))) === 16_200 && (await left(at(`${month}-15T00:00:00Z`))) === 100);
   const report = await tiers.freeTierReport();
   const row = report.services.find((s) => s.service === 'vercel');
   check('the report has a vercel row, counted per month', row?.per === 'month' && row.limit === 16_200 && row.used === 16_100, JSON.stringify(row));
