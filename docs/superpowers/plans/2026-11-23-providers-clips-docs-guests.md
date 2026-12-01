@@ -29,10 +29,15 @@
   - **No caption under any clip.**
 - **The quick start** has 3 cards ("Just type", "More free models in 30 seconds", "What Ephapse can do"). **User docs** live at `/docs/`, in vi and en.
 - **Guests** have **free models only**:
-  - **20 messages a day per guest**, a **cap per IP** (40 a day), and a **daily cap for all guests together** (no more than **20 %** of the deployment's free capacity);
+  - **One message per guest, in total**, then sign up to continue. The owner ruled this on 2026-12-01 ("tôi muốn mỗi khách chỉ có 1 lượt gửi chat cố định thôi và nếu tiếp tục thì bắt họ phải đăng kí để tiếp tục"; "1 lần gửi request (1 chat trong conversation)"). It supersedes "20 messages a day per guest".
+  - **Only newcomers** may try as a guest. A browser that has signed in before is sent to sign in instead (owner, 2026-12-01: "nếu khách cũ đã từng sign in thì cho sign in và chỉ có newbie mới vào phần khách thôi để được test trải nghiệm gửi 1 request 1 lần").
+  - A **cap per IP** of 40 a day.
+  - A **daily cap for all guests together**: no more than **20 %** of the deployment's free capacity. By default this follows the shared OpenRouter key's status: 50 requests a day gives 10, and 1,000 a day gives 200. `FREE_MODEL_DAILY` overrides it. The owner chose this on 2026-12-01.
+  - For Google, "free" means **not a Pro model**, the same rule the suggestion uses (owner, 2026-12-01). Administrators and paid plans are unchanged.
   - **no** web search, page reading, files or uploads, cloud computer, pictures, connectors, MCP, bots, automations, projects, sharing, settings or keys;
   - **Cloudflare Turnstile** plus the limits;
   - conversations are **kept 7 days from the last message and carried over on sign-up or sign-in**, then deleted.
+    - Carry-over moves **only what fits** under the account's conversation cap. A sign-in never deletes an account's own conversations (owner, 2026-12-01).
 - **One release:** 1.36.0.
 - **Kilo is dropped** (owner, 2026-11-23: "bỏ kilo đi vì tôi không cần nó nữa").
   - The release adds **Runcrate and CoArena** only.
