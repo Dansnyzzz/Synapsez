@@ -582,6 +582,9 @@ await part('limits: one message per guest, then sign up; 40 an address a day; a 
   const ipBuckets = await store.rawQuery("SELECT bucket FROM rate_limits WHERE bucket LIKE 'guest%'");
   check('  no raw address is kept for the count, only a keyed hash', ipBuckets.length > 0 && !ipBuckets.some((b) => b.bucket.includes(shared) || /\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(b.bucket)), ipBuckets.map((b) => b.bucket).slice(0, 5).join(' '));
   check('  and the hash names one address for one day', hashOf(shared) !== hashOf('192.0.2.78') && hashOf(shared) === hashOf(shared) && !String(hashOf(shared)).includes(shared));
+  // Review M4: the same address on the next UTC day is another hash, and the same one all through a day.
+  const at = (iso) => ratelimit.addressHash?.({ headers: { 'x-real-ip': shared }, ip: shared, socket: {} }, new Date(iso));
+  check('  a new UTC day, a new hash: the count cannot be followed from day to day', at('2026-12-01T00:00:01Z') === at('2026-12-01T23:59:59Z') && at('2026-12-01T23:59:59Z') !== at('2026-12-02T00:00:01Z'), `${at('2026-12-01T23:59:59Z')} ${at('2026-12-02T00:00:01Z')}`);
 
   // All guests together: a fifth of the deployment's free capacity, then none, while accounts carry on.
   const used = (await freeTier.guestDay?.())?.messages ?? 0;
@@ -672,6 +675,27 @@ await part('carry-over: signing up or in from a guest session moves its conversa
   replay.cookie = oldCookie;
   const replayed = await replay.call('GET', `/api/chats/${a.chatId}`);
   check('  nor does the old guest cookie, replayed', replayed.status === 401, String(replayed.status));
+  // Review M4: with email confirmation on, the sign-up answers 202 and keeps the guest's session; the code carries it over.
+  process.env.EMAIL_CONFIRMATION = 'on';
+  const said = [];
+  const realLog = console.log;
+  console.log = (...args) => {
+    said.push(args.join(' '));
+  };
+  const confirming = await newGuest();
+  const confirmingChat = await newChat(confirming.j, 'Before I confirm my email.');
+  let pending;
+  try {
+    pending = await confirming.j.call('POST', '/api/register', { email: 'confirm.guest@guests.test', password: 'a-long-enough-password-c', name: 'Confirm' });
+  } finally {
+    console.log = realLog;
+  }
+  const code = /\b(\d{6})\b/.exec(said.join('\n'))?.[1];
+  check('signing up with confirmation on: 202, no session yet, the guest\'s cookie kept', pending.status === 202 && pending.json?.confirm === true && !!confirming.j.cookie && !!code, `${pending.status} ${code ? 'code' : 'no code'}`);
+  const confirmed = await confirming.j.call('POST', '/api/register/confirm', { email: 'confirm.guest@guests.test', code });
+  process.env.EMAIL_CONFIRMATION = 'off';
+  check('  the code given from that browser carries the conversation over, and the guest row goes', confirmed.status === 200 && JSON.stringify(confirmed.json?.carriedOver) === '{"chats":1,"notCarried":0}' && !!(await store.getChat(confirmed.json?.user?.id, confirmingChat.chatId)) && !(await store.getUserById(confirming.id)), `${confirmed.status} ${JSON.stringify(confirmed.json?.carriedOver)}`);
+
   // Only what fits (owner, 2026-12-01: "Chỉ chuyển phần vừa đủ"; review M3): an account with its twenty keeps them all.
   const busy = await account();
   for (let i = 0; i < 20; i += 1) await store.createChat(busy.id, { id: `c-busy-${i}`, title: `Busy ${i}`, model: null });
@@ -704,6 +728,17 @@ await part('the sweep: a guest idle 7 days goes, with its conversations; one act
   check('a guest whose last message is 2 days old stays, with its conversation', !!(await store.getUserById(kept.id)) && !!(await store.getChat(kept.id, keptChat.chatId)));
   check('an account idle as long is never swept', !!(await store.getUserById(sleeper.id)));
   check('the seven days are the sweep\'s', guests.GUEST_KEEP_MS === 7 * 24 * 3600_000, String(guests.GUEST_KEEP_MS));
+
+  // Review M4: a guest made 7 days ago that never wrote a word goes; one whose turn is running right now stays.
+  const unused = await newGuest();
+  const working = await newGuest();
+  const workingChat = await newChat(working.j, 'A long question.');
+  await store.rawQuery(`UPDATE users SET created_at = ${back(9)} WHERE id = ANY($1)`, [[unused.id, working.id]]);
+  await store.rawQuery(`UPDATE chats SET updated_at = ${back(8)} WHERE user_id = $1`, [working.id]);
+  await store.claimChatRun(working.id, workingChat.chatId, crypto.randomUUID());
+  await sweep();
+  check('a guest never used, made more than 7 days ago, is deleted', !(await store.getUserById(unused.id)));
+  check('  one whose turn holds a live lease stays, with its conversation, until the turn is over', !!(await store.getUserById(working.id)) && !!(await store.getChat(working.id, workingChat.chatId)));
 });
 
 // ── exclusions ────────────────────────────────────────────────────
@@ -761,6 +796,12 @@ await part('the administrators\' switch turns guests off at once, and on again; 
   const byPlain = await plain.j.call('PUT', '/api/admin/guests', { on: false });
   const readByPlain = await plain.j.call('GET', '/api/admin/guests');
   check('a guest or an ordinary account: 403', byGuest.status === 403 && byPlain.status === 403 && readByPlain.status === 403, `${byGuest.status} ${byPlain.status} ${readByPlain.status}`);
+  // Review M4: an administrator who may not manage people nor the free allowances is refused too.
+  const narrow = await account();
+  await store.setAdminPermissions(narrow.id, ['feedback']);
+  const narrowRead = await narrow.j.call('GET', '/api/admin/guests');
+  const narrowSet = await narrow.j.call('PUT', '/api/admin/guests', { on: false });
+  check('an administrator without "users" or "free_tier": 403, and nothing changes', narrowRead.status === 403 && narrowSet.status === 403 && (await owner.j.call('GET', '/api/admin/guests')).json?.on === true, `${narrowRead.status} ${narrowSet.status}`);
   const nonsense = await owner.j.call('PUT', '/api/admin/guests', { on: 'yes please' });
   check('  a value that is not true, false or null: 400', nonsense.status === 400, String(nonsense.status));
   const off = await owner.j.call('PUT', '/api/admin/guests', { on: false });
