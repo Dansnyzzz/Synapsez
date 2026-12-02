@@ -3616,6 +3616,12 @@ section('Auto-run is the default and keeps the three holds (1.36.0, Task 7b)');
   const seen = (file) => fs.readFileSync(new URL(`../server/${file}`, import.meta.url), 'utf8');
   check('  the entry points: scheduled tasks and workflows pass their own policy, bot rounds and Telegram pass none', /policy: task.policy || null,/.test(seen('scheduler.js')) && /const policy = workflow.policy || null;/.test(seen('workflows.js')) && !/policy/.test(seen('bots/rounds.js').slice(seen('bots/rounds.js').indexOf('await runAgent({'), seen('bots/rounds.js').indexOf('await runAgent({') + 900)) && !/policy:/.test(seen('telegramInbound.js')));
 
+  // The bots' Needs you list reads a transcript only for a call a context could hold, and survives a chat that is gone.
+  const { needsTranscript, approvalContext: contextOf } = await import('../server/agent.js');
+  check('needsTranscript: a note, an address or a rule asks for one; a plain write, a send or a Google change does not', needsTranscript([{ name: 'memory_write' }]) && needsTranscript([{ name: 'web_fetch' }]) && needsTranscript([{ name: 'memory_delete' }]) && !needsTranscript([{ name: 'write_file' }, { name: 'send_email' }, { name: 'gmail' }]));
+  const orphan = await contextOf({ userId: fresh.id, chat: null, messages: [], calls: [{ id: 'm', name: 'memory_write', input: { key: 'k', content: 'x' } }] });
+  check('approvalContext with no chat (it was deleted) answers, with no rule in reach', orphan.rules instanceof Set && orphan.rules.size === 0 && orphan.readOutside === false);
+
   // The model is told the truth about the mode it runs in.
   const { buildSystemPrompt } = await import('../server/agent.js');
   const autoPrompt = buildSystemPrompt({ workerOnline: false, policy: 'auto' });

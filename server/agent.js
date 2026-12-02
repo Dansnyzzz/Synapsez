@@ -1156,6 +1156,13 @@ export async function approvalContext({ userId, chat, messages, calls, groupOuts
 }
 
 /**
+ * Whether deciding on these calls needs the stored transcript: only a note, a skill, a schedule, a bot write, a
+ * memory change (a rule may be one) or an address is held by what the conversation read or named. Any other call
+ * is decided by the call alone, so a caller that polls (the bots' Needs you list) reads nothing for it.
+ */
+export const needsTranscript = (calls) => calls.some((c) => MEMORY_WRITES.has(c?.name) || MEMORY_WRITE_TOOLS.includes(c?.name) || !!URL_ARGUMENT[c?.name]);
+
+/**
  * The calls in a step that must stop for a yes.
  *
  * `readOutside`: under `guarded` and `auto`, a memory write in a turn that has read

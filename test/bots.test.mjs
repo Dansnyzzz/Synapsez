@@ -725,6 +725,22 @@ section('needs you, read marks, pins, pause, duplicate, export and import (spec 
     const listed = (await alice.call('GET', '/api/bots/attention')).body.items.some((i) => i.kind === 'approval' && i.chatId === heldChat.id);
     check(`  ${policy}: a note written after outside content waits in Needs you`, listed);
   }
+  // One poll reads a transcript only for a row whose step a conversation could hold: not for the send_email row, whose
+  // call decides it alone (two reads, getChat and listMessages, for the note row).
+  {
+    const reads = [];
+    const was = store.listMessages;
+    store.listMessages = async (userId, chatId, ...rest) => {
+      reads.push(chatId);
+      return was.call(store, userId, chatId, ...rest);
+    };
+    try {
+      const items = (await alice.call('GET', '/api/bots/attention')).body.items;
+      check('a poll of Needs you reads the transcript of the note row only, not of a step that asks by itself', items.some((i) => i.kind === 'approval' && i.chatId === own.chatId) && items.some((i) => i.chatId === heldChat.id) && reads.includes(heldChat.id) && !reads.includes(own.chatId), JSON.stringify({ reads, own: own.chatId }));
+    } finally {
+      store.listMessages = was;
+    }
+  }
   await setPrefs(aliceId, { toolPolicy: 'guarded' });
   check('  another account sees none of it', (await bob.call('GET', '/api/bots/attention')).body.items.length === 0);
   await store.appendMessage(aliceId, own.chatId, { id: crypto.randomUUID(), role: 'tool', results: [{ toolCallId: 'gate-1', content: 'declined' }] });

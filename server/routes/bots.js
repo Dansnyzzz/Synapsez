@@ -13,7 +13,7 @@ import { cleanFilters, newHookSecret, newRouteId, sealHookSecret, sendTestHook }
 import { disableTelegram, enableTelegram, setTelegramOthers, telegramView } from '../telegramInbound.js';
 import { limit as rateLimit } from '../ratelimit.js';
 import { withMarkup } from '../pricing.js';
-import { needsApproval, approvalContext, normaliseOrder } from '../agent.js';
+import { needsApproval, needsTranscript, approvalContext, normaliseOrder } from '../agent.js';
 import { taskState } from '../../public/js/automation-status.js';
 import { listMemory, pin, remember, restoreVersion, undoForget } from '../bots/memory.js';
 import { runGroupRound, unwatchedModel, RESUMABLE } from '../bots/rounds.js';
@@ -136,6 +136,17 @@ export function mountBotRoutes(api, { wrap, origin = () => null }) {
       const [seen, groups, tasks, prefs] = await Promise.all([store.botAttention(req.user.id), store.listBotGroups(req.user.id), store.listTeamTasks(req.user.id), getPrefs(req.user.id).catch(() => ({}))]);
       const items = [];
       const waitingChats = new Set();
+      // Whether a stored step waits for a yes. A call decided by itself costs no read; one a conversation can hold (a note after
+      // outside words, an address) reads that chat and its transcript once: two reads, only for such rows, on each poll.
+      const waitsForYes = async (w, calls) => {
+        if (needsApproval(calls, prefs.toolPolicy).length) return true;
+        if (!needsTranscript(calls)) return false;
+        const chat = await store.getChat(req.user.id, w.chat_id);
+        // A chat deleted since the row was read has nothing waiting.
+        if (!chat) return false;
+        const messages = normaliseOrder(await store.listMessages(req.user.id, w.chat_id));
+        return needsApproval(calls, prefs.toolPolicy, await approvalContext({ userId: req.user.id, chat, messages, calls })).length > 0;
+      };
       for (const w of seen.waiting) {
         const calls = Array.isArray(w.tool_calls) ? w.tool_calls : [];
         const asking = calls.find((c) => c?.name === 'ask_options');
@@ -143,7 +154,7 @@ export function mountBotRoutes(api, { wrap, origin = () => null }) {
         if (asking) {
           const q = asking.input?.questions?.[0]?.question || asking.input?.question || '';
           items.push({ kind: 'question', bot: w.bot_id, chatId: w.chat_id, text: String(q).slice(0, 200) });
-        } else if (held.length || needsApproval(calls, prefs.toolPolicy, await approvalContext({ userId: req.user.id, chat: await store.getChat(req.user.id, w.chat_id), messages: normaliseOrder(await store.listMessages(req.user.id, w.chat_id)), calls })).length) {
+        } else if (held.length || (await waitsForYes(w, calls))) {
           items.push({ kind: 'approval', bot: w.bot_id, chatId: w.chat_id, text: calls.map((c) => c?.name).filter(Boolean).join(', ').slice(0, 200) });
         } else continue;
         waitingChats.add(w.chat_id);
