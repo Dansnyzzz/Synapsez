@@ -14,9 +14,11 @@
  * the page.
  */
 export const LEGAL = Object.freeze({
-  // 1.35.0: files and their preview pictures are kept in Cloudflare R2, up to 25 MB each; a deleted or
-  // unshared file can still be fetched for up to 10 minutes where it was already opened. Asked once.
-  notice: 'privacy-2026-11-22',
+  // 1.36.0, one bump for the whole release: Runcrate, and CoArena when picked; own model keys, Ephapse's for guests,
+  // administrators and paid plans only; the fallback to the administrators' free suggestion; trying it without an
+  // account (Cloudflare Turnstile, the 7-day guest cookie); eph_known and remembered sign-ins; display names on the
+  // boards and Discover; the Skip clause in the Google section (Task 7b). Asked once.
+  notice: 'privacy-2026-12-02',
   terms: 'terms-2026-11-03',
   usage: 'usage-2026-10-26',
 });

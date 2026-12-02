@@ -4043,8 +4043,9 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
   const split = notice.indexOf('<h1 id="en"');
   const vi = flat(notice.slice(0, split));
   const en = flat(notice.slice(split));
-  check('the privacy notice is privacy-2026-11-22, newer than privacy-2026-11-18, so everyone is asked once', LEGAL.notice === 'privacy-2026-11-22' && LEGAL.notice > 'privacy-2026-11-18', LEGAL.notice);
-  check('  and the page shows that version and date in both languages', vi.includes('Phiên bản privacy-2026-11-22, có hiệu lực từ ngày 22/11/2026.') && en.includes('Version privacy-2026-11-22, effective 22 November 2026.'));
+  // Read by what the page keeps, as later notices move on (1.36.0 is privacy-2026-12-02, pinned in its own section).
+  check('the privacy notice moved to privacy-2026-11-22 here, newer than privacy-2026-11-18, so everyone was asked once', LEGAL.notice >= 'privacy-2026-11-22' && LEGAL.notice > 'privacy-2026-11-18', LEGAL.notice);
+  check('  and the page shows the current version in both languages, whichever it is', vi.includes(`Phiên bản ${LEGAL.notice}, có hiệu lực từ ngày`) && en.includes(`Version ${LEGAL.notice}, effective`));
   check('  it names Cloudflare R2 as where files and their preview pictures are kept, in both languages', /<strong>Cloudflare R2<\/strong> \(kho tệp\): giữ tệp bạn gửi, tệp trợ lý tạo ra, các bản trước của chúng và ảnh xem trước, mỗi tệp tối đa 25 MB/.test(vi) && /Cloudflare R2 keeps your files: the ones you send, the ones the assistant makes, their earlier versions and their preview pictures, up to 25 MB each/.test(en));
   check('  a file over 25 MB is the one that goes straight to the cloud computer, in both languages', vi.includes('tệp lớn hơn 25 MB đi thẳng từ trình duyệt tới máy của bạn') && en.includes('a file over 25 MB goes straight from your browser to your machine there'));
   check('  and "3 MB" is said nowhere on the page', !/\b3 MB\b/.test(notice), (notice.match(/.{40}\b3 MB\b.{20}/g) || []).join(' | '));
@@ -4860,6 +4861,245 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     const named = ['vi', 'en'].every((lang) => [...HALF.index[lang].matchAll(/<li><a href="\/docs\/(features\/[a-z]+)\.html[^"]*">([^<]+)<\/a>:/g)].map((m) => [m[1], m[2]]).every(([p, text], i, all) => all.length === FEATURES.length && h1s(p, lang)[0] === text));
     check('  each feature it lists links its page, by that page\'s own heading', named);
   }
+}
+
+// The privacy notice 1.36.0 asks everyone to agree to once (Task 9). Every sentence it adds or changes is pinned here in
+// both languages, beside the code that makes it true, so a change to either says which: a figure (7 days, a year, 30
+// days, one message) is read from the constant that holds it, and a promise ("never for an incognito conversation",
+// "never sent to CoArena") from the line that keeps it. The Google sections are Google's review text: 1.36.0 changes only
+// the clause Task 7b rewrote, pinned in its own section above.
+section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both languages, each beside the code that keeps it (1.36.0)');
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const flat = (s) => String(s).replace(/\s+/g, ' ').trim();
+  // What a reader reads: the tags out, spaces as one.
+  const words = (html) => flat(html.replace(/<[^>]+>/g, ''));
+  const { LEGAL } = await import('../server/legal.js');
+  const notice = read('public/privacy.html');
+  const split = notice.indexOf('<h1 id="en"');
+  const HALF = { vi: words(notice.slice(0, split)), en: words(notice.slice(split)) };
+  // A sentence the notice says in both halves: the Vietnamese in the Vietnamese, the English in the English.
+  const says = (label, phrases, codeHolds = true, codeDetail = '') => {
+    const gone = ['vi', 'en'].filter((lang) => !HALF[lang].includes(flat(phrases[lang]))).map((lang) => `${lang}: "${flat(phrases[lang]).slice(0, 90)}"`);
+    check(label, codeHolds && gone.length === 0, gone.join(' | ') || codeDetail);
+  };
+  const auth = read('server/auth.js');
+  const agent = read('server/agent.js');
+  const registry = await import('../server/providers/registry.js');
+
+  check('the notice is privacy-2026-12-02, newer than privacy-2026-11-22, so everyone is asked once', LEGAL.notice === 'privacy-2026-12-02' && LEGAL.notice > 'privacy-2026-11-22', LEGAL.notice);
+  says('  and the page shows that version and date in both languages', { vi: 'Phiên bản privacy-2026-12-02, có hiệu lực từ ngày 02/12/2026.', en: 'Version privacy-2026-12-02, effective 2 December 2026.' });
+  check(
+    '  its section 9 says what changed since privacy-2026-11-22, first, in both languages',
+    HALF.vi.indexOf('So với bản privacy-2026-11-22:') > 0 && HALF.vi.indexOf('So với bản privacy-2026-11-22:') < HALF.vi.indexOf('So với bản privacy-2026-11-18:') &&
+      HALF.en.indexOf('Since privacy-2026-11-22:') > 0 && HALF.en.indexOf('Since privacy-2026-11-22:') < HALF.en.indexOf('Since privacy-2026-11-18:'),
+  );
+
+  // ── the model providers ──
+  says(
+    'Runcrate is a model provider, the providers it routes to under their own terms, which Strict does not reach, and asked on every request to keep no log',
+    {
+      vi: 'OrcaRouter, Runcrate (và nhà cung cấp mà Runcrate định tuyến tới, theo điều khoản của họ, mà mức Nghiêm ngặt ở mục 6 không với tới; với mỗi yêu cầu, Ephapse đề nghị Runcrate không ghi lại yêu cầu đó).',
+      en: 'OrcaRouter, Runcrate (and the providers it routes to, under their own terms, which strict provider privacy in 6 does not reach; Ephapse asks Runcrate on every request to keep no log of it)',
+    },
+    registry.providerEntry('runcrate')?.headers()['X-Runcrate-Log'] === 'off' && registry.providerEntry('runcrate')?.dataPolicy === false && registry.offeredKeyProviders().includes('runcrate'),
+  );
+  says(
+    '  CoArena only when picked, never chosen for anybody, nor for a guest',
+    {
+      vi: 'CoArena, chỉ khi chính bạn chọn một mô hình của CoArena: Ephapse không bao giờ tự chọn nó cho bạn — không qua Auto, gợi ý, mô hình thay thế hay mặc định, và không bao giờ cho khách dùng thử.',
+      en: 'CoArena receives what you send only when you pick one of its models yourself: Ephapse never chooses it for you — not as Auto, a suggestion, a fallback or a default, and never for a guest.',
+    },
+    registry.providerEntry('coarena')?.onlyWhenPicked === true && !registry.mayBeChosenFor('coarena/gpt-6-luna') && /mayBeChosenFor\(entry\.id\)/.test(read('server/guests.js')),
+  );
+  says(
+    '  what CoArena keeps, and that a pick covers the work that follows the default model, as the picker says',
+    {
+      vi: 'CoArena giữ mọi câu lệnh và câu trả lời nó nhận, có thể dùng chúng, kể cả trong bộ dữ liệu họ cấp phép cho người khác, và đã gửi thì không rút lại được. Khi một mô hình CoArena là mô hình mặc định của bạn, các việc đi theo mô hình mặc định cũng được gửi tới đó: lịch hẹn, tự động hoá, bot, bản tóm tắt và nghiên cứu.',
+      en: 'CoArena keeps every prompt and reply it receives, may use them, including in datasets it licenses to others, and nothing sent can be withdrawn; while a CoArena model is your default, the work that follows your default model goes there too: schedules, automations, bots, summaries and research.',
+    },
+    registry.providerEntry('coarena')?.policy?.tier === 'may_train' && /schedules, automations, bots, summaries and research/.test(read('public/js/locales/en.js')),
+  );
+  says(
+    "each account's messages go on its own model keys; Ephapse's carry only guests', administrators' and paid plans'",
+    {
+      vi: 'Tin nhắn của mỗi tài khoản đi bằng khoá mô hình của chính tài khoản đó, tới nhà cung cấp của khoá đã thêm, theo điều khoản của nhà cung cấp đó; khoá mô hình của chính Ephapse, tức tài khoản của Ephapse ở các nhà cung cấp ấy, chỉ mang tin nhắn của khách dùng thử, quản trị viên và tài khoản dùng gói trả phí.',
+      en: "Each account's messages go on its own model keys, to the provider of the key it added, under that provider's terms; Ephapse's own model keys, and so Ephapse's own accounts with those providers, carry only the messages of guests, administrators and accounts on a paid plan.",
+    },
+    /if \(user\.role === 'guest' \|\| user\.role === 'admin'\) return true;/.test(read('server/sharedModelKeys.js')) && /return !!plan && isPaidPlan\(plan\.id\);/.test(read('server/sharedModelKeys.js')),
+  );
+  says(
+    '  making a picture and indexing documents use a model key the same way',
+    {
+      vi: 'Tạo ảnh (Google) và lập chỉ mục tài liệu của dự án để trợ lý tìm trong đó (OpenAI hoặc Google) cũng dùng khoá mô hình như vậy: từ bản 1.36.0, tài khoản không phải quản trị viên và không dùng gói trả phí cần khoá của riêng mình cho việc này.',
+      en: 'Making a picture (Google) and indexing a project\'s documents so the assistant can search them (OpenAI or Google) use a model key the same way: since 1.36.0, an account that is neither an administrator nor on a paid plan needs its own for them.',
+    },
+    /const apiKey = await getApiKey\(userId, embedder\.provider\);/.test(read('server/rag.js')) && /const \[googleKey\] = await getApiKeys\(userId, 'google'\);/.test(read('server/tools/cloud.js')),
+  );
+  says(
+    "a turn whose model cannot run may be answered by the administrators' free suggestion, which may keep or train; never in incognito, never to CoArena",
+    {
+      vi: 'Khi mô hình bạn chọn không chạy được — chưa có khoá, hết tín dụng, hết lượt, nhà cung cấp gặp lỗi, hoặc mô hình đã bị nhà cung cấp gỡ — lượt đó có thể được trả lời bằng mô hình miễn phí do quản trị viên gợi ý mà khoá của bạn chạy được, kèm một dòng phía trên câu trả lời nói rõ; đó có thể là một máy chủ miễn phí có thể lưu hoặc huấn luyện trên những gì được gửi tới (xem mục 3). Việc này không bao giờ xảy ra trong cuộc trò chuyện ẩn danh, không bao giờ gửi gì tới CoArena, và cuộc trò chuyện có dữ liệu Google chỉ chuyển tới nơi mục 5 cho phép.',
+      en: 'When the model you chose cannot run — no key for it, no credit, out of requests, its provider failing, or withdrawn by its provider — that turn may be answered instead by the free model the administrators suggest that your keys can run, with a line above the reply saying so; that can be a free endpoint that may keep or train on what it is sent (see 3). This never happens in an incognito conversation, never sends anything to CoArena, and moves a conversation holding Google user data only where 5 allows.',
+    },
+    agent.includes('if (chat.incognito || movedThisTurn >= 2) return null;') && agent.includes("/** @param {'no_key' | 'no_credit' | 'out' | 'down' | 'gone'} reason */") && agent.includes('googleData: carriesGoogleData(messages)'),
+  );
+  const index = read('server/providers/index.js');
+  says(
+    '  OpenRouter and OrcaRouter are told the conversation: its id on your key, a keyed hash on Ephapse\'s, none in incognito',
+    {
+      vi: 'OpenRouter và OrcaRouter cũng được báo một yêu cầu thuộc cuộc trò chuyện nào, để giữ nó trên máy chủ đang có bộ nhớ đệm của cuộc trò chuyện đó: với khoá của bạn, đó là mã của cuộc trò chuyện; với khoá của Ephapse, đó là một mã băm có khoá của mã ấy, không nối ngược về cuộc trò chuyện được nếu không có khoá bí mật của Ephapse. Không bao giờ là tên, email hay tài khoản của bạn, và không có gì cho cuộc trò chuyện ẩn danh.',
+      en: 'OpenRouter and OrcaRouter are also told which conversation a request belongs to, so they can keep it on the server that holds its cache: on your own key, the conversation\'s id; on Ephapse\'s key, a keyed hash of it that cannot be joined back to the conversation without Ephapse\'s secret. Never your name, email or account, and nothing for an incognito conversation.',
+    },
+    registry.providerEntry('openrouter')?.session?.body === 'session_id' && registry.providerEntry('orcarouter')?.session?.header === 'X-OrcaRouter-Session-Id' &&
+      ['runcrate', 'coarena'].every((id) => registry.providerEntry(id)?.session === null) && index.includes('if (!shared) return id;') && index.includes("crypto.createHmac('sha256', key).update(id)") && agent.includes('conversation: chat.incognito ? null : chatId'),
+  );
+  says(
+    "  the monthly tidy of notes runs on the account's own OpenRouter key, and does not run without one",
+    {
+      vi: 'được gửi tới mô hình Auto miễn phí qua OpenRouter, bằng khoá OpenRouter của chính bạn (của quản trị viên hay tài khoản dùng gói trả phí thì có thể là khoá của Ephapse; không có khoá dùng được thì việc dọn không chạy), để gợi ý gộp, xoá hay hoà giải;',
+      en: "go to the free Auto model through OpenRouter, on your own OpenRouter key (an administrator's or a paid plan's tidy may use Ephapse's; with no key it can use, the tidy does not run), to suggest merges, removals and contradictions;",
+    },
+    read('server/memoryTidy.js').includes('const entry = await resolve(userId, AUTO_ID);'),
+  );
+  says(
+    '  and whether the account answered the notice that it needs a model key of its own is a setting, so in the export',
+    {
+      vi: 'cài đặt của bạn — trong đó có việc bạn đã trả lời thông báo rằng tài khoản cần khoá mô hình của riêng mình hay chưa.',
+      en: 'settings — among them whether you have answered the notice that your account needs a model key of its own',
+    },
+    read('server/settings.js').includes('sharedKeyNoticeSeen: false,') && read('server/routes/account.js').includes('`"prefs":${JSON.stringify(prefs)},`'),
+  );
+
+  // ── trying Ephapse without an account ──
+  const { GUEST_LIMITS } = await import('../server/freeTierPeriod.js');
+  const { GUEST_TOOLS } = await import('../server/tools/definitions.js');
+  const guestsJs = read('server/guests.js');
+  const guestPage = read('public/js/guest.js');
+  const pg = read('server/store/pg.js');
+  const adopt = pg.slice(pg.indexOf('async adoptGuest('), pg.indexOf('async sweepGuests('));
+  says(
+    'a browser that never signed in may try it: one message on a free model, agreeing by sending, the versions kept with the guest',
+    {
+      vi: 'Khi trang cho phép, một trình duyệt chưa từng đăng nhập ở đây có thể dùng thử Ephapse với tư cách khách: một lượt nhắn, do một mô hình miễn phí trả lời, rồi đăng ký miễn phí để dùng tiếp. Gửi lượt nhắn đó là đồng ý với Điều khoản dịch vụ, Chính sách sử dụng và chính sách này, như dòng dưới ô nhập tin nhắn ghi; phiên bản nào đã được đồng ý được lưu cùng khách đó.',
+      en: 'Where the site allows it, a browser that has never signed in here can try Ephapse as a guest: one message, answered by a free model, then sign up free to keep going. Sending that message is agreeing to the Terms of Service, the Usage Policy and this policy, as the line under the message box says; which versions were agreed to is kept with the guest.',
+    },
+    GUEST_LIMITS.perGuest === 1 && /export const browserHasSignedIn = \(req\) => knownAccounts\(req\)\.length > 0;/.test(auth) && /guestMayRun = \(entry\) => !!entry && mayBeChosenFor\(entry\.id\) && \(isFreeEntry\(entry\) \|\| googleFreeTier\(entry\)\)/.test(guestsJs),
+    JSON.stringify(GUEST_LIMITS),
+  );
+  says(
+    '  Cloudflare Turnstile, only at that first send: the IP address and signals from the browser, with its addendum linked',
+    {
+      vi: 'Vào lần gửi đầu tiên ấy, không sớm hơn, Cloudflare Turnstile kiểm tra người truy cập có phải là người thật: tập lệnh của nó chỉ được tải vào trình duyệt lúc đó, và nó nhận địa chỉ IP của người truy cập cùng các tín hiệu từ trình duyệt, ví dụ chuỗi nhận diện trình duyệt (user agent); điều khoản của Cloudflare cho việc này là Phụ lục quyền riêng tư của Turnstile.',
+      en: "At that first send, and not before, Cloudflare Turnstile checks that the visitor is a person: its script is loaded into the browser only then, and it receives the visitor's IP address and signals from the browser, such as its user agent; Cloudflare's terms for this are its Turnstile Privacy Addendum.",
+    },
+    (notice.match(/<a href="https:\/\/www\.cloudflare\.com\/turnstile-privacy-policy\/">/g) || []).length === 2 &&
+      (guestPage.match(/script\.src = TURNSTILE_SCRIPT;/g) || []).length === 1 && /function loadCheck\(\) \{/.test(guestPage) && (guestPage.match(/loadCheck\(\)/g) || []).length === 2 &&
+      read('server/turnstile.js').includes("if (remoteip) body.set('remoteip', String(remoteip));"),
+  );
+  says(
+    '  held by a 7-day session cookie that names no account and never writes eph_known; the address only as a keyed hash for its day',
+    {
+      vi: 'Sau đó khách được giữ bằng một cookie phiên (HttpOnly, có chữ ký) chỉ ghi khách đó, không gắn với tài khoản nào, kéo dài 7 ngày; nó không bao giờ tạo cookie eph_known. Để tính giới hạn mỗi ngày, địa chỉ IP của khách chỉ được giữ dưới dạng mã băm có khoá, đổi theo từng ngày, và bị xoá khi ngày đó qua.',
+      en: "The guest is then held by a session cookie (HttpOnly, signed) that names the guest and no account, and lasts 7 days; it never writes the eph_known cookie. For the daily limits, the guest's IP address is kept only as a keyed hash that changes every day, deleted once that day is over.",
+    },
+    /export const GUEST_KEEP_MS = 7 \* 24 \* 3600_000;/.test(guestsJs) && auth.includes('await issue(req, res, guest, true, null, { maxAgeSec: Math.floor(GUEST_KEEP_MS / 1000) });') &&
+      auth.includes("res.setHeader('Set-Cookie', known && remember ? [session, deviceCookie(req, user.id)] : session);") && auth.includes('if (!payload?.sid || payload.rem !== 1 || !req.sessionId || isGuest(user)) return;') &&
+      read('server/ratelimit.js').includes('.update(`${now.toISOString().slice(0, 10)}|${clientKey(req)}`)') && pg.includes("DELETE FROM rate_limits WHERE (bucket LIKE 'guestmsg:%' OR bucket LIKE 'guest:ip:%') AND expires_at <= NOW()") && read('server/scheduler.js').includes('store.pruneGuestCounts(),'),
+  );
+  says(
+    '  its message goes to the free model on Ephapse\'s keys, never CoArena; the two lookups a guest keeps send codes only',
+    {
+      vi: 'Tin nhắn của khách được gửi tới nhà cung cấp của mô hình miễn phí trả lời, bằng khoá của chính Ephapse (xem mục 4); khách không bao giờ được gửi tới CoArena. Trợ lý của khách không tìm trên web, không đọc trang, không mở tệp và không dùng kết nối; khi đổi tiền tệ hay liệt kê ngày lễ của một nước, nó vẫn có thể hỏi các nguồn công khai nêu ở mục 4 về tỷ giá trong ngày hay các ngày lễ, và chỉ gửi mã tiền tệ, hoặc mã nước và năm.',
+      en: "The guest's message goes to the provider of the free model that answers, on Ephapse's own keys (see 4); a guest is never sent to CoArena. Its assistant cannot search the web, read pages, open files or use connectors; converting a currency, or listing a country's public holidays, may still ask the public sources named in 4 for the day's rate or the holidays, sending only the currency codes, or the country code and the year.",
+    },
+    ['convert_units', 'date_calc'].every((t) => GUEST_TOOLS.has(t)) && ['web_search', 'web_fetch', 'read_file', 'create_file', 'cloud_browser'].every((t) => !GUEST_TOOLS.has(t)) &&
+      read('server/tools/library.js').includes('const list = (await getJson(`https://date.nager.at/api/v3/PublicHolidays/${year}/${code}`))'),
+  );
+  says(
+    '  kept 7 days from its last message, or moved into the account: only what fits, the rest deleted, none of the account\'s',
+    {
+      vi: 'Cuộc trò chuyện của khách được giữ 7 ngày kể từ tin nhắn cuối rồi bị xoá, hoặc được chuyển vào tài khoản mà khách đăng ký hay đăng nhập từ cùng trình duyệt: chỉ phần vừa với giới hạn của tài khoản đó được chuyển, phần còn lại bị xoá, và không cuộc trò chuyện nào của chính tài khoản bị xoá.',
+      en: "A guest's conversation is kept 7 days from its last message and then deleted, or it moves into the account the guest signs up for or signs in to from the same browser: only what fits under that account's limits moves, the rest is deleted, and none of the account's own conversations is deleted.",
+    },
+    adopt.includes('DELETE FROM users u WHERE u.id IN (SELECT id FROM guest)') && !/DELETE FROM chats/.test(adopt) && adopt.includes('WHERE $3::int IS NULL OR l.nth <= GREATEST(0, $3::int - x.loose)') && read('server/scheduler.js').includes('store.sweepGuests(GUEST_KEEP_MS)'),
+  );
+  says(
+    '  and Turnstile is listed where the notice says where data goes',
+    {
+      vi: 'Cloudflare Turnstile, chỉ khi một khách dùng thử gửi lượt nhắn đầu tiên: địa chỉ IP và các tín hiệu từ trình duyệt của người đó, để kiểm tra đó là người thật — xem mục 2.',
+      en: "Cloudflare Turnstile receives a guest's IP address and signals from the browser, only at the guest's first send, to check that the visitor is a person — see 2.",
+    },
+  );
+
+  // ── a browser you signed in on, and remembering ──
+  says(
+    'eph_known: written on a remembered sign-in or a sign-up, ids of up to 5 accounts, a year from the last sign-in or renewal, kept through sign-out, and since 1.36.0 who may be a guest',
+    {
+      vi: 'Khi bạn đăng nhập đúng mật khẩu và chọn ghi nhớ, hoặc khi bạn đăng ký, trình duyệt giữ một cookie eph_known (HttpOnly, có chữ ký) ghi mã số của tối đa 5 tài khoản đã đăng nhập ở đó — không có email, mật khẩu hay nội dung nào. Cookie này kéo dài một năm kể từ lần đăng nhập hoặc gia hạn gần nhất, và vẫn còn khi bạn đăng xuất. Nó dùng để người lạ đoán mật khẩu từ nhiều nơi không khoá được chính bạn, và từ bản 1.36.0 còn dùng để quyết định ai được dùng thử Ephapse không cần tài khoản: trình duyệt có cookie này được mời đăng nhập thay vì dùng thử. Nó không phải phiên đăng nhập.',
+      en: 'When you sign in with the right password and choose to be remembered, or when you sign up, the browser keeps an eph_known cookie (HttpOnly, signed) naming the ids of up to 5 accounts signed in there — no email, password or content. It lasts a year from your last sign-in or renewal, and stays when you sign out. It is used so that strangers guessing your password from many places cannot lock you out, and, since 1.36.0, to decide who may try Ephapse without an account: a browser that holds it is asked to sign in instead. It is not a session.',
+    },
+    auth.includes('const DEVICE_MAX_AGE_SEC = 365 * 24 * 60 * 60;') && auth.includes('const DEVICE_ACCOUNTS = 5;') && (auth.match(/\{ known: true \}/g) || []).length === 3 &&
+      auth.includes("res.append('Set-Cookie', [sessionLine(req, cookie, MAX_AGE_SEC), deviceCookie(req, user.id)]);") && !/function clearSession[^}]*eph_known/.test(auth),
+  );
+  says(
+    '  a remembered sign-in lasts 30 days from the last visit, renewed at most once a day; one not remembered keeps nothing past the session',
+    {
+      vi: 'Một lần đăng nhập bạn chọn ghi nhớ kéo dài 30 ngày kể từ lần bạn ghé gần nhất, được gia hạn tối đa một lần mỗi ngày; lần đăng nhập không chọn ghi nhớ thì không giữ lại gì sau khi phiên trình duyệt kết thúc.',
+      en: 'A sign-in you chose to be remembered lasts 30 days from your last visit, renewed at most once a day; one you did not choose to be remembered keeps nothing past the browser session.',
+    },
+    auth.includes('const MAX_AGE_SEC = 30 * 24 * 60 * 60;') && auth.includes('const RENEW_EVERY_SEC = 24 * 60 * 60;') && auth.includes("...(maxAgeSec ? [`Max-Age=${maxAgeSec}`] : [])") && auth.includes('const session = sessionLine(req, cookie, remember ? maxAgeSec : null);'),
+  );
+  const appJs = read('public/js/app.js');
+  says(
+    '  the address in local storage when remembered, and since 1.36.0 on a confirmed sign-up; signing in unremembered clears it',
+    {
+      vi: 'Khi bạn chọn ghi nhớ, địa chỉ email của bạn cũng được giữ trong bộ nhớ cục bộ (local storage) của trình duyệt này để lần sau ô đăng nhập được điền sẵn; từ bản 1.36.0, một lần đăng ký bạn xác nhận trong trình duyệt này cũng làm vậy, còn đăng nhập mà không chọn ghi nhớ thì xoá địa chỉ đó đi.',
+      en: 'When you choose to be remembered, your email address is also kept in this browser\'s local storage, so the sign-in form is filled in next time; since 1.36.0 a sign-up you confirm in this browser does the same, and signing in without choosing to be remembered clears it.',
+    },
+    appJs.includes("const REMEMBERED_EMAIL = 'ai-remote:remembered-email';") && appJs.includes('if (confirmed?.user?.email) rememberEmail(confirmed.user.email);') && appJs.includes("rememberEmail(remember ? email : '');"),
+  );
+
+  // ── names on the boards and on shared skills (owner, 2026-12-02) ──
+  const themesJs = read('server/themes.js');
+  says(
+    'the boards show the display name in full, the username or the email\'s first half included; the whole email reads "A member"; the choice covers shared skills',
+    {
+      vi: 'Tên hiển thị được hiện đầy đủ: đó có thể là tên đăng nhập của bạn, hoặc phần đầu email nếu bạn chưa từng đổi tên. Không bao giờ hiển thị chính địa chỉ email hay nội dung trò chuyện: tên hiển thị trùng với cả địa chỉ email sẽ hiện "Một thành viên". Bạn có thể chọn hiện "Một thành viên" thay cho tên trong trang Xếp hạng, và khi đó kỹ năng bạn chia sẻ cũng hiện như vậy.',
+      en: 'Your display name is shown in full: it may be your username, or the first part of your email if you never changed it. Never your email address itself or anything from a conversation: a display name that is your whole email address reads "A member". You can show "A member" instead of your name on the Ranking page, and your shared skills then show it too.',
+    },
+    themesJs.includes("if (!name || name.toLowerCase() === String(person?.email || '').trim().toLowerCase()) return null;") && auth.includes("name: String(name || '').trim() || handle || normalised.split('@')[0],"),
+  );
+  says(
+    '  and Discover shows a shared skill\'s author the same way',
+    {
+      vi: 'Khám phá hiển thị kỹ năng kèm tên hiển thị đầy đủ của bạn, như bảng xếp hạng: đó có thể là tên đăng nhập, hoặc phần đầu email nếu bạn chưa từng đổi tên. Tên hiển thị trùng với cả địa chỉ email sẽ hiện «Một thành viên», và mọi kỹ năng của bạn cũng hiện như vậy nếu bạn chọn hiển thị là «Một thành viên» trên bảng xếp hạng.',
+      en: 'Discover shows it with your display name in full, as the boards do: it may be your username, or the first part of your email if you never changed it. A display name that is your whole email address reads "A member", and so does every skill of yours if you chose to be shown as "A member" on the boards.',
+    },
+    /publicName/.test(read('server/skills.js')),
+  );
+  check(
+    '  and the sentences that said a username or an email\'s first half reads "A member" are gone, in both languages',
+    !HALF.en.includes('Never an email, a sign-in name') && !HALF.en.includes('never your email or username') && !HALF.vi.includes('Không bao giờ hiển thị email, tên đăng nhập') && !HALF.vi.includes('không bao giờ là email hay tên đăng nhập'),
+  );
+
+  // ── how long ──
+  says(
+    'section 7: the signed-in browser cookie a year from the last sign-in or renewal, a remembered sign-in 30 days from the last visit',
+    {
+      vi: 'Cookie trình duyệt đã đăng nhập hết hạn một năm sau lần đăng nhập hoặc gia hạn gần nhất, hoặc khi bạn xoá cookie; một lần đăng nhập được ghi nhớ hết hạn 30 ngày sau lần bạn ghé gần nhất.',
+      en: 'The signed-in browser cookie expires a year after your last sign-in or renewal, or when you clear cookies; a remembered sign-in, 30 days after your last visit.',
+    },
+  );
+  says(
+    '  a guest\'s conversations 7 days after its last message, its cookie 7 days, the daily counts with its address\'s hash once their day is over',
+    {
+      vi: 'Cuộc trò chuyện của khách dùng thử bị xoá 7 ngày sau tin nhắn cuối, trừ khi được chuyển vào một tài khoản (xem mục 2); cookie phiên của khách kéo dài 7 ngày. Các số đếm mỗi ngày mang mã băm địa chỉ của khách bị xoá khi ngày đó qua.',
+      en: "A guest's conversations are deleted 7 days after its last message, unless they move into an account (see 2), and its session cookie lasts 7 days. The daily counts that hold a keyed hash of a guest's address are deleted once their day is over.",
+    },
+  );
+  check('  and section 7 no longer says the signed-in browser cookie simply expires after a year', !HALF.en.includes('The signed-in browser cookie expires after a year,') && !HALF.vi.includes('Cookie trình duyệt đã đăng nhập hết hạn sau một năm,'));
 }
 
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);
