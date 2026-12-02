@@ -796,6 +796,12 @@ await part('at the limits: the sentence, with Sign up free; a refused check keep
 
   // The widget itself failing: said, and nothing sent.
   const f = await visit();
+  // What the page writes to the console: Turnstile's error code (the stand-in passes "stand-in"), so the owner can read
+  // why it failed (final review, L462). The person still sees only the sentence.
+  const warned = [];
+  f.page.on('console', (m) => {
+    if (m.type() === 'warning') warned.push(m.text());
+  });
   await f.page.goto(`${ORIGIN}/`, { waitUntil: 'domcontentloaded' });
   await f.page.waitForSelector('#app:not([hidden])', { timeout: 15_000 }).catch(() => null);
   await f.page.evaluate(() => { window.__turnstileFails = true; });
@@ -803,6 +809,7 @@ await part('at the limits: the sentence, with Sign up free; a refused check keep
   await f.page.waitForTimeout(1200);
   const failed = await f.page.evaluate(() => ({ said: document.getElementById('guest-check-say')?.textContent.trim() || '', typed: /** @type {HTMLTextAreaElement} */ (document.getElementById('input'))?.value }));
   check('the check failing in the page: said in words, what was typed kept, no guest asked for', failed.said === 'We could not check that you are a person. Reload the page and try again.' && failed.typed === 'Never sent.' && !f.asked.includes('POST /api/guest'), JSON.stringify(failed));
+  check('  and Turnstile\'s error code is written to the browser\'s console, once', warned.filter((line) => line === 'The check that you are a person failed in the browser: stand-in').length === 1, JSON.stringify(warned));
   await f.context.close();
 });
 

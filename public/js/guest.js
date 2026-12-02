@@ -160,8 +160,11 @@ async function solveCheck({ host, siteKey, language, onAsk }) {
         retry: 'never',
         'refresh-expired': 'never',
         callback: (token) => finish(resolve, String(token || '')),
-        // Answered here: true tells the widget the failure was handled, so it says nothing of its own.
-        'error-callback': () => {
+        // Answered here: true tells the widget the failure was handled, so it says nothing of its own. Its error code goes
+        // to the console instead, so the owner can read why (110200: the host is not on the widget); it is a code, never
+        // the token, and the person still sees only the sentence.
+        'error-callback': (code) => {
+          console.warn('The check that you are a person failed in the browser:', String(code ?? ''));
           finish(reject, new Error('check'));
           return true;
         },

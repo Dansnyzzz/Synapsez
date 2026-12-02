@@ -5431,7 +5431,7 @@ section('release 1.36.0: both changelogs, the version, the notes for people and 
   const OWNER = [
     ['the Turnstile widget and its two keys on Vercel, Production', /`TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` on Vercel, Production only/],
     ['a guest tried in a private window, with the Referrer-Policy question and 110200 not shown by the page', /`Referrer-Policy: no-referrer`/],
-    ['  the page swallowing Turnstile\'s error code', /does not show or log Turnstile's error code/],
+    ['  Turnstile\'s error code in the browser\'s console, not on the page', /The page does not show it, but writes it to the browser's console as "The check that you are a person failed in the browser: 110200"/],
     ['one main host and the redirect', /`PUBLIC_URL` decides the one host/],
     ["Runcrate's shared account with no credit and no card", /Runcrate's shared account must hold no credit and no card/],
     ['the live provider check', /node --env-file="<path to \.env>" scripts\/providers-check\.mjs/],
@@ -5442,6 +5442,13 @@ section('release 1.36.0: both changelogs, the version, the notes for people and 
     ['the gate\'s npm test step has 30 minutes', /`npm test` step now has 30 minutes; every other step keeps 20/],
   ];
   for (const [label, re] of OWNER) check(`  the owner's list: ${label}`, re.test(owner), owner.slice(0, 80));
+  // Final review L462: the widget's failure in the browser leaves its code in the console (the error callback gets a code,
+  // never the token), and the person still sees only the sentence; the guide says where to read it.
+  check(
+    '  the page writes Turnstile\'s error code to the console and still handles the failure itself, and the guide says so',
+    /'error-callback': \(code\) => \{\s*console\.warn\('The check that you are a person failed in the browser:', String\(code \?\? ''\)\);\s*finish\(reject, new Error\('check'\)\);\s*return true;\s*\}/.test(read('public/js/guest.js')) &&
+      flat(read('docs/guests.md')).includes("The page does not show Turnstile's error code, but writes it to the browser's console"),
+  );
   check('  and it points to the two guides', owner.includes('[docs/guests.md](docs/guests.md)') && owner.includes('[docs/provider-keys.md](docs/provider-keys.md)'));
   const untried = section.slice(section.indexOf('**Not verified live.**'), section.indexOf('**Tests.**'));
   const UNTRIED = [

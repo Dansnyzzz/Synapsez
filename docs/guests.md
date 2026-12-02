@@ -109,9 +109,11 @@ says the same whether the widget failed in the browser or the server refused its
   "Turned away today … by the check" went up on the panel. The log line gives a reason, never the token: `hostname`
   (solved on another host than the one in step 3), `action` (solved for something other than "guest"), `refused`
   (Cloudflare said no), `timeout` (no answer within 5 seconds), `unreachable` or `unreadable`.
-- **The widget failed in the browser** when neither moved: nothing was sent to the server. The page does not show or
-  log Turnstile's error code. Its error callback answers the failure itself (`public/js/guest.js`, `solveCheck`), and
-  Cloudflare's docs say a callback that does so stops Turnstile's own warning in the console. The likely code is
+- **The widget failed in the browser** when neither moved: nothing was sent to the server. The page does not show
+  Turnstile's error code, but writes it to the browser's console (the developer tools' Console tab) as "The check that
+  you are a person failed in the browser:" followed by the code. Its error callback answers the failure itself
+  (`public/js/guest.js`, `solveCheck`), and Cloudflare's docs say a callback that does so stops Turnstile's own warning
+  in the console, so that line is the one to read. The likely code is
   `110200`, "Domain not authorized" (Cloudflare's client-side error codes): the page's host is not in the widget's
   hostname management, so add it (step 1). If the host is listed and the widget still fails there, suspect the page's
   `Referrer-Policy: no-referrer` (`server/securityHeaders.js` and `vercel.json`): Cloudflare's docs say nothing on how
