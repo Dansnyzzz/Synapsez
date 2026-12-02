@@ -1529,6 +1529,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Bộ nhớ đang tắt cho tài khoản này (Cài đặt → Bộ nhớ), nên không lưu và không đọc gì. Hãy báo người dùng nếu điều đó quan trọng.",
   "This is an incognito conversation: nothing in it is remembered, and saved notes are not used here.":
     "Đây là cuộc trò chuyện ẩn danh: không ghi nhớ gì từ nó, và các ghi chú đã lưu không được dùng ở đây.",
+  "This conversation could not be looked up just now, so nothing is remembered and saved notes are not read. Try again in a moment.":
+    "Lúc này không tra được cuộc trò chuyện này, nên không ghi nhớ gì và không đọc các ghi chú đã lưu. Hãy thử lại sau giây lát.",
   "That note would be {0} characters; the limit is {1}, because every note is read into every conversation. Keep the facts that will matter later and drop the rest, or split it by subject.":
     "Ghi chú đó sẽ dài {0} ký tự; giới hạn là {1}, vì mọi ghi chú đều được đọc vào mọi cuộc trò chuyện. Hãy giữ những điều sẽ cần sau này và bỏ phần còn lại, hoặc tách theo chủ đề.",
   // Dọn ghi chú hằng tháng — chỉ đề xuất (2026-11-12).
@@ -1556,6 +1558,10 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
     "Tìm trong các cuộc trò chuyện trước đang tắt cho tài khoản này (Cài đặt → Bộ nhớ). Hãy nói rõ nếu điều đó quan trọng.",
   "This is an incognito conversation, so earlier conversations are not searched from it.":
     "Đây là cuộc trò chuyện ẩn danh, nên không tìm trong các cuộc trò chuyện trước từ đây.",
+  "This conversation could not be looked up just now, so earlier conversations are not searched from it. Try again in a moment.":
+    "Lúc này không tra được cuộc trò chuyện này, nên không tìm trong các cuộc trò chuyện trước từ đây. Hãy thử lại sau giây lát.",
+  "This conversation could not be looked up just now, so earlier conversations are not read from it. Try again in a moment.":
+    "Lúc này không tra được cuộc trò chuyện này, nên không đọc các cuộc trò chuyện trước từ đây. Hãy thử lại sau giây lát.",
   "No provider serving this model promises not to store or train on what you send, so the strict privacy setting kept it from running. Pick another model, or set Provider privacy back to Standard in Settings → Memory.":
     "Không nhà cung cấp nào phục vụ mô hình này cam kết không lưu hay huấn luyện trên nội dung bạn gửi, nên chế độ riêng tư nghiêm ngặt đã chặn nó. Hãy chọn mô hình khác, hoặc đặt Quyền riêng tư với nhà cung cấp về Tiêu chuẩn trong Cài đặt → Bộ nhớ.",
   "This conversation holds data from your Google account, and {0} may keep what it is sent or learn from it, so it was not sent there. Pick a model on OpenRouter — Claude and GPT are there too.":
@@ -1870,6 +1876,8 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   'Your files are full: {0} of {1} used. Delete files you no longer need in Settings → Privacy → Your data, then try again.':
     'Kho tệp của bạn đã đầy: đã dùng {0} trên {1}. Hãy xoá những tệp không cần nữa trong Cài đặt → Quyền riêng tư → Dữ liệu của bạn, rồi thử lại.',
   'This is an incognito conversation, so no skill is saved or changed from it.': 'Đây là cuộc trò chuyện ẩn danh, nên không lưu hay sửa kỹ năng nào từ đây.',
+  'This conversation could not be looked up just now, so no skill is saved or changed from it. Try again in a moment.':
+    'Lúc này không tra được cuộc trò chuyện này, nên không lưu hay sửa kỹ năng nào từ đây. Hãy thử lại sau giây lát.',
   // Billing (owner, 2026-11-13): promo codes, billing information, the account's own routes and the owner's.
   'A code is 8 to 32 letters and digits.': 'Mã gồm 8 đến 32 chữ cái và chữ số.',
   'The credit is between 1,000đ and 1,000,000đ.': 'Số tiền cộng nằm trong khoảng từ 1.000đ đến 1.000.000đ.',

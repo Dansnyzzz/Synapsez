@@ -450,6 +450,93 @@ section('an ordinary account on Auto with only another provider\'s key: work bes
     const answered = await runParallel({ user: await store.getUserById(orcaOnly.id), chatId: 'c-5b-hiccup', tasks: ['Say hello.'], stream }).catch((err) => `threw: ${err.message}`);
     check('  and with the store answering, that ordinary conversation\'s helpers still give way to the suggestion', seen.length > 0 && seen.every((id) => id === FREE), JSON.stringify([seen, String(answered).slice(0, 120)]));
 
+    // Final review L356, the same class: a failed lookup of the conversation a tool runs in is never read as "not
+    // incognito" where that would remember or recall. On the model chosen (so nothing gives way, and only what is withheld
+    // is in question), run_parallel's helpers are offered no memory tool and no recall of earlier conversations, and no
+    // tool writes a note, reads the notes, searches or reads earlier conversations, or saves a skill. Only this
+    // conversation's lookup fails; another conversation, to be read, is there.
+    {
+      const { MEMORY_TOOLS } = await import('../server/memory.js');
+      const { CLOUD_IMPLEMENTATIONS } = await import('../server/tools/cloud.js');
+      const RECALL = [...MEMORY_TOOLS, 'search_chats', 'read_chat'];
+      await store.createChat(orcaOnly.id, { id: 'c-5b-other', title: 'Another' });
+      await store.appendMessage(orcaOnly.id, 'c-5b-other', { id: 'm-5b-other', role: 'user', text: 'The zebra budget is due on Friday.' });
+      await settings.setPrefs(orcaOnly.id, { defaultModel: FREE });
+      const offered = [];
+      const seeTools = async function* (opts) {
+        seen.push(opts.entry?.id);
+        offered.push(...(opts.tools || []).map((tool) => tool.name));
+        yield { type: 'text', delta: 'Done.' };
+        yield { type: 'done', stopReason: 'end_turn', toolCalls: [], usage: { input: 5, output: 2 } };
+      };
+      const helpers = async () => {
+        seen.length = 0;
+        offered.length = 0;
+        const said = await runParallel({ user: await store.getUserById(orcaOnly.id), chatId: 'c-5b-hiccup', tasks: ['Say hello.'], stream: seeTools }).catch((err) => `threw: ${err.message}`);
+        return { seen: [...seen], recall: offered.filter((name) => RECALL.includes(name)), offered: offered.length, said: String(said).slice(0, 100) };
+      };
+      const tool = (name, input) =>
+        CLOUD_IMPLEMENTATIONS[name](input, { userId: orcaOnly.id, chatId: 'c-5b-hiccup' }).then(
+          (r) => ({ returned: JSON.stringify(r).slice(0, 100) }),
+          (err) => ({ thrown: err.message }),
+        );
+      const notes = async () => JSON.stringify((await store.getUserSetting(orcaOnly.id, 'memory')) || {});
+      const skills = async () => (await store.listSkills(orcaOnly.id)).map((s) => s.name);
+      const answering = await helpers();
+      check('with the store answering, an ordinary conversation\'s helpers are offered the memory tools and recall (so the next checks mean something)', answering.recall.length > 0 && answering.seen.every((id) => id === FREE), JSON.stringify(answering));
+      try {
+        store.getChat = async (userId, chatId) => {
+          if (chatId === 'c-5b-hiccup') throw new Error('The database did not answer.');
+          return realGetChat.call(store, userId, chatId);
+        };
+        const failed = await helpers();
+        check('a lookup of the conversation that fails: run_parallel\'s helpers run on the model chosen, offered nothing that remembers or recalls', failed.seen.length > 0 && failed.seen.every((id) => id === FREE) && failed.offered > 0 && failed.recall.length === 0, JSON.stringify(failed));
+        const notesBefore = await notes();
+        const wrote = await tool('memory_write', { key: 'hiccup-note', content: 'Kept from a conversation the store could not read.' });
+        check('  memory_write refuses, and no note is written', !!wrote.thrown && (await notes()) === notesBefore && !(await notes()).includes('hiccup-note'), JSON.stringify(wrote));
+        const read = await tool('memory_read', {});
+        check('  memory_read refuses: the notes are not read', !!read.thrown, JSON.stringify(read));
+        const searched = await tool('search_chats', { query: 'zebra' });
+        check('  search_chats refuses: earlier conversations are not searched', !!searched.thrown, JSON.stringify(searched));
+        const opened = await tool('read_chat', { chat_id: 'c-5b-other' });
+        check('  read_chat refuses: another conversation is not read', !!opened.thrown && !/zebra/i.test(opened.thrown), JSON.stringify(opened));
+        const skillsBefore = await skills();
+        const skill = await tool('skill_write', { name: 'hiccup-skill', description: 'Made from a conversation the store could not read.', instructions: 'Say hello.' });
+        check('  skill_write refuses, and no skill is saved', !!skill.thrown && JSON.stringify(await skills()) === JSON.stringify(skillsBefore), JSON.stringify(skill));
+        check('  and each says the conversation could not be looked up, never that it is incognito', [wrote, read, searched, opened, skill].every((r) => /could not be looked up/.test(r.thrown || '') && !/incognito/i.test(r.thrown || '')), [wrote, read, searched, opened, skill].map((r) => r.thrown).join(' | '));
+      } finally {
+        store.getChat = realGetChat;
+        await settings.setPrefs(orcaOnly.id, { defaultModel: 'auto' });
+      }
+      const after = await tool('memory_read', {});
+      check('  with the store answering again, the notes are read as before', !after.thrown, JSON.stringify(after));
+    }
+    // The class: every lookup of a conversation in server/ that reads a failure as "no conversation" is listed here, once,
+    // with why it may. None of them decides whether a conversation is incognito: those fail closed, as above.
+    {
+      const nodeFs = await import('node:fs');
+      const serverDir = new URL('../server/', import.meta.url);
+      const files = (dir) =>
+        nodeFs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (dir.href === serverDir.href && e.name === 'store' ? [] : files(new URL(`${e.name}/`, dir))) : e.name.endsWith('.js') ? [new URL(e.name, dir)] : []));
+      const MAY = {
+        'compact.js compact': 'the fold a summary refused: with no conversation, nothing is held',
+        'memory.js memoryScope': 'where a note goes, after memoryAllowed has looked the conversation up and refused on a failure',
+        'subagents.js projectContext': 'the project a helper is told about: with none, it is told of none',
+        'tools/cloud.js ownerOfChat': 'whose tasks a conversation\'s are: with none, the account\'s',
+        'tools/cloud.js readChatTool': 'the conversation asked for, not the one asked from: with none, it cannot be read',
+      };
+      const found = [];
+      for (const url of files(serverDir)) {
+        const text = nodeFs.readFileSync(url, 'utf8');
+        for (const m of text.matchAll(/getChat\([^)]*\)\.catch\(\(\)\s*=>\s*(?:null|undefined|false|\{\s*\})\)/g)) {
+          const fn = [...text.slice(0, m.index).matchAll(/function\*?\s+(\w+)\s*\(/g)].pop()?.[1] || '?';
+          found.push(`${url.href.slice(serverDir.href.length)} ${fn}`);
+        }
+      }
+      const extra = found.filter((site, i) => !(site in MAY) || found.indexOf(site) !== i);
+      check('the class: a lookup that reads a failure as no conversation is one of the listed few, once each, and none decides incognito', extra.length === 0 && found.length > 0, extra.join(', ') || found.join(', '));
+    }
+
     // With nothing it can run instead: what Auto needs is said, as before.
     await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
     const none = await resolveRunnable(orcaOnly.id, 'auto').catch((err) => ({ thrown: err.message }));

@@ -86,12 +86,31 @@ async function memoryAllowed(userId, chatId) {
     throw new Error('Memory is switched off for this account (Settings → Memory), so nothing is saved or read. Tell the user if it matters.');
   }
   if (chatId) {
-    const chat = await getStore().getChat(userId, chatId).catch(() => null);
+    const chat = await chatToCheck(userId, chatId, () => new Error('This conversation could not be looked up just now, so nothing is remembered and saved notes are not read. Try again in a moment.'));
     if (chat?.incognito) {
       throw new Error('This is an incognito conversation: nothing in it is remembered, and saved notes are not used here.');
     }
   }
   return { allowSensitive: prefs.memorySensitive === true };
+}
+
+/**
+ * The conversation a tool runs in, for a check that keeps an incognito one out
+ * (final review L355, L356). A lookup that fails refuses rather than read as "not
+ * incognito": a database hiccup may stop a tool that remembers or recalls, never
+ * let one through. `refusal` makes the words, which say what happened, not that
+ * it is incognito; each is a whole sentence of its own so it can be translated.
+ * @param {string} userId
+ * @param {string | null | undefined} chatId
+ * @param {() => Error} refusal
+ */
+async function chatToCheck(userId, chatId, refusal) {
+  if (!chatId) return null;
+  return getStore()
+    .getChat(userId, chatId)
+    .catch(() => {
+      throw refusal();
+    });
 }
 
 /** Refuse a note the guard rejects, in words the model passes on. */
@@ -2092,7 +2111,7 @@ async function searchChatsTool({ query, queries = null, limit }, { userId, chatI
     throw new Error('Searching earlier conversations is switched off for this account (Settings → Memory). Say so if it matters.');
   }
   const store = getStore();
-  const chat = chatId ? await store.getChat(userId, chatId).catch(() => null) : null;
+  const chat = await chatToCheck(userId, chatId, () => new Error('This conversation could not be looked up just now, so earlier conversations are not searched from it. Try again in a moment.'));
   if (chat?.incognito) {
     throw new Error('This is an incognito conversation, so earlier conversations are not searched from it.');
   }
@@ -2203,7 +2222,7 @@ async function readChatTool({ chat_id: wanted, around_seq: around = null, window
     throw new Error('Searching earlier conversations is switched off for this account (Settings → Memory). Say so if it matters.');
   }
   const store = getStore();
-  const here = chatId ? await store.getChat(userId, chatId).catch(() => null) : null;
+  const here = await chatToCheck(userId, chatId, () => new Error('This conversation could not be looked up just now, so earlier conversations are not read from it. Try again in a moment.'));
   if (here?.incognito) {
     throw new Error('This is an incognito conversation, so earlier conversations are not searched from it.');
   }
@@ -2360,7 +2379,7 @@ async function skillChangeRefused(userId, chatId) {
         'whichever model runs it — so it is not written from here. Tell the user; they can write the skill in a new conversation.',
     );
   }
-  const chat = chatId ? await getStore().getChat(userId, chatId).catch(() => null) : null;
+  const chat = await chatToCheck(userId, chatId, () => new Error('This conversation could not be looked up just now, so no skill is saved or changed from it. Try again in a moment.'));
   if (chat?.incognito) throw new Error('This is an incognito conversation, so no skill is saved or changed from it.');
 }
 

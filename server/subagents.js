@@ -319,16 +319,16 @@ export async function runParallel({
   // Through resolveRunnable, so `auto` becomes a concrete free model rather than
   // an id that cannot resolve — a sub-agent run must not crash because the
   // account's model is set to Auto; where Auto cannot run for the account, the model the turn gives way to.
-  // In an incognito conversation nothing gives way (PRV-022), its helpers no more than its turn. A lookup that fails is
-  // read as incognito (final review L355): it can only stop a fallback, never let one through. Nothing else reads it.
-  const incognito = chatId ? !!(await getStore().getChat(user.id, chatId).catch(() => ({ incognito: true })))?.incognito : false;
-  const entry = await resolveRunnable(user.id, modelId || prefs.defaultModel, { incognito });
-  const [worker, connectors, providerKeys, chat] = await Promise.all([
+  // In an incognito conversation nothing gives way (PRV-022), its helpers no more than its turn, and they remember and
+  // recall nothing (withheldTools below). Looked up once, for both. A lookup that fails is read as incognito (final
+  // review L355, L356): it can only stop a fallback and withhold the memory and recall tools, never let either through.
+  const chat = chatId ? await getStore().getChat(user.id, chatId).catch(() => ({ incognito: true })) : null;
+  const entry = await resolveRunnable(user.id, modelId || prefs.defaultModel, { incognito: !!chat?.incognito });
+  const [worker, connectors, providerKeys] = await Promise.all([
     workerStatus(user, prefs),
     // A connector paused in the + menu is paused for the helpers too.
     connectorSummary(user.id, { off: prefs.connectorsOff }),
     providerStatus(user.id),
-    chatId ? getStore().getChat(user.id, chatId).catch(() => null) : null,
   ]);
 
   // Read-only, and desktop control withheld entirely: a sub-agent has no screen
