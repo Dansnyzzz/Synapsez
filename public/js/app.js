@@ -2434,7 +2434,6 @@ function leavePages() {
   onPage(false);
 }
 
-/** The reverse: a shelf or a project page takes the conversation's place. */
 /** A scheduled task, set up from a conversation or a page: an account's (`guestStop`). @param {any} options */
 function newTask(options) {
   if (guestStop()) return;
@@ -2447,6 +2446,7 @@ function openProjectPage(id) {
   projectPage.open(id);
 }
 
+/** The reverse: a shelf or a project page takes the conversation's place. */
 function gotoShelf(which) {
   // A guest has its archived conversations; every other shelf is an account's.
   if (which !== 'archive' && guestStop()) return;
