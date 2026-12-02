@@ -173,11 +173,11 @@ section('the launcher page is reachable and self-contained');
   const scriptSrc = (csp) => (/(?:^|;)\s*script-src ([^;]*)/.exec(csp)?.[1] || '').trim().split(/\s+/);
   const served = scriptSrc(policy);
   check(
-    "  and the policy it is served under is the strict one: the site's own script-src, no inline or eval, nothing from elsewhere but Google's Picker loader",
+    "  and the policy it is served under is the strict one: the site's own script-src, no inline or eval, nothing from elsewhere but Google's Picker loader and Turnstile's origin",
     served.join(' ') === scriptSrc(CONTENT_SECURITY_POLICY).join(' ') &&
       served[0] === "'self'" &&
       !served.some((s) => /unsafe-(inline|eval|hashes)|^\*$|^https?:$|^data:$|^blob:$/.test(s)) &&
-      served.slice(1).every((s) => s === 'https://apis.google.com'),
+      served.slice(1).join(' ') === 'https://apis.google.com https://challenges.cloudflare.com',
     policy.slice(0, 120),
   );
   const scriptRes = await fetch(`${base}/js/launcher.js`);

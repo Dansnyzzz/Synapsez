@@ -113,11 +113,18 @@ section('vercel.json');
       declared['Content-Security-Policy'].replace(/ https:\/\/\*\.r2\.cloudflarestorage\.com/g, '').replace("media-src 'self'; ", '') === CONTENT_SECURITY_POLICY,
     declared['Content-Security-Policy'],
   );
-  // One script from elsewhere, Google's loader for the Drive Picker, and the Picker's own frame (owner, 2026-11-18).
+  // Two scripts from elsewhere: Google's loader for the Drive Picker, and the Picker's own frame (owner, 2026-11-18); and
+  // the check that a guest is a person, Cloudflare Turnstile, its script and its frame from its one origin (1.36.0, Task 8).
   const directive = (csp, name) => (String(csp || '').split(/;\s*/).find((d) => d.startsWith(`${name} `)) || '').split(/\s+/).slice(1);
   const policies = [SECURITY_HEADERS['Content-Security-Policy'], declared['Content-Security-Policy']];
-  check('  including the strict script policy, with Google\'s Picker loader its one addition', policies.every((csp) => directive(csp, 'script-src').join(' ') === "'self' https://apis.google.com"), policies.map((csp) => directive(csp, 'script-src').join(' ')).join(' | '));
+  check('  including the strict script policy, with Google\'s Picker loader and Turnstile\'s origin its only additions', policies.every((csp) => directive(csp, 'script-src').join(' ') === "'self' https://apis.google.com https://challenges.cloudflare.com"), policies.map((csp) => directive(csp, 'script-src').join(' ')).join(' | '));
   check('  and the Picker allowed to open in a frame, from docs.google.com', policies.every((csp) => directive(csp, 'frame-src').includes('https://docs.google.com')), policies.map((csp) => directive(csp, 'frame-src').join(' ')).join(' | '));
+  check(
+    '  and Turnstile\'s widget too, from its own origin, which is in script-src and frame-src and nowhere else',
+    policies.every((csp) => directive(csp, 'frame-src').includes('https://challenges.cloudflare.com') && String(csp).split(/;\s*/).filter((d) => d.includes('challenges.cloudflare.com')).map((d) => d.split(/\s+/)[0]).join(' ') === 'script-src frame-src') &&
+      policies.every((csp) => !/https:\/\/\*\.cloudflare\.com|challenges\.cloudflare\.com\/\S/.test(String(csp))),
+    policies.map((csp) => directive(csp, 'frame-src').join(' ')).join(' | '),
+  );
   check('  while the referrer and the opener stay shut', ['Referrer-Policy', 'Cross-Origin-Opener-Policy'].every((k) => declared[k] === SECURITY_HEADERS[k]) && SECURITY_HEADERS['Referrer-Policy'] === 'no-referrer' && SECURITY_HEADERS['Cross-Origin-Opener-Policy'] === 'same-origin');
 
   const crons = (conf.crons || []).map((c) => c.path);

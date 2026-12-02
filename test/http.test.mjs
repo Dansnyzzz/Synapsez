@@ -80,18 +80,21 @@ section('security headers');
   const anon = jar();
   const res = await anon.call('GET', '/api/session');
   check('a Content-Security-Policy is sent', !!res.headers.get('content-security-policy'));
-  // Since 1.33.1 one origin besides this one: Google's loader for the Drive Picker. Nothing inline, no eval.
+  // Since 1.33.1 one origin besides this one: Google's loader for the Drive Picker. Since 1.36.0 (Task 8) a second, the
+  // check that a guest is a person: Cloudflare Turnstile's own origin. Nothing inline, no eval.
   const { CONTENT_SECURITY_POLICY } = await import('../server/securityHeaders.js');
   const scriptSrc = (csp) => (/(?:^|;)\s*script-src ([^;]*)/.exec(csp)?.[1] || '').trim().split(/\s+/);
   const served = scriptSrc(res.headers.get('content-security-policy') || '');
   check(
-    "and it forbids scripts from anywhere else but Google's Picker loader, inline or eval",
+    "and it forbids scripts from anywhere else but Google's Picker loader and Turnstile's origin, inline or eval",
     served.join(' ') === scriptSrc(CONTENT_SECURITY_POLICY).join(' ') &&
       served[0] === "'self'" &&
       !served.some((s) => /unsafe-(inline|eval|hashes)|^\*$|^https?:$|^data:$|^blob:$/.test(s)) &&
-      served.slice(1).every((s) => s === 'https://apis.google.com'),
+      served.slice(1).join(' ') === 'https://apis.google.com https://challenges.cloudflare.com',
     served.join(' '),
   );
+  const frameSrc = (/(?:^|;)\s*frame-src ([^;]*)/.exec(res.headers.get('content-security-policy') || '')?.[1] || '').trim().split(/\s+/);
+  check('  and Turnstile\'s widget may draw its frame, from that origin only', frameSrc.includes('https://challenges.cloudflare.com') && !frameSrc.some((s) => /cloudflare\.com/.test(s) && s !== 'https://challenges.cloudflare.com'), frameSrc.join(' '));
   check('the page cannot be framed', res.headers.get('x-frame-options') === 'DENY');
   check('content types are not sniffed', res.headers.get('x-content-type-options') === 'nosniff');
   check('no referrer leaks out', res.headers.get('referrer-policy') === 'no-referrer');
@@ -2640,7 +2643,7 @@ section('a file kept in storage is fetched from there through a signed link; wha
     );
     const keptPolicy = (await raw(null, '/')).headers.get('content-security-policy');
     const TODAY =
-      "default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.e2b.app https://*.vercel.run https://qr.sepay.vn; font-src 'self'; frame-src 'self' https://www.youtube-nocookie.com https://docs.google.com; connect-src 'self' https://*.e2b.app wss://*.e2b.app wss://*.vercel.run; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+      "default-src 'self'; script-src 'self' https://apis.google.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.e2b.app https://*.vercel.run https://qr.sepay.vn; font-src 'self'; frame-src 'self' https://www.youtube-nocookie.com https://docs.google.com https://challenges.cloudflare.com; connect-src 'self' https://*.e2b.app wss://*.e2b.app wss://*.vercel.run; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
     check('  and the page policy is the one it has always been, word for word', keptPolicy === TODAY && CONTENT_SECURITY_POLICY === TODAY, String(keptPolicy));
     useR2();
 

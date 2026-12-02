@@ -32,8 +32,9 @@ function pagePolicy(store) {
   const and = (sources) => (store ? `${sources} ${store}` : sources);
   return [
     "default-src 'self'",
-    // Google's loader for the Drive Picker (gapi), and nothing else from elsewhere.
-    "script-src 'self' https://apis.google.com",
+    // Google's loader for the Drive Picker (gapi); and the check that a guest is a person, Cloudflare Turnstile, whose
+    // script must come from its own origin (1.36.0, Task 8). Nothing else from elsewhere.
+    "script-src 'self' https://apis.google.com https://challenges.cloudflare.com",
     "style-src 'self' 'unsafe-inline'",
     // The cloud browser's live screen streams from the account's own machine, at
     // an address E2B gives it under e2b.app, or Vercel under vercel.run.
@@ -41,8 +42,8 @@ function pagePolicy(store) {
     ...(store ? [`media-src 'self' ${store}`] : []),
     "font-src 'self'",
     // A YouTube link in a reply plays in place, from the no-cookie domain only;
-    // the Drive Picker opens in a frame of Google's.
-    `frame-src ${and("'self' https://www.youtube-nocookie.com https://docs.google.com")}`,
+    // the Drive Picker opens in a frame of Google's; Turnstile draws its widget in a frame of its own origin.
+    `frame-src ${and("'self' https://www.youtube-nocookie.com https://docs.google.com https://challenges.cloudflare.com")}`,
     // The cloud browser's live screen and a person's gestures, over one socket
     // straight to the account's machine — never through this app's server.
     // And a big file's way straight to the account's machine, on a link signed for one path (routes/files.js).
