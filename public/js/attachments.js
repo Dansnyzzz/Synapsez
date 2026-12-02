@@ -48,8 +48,11 @@ function mediaKind({ mime, name }) {
  * @param {() => void} deps.renderTopbar      the free badge lives up there
  * @param {{ refresh: () => void }} deps.onboarding
  * @param {(model: string) => void} deps.openModelBrowser
+ * @param {() => boolean} [deps.uploadsRefused]  a guest's page (1.36.0): a file picked, pasted or dropped says "Sign up
+ *   free" there and is not sent (it returns true having said so); a long paste stays text in the box
+ * @param {() => boolean} [deps.noUploads]  the same question, asked without saying anything
  */
-export function createAttachments({ state, refreshSendState, renderTopbar, onboarding, openModelBrowser }) {
+export function createAttachments({ state, refreshSendState, renderTopbar, onboarding, openModelBrowser, uploadsRefused = () => false, noUploads = () => false }) {
   /**
    * What is attached to the message being written.
    *
@@ -479,6 +482,8 @@ export function createAttachments({ state, refreshSendState, renderTopbar, onboa
   }
 
   async function stageFiles(files) {
+    // Uploads are an account's: said where the file arrived, and nothing is sent.
+    if (files.length && uploadsRefused()) return;
     const limits = state.boot?.attachments || { maxBytes: 5 * 1024 * 1024, maxPerMessage: 6 };
 
     for (const file of files) {
@@ -621,7 +626,8 @@ export function createAttachments({ state, refreshSendState, renderTopbar, onboa
    */
   function stagePaste(/** @type {ClipboardEvent} */ event) {
     const text = tidyPaste(event.clipboardData?.getData('text/plain'));
-    if (!isLongPaste(text)) return;
+    // Where nothing may be uploaded, a long paste stays text in the box, as a short one does.
+    if (!isLongPaste(text) || noUploads()) return;
     const limits = state.boot?.attachments || { maxBytes: 5 * 1024 * 1024, maxPerMessage: 6 };
     const file = new File([text], pastedName(staged.map((f) => f.name)), { type: 'text/plain' });
     if (staged.length >= limits.maxPerMessage || file.size > limits.maxBytes) return;

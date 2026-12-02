@@ -7,8 +7,10 @@ import { googleFreeTier } from './key-guides.js';
 // in; a line under the box says what sending agrees to. The first send is the moment a guest is made: the check that
 // the visitor is a person (Cloudflare Turnstile, its script loaded only then), then POST /api/guest with the versions
 // of the documents that line named. A guest has one message (owner, 2026-12-01); after it the box becomes "Sign up free
-// to continue". Everything else a guest cannot reach says "Sign up free" where it is pressed, and the server refuses
-// it too, whatever the page shows.
+// to continue". Each feature only an account has asks at its own entry in app.js (`guestStop`), so it says "Sign up
+// free" however it is reached (the rail, a conversation's menu, a shortcut, a link, a file dropped); and the server
+// refuses it too, whatever the page shows. Every refusal that belongs to being a guest goes through one handler in
+// app.js (`onGuestRefusal`), guest mode turned off included.
 //
 // Nothing here names the service behind the check to the person: it is said as "the check that you are a person".
 

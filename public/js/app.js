@@ -553,23 +553,19 @@ const takeContinue = () => takeStored(CONTINUE_KEY);
 
 /* ── trying Ephapse without an account (1.36.0, guest.js) ───────────── */
 
-// What a guest cannot reach says "Sign up free" where it is pressed: the rail's Projects, Artifacts, Automations and
-// Bot, the + menu (files, connectors, skills), the mode beside Send (a guest runs in Auto-run and cannot change it),
-// the files made here and a project. Caught before their own handlers run, so nothing is asked of the server, which
-// refuses them anyway (server/guests.js guestGate).
-const GUEST_BLOCKED = ['#open-projects', '#open-artifacts', '#open-automations', '#open-bots', '#attach', '#policy-chip', '#files-chip', '#chat-project'].join(', ');
-document.addEventListener(
-  'click',
-  (event) => {
-    if (guestView.mode() !== 'guest') return;
-    const hit = event.target instanceof Element ? event.target.closest(GUEST_BLOCKED) : null;
-    if (!hit) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    guestView.nudge();
-  },
-  true,
-);
+/**
+ * A guest reaching what only an account has (1.36.0; the constraints' list: search, files and uploads, the computer,
+ * pictures, connectors, MCP, bots, automations, projects, sharing, settings, keys): "Sign up free" is said, and true is
+ * returned so the caller goes no further. Asked at each such destination's own entry (`gotoShelf`, `openSettings`,
+ * `newTask`, `openProjectPage`, the share and project items, the Bot page, the + menu, the mode, the files chip, an
+ * answer's feedback), so every way there is covered, a menu, a shortcut or a link alike, and nothing is asked of the
+ * server, which refuses them anyway (server/guests.js guestGate). False for an account.
+ */
+function guestStop() {
+  if (!guestNow()) return false;
+  guestView.nudge();
+  return true;
+}
 
 /** Whether the account on this page is a guest. */
 const guestNow = () => isGuestUser(state.boot?.user);
@@ -1626,7 +1622,7 @@ async function refreshChats({ background = false } = {}) {
       toggle.addEventListener('click', () => {
         if (!byProject.has(project.id)) {
           leavePages();
-          projectPage.open(project.id);
+          openProjectPage(project.id);
           return;
         }
         if (shutProjects.has(project.id)) shutProjects.delete(project.id);
@@ -1645,7 +1641,7 @@ async function refreshChats({ background = false } = {}) {
       go.addEventListener('click', (event) => {
         event.stopPropagation();
         leavePages();
-        projectPage.open(project.id);
+        openProjectPage(project.id);
       });
 
       head.append(toggle, go);
@@ -1794,7 +1790,7 @@ function chatMenuItems(chat, { titleButton = null, onDone = async () => refreshC
       run: () => {
         closeRowMenu();
         leavePages();
-        pages.newTask({
+        newTask({
           project: chat.project_id ? state.projects?.find((p) => p.id === chat.project_id) : null,
           after: async () => refreshTasks().catch(() => {}),
         });
@@ -1832,6 +1828,7 @@ function chatMenuItems(chat, { titleButton = null, onDone = async () => refreshC
     icon: ICON.copy,
     run: async () => {
       closeRowMenu();
+      if (guestStop()) return;
       let url = '';
       try {
         const { path } = await api.shareChat(chat.id);
@@ -1852,6 +1849,7 @@ function chatMenuItems(chat, { titleButton = null, onDone = async () => refreshC
       icon: ICON.copy,
       run: async () => {
         closeRowMenu();
+        if (guestStop()) return;
         try {
           await api.unshareChat(chat.id);
           chat.share_token = null;
@@ -2033,6 +2031,10 @@ function placeSubMenu(anchor) {
  */
 function openProjectPicker(chat, anchor) {
   closeSubMenu();
+  if (guestStop()) {
+    closeRowMenu();
+    return;
+  }
   subMenu.innerHTML = '';
 
   const find = document.createElement('input');
@@ -2431,7 +2433,21 @@ function leavePages() {
 }
 
 /** The reverse: a shelf or a project page takes the conversation's place. */
+/** A scheduled task, set up from a conversation or a page: an account's (`guestStop`). @param {any} options */
+function newTask(options) {
+  if (guestStop()) return;
+  pages.newTask(options);
+}
+
+/** A project's page: an account's (`guestStop`). @param {string} id */
+function openProjectPage(id) {
+  if (guestStop()) return;
+  projectPage.open(id);
+}
+
 function gotoShelf(which) {
+  // A guest has its archived conversations; every other shelf is an account's.
+  if (which !== 'archive' && guestStop()) return;
   projectPage.hide();
   botPage.hide();
   pages.show(which);
@@ -3295,6 +3311,7 @@ function offerPreview(file) {
 }
 
 $('files-chip').addEventListener('click', () => {
+  if (guestStop()) return;
   const files = state.files || [];
   if (!files.length) return;
 
@@ -3322,7 +3339,7 @@ $('files-chip').addEventListener('click', () => {
 const pages = createPages({
   // A run started from a shelf opens its conversation at once; say so in the list.
   onRunStarted: () => refreshChats({ background: true }).catch(() => {}),
-  openProject: (id) => projectPage.open(id),
+  openProject: (id) => openProjectPage(id),
   openViewer: (id) => viewer.open({ id }),
   openChat: (id) => openChat(id),
   onLeave: () => leavePages(),
@@ -3387,7 +3404,7 @@ const projectPage = createProjectPage({
   openFile: (file) => viewer.open(file),
   // The one form, shared. A second copy on the project page would drift from
   // this one, and the half that drifts is the half nobody is looking at.
-  newTask: (options) => pages.newTask(options),
+  newTask: (options) => newTask(options),
   openTask: (id) => {
     pages.showTask(id).catch((err) => toast(err.message, 'error'));
   },
@@ -3442,7 +3459,7 @@ $('project-form-save').addEventListener('click', async () => {
     toast(t('proj.created', { name: project.name }));
     // Straight into the new project rather than back to the shelf: you named it
     // because you were about to use it.
-    projectPage.open(project.id);
+    openProjectPage(project.id);
   } catch (err) {
     error.textContent = err.message;
   }
@@ -3468,7 +3485,7 @@ $('open-automations').addEventListener('click', () => {
 /** An `#automations/…` address (or an old `#bot/workflows…` one) — a reload on the Automations page, or a link to it — lands there. */
 function openAutoFromLink() {
   const route = readAutoHash();
-  if (!route || !state.boot) return;
+  if (!route || !state.boot || guestStop()) return;
   projectPage.hide();
   botPage.hide();
   onPage(true);
@@ -3584,13 +3601,14 @@ onTurnEnded = (chatId) => botPage.turnEnded(chatId);
 
 $('open-bots').addEventListener('click', () => {
   closeSidebar();
+  if (guestStop()) return;
   botPage.show().catch((err) => toast(err.message, 'error'));
 });
 
 /** A `#bot`, `#bot/b/<bot>` or `#bot/g/<group>` address lands on the Bot page there. */
 function openBotsFromLink() {
   const route = readBotsHash();
-  if (!route || !state.boot) return;
+  if (!route || !state.boot || guestStop()) return;
   botPage.show(route.id ? route : null).catch((err) => toast(err.message, 'error'));
 }
 window.addEventListener('hashchange', openBotsFromLink);
@@ -3730,7 +3748,7 @@ $('messages').addEventListener('click', async (event) => {
    * take that turn as it ran, whether it was drawn live or from a reload.
    */
   if (assistant && button.dataset.act === 'feedback') {
-    if (!state.chatId) return;
+    if (!state.chatId || guestStop()) return;
     const shown = [...$('messages').querySelectorAll('.msg')];
     const prompt = shown.slice(0, shown.indexOf(assistant)).reverse().find((node) => node.classList.contains('msg--user'));
     answerFeedback.open({
@@ -5438,7 +5456,7 @@ $('chat-project').addEventListener('click', () => {
   const chat = state.chats?.find((c) => c.id === state.chatId);
   if (!chat?.project_id) return;
   leavePages();
-  projectPage.open(chat.project_id);
+  openProjectPage(chat.project_id);
 });
 
 /**
@@ -5617,6 +5635,7 @@ async function refreshWorker() {
 /* ── settings ──────────────────────────────────────────────────── */
 
 function openSettings(tab) {
+  if (guestStop()) return;
   fillSettings();
   // A search left in the list from last time would hide what was just asked for.
   const search = /** @type {HTMLInputElement} */ ($('settings-search'));
@@ -5954,11 +5973,6 @@ document.addEventListener('keydown', (event) => {
   const id = shortcutFor(event);
   // A visitor has nothing yet a shortcut opens; a guest has no Settings, and is told so.
   if (!id || $('app').hidden || guestView.mode() === 'visitor') return;
-  if (id === 'settings' && guestNow()) {
-    event.preventDefault();
-    guestView.nudge();
-    return;
-  }
   const dialog = /** @type {HTMLDialogElement | null} */ (document.querySelector('dialog[open]'));
   if (dialog && !(id === 'shortcuts' && dialog.id === 'shortcuts')) return;
   if ([...document.querySelectorAll('[aria-modal="true"]')].some((m) => m.tagName !== 'DIALOG' && m.getClientRects().length)) return;
@@ -6541,6 +6555,7 @@ $('open-onboarding').addEventListener('click', () => {
   onboarding.open();
 });
 $('policy-chip').addEventListener('click', () => {
+  if (guestStop()) return;
   const current = state.boot.prefs.toolPolicy;
   openMenu(
     $('policy-menu'),
@@ -8350,6 +8365,9 @@ const attachments = createAttachments({
   renderTopbar: () => renderTopbar(),
   onboarding,
   openModelBrowser: (model) => browser.open(model),
+  // Uploads are an account's (1.36.0): a guest's file says "Sign up free"; its long paste stays text.
+  uploadsRefused: () => guestStop(),
+  noUploads: () => guestNow(),
 });
 const { staged, renderStaged, clearStaged, stageAttachment, refreshModelFacts, renderVisionWarning } = attachments;
 
@@ -8435,7 +8453,10 @@ const plusDeps = {
   },
 };
 
-$('attach').addEventListener('click', () => openPlusMenu($('attach'), plusDeps));
+$('attach').addEventListener('click', () => {
+  if (guestStop()) return;
+  openPlusMenu($('attach'), plusDeps);
+});
 
 /* ── appearance ────────────────────────────────────────────────── */
 

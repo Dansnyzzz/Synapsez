@@ -133,7 +133,9 @@ async function part(name, body) {
   try {
     await body();
   } catch (err) {
-    check(`${name.slice(0, 70)}…: ran to its end`, false, String(err?.message || err).split('\n')[0].slice(0, 240));
+    // Where in this file it stopped, beside what stopped it.
+    const line = /ui-guest\.test\.mjs:(\d+)/.exec(String(err?.stack || ''))?.[1];
+    check(`${name.slice(0, 70)}…: ran to its end`, false, `${String(err?.message || err).split('\n')[0].slice(0, 240)}${line ? ` (line ${line})` : ''}`);
   }
 }
 
@@ -935,6 +937,187 @@ await part('a guest whose mode is turned off: the sign-in page saying so, never 
   await c.v.context.close();
 });
 
+// ── 9c. every menu a guest can open (fix round 1, Important 1) ──────
+await part('every menu a guest can open, every item pressed: "Sign up free" where it needs an account, and nothing refused', async () => {
+  const v = await visit();
+  const { page } = v;
+  await page.goto(`${ORIGIN}/`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#app:not([hidden])', { timeout: 15_000 }).catch(() => null);
+  openrouter.queue({ text: 'Hello from the guest stand-in.' });
+  await typeAndSend(page, 'A conversation to try every menu on.');
+  await answered(page, 'Hello from the guest stand-in.');
+  await page.waitForTimeout(900);
+  // Its try given back, so the box, its + and its mode are there to press too.
+  const sweeper = (await store.rawQuery("SELECT id FROM users WHERE role = 'guest' ORDER BY created_at DESC LIMIT 1"))[0]?.id;
+  await store.rawQuery('DELETE FROM rate_limits WHERE bucket = $1', [`guestmsg:user:${sweeper}`]);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#input:visible', { timeout: 15_000 }).catch(() => null);
+  // Every error toast, as it comes and goes; every page a press opens in a new tab, closed at once.
+  await page.evaluate(() => {
+    window.__errorToasts = [];
+    new MutationObserver((records) => {
+      for (const record of records) for (const node of record.addedNodes) if (node instanceof Element && node.classList.contains('toast--error')) window.__errorToasts.push(node.textContent);
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const popups = [];
+  v.context.on('page', (p) => {
+    popups.push(p.url());
+    p.close().catch(() => {});
+  });
+  const nudgeOpen = () => page.evaluate(() => !!document.querySelector('#guest-nudge[open]'));
+  const settle = async () => {
+    await page.waitForTimeout(450);
+    const nudge = await nudgeOpen();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+    await page.evaluate(() => {
+      document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close());
+      for (const id of ['row-menu']) document.getElementById(id)?.setAttribute('hidden', '');
+      document.querySelectorAll('.menu--sub').forEach((m) => m.setAttribute('hidden', ''));
+    });
+    return nudge;
+  };
+  const chatId = (await store.rawQuery("SELECT c.id FROM chats c JOIN users u ON u.id = c.user_id WHERE u.role = 'guest' ORDER BY c.created_at DESC LIMIT 1"))[0]?.id;
+  // A menu's items by their words, then one pressed by its place, the menu opened afresh each time.
+  const itemsOf = async (open) => {
+    await backToChat();
+    await open();
+    await page.waitForTimeout(250);
+    const labels = await page.evaluate(() => [...document.querySelectorAll('#row-menu .menu__item')].map((b) => b.querySelector('span')?.textContent.trim() || ''));
+    await settle();
+    return labels;
+  };
+  // Back to the conversation, wherever a press left the screen (a page opened over it, say).
+  const backToChat = async () => {
+    await page.evaluate((id) => /** @type {HTMLElement | null} */ (document.querySelector(`#chat-list [data-chat="${id}"] .chat-item`))?.click(), chatId);
+    await page.waitForTimeout(500);
+  };
+  // What a press did: true when it said "Sign up free", false when it did not, or what stopped it.
+  const press = async (open, label) => {
+    try {
+      await backToChat();
+      await open();
+      await page.waitForTimeout(250);
+      await page.evaluate((wanted) => /** @type {HTMLElement | undefined} */ ([...document.querySelectorAll('#row-menu .menu__item')].find((b) => b.querySelector('span')?.textContent.trim() === wanted))?.click(), label);
+      return await settle();
+    } catch (err) {
+      await settle().catch(() => {});
+      return `not reached: ${String(err?.message || err).split('\n')[0].slice(0, 60)}`;
+    }
+  };
+  const openTitleMenu = () => page.click('#chat-menu');
+  const openRowMenu = async () => {
+    await page.hover(`#chat-list [data-chat="${chatId}"]`).catch(() => {});
+    await page.click(`#chat-list [data-chat="${chatId}"] .chat-row__menu`);
+  };
+  const blockedWords = ['Schedule', 'Copy share link', 'Change project'];
+  const nudgedBy = {};
+  const leaveFor = ['Archive', 'Delete'];
+  for (const [name, open] of [['the conversation menu', openTitleMenu], ["the list's row menu", openRowMenu]]) {
+    const labels = await itemsOf(open);
+    for (const label of labels.filter((l) => !leaveFor.includes(l))) nudgedBy[`${name}: ${label}`] = await press(open, label);
+  }
+  const blockedPressed = Object.entries(nudgedBy).filter(([key]) => blockedWords.some((w) => key.endsWith(`: ${w}`)));
+  check('the conversation menus: Schedule, Copy share link and Change project each say "Sign up free"', blockedPressed.length >= 4 && blockedPressed.every(([, nudged]) => nudged === true), JSON.stringify(nudgedBy));
+  check('  and what a guest may do there does, and says nothing of signing up', Object.entries(nudgedBy).filter(([key]) => !blockedWords.some((w) => key.endsWith(`: ${w}`))).every(([, nudged]) => nudged === false), JSON.stringify(nudgedBy));
+  await backToChat();
+
+  // The rail, the box's own buttons, the model chip and Settings' shortcut.
+  const rail = {};
+  for (const id of ['open-projects', 'open-artifacts', 'open-automations', 'open-bots', 'attach', 'policy-chip']) {
+    await page.click(`#${id}`);
+    rail[id] = await settle();
+  }
+  await page.keyboard.press('Control+Shift+Comma');
+  rail.settingsShortcut = await settle();
+  check('the rail, the + menu, the mode and Settings\' shortcut each say "Sign up free"', Object.values(rail).every(Boolean), JSON.stringify(rail));
+  await page.click('#open-search');
+  const search = await page.evaluate(() => !!document.querySelector('dialog[open]'));
+  await settle();
+  await page.click('#model-chip');
+  await page.waitForSelector('#models[open] .model-card', { timeout: 8000 }).catch(() => null);
+  const picker = await page.evaluate(() => !!document.querySelector('#models[open]'));
+  await settle();
+  check('  search and the model picker open as they do for anybody', search && picker, JSON.stringify({ search, picker }));
+
+  // A file pasted into the box, and feedback on an answer: an account's too.
+  const uploadsBefore = v.asked.filter((a) => /\/api\/attachments/.test(a)).length;
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(['hello'], 'note.txt', { type: 'text/plain' }));
+    document.getElementById('input')?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  const pasted = await settle();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'A long pasted text. '.repeat(400));
+    document.getElementById('input')?.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(500);
+  const card = await page.evaluate(() => !!document.querySelector('#attachments .stage, #attachments [data-name]'));
+  await backToChat();
+  await page.evaluate(() => /** @type {HTMLElement | null} */ (document.querySelector('#messages .msg__action--feedback'))?.click());
+  const feedback = await settle();
+  check('a file pasted says "Sign up free" and is not sent; a long paste is not made a file; feedback on an answer says "Sign up free"', pasted && !card && feedback && v.asked.filter((a) => /\/api\/attachments/.test(a)).length === uploadsBefore, JSON.stringify({ pasted, card, feedback }));
+
+  // The account menu: every row, and every row of its two submenus.
+  const accountRow = async (row, sub = null) => {
+    // The button opens and closes it: pressed again if a menu left open closed instead.
+    for (let i = 0; i < 2; i += 1) {
+      await page.evaluate(() => document.getElementById('account-button')?.click());
+      if (await page.waitForSelector(`.plusmenu--account [data-row="${row}"]`, { timeout: 1500 }).then(() => true, () => false)) break;
+    }
+    await page.click(`.plusmenu--account [data-row="${row}"]`);
+    await page.waitForTimeout(300);
+    if (sub) await page.evaluate((wanted) => /** @type {HTMLElement | undefined} */ ([...document.querySelectorAll('.plusmenu [role^="menuitem"]')].find((n) => n.dataset.row === wanted || n.textContent.includes(wanted)))?.click(), sub);
+    await page.waitForTimeout(400);
+  };
+  await accountRow('signup');
+  const toSignUp = await page.evaluate(() => !document.getElementById('gate')?.hidden && !document.getElementById('gate-username')?.hidden);
+  await page.click('#gate-guest');
+  await accountRow('signin');
+  const toSignIn = await page.evaluate(() => !document.getElementById('gate')?.hidden && document.getElementById('gate-submit')?.textContent.trim() === 'Sign in');
+  await page.click('#gate-guest');
+  await page.waitForTimeout(300);
+  check('Sign up free and Sign in open the sign-in page in that mode, and "Back to the chat" comes back', toSignUp && toSignIn && (await shown(page, '#guest-bar')), JSON.stringify({ toSignUp, toSignIn }));
+  await accountRow('language', 'English');
+  await settle();
+  await accountRow('quickstart');
+  const guide = await page.evaluate(() => ({ open: !!document.querySelector('#onboarding[open]'), text: document.getElementById('onb-body')?.textContent.replace(/\s+/g, ' ').trim() || '', signUp: document.querySelector('#onb-body [data-guest-signup]')?.textContent.trim() || '', boxes: document.querySelectorAll('#onb-body input').length }));
+  check('Quick start, opened by a guest: its key step says a guest needs no key, with Sign up free and no key box', guide.open && guide.text.includes('As a guest you need no key: a free model answers your one message.') && guide.signUp === 'Sign up free' && guide.boxes === 0, JSON.stringify(guide));
+  await settle();
+  await accountRow('changelog');
+  const changes = await page.evaluate(() => [...document.querySelectorAll('dialog[open]')].map((d) => d.id));
+  check('View changelog opens the list of what changed', changes.length === 1, JSON.stringify(changes));
+  await settle();
+  for (const sub of ['about', 'usage', 'privacy', 'terms', 'shortcuts']) {
+    await accountRow('learn', sub);
+    await settle();
+  }
+  check('  Learn more: the about page and the shortcuts open here; the policies open in a new tab', popups.length >= 3, JSON.stringify(popups));
+
+  // Archive, then back from the Archive page; then Delete, pressed twice as it asks.
+  await press(openRowMenu, 'Archive');
+  await page.click('#open-archive');
+  await page.waitForSelector(`[data-restore="${chatId}"]`, { timeout: 8000 }).catch(() => null);
+  const archived = await page.evaluate((id) => !!document.querySelector(`[data-restore="${id}"]`), chatId);
+  await page.click(`[data-restore="${chatId}"]`).catch(() => {});
+  await page.waitForTimeout(800);
+  check('Archive puts it on the Archive page, and Restore brings it back', archived && (await shown(page, `#chat-list [data-chat="${chatId}"]`)), String(archived));
+  await openRowMenu();
+  await page.waitForTimeout(250);
+  for (let i = 0; i < 2; i += 1) {
+    await page.evaluate(() => /** @type {HTMLElement | undefined} */ ([...document.querySelectorAll('#row-menu .menu__item')].find((b) => /Delete|Really delete/.test(b.textContent)))?.click());
+    await page.waitForTimeout(400);
+  }
+  await page.waitForTimeout(600);
+  check('  and Delete deletes it', !(await store.rawQuery('SELECT id FROM chats WHERE id = $1', [chatId])).length);
+
+  const errorToasts = await page.evaluate(() => window.__errorToasts);
+  check('every press: nothing a guest is refused was asked, and no error was shown', v.refused.length === 0 && errorToasts.length === 0 && v.errors.length === 0, JSON.stringify({ refused: v.refused, errorToasts, errors: v.errors }).slice(0, 500));
+  await v.context.close();
+});
+
 // ── 10. the administrators' switch ─────────────────────────────────
 await part('the administrators\' switch: on, off or as the settings say, with today\'s figures', async () => {
   const v = await visit();
@@ -974,7 +1157,9 @@ await part('the administrators\' switch: on, off or as the settings say, with to
   check('  "As the server\'s settings say" clears the choice', (await store.getSetting('guest_mode')) == null);
   const activity = (await store.listAudit(owner.id, 20)).filter((e) => e.kind === 'guest_mode_changed').length;
   check('  each change is in the security record', activity === 2, String(activity));
-  check('  nothing refused, no error', v.refused.length === 0 && v.errors.length === 0, JSON.stringify({ refused: v.refused, errors: v.errors }).slice(0, 300));
+  // A provider's icon this suite's stand-in network has none of answers 404, as it does with no network: not a refusal.
+  const refusedHere = v.refused.filter((r) => !/^GET \/api\/favicon\/\S+ 404$/.test(r));
+  check('  nothing refused, no error', refusedHere.length === 0 && v.errors.length === 0, JSON.stringify({ refused: refusedHere, errors: v.errors }).slice(0, 300));
   await v.context.close();
 });
 
