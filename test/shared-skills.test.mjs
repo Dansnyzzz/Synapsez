@@ -152,6 +152,9 @@ section('Discover: every account\'s shared skills, newest made first, by a publi
   check('  a name holding markup is handed over as typed, for the page to set as text', (await discoverOf(bob)).skills.find((s) => s.name === 'Weekly report')?.author === '<b>Carol</b>');
   await store.updateUser(carolId, { name: '  ' });
   check('  and an empty name is no name: the page says "a member"', (await discoverOf(bob)).skills.find((s) => s.name === 'Weekly report')?.author === null);
+  // Never the email itself (review 1, minor 4).
+  await store.updateUser(carolId, { name: 'Carol@Shared.TEST' });
+  check('  nor is one that is the author\'s whole email, in any case: never the email itself', (await discoverOf(bob)).skills.find((s) => s.name === 'Weekly report')?.author === null);
   await store.updateUser(carolId, { name: 'carol' });
   const text = JSON.stringify(list);
   check('  never an email, an account id or the instructions', !/@/.test(text) && !text.includes(aliceId) && !/step one/.test(text), text.slice(0, 120));

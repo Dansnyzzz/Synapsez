@@ -451,7 +451,8 @@ export async function skillNotes(userId, names) {
  * The name each author goes by in public, by their id: the boards' rule (themes.js
  * `publicName`), the display name in full since 2026-12-02, even where it is the
  * username or the email's first half; and nothing for somebody who asked the boards
- * to call them "A member", nor for an empty name. Never the email itself.
+ * to call them "A member", nor for an empty name, nor for one typed as the whole
+ * email address: never the email itself.
  *
  * @param {string[]} ids
  * @returns {Promise<Map<string, string|null>>}

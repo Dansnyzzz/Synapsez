@@ -197,6 +197,9 @@ section('this quarter’s boards');
   check('  a name holding markup is handed over as it was typed, never turned into markup here', (await ranking(bob)).tokens.find((r) => r.value === aliceFigure)?.name === '<b>Alice</b>');
   await store.updateUser(alice.id, { name: '   ' });
   check('  an empty name is no name: the page says "A member"', (await ranking(bob)).tokens.find((r) => r.value === aliceFigure)?.name === null);
+  // Never the email itself (review 1, minor 4): a name typed as the whole address, in any case, names nobody.
+  await store.updateUser(alice.id, { name: ' ALICE.Mail@Example.com ' });
+  check('  a name that is the account\'s whole email, in any case, reads "A member": never the email itself', (await ranking(bob)).tokens.find((r) => r.value === aliceFigure)?.name === null);
   await store.updateUser(alice.id, { name: 'alice' });
   check('and they can still see it is them', (await ranking(bob)).tokens[0].isMe === true);
   check('their preference is reported back', (await ranking(bob)).me.anonymous === true);

@@ -367,14 +367,17 @@ export async function settleClosed({ store = getStore(), now = new Date() } = {}
  * What the Ranking boards call somebody, and what a shared skill calls its author (skills.js, 41): one rule for both,
  * their display name in full (owner, 2026-12-02: "tôi muốn mục ranking hiển thị display name chứ kh phải a member
  * full"; "tôi muốn tên tác giả skill cũng vậy cho đồng bộ hiển thị với ranking"), even where it is what a name is by
- * default when none was given, the username or the email's first half (auth.js). Never the email itself. Null for an
- * empty name, which the page reads as "A member", as both read somebody who asked to be shown so (`prefs.rankAnonymous`,
- * `ranking` below and skills.js `authorNames`). Handed over as typed: every page that draws it sets it as text.
+ * default when none was given, the username or the email's first half (auth.js). Never the email itself: a name typed
+ * as the account's whole address, in any case, names nobody. Null for that and for an empty name, which the page reads
+ * as "A member", as both read somebody who asked to be shown so (`prefs.rankAnonymous`, `ranking` below and skills.js
+ * `authorNames`). Handed over as typed: every page that draws it sets it as text.
  *
- * @param {{ name?: string|null } | undefined} person
+ * @param {{ name?: string|null, email?: string|null } | undefined} person
  */
 export function publicName(person) {
-  return String(person?.name || '').trim() || null;
+  const name = String(person?.name || '').trim();
+  if (!name || name.toLowerCase() === String(person?.email || '').trim().toLowerCase()) return null;
+  return name;
 }
 
 /**
