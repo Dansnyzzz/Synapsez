@@ -1,4 +1,4 @@
-import { api, runAgent, markSignedIn } from './api.js';
+import { api, runAgent, markSignedIn, onGuestOff } from './api.js';
 import { startInsights } from './insights.js';
 import { follow, answerOwnership, someoneElseIsRunning } from './mirror.js';
 import { createRuns } from './runs.js';
@@ -529,6 +529,12 @@ async function boot() {
     if (carry) note(t('sharechat.continuing'));
     return;
   }
+  // A guest whose mode was turned off since (1.36.0): the sign-in page saying so, before anything a guest is refused
+  // is asked. Its cookie is kept (server/auth.js), so signing up or in from here carries its conversations over.
+  if (isGuestUser(session.user) && session.guest?.on !== true) {
+    afterRefusal({ to: 'signin', code: 'guest_off', message: t('guest.off') });
+    return;
+  }
   await start();
 }
 
@@ -611,7 +617,8 @@ $('gate-guest').addEventListener('click', () => {
 /**
  * Where a refusal of the door or of a guest's message leaves the page: the sign-in page saying why (guest mode turned
  * off, or a browser that has signed in here since the page loaded), or the box turned into the way to sign up (the one
- * message had, a limit reached). A sentence under the box is already said by guest.js.
+ * message had, a limit reached). A sentence under the box is already said by guest.js. Met again while the sign-in page
+ * is up (a poll refused the same way), it only says why again.
  *
  * @param {{ to: string, message: string, code: string }} refusal
  */
@@ -619,13 +626,39 @@ function afterRefusal(refusal) {
   if (refusal.to === 'signin') {
     // What the page was told at load no longer holds: no door is offered back.
     if (session?.guest) session.guest = { ...session.guest, on: refusal.code === 'guest_off' ? false : session.guest.on, returning: refusal.code === 'guest_returning' ? true : session.guest.returning };
-    guestView.setMode(null);
-    toGate('signin');
+    if ($('gate').hidden || gateMode !== 'signin') {
+      guestView.setMode(null);
+      toGate('signin');
+    }
     note(refusal.message);
     return;
   }
   if (refusal.to === 'wall') guestView.wall(refusal.message);
 }
+
+// The answers a guest's page can meet that belong to being a guest (server/guests.js GUEST_SAID; turnstile.js): every one
+// is said by the page's guest handling, never as a bare error, wherever it is met.
+const isGuestCode = (/** @type {unknown} */ code) => /^(?:guest_[a-z_]+|turnstile_failed)$/.test(String(code || ''));
+
+/**
+ * The one way a guest's page meets a refusal that belongs to being a guest: a feature it has not got says "Sign up free";
+ * guest mode turned off, or a browser that signed in here since, is the sign-in page saying why; its one message had,
+ * or a limit, is the box turned into the way to sign up; anything else (a model it may not run, a check that failed, a
+ * limit that could not be read) is one line under the box.
+ *
+ * @param {{ code?: string, message?: string }} err
+ */
+function onGuestRefusal(err) {
+  if (err?.code === 'guest_blocked') return guestView.nudge(err.message);
+  const refusal = guestRefusal(err);
+  if (refusal.to === 'say') return guestView.say(refusal.message);
+  return afterRefusal(refusal);
+}
+
+// Guest mode turned off while a guest's page is open: whatever request heard it, a poll included (api.js).
+onGuestOff((message) => {
+  if (guestNow()) afterRefusal({ to: 'signin', code: 'guest_off', message: message || t('guest.off') });
+});
 
 /** What a guest has left of its one message, read again after a turn: the box, or the way to sign up. */
 async function refreshAllowance() {
@@ -1153,7 +1186,15 @@ async function start() {
     /* a private window: that tab finds out when it is looked at again */
   }
   $('app').hidden = false;
-  state.boot = await api.bootstrap();
+  try {
+    state.boot = await api.bootstrap();
+  } catch (err) {
+    // Refused for being a guest's (guest mode turned off between the page's two questions): the page that says so,
+    // never a dead one. Anything else is the start failing, which boot's own catch says.
+    if (!isGuestCode(err?.code)) throw err;
+    onGuestRefusal(err);
+    return;
+  }
   started = true;
   // A guest (1.36.0): the bar, and the box or the way to sign up, by what is left of its one message. A guest asks for
   // nothing it is refused below: no themes, usage, schedules, news or guide (server/guests.js GUEST_ROUTES).
@@ -3848,6 +3889,8 @@ function beginEdit(message, text) {
       await api.editMessage(chatId, id, next);
     } catch (err) {
       row.querySelectorAll('button').forEach((b) => (b.disabled = false));
+      // A guest's edit is a second message: the page's guest handler says it (server/guests.js).
+      if (guestNow() && isGuestCode(err.code)) return onGuestRefusal(err);
       return toast(err.message, 'error');
     }
 
@@ -4076,10 +4119,9 @@ $('composer').addEventListener('submit', async (event) => {
       if (!$('messages').childElementCount) setEmpty(true);
       giveBack(text, ready);
     }
-    // A guest's message refused for its one message or a limit: the box becomes the way to sign up, said as that and
-    // not as an error; a feature it cannot use says "Sign up free" (server/guests.js).
-    if (guestNow() && guestRefusal(err).to === 'wall') guestView.wall(err.message);
-    else if (guestNow() && err.code === 'guest_blocked') guestView.nudge(err.message);
+    // A guest's message refused for being a guest's (its one message had, a limit, guest mode turned off, a feature it
+    // has not got): said by the page's one guest handler, never as an error (server/guests.js).
+    if (guestNow() && isGuestCode(err.code)) onGuestRefusal(err);
     else toast(err.message, 'error');
   }
 });
@@ -4556,15 +4598,15 @@ async function stream(decision, answers, { rejoin = null, chatId: target = null,
       // one's to stop by changing model.
       run.following = true;
       await mirrorRun(run);
-    } else if (guestNow() && err.name !== 'AbortError' && guestRefusal(err).to === 'wall') {
+    } else if (guestNow() && err.name !== 'AbortError' && isGuestCode(err.code)) {
       /*
-       * A guest's turn refused as a second message (403 guest_signup) or at a limit: said quietly, as the box turned into
-       * the way to sign up, never as an error nor as a turn interrupted. The automatic re-ask after a turn that stopped
-       * to carry on can meet this once the lease is released (task-7-report, fix round 1, concern 2): what was written
-       * before it stays as it is.
+       * A guest's turn refused for being a guest's: a second message (403 guest_signup), a limit, guest mode turned off.
+       * Said quietly, by the page's one guest handler, never as an error nor as a turn interrupted. The automatic re-ask
+       * after a turn that stopped to carry on can meet this once the lease is released (task-7-report, fix round 1,
+       * concern 2): what was written before it stays as it is.
        */
       ended = 'done';
-      guestView.wall(err.message);
+      onGuestRefusal(err);
     } else if (err.name !== 'AbortError' && onScreen(run)) {
       toast(err.message || t('status.streamFailed'), 'error');
       noteInterrupted(run, err.message || t('status.streamFailed'));
@@ -4982,6 +5024,11 @@ async function streamOnce(run, decision, answers, handoff = false, follow = null
           clearDrafts();
           run.turn?.finish();
           if (!onScreen(run)) return;
+          // A turn ended for being a guest's (a model it may not run, guest_free_only): the page's guest handler says it.
+          if (guestNow() && isGuestCode(code)) {
+            onGuestRefusal({ code, message });
+            return;
+          }
           // An instant the server wrote, on this device's clock (UX-023).
           const said = localTimes(message);
           toast(said, 'error');
@@ -5987,7 +6034,8 @@ async function changeLanguage(language) {
   try {
     state.boot.prefs = await api.savePrefs({ language });
   } catch (err) {
-    toast(err.message, 'error');
+    if (guestNow() && isGuestCode(err.code)) onGuestRefusal(err);
+    else toast(err.message, 'error');
   }
 }
 
@@ -7969,7 +8017,8 @@ async function chooseModel(modelId, { handoff: handOver = true } = {}) {
       state.boot.prefs.pickNeeded = asking;
       renderTopbar();
       refreshModelFacts();
-      toast(err.message, 'error');
+      if (guestNow() && isGuestCode(err.code)) onGuestRefusal(err);
+      else toast(err.message, 'error');
     }
 }
 
@@ -9123,6 +9172,13 @@ for (const region of document.querySelectorAll('.scroll-quiet')) {
 }
 
 boot().catch((err) => {
+  // Refused for being a guest's (guest mode turned off as the page started): the page that says so, never this one.
+  // Anything else stays as below: the app could not start at all, so there is nothing to show in its place, and saying
+  // what went wrong is what boot-watch.js waits for (test/ui.test.mjs pins that the watchdog does not talk over it).
+  if (isGuestCode(err?.code)) {
+    onGuestRefusal(err);
+    return;
+  }
   /**
    * `textContent`, not `innerHTML`.
    *

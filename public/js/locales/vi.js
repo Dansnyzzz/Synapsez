@@ -4079,6 +4079,7 @@ export const vi = {
   'guest.checking': 'Đang kiểm tra bạn là người thật…',
   'guest.checkAsk': 'Thêm một bước: hãy xác nhận bên dưới rằng bạn là người thật.',
   'guest.checkFailed': 'Chưa kiểm tra được bạn là người thật. Hãy tải lại trang rồi thử lại.',
+  'guest.off': 'Hiện chưa thể dùng thử Ephapse khi không có tài khoản. Hãy đăng ký miễn phí hoặc đăng nhập để tiếp tục.',
   'guest.blocked': 'Hãy đăng ký miễn phí để dùng tính năng này. Là khách, bạn trò chuyện được với các model miễn phí.',
   'guest.wall.guest': 'Bạn đã dùng lượt nhắn miễn phí của mình. Hãy đăng ký miễn phí để dùng tiếp: chỉ mất một phút.',
   'guest.wall.ip': 'Mạng này đã dùng hết lượt nhắn của khách hôm nay. Hãy đăng ký miễn phí để dùng tiếp, hoặc quay lại vào ngày mai.',

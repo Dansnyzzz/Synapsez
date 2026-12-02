@@ -839,6 +839,102 @@ await part('signing in to a full account says how many conversations were not ca
   await v.context.close();
 });
 
+// ── 9b. a guest whose mode is turned off (fix round 1, Critical 1) ──────
+await part('a guest whose mode is turned off: the sign-in page saying so, never a dead page, and signing up keeps its conversation', async () => {
+  const OFF = 'Trying Ephapse without an account is switched off right now. Sign up free or sign in to carry on.';
+  const landed = (p) => p.evaluate(() => ({
+    gate: !!document.getElementById('gate') && !document.getElementById('gate').hidden,
+    app: !!document.getElementById('app') && !document.getElementById('app').hidden,
+    note: document.getElementById('gate-note')?.textContent.trim() || '',
+    door: !!document.getElementById('gate-guest') && !document.getElementById('gate-guest').hidden,
+    signUp: document.getElementById('gate-switch') && !document.getElementById('gate-switch').hidden ? document.getElementById('gate-switch').textContent.trim() : '',
+    mode: document.getElementById('gate-submit')?.textContent.trim() || '',
+    raw: !!document.querySelector('body > pre'),
+    errors: [...document.querySelectorAll('.toast--error')].map((n) => n.textContent),
+    interrupted: !!document.querySelector('#messages .stopnote'),
+  }));
+  const sameLanding = (seen) => seen.gate && !seen.app && !seen.raw && seen.note === OFF && !seen.door && seen.mode === 'Sign in' && seen.signUp === 'Need an account? Sign up';
+  // A guest that has had its message, its conversation kept.
+  const guestWithMessage = async (words) => {
+    const v = await visit();
+    await v.page.goto(`${ORIGIN}/`, { waitUntil: 'domcontentloaded' });
+    await v.page.waitForSelector('#app:not([hidden])', { timeout: 15_000 }).catch(() => null);
+    openrouter.queue({ text: 'Hello from the guest stand-in.' });
+    await typeAndSend(v.page, words);
+    await answered(v.page, 'Hello from the guest stand-in.');
+    await v.page.waitForTimeout(800);
+    const id = (await store.rawQuery("SELECT id FROM users WHERE role = 'guest' ORDER BY created_at DESC LIMIT 1"))[0]?.id;
+    const chat = id ? (await store.rawQuery('SELECT id FROM chats WHERE user_id = $1', [id]))[0]?.id : null;
+    return { v, id, chat };
+  };
+  const switchOff = () => store.setSetting('guest_mode', { on: false, by: owner.id, at: new Date().toISOString() });
+  const switchBack = () => store.setSetting('guest_mode', null);
+
+  // The administrators' switch is turned off, and the guest comes back.
+  const a = await guestWithMessage('Before the switch went off.');
+  await switchOff();
+  try {
+    a.v.refused.length = 0;
+    a.v.asked.length = 0;
+    await a.v.page.reload({ waitUntil: 'domcontentloaded' });
+    await a.v.page.waitForSelector('#gate:not([hidden])', { timeout: 10_000 }).catch(() => null);
+    await a.v.page.waitForTimeout(400);
+    const seen = await landed(a.v.page);
+    check('the switch turned Off, a guest comes back: the sign-in page saying so, no guest door, signing up and in both offered', sameLanding(seen), JSON.stringify(seen));
+    check('  said before anything a guest is refused is asked: no bootstrap', !a.v.refused.some((r) => /bootstrap/.test(r)) && !a.v.asked.includes('GET /api/bootstrap'), a.v.refused.join(' | '));
+    check('  and its cookie is kept, so what it had can come over', !!(await cookie(a.v.context, 'ai_remote_session')));
+    await a.v.page.click('#gate-switch');
+    await a.v.page.waitForSelector('#gate-username:visible', { timeout: 5000 }).catch(() => null);
+    await a.v.page.fill('#gate-username', 'off.signup');
+    await a.v.page.fill('#gate-email', 'off.signup@guest.test');
+    await a.v.page.fill('#gate-password', PASSWORD);
+    await a.v.page.check('#gate-consent');
+    await a.v.page.click('#gate-submit');
+    await a.v.page.waitForSelector('#gate-confirmcode:visible', { timeout: 8000 }).catch(() => null);
+    await a.v.page.fill('#gate-confirmcode', codeFor('off.signup@guest.test') || '000000');
+    await a.v.page.click('#gate-submit');
+    await a.v.page.waitForSelector(`#chat-list [data-chat="${a.chat}"]`, { timeout: 15_000 }).catch(() => null);
+    const account = await store.getUserByEmail('off.signup@guest.test');
+    const owned = account ? (await store.rawQuery('SELECT id FROM chats WHERE user_id = $1', [account.id])).map((r) => r.id) : [];
+    check('  signing up from there: its conversation is in the new account, listed, and the guest is gone', !!a.chat && owned.includes(a.chat) && (await shown(a.v.page, `#chat-list [data-chat="${a.chat}"]`)) && !(await store.getUserById(a.id)), JSON.stringify({ chat: a.chat, owned }));
+  } finally {
+    await switchBack();
+  }
+  await a.v.context.close();
+
+  // The page is open when the switch goes Off, and the guest presses Send.
+  const b = await guestWithMessage('Before the switch, on an open page.');
+  // Its one try given back, so the box is the box again.
+  await store.rawQuery('DELETE FROM rate_limits WHERE bucket = $1', [`guestmsg:user:${b.id}`]);
+  await b.v.page.reload({ waitUntil: 'domcontentloaded' });
+  await b.v.page.waitForSelector('#input:visible', { timeout: 15_000 }).catch(() => null);
+  await switchOff();
+  try {
+    await typeAndSend(b.v.page, 'After the switch went off.');
+    await b.v.page.waitForSelector('#gate:not([hidden])', { timeout: 10_000 }).catch(() => null);
+    await b.v.page.waitForTimeout(500);
+    const seen = await landed(b.v.page);
+    check('the page open when the switch goes Off, the guest presses Send: the same page, never an error nor an interrupted turn', sameLanding(seen) && seen.errors.length === 0 && !seen.interrupted, JSON.stringify(seen));
+  } finally {
+    await switchBack();
+  }
+  await b.v.context.close();
+
+  // Off by the server's settings at start-up, with a guest's cookie.
+  const c = await guestWithMessage('Before the server turned guests off.');
+  process.env.GUEST_MODE = 'off';
+  try {
+    await c.v.page.reload({ waitUntil: 'domcontentloaded' });
+    await c.v.page.waitForSelector('#gate:not([hidden])', { timeout: 10_000 }).catch(() => null);
+    await c.v.page.waitForTimeout(400);
+    const seen = await landed(c.v.page);
+    check('GUEST_MODE=off at start-up with a guest\'s cookie: the same page', sameLanding(seen), JSON.stringify(seen));
+  } finally {
+    delete process.env.GUEST_MODE;
+  }
+  await c.v.context.close();
+});
+
 // ── 10. the administrators' switch ─────────────────────────────────
 await part('the administrators\' switch: on, off or as the settings say, with today\'s figures', async () => {
   const v = await visit();

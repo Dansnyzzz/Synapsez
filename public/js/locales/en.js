@@ -4096,6 +4096,7 @@ export const en = {
   'guest.checking': "Checking that you're a person…",
   'guest.checkAsk': "One more step: confirm below that you're a person.",
   'guest.checkFailed': 'We could not check that you are a person. Reload the page and try again.',
+  'guest.off': 'Trying Ephapse without an account is switched off right now. Sign up free or sign in to carry on.',
   'guest.blocked': 'Sign up free to use this. As a guest you can chat with free models.',
   'guest.wall.guest': "You've had your free message. Sign up free to keep going: it takes a minute.",
   'guest.wall.ip': "Today's guest messages from this network are used up. Sign up free to keep going, or come back tomorrow.",

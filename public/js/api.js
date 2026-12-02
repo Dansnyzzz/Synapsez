@@ -15,6 +15,19 @@ export const markSignedIn = (on) => {
 };
 
 /**
+ * Told when any answer says guest mode is off (403 `guest_off`, 1.36.0): a guest's session outlived it, and every request
+ * its page makes, a poll included, is refused so from then on. One place hears it, so the page goes to the sign-in page
+ * saying why (app.js) instead of each caller showing it as an error. The caller still gets its error.
+ *
+ * @type {((message: string) => void) | null}
+ */
+let guestOff = null;
+/** @param {(message: string) => void} fn */
+export const onGuestOff = (fn) => {
+  guestOff = fn;
+};
+
+/**
  * @param {string} method
  * @param {string} path
  * @param {any} [body]
@@ -62,6 +75,7 @@ async function request(method, path, body, options = {}) {
   }
 
   if (!res.ok) {
+    if (res.status === 403 && json.code === 'guest_off') guestOff?.(json.error || '');
     const err = /** @type {Error & { code?: string, status?: number, email?: string, sent?: boolean, findings?: any[], suggestion?: any }} */ (new Error(json.error || messageFor(res.status, unparsed)));
     // Callers branch on this — e.g. 'totp_required' is a step, not a failure.
     err.code = json.code;
@@ -816,6 +830,7 @@ export async function runAgent({ chatId, model, handoff, follow, decision, decis
     // The refusal carries a reason — a 409 from the run lock, say — and losing
     // it to a generic "HTTP 409" is how a deliberate answer looks like a bug.
     const detail = await res.json().catch(() => ({}));
+    if (res.status === 403 && detail.code === 'guest_off') guestOff?.(detail.error || '');
     const err = new Error(detail.error || t('api.streamFailed', { status: res.status }));
     err.code = detail.code;
     err.status = res.status;
