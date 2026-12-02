@@ -419,7 +419,10 @@ function runGate(fast) {
     const run = spawnSync(npm, args, {
       cwd: ROOT,
       stdio: 'inherit',
-      timeout: 20 * 60_000,
+      // `npm test` gets 30 minutes, every other step 20 (owner, 2026-12-02). The chain
+      // takes about 13.5 min on a quiet machine and 15-19.5 with ordinary apps open, so
+      // 20 turned the gate red with every check passing; 30 still stops a hung step.
+      timeout: (args[0] === 'test' ? 30 : 20) * 60_000,
       shell: process.platform === 'win32',
     });
 
