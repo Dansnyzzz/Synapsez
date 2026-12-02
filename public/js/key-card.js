@@ -28,12 +28,14 @@ export function retire(card) {
 
 /**
  * @param {{ reason: string, provider: string | null, active: boolean, addKey: (provider: string, key: string) => Promise<any>,
- *   onContinue: (follow: string | null) => boolean | void }} about
+ *   onContinue: (follow: string | null) => boolean | void, guest?: boolean, onSignUp?: () => void }} about
  *   `active`: the controls are drawn (the conversation's last word, and a page to paste in); `onContinue` gets the provider of
- *   the key kept here, or null, and returns false when nothing could start.
+ *   the key kept here, or null, and returns false when nothing could start. `guest`: a guest's card (1.36.0, the server's
+ *   `need_key { guest: true }`, or a guest's page drawing a kept one): a guest has no keys, so it is told to sign up free
+ *   or try again later, its one try given back, with no box to paste into; `onSignUp` is its button.
  * @returns {HTMLElement}
  */
-export function keyCard({ reason, provider, active, addKey, onContinue }) {
+export function keyCard({ reason, provider, active, addKey, onContinue, guest = false, onSignUp = () => {} }) {
   drawn += 1;
   const id = `keycard-${drawn}`;
   const card = document.createElement('div');
@@ -42,6 +44,19 @@ export function keyCard({ reason, provider, active, addKey, onContinue }) {
   card.setAttribute('aria-labelledby', `${id}-title`);
   card.dataset.reason = reason;
   const title = `<p class="keycard__title" id="${id}-title">${escapeHtml(t(`needKey.title.${CANT_RUN_REASONS.has(reason) ? reason : 'down'}`))}</p>`;
+  if (guest) {
+    card.innerHTML = active
+      ? `${title}
+        <p class="keycard__add">${escapeHtml(t('needKey.guest'))}</p>
+        <div class="keycard__do"><button type="button" class="btn btn--primary" data-keycard-signup>${escapeHtml(t('guest.signUp'))}</button></div>`
+      : title;
+    card.querySelector('[data-keycard-signup]')?.addEventListener('click', () => onSignUp());
+    RETIRING.set(card, () => {
+      RETIRING.delete(card);
+      for (const done of card.querySelectorAll('.keycard__add, .keycard__do')) done.remove();
+    });
+    return card;
+  }
   const guide = provider && Object.hasOwn(GUIDES, provider) ? GUIDES[provider] : null;
   if (!guide || !active) {
     card.innerHTML = title;

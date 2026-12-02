@@ -86,9 +86,12 @@ const sentence = (key) => {
  *   onFinish: () => void,
  *   passed?: () => boolean,
  *   onPassed?: () => void,
+ *   guest?: () => boolean,
+ *   onSignUp?: () => void,
  * }} deps
+ *   `guest`: the account is a guest (1.36.0), whose key step is the way to an account (`onSignUp`) instead of boxes.
  */
-export function createOnboarding({ providers, addKey, useModel, recommended, suggestion, currentModel, models, onTryPrompt, onFinish, policies = () => [], defaultPolicy = 'auto', passed = () => false, onPassed = () => {} }) {
+export function createOnboarding({ providers, addKey, useModel, recommended, suggestion, currentModel, models, onTryPrompt, onFinish, policies = () => [], defaultPolicy = 'auto', passed = () => false, onPassed = () => {}, guest = () => false, onSignUp = () => {} }) {
   const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('onboarding'));
   const stepLabel = document.getElementById('onb-step');
   const steps = document.getElementById('onb-steps');
@@ -391,7 +394,18 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     paintSteps();
     const n = part();
 
-    if (n === 2) {
+    if (n === 2 && guest()) {
+      // A guest has no keys (1.36.0, server/guests.js): its one message runs on a free model with none, and a key of its
+      // own needs an account. The way to one, in place of the boxes.
+      body.innerHTML = `
+        <h3 class="onb__title">${escapeHtml(t('onb.2.title'))}</h3>
+        ${p('onb.2.guest')}
+        <p><button class="btn btn--primary" type="button" data-guest-signup>${escapeHtml(t('guest.signUp'))}</button></p>`;
+      body.querySelector('[data-guest-signup]')?.addEventListener('click', () => {
+        finish();
+        onSignUp();
+      });
+    } else if (n === 2) {
       // What happens with no key, as the boot data says it for this account: the deployment's shared key, or nothing.
       // The shared line only where something is suggested: a shared Anthropic or OpenAI key has no free models.
       const state = ownKey() ? ['is-done', 'onb.2.done'] : sharedKey() && suggestion()?.id ? ['is-todo', 'onb.2.noKeyShared'] : ['is-todo', 'onb.2.noKeyNone'];

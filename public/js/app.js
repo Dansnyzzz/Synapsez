@@ -74,6 +74,8 @@ import { createPrivacy } from './privacy.js';
 import { createFreeAllowances } from './free-allowances.js';
 import { watchSelects } from './picker.js';
 import { PROVIDER_FACTS, FACT_OF } from './provider-facts.js';
+import { createGuestView, guestDoorOpen, guestMayPick, guestRefusal, carriedLines, isGuest as isGuestUser } from './guest.js';
+import { createGuestSwitch } from './guests-admin.js';
 
 // Before anything is drawn. The language is guessed from storage and the browser
 // at module load, so the first paint is already right rather than a page of
@@ -258,6 +260,9 @@ const onboarding = createOnboarding({
   // Nothing to persist here: the guide is marked as seen the moment it opens, not
   // when it is finished. See `markOnboarded`.
   onFinish: () => {},
+  // A guest's key step is the way to an account (1.36.0).
+  guest: () => guestNow(),
+  onSignUp: () => toGate('signup'),
 });
 
 /**
@@ -391,12 +396,11 @@ const efforts = () => EFFORT_IDS.map((id) => [id, t(`effort.${id}`)]);
  * sources, a file read and charted, the working folder on your own machine, and
  * work that runs on a clock without you.
  */
-const suggestions = () => [
-  t('suggest.research'),
-  t('suggest.data'),
-  t('suggest.workspace'),
-  t('suggest.schedule'),
-];
+const suggestions = () =>
+  // A visitor's or a guest's: asks its tools can answer, with no search, files or schedules (1.36.0, server/guests.js).
+  document.getElementById('app')?.classList.contains('is-visitor') || document.getElementById('app')?.classList.contains('is-guest')
+    ? [t('guest.suggest.1'), t('guest.suggest.2'), t('guest.suggest.3')]
+    : [t('suggest.research'), t('suggest.data'), t('suggest.workspace'), t('suggest.schedule')];
 
 /* ── boot ──────────────────────────────────────────────────────── */
 
@@ -413,6 +417,10 @@ let botsShowing = () => false;
 /** Told when a turn in a conversation ends: the Bot page's list shows what was said last. */
 let onTurnEnded = (/** @type {string} */ _chatId) => {};
 let session = null;
+/** Whether `start` has run on this page: an account, or a guest, is in (1.36.0). */
+let started = false;
+/** A visitor's first send under way: the check, then the door (1.36.0, guest.js). */
+let entering = false;
 let resetToken = null;
 /** Set once the server says this account has two-factor turned on. */
 let needsTotp = false;
@@ -449,7 +457,11 @@ async function boot() {
   const confirmToken = takeUrlToken('confirm');
   if (confirmToken) {
     try {
-      await api.confirmEmail({ token: confirmToken });
+      const confirmed = await api.confirmEmail({ token: confirmToken });
+      // Remembered as a ticked sign-in is: a confirmed sign-up always is (owner, 2026-12-01), so the next visit after
+      // signing out finds the address in the box. And a guest's conversations that came with it are said once in.
+      rememberEmail(confirmed?.user?.email || '');
+      keepCarried(confirmed?.carriedOver);
       session = await api.session();
     } catch (err) {
       gateMode = 'confirm';
@@ -500,6 +512,12 @@ async function boot() {
   }
 
   if (!session.authed) {
+    // A visitor this browser has never signed in as, with guest mode on: the chat, not the sign-in page (1.36.0, guest.js).
+    // Not when a link asked for something the sign-in page does, nor when a step on it was under way.
+    if (!carry && gateMode === 'signin' && guestDoorOpen(session) && !readGateDraft()) {
+      arriveAsVisitor();
+      return;
+    }
     showGate();
     if (carry) note(t('sharechat.continuing'));
     return;
@@ -519,6 +537,142 @@ function takeStored(key) {
 }
 /** The shared conversation waiting to be carried on, if any. */
 const takeContinue = () => takeStored(CONTINUE_KEY);
+
+/* ── trying Ephapse without an account (1.36.0, guest.js) ───────────── */
+
+// What a guest cannot reach says "Sign up free" where it is pressed: the rail's Projects, Artifacts, Automations and
+// Bot, the + menu (files, connectors, skills), the mode beside Send (a guest runs in Auto-run and cannot change it),
+// the files made here and a project. Caught before their own handlers run, so nothing is asked of the server, which
+// refuses them anyway (server/guests.js guestGate).
+const GUEST_BLOCKED = ['#open-projects', '#open-artifacts', '#open-automations', '#open-bots', '#attach', '#policy-chip', '#files-chip', '#chat-project'].join(', ');
+document.addEventListener(
+  'click',
+  (event) => {
+    if (guestView.mode() !== 'guest') return;
+    const hit = event.target instanceof Element ? event.target.closest(GUEST_BLOCKED) : null;
+    if (!hit) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    guestView.nudge();
+  },
+  true,
+);
+
+/** Whether the account on this page is a guest. */
+const guestNow = () => isGuestUser(state.boot?.user);
+const guestView = createGuestView({
+  api,
+  language: () => currentLanguage(),
+  signUp: () => toGate('signup'),
+  signIn: () => toGate('signin'),
+});
+
+/** The chat, for a visitor with no session yet: the box, the guest bar and the line saying what sending agrees to. */
+function arriveAsVisitor() {
+  $('gate').hidden = true;
+  $('app').hidden = false;
+  guestView.setMode('visitor');
+  renderSuggestions();
+  setEmpty(true);
+  refreshSendState();
+}
+
+/**
+ * The sign-in page, from the guest's pieces (the bar, the box turned into "Sign up free to continue", a blocked
+ * feature): in the mode pressed, with a way back to the chat (`gate-guest`). A 401 there is an answer, not an ended
+ * session, even for a guest whose page had started.
+ *
+ * @param {'signin' | 'signup'} mode
+ */
+function toGate(mode) {
+  markSignedIn(false);
+  gateMode = mode;
+  showGate();
+}
+
+/** Back from the sign-in page to the chat: a guest's, as it was; a visitor's, as it arrived. */
+$('gate-guest').addEventListener('click', () => {
+  if (guestView.mode() === 'guest' && started) {
+    markSignedIn(true);
+    $('gate').hidden = true;
+    $('app').hidden = false;
+    return;
+  }
+  arriveAsVisitor();
+});
+
+/**
+ * Where a refusal of the door or of a guest's message leaves the page: the sign-in page saying why (guest mode turned
+ * off, or a browser that has signed in here since the page loaded), or the box turned into the way to sign up (the one
+ * message had, a limit reached). A sentence under the box is already said by guest.js.
+ *
+ * @param {{ to: string, message: string, code: string }} refusal
+ */
+function afterRefusal(refusal) {
+  if (refusal.to === 'signin') {
+    // What the page was told at load no longer holds: no door is offered back.
+    if (session?.guest) session.guest = { ...session.guest, on: refusal.code === 'guest_off' ? false : session.guest.on, returning: refusal.code === 'guest_returning' ? true : session.guest.returning };
+    guestView.setMode(null);
+    toGate('signin');
+    note(refusal.message);
+    return;
+  }
+  if (refusal.to === 'wall') guestView.wall(refusal.message);
+}
+
+/** What a guest has left of its one message, read again after a turn: the box, or the way to sign up. */
+async function refreshAllowance() {
+  try {
+    const now = await api.session();
+    if (isGuestUser(now?.user)) guestView.allowance(now.guest?.allowance);
+  } catch {
+    /* the next turn's answer says it anyway */
+  }
+}
+
+/**
+ * What came with an account from a guest session (`carriedOver: { chats, notCarried }`), said once the account is in.
+ * Kept for the tab, because a guest's page starts again as the account (`afterSignIn`).
+ */
+const CARRIED_KEY = 'ephapse:carried';
+/** @param {any} carried @param {string | null} [chatId] */
+function keepCarried(carried, chatId = null) {
+  if (!carried) return;
+  try {
+    sessionStorage.setItem(CARRIED_KEY, JSON.stringify({ carried, chatId }));
+  } catch {
+    /* a private window: not said, and the conversations are there anyway */
+  }
+}
+/** @returns {{ carried: any, chatId: string | null } | null} */
+function takeCarried() {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(CARRIED_KEY) || 'null');
+    sessionStorage.removeItem(CARRIED_KEY);
+    return kept && typeof kept === 'object' ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Signed up, confirmed or signed in from the sign-in page. A guest's page had started as the guest, with its timers and
+ * its boot data: it starts again as the account, the conversation it was in kept to open (`start` reads it). Anyone
+ * else goes in as before.
+ *
+ * @param {any} [answer]  what the server said: `carriedOver` when a guest's conversations came with the account
+ */
+async function afterSignIn(answer) {
+  // The conversation on screen, or else the guest's newest: the one it was in.
+  keepCarried(answer?.carriedOver, state.chatId || state.chats?.[0]?.id || null);
+  $('gate').hidden = true;
+  if (started) {
+    location.replace('/');
+    return;
+  }
+  guestView.setMode(null);
+  await start();
+}
 
 const fail = (message) => {
   $('gate-error').hidden = false;
@@ -739,6 +893,13 @@ function renderGateMode() {
   $('gate-switch').textContent =
     signup || forgot || confirm ? t('gate.switch.toSignin') : t('gate.switch.toSignup');
   $('gate-forgot').hidden = signup || forgot || reset || confirm;
+
+  // Back to the chat without an account (1.36.0): for a guest who came here from it, or a visitor this browser has
+  // never signed in as while guest mode is on. Never for a browser that has signed in here before (`guest.returning`).
+  const guestBack = guestView.mode() === 'guest' && started;
+  const door = guestBack || guestView.mode() === 'visitor' || guestDoorOpen(session);
+  $('gate-guest').hidden = reset || !door;
+  $('gate-guest').textContent = guestBack ? t('guest.back') : t('guest.door');
 }
 
 function setGateMode(mode) {
@@ -768,11 +929,10 @@ async function enterIfSignedInElsewhere() {
   lookingElsewhere = true;
   try {
     const now = await api.session();
-    // A press of Sign in may have got there first.
-    if (!now.authed || $('gate').hidden) return;
+    // A press of Sign in may have got there first. A guest's own session is not a sign-in elsewhere.
+    if (!now.authed || isGuestUser(now.user) || $('gate').hidden) return;
     session = now;
-    $('gate').hidden = true;
-    await start();
+    await afterSignIn(null);
   } catch {
     /* offline, or the server restarting: the gate stays as it was */
   } finally {
@@ -865,12 +1025,17 @@ $('gate-form').addEventListener('submit', async (event) => {
   const submit = $('gate-submit');
   submit.disabled = true;
 
+  /** What the server said of the sign-in or sign-up that let this browser in (`carriedOver` from a guest session). */
+  let answer = null;
   try {
     if (gateMode === 'confirm') {
-      await api.confirmEmail({
-        email: /** @type {HTMLInputElement} */ ($('gate-email')).value.trim(),
+      const email = /** @type {HTMLInputElement} */ ($('gate-email')).value.trim();
+      answer = await api.confirmEmail({
+        email,
         code: /** @type {HTMLInputElement} */ ($('gate-confirmcode')).value.trim(),
       });
+      // A confirmed sign-up is remembered, as a ticked sign-in is (owner, 2026-12-01): the address is in the box next time.
+      rememberEmail(answer?.user?.email || email);
       session = await api.session();
     } else if (gateMode === 'forgot') {
       await api.forgotPassword($('gate-email').value.trim());
@@ -926,10 +1091,13 @@ $('gate-form').addEventListener('submit', async (event) => {
         askForConfirmation(result.email);
         return;
       }
+      // In at once: a sign-up always remembers, so the address is remembered here as well.
+      rememberEmail(result.user?.email || /** @type {HTMLInputElement} */ ($('gate-email')).value.trim());
+      answer = result;
     } else {
       const email = $('gate-email').value.trim();
       const remember = $('gate-remember').checked;
-      await api.login({
+      answer = await api.login({
         email,
         password: $('gate-password').value,
         code: $('gate-totp').value.trim() || undefined,
@@ -939,8 +1107,7 @@ $('gate-form').addEventListener('submit', async (event) => {
       // would just prefill the same mistake tomorrow.
       rememberEmail(remember ? email : '');
     }
-    $('gate').hidden = true;
-    await start();
+    await afterSignIn(answer);
   } catch (err) {
     // An account whose email is not confirmed yet: a fresh code went out, so ask for it.
     // Signing up again with the password chosen answers the same (1.33.3).
@@ -980,6 +1147,12 @@ async function start() {
   }
   $('app').hidden = false;
   state.boot = await api.bootstrap();
+  started = true;
+  // A guest (1.36.0): the bar, and the box or the way to sign up, by what is left of its one message. A guest asks for
+  // nothing it is refused below: no themes, usage, schedules, news or guide (server/guests.js GUEST_ROUTES).
+  const guest = guestNow();
+  guestView.setMode(guest ? 'guest' : null);
+  if (guest) guestView.allowance(state.boot.guest?.allowance);
 
   // The account's choice wins over what was guessed from the browser. One repaint
   // if they differ, none if they agree — which is the common case, because the
@@ -998,8 +1171,10 @@ async function start() {
   mascot.setPref(state.boot.prefs.mascot);
   void mascot.setCreature(state.boot.prefs.equippedTitle);
   // Signed in, so the scene may come up: nothing is drawn behind the sign-in page.
-  themesPanel.boot();
-  themesPanel.sync();
+  if (!guest) {
+    themesPanel.boot();
+    themesPanel.sync();
+  }
   // A limit nearly used is said before the next message, not after it fails.
   usageAlert.refresh({ soon: true });
   if (state.boot.prefs.modelNotice) noteModelRetired(state.boot.prefs.modelNotice.from);
@@ -1048,7 +1223,7 @@ async function start() {
    * connection open is what lets the work finish instead of being abandoned
    * halfway through, having already spent the tokens.
    */
-  if (state.boot.runtime?.serverless) {
+  if (state.boot.runtime?.serverless && !guest) {
     /**
      * On a timer, not only once at startup.
      *
@@ -1115,6 +1290,14 @@ async function start() {
     }
   }
 
+  // Come in from a guest session (1.36.0): the conversation it was in opens, if it came over, and what came and what
+  // did not fit is said, a line each, for long enough to read past the guide.
+  const fromGuest = guest ? null : takeCarried();
+  if (fromGuest) {
+    if (fromGuest.chatId && state.chats.some((c) => c.id === fromGuest.chatId)) await openChat(fromGuest.chatId).catch(() => {});
+    for (const line of carriedLines(fromGuest.carried)) toast(line, 'ok', { ms: 9000 });
+  }
+
   /**
    * The guide, or the model announcement — never both.
    *
@@ -1124,7 +1307,11 @@ async function start() {
    *
    * Both wait until the app is usable behind them. A modal over a half-drawn
    * interface is a worse first impression than one a beat later.
+   *
+   * Neither for a guest, who came to send one message: the guide's first steps are a key and a model it cannot keep,
+   * and the news is the catalogue's. Its Quick start is in the account menu.
    */
+  if (guest) return;
   if (!state.boot.prefs.onboarded) {
     onboarding.open();
     // Marked now rather than on finish: reloading the page or closing it halfway
@@ -1201,6 +1388,8 @@ const busyWithList = () => !!document.querySelector('#chat-list .chat-item--edit
  * "tasks changed" still move is the count on the rail's Automations item.
  */
 async function refreshTasks() {
+  // A guest has no automations: nothing to count, and nothing asked (server/guests.js).
+  if (guestNow()) return;
   await autoBadge.refresh();
 }
 
@@ -2683,7 +2872,7 @@ async function openChat(id, { restoring = false, inBot = false } = {}) {
   if (pendingApproval?.length) showApproval(pendingApproval);
   else hideApproval();
   // A turn paused on a form: the card comes back with the conversation.
-  if (pendingQuestion && !live) questionCard.show(pendingQuestion);
+  if (pendingQuestion && !live) showQuestion(pendingQuestion);
 
   // The rail should describe *this* conversation, so rebuild it from the last
   // plan in the transcript rather than leaving the previous chat's steps up.
@@ -3221,7 +3410,8 @@ $('open-artifacts').addEventListener('click', () => {
  * 2026-11-08), opened at the tab used last. Its badge counts what needs the
  * person, refreshed by the moments listed in automations.js — no timer of its own.
  */
-const autoBadge = createAutoBadge({ api, button: $('open-automations'), badge: $('auto-badge') });
+// A guest has no automations to count, and is refused the count (server/guests.js): nothing is asked for one.
+const autoBadge = createAutoBadge({ api: { autoSummary: () => (guestNow() ? Promise.resolve(null) : api.autoSummary()) }, button: $('open-automations'), badge: $('auto-badge') });
 $('open-automations').addEventListener('click', () => {
   closeSidebar();
   gotoShelf(lastAutoTab());
@@ -3708,6 +3898,31 @@ $('composer').addEventListener('submit', async (event) => {
   const input = /** @type {HTMLTextAreaElement} */ ($('input'));
   const text = input.value.trim();
 
+  // A visitor's first send makes the guest (1.36.0, guest.js): the check that it is a person, then the door, keeping
+  // what the line under the box named; then the app as that guest, and this same message goes on as any first one
+  // does. Refused, what was typed stays in the box.
+  if (guestView.mode() === 'visitor') {
+    if (!text || entering) return;
+    entering = true;
+    refreshSendState();
+    try {
+      const entered = await guestView.enter({ siteKey: session?.guest?.siteKey || '', legal: session?.legal || {} });
+      if (!entered.ok) {
+        afterRefusal(entered.refusal);
+        return;
+      }
+      await start();
+    } catch (err) {
+      toast(err.message || t('gate.error.generic'), 'error');
+      return;
+    } finally {
+      entering = false;
+      refreshSendState();
+    }
+    if (guestView.mode() === 'guest' && !guestView.walled()) /** @type {HTMLFormElement} */ ($('composer')).requestSubmit();
+    return;
+  }
+
   // Only the ones that finished uploading. A file still in flight — or one that
   // failed — must not be silently dropped from a message that claims to have it.
   const ready = staged.filter((f) => f.id);
@@ -3854,7 +4069,11 @@ $('composer').addEventListener('submit', async (event) => {
       if (!$('messages').childElementCount) setEmpty(true);
       giveBack(text, ready);
     }
-    toast(err.message, 'error');
+    // A guest's message refused for its one message or a limit: the box becomes the way to sign up, said as that and
+    // not as an error; a feature it cannot use says "Sign up free" (server/guests.js).
+    if (guestNow() && guestRefusal(err).to === 'wall') guestView.wall(err.message);
+    else if (guestNow() && err.code === 'guest_blocked') guestView.nudge(err.message);
+    else toast(err.message, 'error');
   }
 });
 
@@ -4330,6 +4549,15 @@ async function stream(decision, answers, { rejoin = null, chatId: target = null,
       // one's to stop by changing model.
       run.following = true;
       await mirrorRun(run);
+    } else if (guestNow() && err.name !== 'AbortError' && guestRefusal(err).to === 'wall') {
+      /*
+       * A guest's turn refused as a second message (403 guest_signup) or at a limit: said quietly, as the box turned into
+       * the way to sign up, never as an error nor as a turn interrupted. The automatic re-ask after a turn that stopped
+       * to carry on can meet this once the lease is released (task-7-report, fix round 1, concern 2): what was written
+       * before it stays as it is.
+       */
+      ended = 'done';
+      guestView.wall(err.message);
     } else if (err.name !== 'AbortError' && onScreen(run)) {
       toast(err.message || t('status.streamFailed'), 'error');
       noteInterrupted(run, err.message || t('status.streamFailed'));
@@ -4342,8 +4570,10 @@ async function stream(decision, answers, { rejoin = null, chatId: target = null,
       compactBar.finish(false);
     }
     runs.finish(chatId);
-    // What the turn spent is booked by now: see whether a limit is near.
+    // What the turn spent is booked by now: see whether a limit is near. A guest's is its one message: whether it is
+    // spent, or was given back because nothing answered, is read again (the box, or the way to sign up).
     usageAlert.refresh({ soon: true });
+    if (guestNow()) void refreshAllowance();
     setStatus(null, run);
     if (onScreen(run)) setRunning(false);
     /*
@@ -4730,7 +4960,7 @@ async function streamOnce(run, decision, answers, handoff = false, follow = null
         question_required: (payload) => {
           if (onScreen(run)) mascot.show('notification');
           outcome = 'waiting';
-          if (onScreen(run)) questionCard.show(payload);
+          if (onScreen(run)) showQuestion(payload);
         },
         approval_required: ({ toolCalls }) => {
           if (onScreen(run)) mascot.show('notification');
@@ -4894,13 +5124,17 @@ function fallbackNote({ reason, to } = {}) {
  * The key card (Task 5c, key-card.js), its key kept through the same intake as the guide's (`takeKey`), and its Continue the
  * conversation's own, following the provider of the key kept.
  *
- * @param {{ reason?: string, provider?: string | null }} needKey  @param {boolean} active  its controls are drawn
+ * @param {{ reason?: string, provider?: string | null, guest?: boolean }} needKey  @param {boolean} active  its controls are drawn
  */
-function needKeyCard({ reason, provider } = {}, active) {
+function needKeyCard({ reason, provider, guest } = {}, active) {
   return keyCard({
     reason: String(reason || ''),
     provider: provider || null,
     active,
+    // A guest's (the live event says so; a kept card is the page's guest). Carried into an account, the same kept card
+    // is the account's, with its box to paste a key into (Task 7).
+    guest: !!guest || guestNow(),
+    onSignUp: () => toGate('signup'),
     addKey: (id, key) => takeKey(id, key),
     onContinue: (follow) => {
       if (runHere()) return false;
@@ -5047,11 +5281,26 @@ function showApproval(toolCalls) {
 let lastAnswers;
 const questionCard = createQuestionCard({
   onAnswer: (answers) => {
+    // A guest's answer would be its second message, which the server refuses (403 guest_signup): the way to sign up
+    // instead, and nothing is sent. The card stays, to be answered once signed up.
+    if (guestNow()) {
+      if (shownQuestion) questionCard.show(shownQuestion);
+      guestView.nudge(t('guest.wall.guest'));
+      return;
+    }
     lastAnswers = answers;
     void stream(undefined, answers);
   },
   scrollToEnd,
 });
+$('question-signup').addEventListener('click', () => toGate('signup'));
+/** The question on the card, kept so a guest's answer can put it back (above). */
+let shownQuestion = null;
+/** @param {any} payload */
+function showQuestion(payload) {
+  shownQuestion = payload;
+  questionCard.show(payload);
+}
 
 function hideApproval() {
   $('approval').hidden = true;
@@ -5430,7 +5679,8 @@ async function settleSuggestNotice() {
 
 /** The poll met a version of the suggestion this tab had not: ask for this account's notice. */
 async function checkSuggestNotice(version) {
-  if (!version || version === knownRecommended) return;
+  // A guest is not told of the suggestions: the administrators' picks are for accounts.
+  if (!version || version === knownRecommended || guestNow()) return;
   knownRecommended = version;
   try {
     const { notice } = await api.suggestionNotice();
@@ -5491,13 +5741,14 @@ async function signOut() {
 
 /* Usage, Give feedback and What's new — three rows of the account menu (owner, 2026-10-31). */
 const usageAlert = createUsageAlert($('usage-alert'), {
-  load: () => api.usageLimits(),
+  // A guest has no usage page and is refused it (server/guests.js): nothing is asked, and nothing is shown.
+  load: () => (guestNow() ? Promise.reject(new Error('guest')) : api.usageLimits()),
   providers: () => state.boot?.providers || {},
   openUsage: () => openSettings('usage'),
   // The warning above the box is about the model that will answer the next message.
   modelProvider: () => (state.model === 'auto' ? 'openrouter' : String(state.model || '').split('/')[0] || null),
   openKeys: () => openSettings('providers'),
-  user: () => state.boot?.user?.id,
+  user: () => (guestNow() ? null : state.boot?.user?.id),
   changed: (until) => {
     state.freeOutUntil = until;
     refreshSendState();
@@ -5629,6 +5880,10 @@ $('account-button').addEventListener('click', () =>
     billingVisible,
     openPlans: () => plansSheet.open(),
     logout: signOut,
+    // A guest's menu: the way to an account in place of Settings and signing out (1.36.0).
+    guest: guestNow,
+    signUp: () => toGate('signup'),
+    signIn: () => toGate('signin'),
   }),
 );
 
@@ -5643,7 +5898,13 @@ $('account-button').addEventListener('click', () =>
 document.addEventListener('keydown', (event) => {
   if (event.defaultPrevented || event.isComposing) return;
   const id = shortcutFor(event);
-  if (!id || $('app').hidden) return;
+  // A visitor has nothing yet a shortcut opens; a guest has no Settings, and is told so.
+  if (!id || $('app').hidden || guestView.mode() === 'visitor') return;
+  if (id === 'settings' && guestNow()) {
+    event.preventDefault();
+    guestView.nudge();
+    return;
+  }
   const dialog = /** @type {HTMLDialogElement | null} */ (document.querySelector('dialog[open]'));
   if (dialog && !(id === 'shortcuts' && dialog.id === 'shortcuts')) return;
   if ([...document.querySelectorAll('[aria-modal="true"]')].some((m) => m.tagName !== 'DIALOG' && m.getClientRects().length)) return;
@@ -7262,6 +7523,8 @@ $('admin-feedback').addEventListener(
 const freeAllowances = createFreeAllowances($('admin-free-tier'), { api, toast });
 const billingAdmin = createBillingAdmin($('admin-billing'), { api, toast, armed });
 const loadFreeTier = () => freeAllowances.load();
+// Whether people may try Ephapse without an account, and the day so far (guests-admin.js; 1.36.0).
+const guestSwitch = createGuestSwitch($('admin-guests'), { api, toast });
 
 /**
  * The models suggested to everyone (server/recommend.js, owner 2026-11-02 and
@@ -7590,6 +7853,7 @@ async function loadAdmin() {
   if (perms.has('activity')) privacy.loadAdminActivity();
   if (perms.has('feedback')) loadAdminFeedback();
   if (perms.has('free_tier')) loadFreeTier();
+  if (perms.has('users') || perms.has('free_tier')) void guestSwitch.load();
   if (perms.has('billing')) billingAdmin.load();
   if (perms.has('models')) loadRecommended();
   if (!perms.has('users') && !perms.has('delete_users')) return;
@@ -7622,6 +7886,8 @@ const browser = createModelBrowser({
   // The administrators' suggestions, marked and shown first (owner, 2026-11-02).
   recommended: () => state.boot?.recommended || null,
   onPick: (modelId) => chooseModel(modelId),
+  // A guest's list (1.36.0): free models only, never CoArena, and Google's free tier, as the server holds it to.
+  mayPick: () => (guestNow() ? guestMayPick : null),
 });
 
 /**
@@ -8304,6 +8570,8 @@ function refreshSendState() {
   $('send').hidden = showStop;
   $('send').classList.toggle('is-ready', ready && !state.compacting && !blocked && !state.opening);
   $('send').disabled = !ready || !!state.compacting || !!blocked || !!state.opening;
+  // A visitor's first send under way (the check, then the door): one at a time.
+  if (entering) /** @type {HTMLButtonElement} */ ($('send')).disabled = true;
   // Say what pressing it does now, since mid-run it does not send but queue.
   $('send').title = blocked ? t('composer.blockedFree', { when: localMoment(blocked) }) : running ? t('composer.queue') : t('composer.send');
 

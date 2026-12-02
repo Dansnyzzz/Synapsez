@@ -1885,6 +1885,10 @@ section('a username to sign in with, or the email');
   check('signing in with the right password remembers this browser, HttpOnly', own.status === 200 && /^eph_known=[^;]+$/.test(note) && /HttpOnly/i.test(devices(own)), `${own.status} ${devices(own).slice(0, 80)}`);
   const borrowed = await jar().call('POST', '/api/login', { email: 'dana@example.com', password, remember: false }, { headers: { 'x-real-ip': '10.34.0.2' } });
   check('  but not when it was asked not to remember', borrowed.status === 200 && devices(borrowed) === '', `${borrowed.status}`);
+  // Remember me, case 4 (owner, 2026-12-01; the browser's half is test/ui-guest.test.mjs): a wrong password leaves nothing.
+  const mistyped = await jar().call('POST', '/api/login', { email: 'dana@example.com', password: 'not-the-password', remember: true }, { headers: { 'x-real-ip': '10.34.0.7' } });
+  const mistypedSession = (mistyped.headers.getSetCookie?.() || []).find((c) => c.startsWith('ai_remote_session=') && !c.startsWith('ai_remote_session=;'));
+  check('  nor for a wrong password, however ticked: no device note and no session', mistyped.status === 401 && devices(mistyped) === '' && !mistypedSession, `${mistyped.status} ${mistypedSession || ''}`);
   await store.addToCounter(account, 101 - (await counted()), Date.now() + 15 * 60_000);
   const locked = await tries('dana.tran', 'guess-102', '10.34.0.3');
   const known = await jar().call('POST', '/api/login', { email: 'dana@example.com', password }, { headers: { 'x-real-ip': '10.34.0.4', Cookie: note } });
@@ -1980,6 +1984,13 @@ section('a new account confirms its email with a code');
     check('a wrong code is refused', wrong.status === 400, `${wrong.status}`);
     const ok = await gwen.call('POST', '/api/register/confirm', { email: 'gwen@example.com', code: fresh }, at('10.60.0.1'));
     check('the right code confirms and signs in', ok.status === 200 && ok.json?.user?.email === 'gwen@example.com' && (await gwen.call('GET', '/api/bootstrap')).status === 200, `${ok.status} ${ok.json?.error || ''}`);
+    // Remember me, case 3 (owner, 2026-12-01; the browser's half, the address kept, is test/ui-guest.test.mjs).
+    const confirmedLines = ok.headers.getSetCookie?.() || [];
+    check(
+      '  remembered, as a ticked sign-in is: a cookie of 30 days and the device note for a year',
+      confirmedLines.some((l) => l.startsWith('ai_remote_session=') && /Max-Age=2592000\b/.test(l)) && confirmedLines.some((l) => l.startsWith('eph_known=') && /Max-Age=31536000\b/.test(l)),
+      confirmedLines.map((l) => l.slice(0, 48)).join(' | '),
+    );
     check('  once only', (await jar().call('POST', '/api/register/confirm', { email: 'gwen@example.com', code: fresh }, at('10.60.0.3'))).status === 400);
     const later = await jar().call('POST', '/api/login', { email: 'gwen@example.com', password }, at('10.60.0.4'));
     check('  and signing in then works as before', later.status === 200, `${later.status}`);

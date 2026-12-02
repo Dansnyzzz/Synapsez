@@ -128,10 +128,12 @@ export function modelCard(model, { current = '', mark = '', builtin = false } = 
 }
 
 /**
- * @param {{ onPick: (id: string) => void, recommended?: () => ({ free?: { id: string, label: string } | null, freeSecond?: { id: string, label: string } | null, paid?: { id: string, label: string } | null } | null) }} options
+ * @param {{ onPick: (id: string) => void, recommended?: () => ({ free?: { id: string, label: string } | null, freeSecond?: { id: string, label: string } | null, paid?: { id: string, label: string } | null } | null), mayPick?: () => (((model: any) => boolean) | null) }} options
  *   `recommended`: the administrators' suggestions (server recommend.js), marked where they appear and shown first.
+ *   `mayPick`: when it returns a function, only the models it passes are listed, suggested or not, and no provider tab
+ *   is drawn that would list none (a guest: free models only, never CoArena, Google's free tier; guest.js guestMayPick).
  */
-export function createModelBrowser({ onPick, recommended = () => null }) {
+export function createModelBrowser({ onPick, recommended = () => null, mayPick = () => null }) {
   const dialog = document.getElementById('models');
   const searchInput = document.getElementById('model-search');
   const clearButton = document.getElementById('model-search-clear');
@@ -182,6 +184,7 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
     renderFamilies(data.families, family);
     renderStatus(data.status, provider);
     showTabs(data.status);
+    hideUnpickable();
 
     // Vendor chips describe families inside the OpenRouter catalogue, so they
     // mean nothing while a first-party provider is selected.
@@ -195,6 +198,12 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
     // 'all' shows every aggregator's models together; a specific one shows only
     // its own — the library holds every provider in the table now.
     if (provider !== 'all' && isLibrary(provider)) models = models.filter((m) => m.provider === provider);
+    // Only what this account may run (a guest's), here as on the server.
+    const allowed = mayPick();
+    if (allowed) {
+      models = models.filter(allowed);
+      state.builtin = (data.builtin || []).filter(allowed);
+    }
     if (parsed.minContext) models = models.filter((m) => (m.context || 0) >= parsed.minContext);
     if (parsed.maxPrice != null) {
       models = models.filter((m) => m.isFree || (m.price && m.price.in <= parsed.maxPrice));
@@ -204,7 +213,7 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
     // own Google key and are a different thing entirely.
     const builtin = isLibrary(provider)
       ? []
-      : matchingBuiltins(data.builtin, { ...parsed, tier, family, provider });
+      : matchingBuiltins(allowed ? state.builtin : data.builtin, { ...parsed, tier, family, provider });
 
     renderResults(builtin, models, tier, provider);
   }
@@ -271,6 +280,16 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
     }
   }
 
+  // No tab for a provider none of whose models this account may pick (a guest: CoArena), whatever its count.
+  function hideUnpickable() {
+    const allowed = mayPick();
+    if (!allowed) return;
+    for (const btn of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#provider-filter [data-provider]'))) {
+      const id = String(btn.dataset.provider || '');
+      if (id !== 'all' && !allowed({ id: `${id}/`, provider: id, isFree: true, model: 'free' })) btn.hidden = true;
+    }
+  }
+
   function renderStatus(status, provider) {
     // The counts describe the shared library, so saying them while a first-party
     // provider is selected would be describing the wrong thing.
@@ -303,7 +322,9 @@ export function createModelBrowser({ onPick, recommended = () => null }) {
   function suggestedHtml(tier) {
     const rec = recommended() || {};
     // Auto has its own card just below, marked there.
-    const picks = [tier !== 'paid' && rec.free?.id !== 'auto' ? rec.free : null, tier !== 'paid' && rec.freeSecond?.id !== 'auto' ? rec.freeSecond : null, tier !== 'free' ? rec.paid : null].filter(Boolean);
+    // A paid suggestion is not one a guest may pick (`mayPick`); the free ones are the administrators' free picks.
+    const guestList = !!mayPick();
+    const picks = [tier !== 'paid' && rec.free?.id !== 'auto' ? rec.free : null, tier !== 'paid' && rec.freeSecond?.id !== 'auto' ? rec.freeSecond : null, tier !== 'free' && !guestList ? rec.paid : null].filter(Boolean);
     if (!picks.length || state.query) return '';
     return (
       `<div class="model-group__label">${escapeHtml(t('models.suggested'))}</div>` +

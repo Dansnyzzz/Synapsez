@@ -2017,6 +2017,95 @@ textarea {
 .legal-banner__text a { color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
 /* The shared-key notice's close sits at the end of its row, a whole touch target however narrow the window. */
 .key-notice__close { flex: 0 0 auto; margin-left: auto; }
+
+/* ── Trying Ephapse without an account (1.36.0, guest.js) ──────────
+   A visitor sees the chat and nothing that needs an account: no conversations,
+   no model, no + and no mode, until its first send makes it a guest. A guest
+   sees the rail and the chips, and what it cannot reach says "Sign up free"
+   when pressed (app.js). The bar's buttons are whole touch targets. */
+.guest-bar .btn { min-height: 40px; padding-inline: 14px; }
+@media (max-width: 860px) {
+  .guest-bar .btn { flex: 1 1 auto; }
+}
+@media (min-width: 861px) {
+  .app.is-visitor,
+  .app.is-visitor.is-detail,
+  .app.is-visitor.is-rail { grid-template-columns: 0 minmax(0, 1fr) 0; }
+}
+/* `visibility`, not only out of sight: nothing in them is in the tab order either. */
+.app.is-visitor .sidebar,
+.app.is-visitor .detail { visibility: hidden !important; overflow: hidden; }
+.app.is-visitor .topbar__menu,
+.app.is-visitor #model-chip,
+.app.is-visitor #detail-toggle,
+.app.is-visitor #incognito-toggle,
+.app.is-visitor #chat-menu,
+.app.is-visitor #files-chip,
+.app.is-visitor #attach,
+.app.is-visitor #policy-chip,
+.app.is-visitor #context-gauge { display: none !important; }
+/* The welcome: a visitor's and a guest's say one message; an account's, what it can do. */
+.empty__guest { display: none; }
+.app.is-visitor .empty__guest,
+.app.is-guest .empty__guest { display: block; }
+.app.is-visitor .empty__account,
+.app.is-guest .empty__account { display: none; }
+/* What sending agrees to, under the box: the documents, each a link. */
+.guest-consent {
+  max-width: 780px;
+  margin: 6px auto 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+.guest-consent a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+/* The check that the visitor is a person: drawn only when it needs the person, and the line saying why it said no. */
+.guest-check {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: 780px;
+  margin: 0 auto 8px;
+  padding-inline: 14px;
+}
+.guest-check__widget:empty { display: none; }
+.guest-check__say { margin: 0; color: var(--text-dim); font-size: 13px; text-align: center; }
+.guest-check__say:empty { display: none; }
+/* The box, after the one message: the way to sign up, where the box was. */
+.guest-wall {
+  display: grid;
+  gap: 10px;
+  max-width: 780px;
+  margin: 0 auto 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--glass-line);
+  border-radius: 16px;
+  background: var(--glass-solid);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.guest-wall__text { margin: 0; line-height: 1.5; }
+.guest-wall__do { display: flex; flex-wrap: wrap; gap: 8px; }
+.guest-wall__do .btn { min-height: 44px; }
+.guest-wall__do .btn--primary { flex: 1 1 220px; }
+@media (max-width: 860px) {
+  .guest-wall { margin-inline: 14px; }
+}
+/* A guest's question card: the way to sign up stands where its send was. */
+.question__signup { display: none; }
+.app.is-guest .question__signup { display: inline-flex; }
+.app.is-guest #question-go,
+.app.is-guest #question-send { display: none !important; }
+/* "Sign up free to use this", over what was pressed. */
+.sheet.guest-nudge { width: min(420px, calc(100% - 28px)); padding: 18px; gap: 14px; }
+.guest-nudge__text { margin: 0; line-height: 1.5; }
+.guest-nudge__do { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.guest-nudge__do .btn { min-height: 44px; }
+/* The administrators' switch (guests-admin.js). */
+.guestadmin { display: grid; gap: 6px; margin: 0 0 8px; padding: 0; border: 0; }
+.guestadmin__choice { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.guestadmin__warn { color: var(--warn, var(--text)); }
 .topbar__title {
   /* An h1, so the chat view has a heading — it had none, and this is the thing
      that names the page. The two resets are what let it be one without looking

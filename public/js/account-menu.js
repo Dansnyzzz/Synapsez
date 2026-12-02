@@ -23,7 +23,7 @@ import { openCascade, closePlus } from './plus-menu.js';
  * panels are the + menu's (`openCascade`), so the two open, hover, cascade and
  * answer the keyboard the same way, and only one of them is open at a time.
  *
- * @typedef {{ name?: string, username?: string | null, email: string }} User
+ * @typedef {{ name?: string, username?: string | null, email: string, role?: string }} User
  * @typedef {{
  *   user: () => User,
  *   openSettings: (tab?: string) => void,
@@ -98,8 +98,9 @@ export function shortcutFor(event) {
 
 const keysOf = (id) => SHORTCUTS.find((s) => s.id === id)?.keys.join('+') || '';
 
-/** What the circle and the line say: the username, else the name, else the address. */
+/** What the circle and the line say: the username, else the name, else the address; a guest is "Guest" (1.36.0). */
 export function accountLabel(user) {
+  if (user?.role === 'guest') return t('guest.name');
   return String(user?.username || user?.name || String(user?.email || '').split('@')[0] || '?');
 }
 
@@ -131,8 +132,10 @@ export function paintPlan(button, text) {
   button.setAttribute('aria-label', text ? t('account.menuForPlan', { name, plan: text }) : t('account.menuFor', { name }));
 }
 
-/** @param {HTMLElement} anchor @param {Deps} deps */
+
+/** @param {HTMLElement} anchor @param {Deps & { guest?: () => boolean, signUp?: () => void, signIn?: () => void }} deps */
 export function openAccountMenu(anchor, deps) {
+  if (deps.guest?.() && deps.signUp && deps.signIn) return openGuestMenu(anchor, /** @type {any} */ (deps));
   const user = deps.user();
   const root = openCascade(
     anchor,
@@ -159,6 +162,33 @@ export function openAccountMenu(anchor, deps) {
   // As wide as the account it rises from, as Claude's is; never narrower than
   // its rows, which is all it can be from the rail's circle. Its left edge and
   // its height stay where they were placed.
+  if (root) root.node.style.minWidth = `${Math.max(264, anchor.getBoundingClientRect().width)}px`;
+}
+
+/**
+ * A guest's menu (1.36.0): no account yet, so no Settings, Usage, Theme, Ranking, feedback or signing out, each of which
+ * the server refuses a guest. What it has is the way to an account, its language, the guide, what is new and the pages
+ * about Ephapse and its policies.
+ *
+ * @param {HTMLElement} anchor
+ * @param {Deps & { signUp: () => void, signIn: () => void }} deps
+ */
+function openGuestMenu(anchor, deps) {
+  const root = openCascade(
+    anchor,
+    [
+      { note: t('guest.menuNote') },
+      { id: 'signup', label: t('guest.signUp'), icon: ICON.upgrade, run: () => deps.signUp() },
+      { id: 'signin', label: t('guest.signIn'), icon: ICON.logout, run: () => deps.signIn() },
+      null,
+      { id: 'language', label: t('account.language'), icon: ICON.language, sub: () => languageItems(deps) },
+      { id: 'quickstart', label: t('account.quickStart'), icon: ICON.help, run: () => deps.openGuide() },
+      { id: 'changelog', label: t('account.changelog'), icon: ICON.changelog, run: () => deps.openChangelog() },
+      { id: 'learn', label: t('account.learnMore'), icon: ICON.info, sub: () => learnMoreItems(deps).filter((item) => item?.id !== 'choices') },
+    ],
+    t('account.menu'),
+    { className: 'plusmenu--account' },
+  );
   if (root) root.node.style.minWidth = `${Math.max(264, anchor.getBoundingClientRect().width)}px`;
 }
 

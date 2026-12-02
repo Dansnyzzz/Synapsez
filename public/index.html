@@ -193,6 +193,10 @@
           <button class="gate__switch" type="button" id="gate-forgot" hidden data-i18n="gate.forgot">
             Forgot your password?
           </button>
+          <!-- Back to the chat without an account (1.36.0): "Try it without an account" for a visitor this
+               browser has never signed in as, "Back to the chat" for a guest; never for a browser that has
+               signed in here before (guest.js). -->
+          <button class="gate__switch" type="button" id="gate-guest" hidden data-i18n-js>Try it without an account</button>
         </div>
         <!-- What this is, and its privacy policy, readable before signing in:
              Google's OAuth verification checks the home page for both. What
@@ -459,6 +463,14 @@
           <button class="icon-btn key-notice__close" id="key-notice-close" type="button" aria-label="Close this notice" title="Close this notice" data-i18n-title="keyNotice.close"><span aria-hidden="true">✕</span></button>
         </div>
 
+        <!-- Trying Ephapse without an account (1.36.0, guest.js): one free message, then sign up. Shown to a
+             visitor before the first send and to a guest after it; its words follow what is left. -->
+        <div class="legal-banner guest-bar" id="guest-bar" role="region" aria-labelledby="guest-bar-text" hidden>
+          <p class="legal-banner__text" id="guest-bar-text" data-i18n-js>You're trying Ephapse without an account: one free message.</p>
+          <button class="btn btn--primary btn--small" id="guest-signup" type="button" data-i18n="guest.signUp">Sign up free</button>
+          <button class="btn btn--small" id="guest-signin" type="button" data-i18n="guest.signIn">Sign in</button>
+        </div>
+
         <!-- ── A full page, in the place the conversation normally is ──────
              Projects, Artifacts and Scheduled are shelves, not asides: you go
              to them, look through what is there, and pick one. A dialog over
@@ -575,11 +587,14 @@
             Incognito chat — not saved to your history, nothing is remembered, and it is deleted when you leave it.
           </p>
           <div class="empty" id="empty-state">
-            <h2 data-i18n="empty.title">What should we work on?</h2>
-            <p data-i18n="empty.body">
+            <h2 class="empty__account" data-i18n="empty.title">What should we work on?</h2>
+            <p class="empty__account" data-i18n="empty.body">
               Pick a model, ask for anything. The assistant can search the web, read your files,
               and run code on its own cloud computer.
             </p>
+            <!-- A visitor's and a guest's welcome (1.36.0): one message, and what an account adds. -->
+            <h2 class="empty__guest" data-i18n="guest.welcome.title">Try Ephapse, free</h2>
+            <p class="empty__guest" data-i18n="guest.welcome.body">Ask anything: a free model answers your one message, with no account. Sign up free to keep going, and to use web search, your files and the cloud computer.</p>
             <div class="suggestions" id="suggestions"></div>
           </div>
           <!-- The transcript announces itself.
@@ -674,6 +689,8 @@
             <div class="question__foot">
               <span class="question__keys" id="question-keys" data-i18n="question.keys">↑↓ to move · Enter to choose · or type something else below</span>
               <button class="btn" id="question-go" type="button"></button>
+              <!-- A guest's answer would be a second message: the way to sign up stands where the send was (guest.js). -->
+              <button class="btn btn--primary question__signup" id="question-signup" type="button" data-i18n="guest.answer">Sign up free to answer</button>
             </div>
           </div>
 
@@ -686,6 +703,22 @@
               <span class="compactbar__pct" id="compact-bar-pct" aria-hidden="true"></span>
             </div>
             <div class="compactbar__track"><div class="compactbar__fill" id="compact-bar-fill"></div></div>
+          </div>
+
+          <!-- A visitor's first send: the check that it is a person, drawn here only when it needs the person,
+               and why it or the door said no, what was typed kept in the box (guest.js). -->
+          <div class="guest-check" id="guest-check" hidden>
+            <div class="guest-check__widget" id="guest-check-widget"></div>
+            <p class="guest-check__say" id="guest-check-say" role="status" aria-live="polite"></p>
+          </div>
+
+          <!-- A guest's one message had, or a limit reached: the box becomes the way to sign up (guest.js). -->
+          <div class="guest-wall" id="guest-wall" role="region" aria-labelledby="guest-wall-text" hidden>
+            <p class="guest-wall__text" id="guest-wall-text" data-i18n-js></p>
+            <div class="guest-wall__do">
+              <button class="btn btn--primary" id="guest-wall-signup" type="button" data-i18n="guest.continue">Sign up free to continue</button>
+              <button class="btn btn--ghost" id="guest-wall-signin" type="button" data-i18n="guest.signIn">Sign in</button>
+            </div>
           </div>
 
           <form class="composer" id="composer">
@@ -799,6 +832,13 @@
               </div>
             </div>
             <div class="composer__meta" id="composer-meta"></div>
+            <!-- A visitor agrees by sending (1.36.0): the documents, each a link to read first, by the
+                 versions the server named; they are kept with the guest (POST /api/guest). -->
+            <p class="guest-consent" id="guest-consent" hidden><span data-i18n="guest.consent">By sending a message, you agree to the</span>
+              <a href="/terms.html" target="_blank" rel="noopener" data-i18n="gate.consentTerms">Terms of Service</a>,
+              <a href="/usage-policy.html" target="_blank" rel="noopener" data-i18n="gate.consentUsage">the Usage Policy</a>
+              <span data-i18n="gate.consentAnd">and the</span>
+              <a href="/privacy.html" target="_blank" rel="noopener" data-i18n="gate.consentLink">privacy notice</a>.</p>
           </form>
         </div>
       </main>
@@ -2394,6 +2434,12 @@
               <p class="settings__lede" data-i18n="billing.admin.lede">What billing took in, what the paid services cost, how full they are, and the money nobody has claimed yet.</p>
               <div id="admin-billing"></div>
             </div>
+            <!-- Whether people may try Ephapse without an account, and the day so far (guests-admin.js; server/guests.js). -->
+            <div data-needs="users free_tier">
+              <h3 class="settings__title" data-i18n="guestAdmin.title">Guests</h3>
+              <p class="settings__lede" data-i18n="guestAdmin.lede">People who try Ephapse without an account: one message each, then they sign up free to keep going.</p>
+              <div id="admin-guests"></div>
+            </div>
             <div data-needs="activity">
             <h3 class="settings__title" data-i18n="activity.title">Security activity</h3>
             <p class="settings__lede" data-i18n="activity.adminHint">The newest events across every account on this deployment.</p>
@@ -2407,6 +2453,16 @@
             <div id="admin-feedback"></div>
           </section>
         </div>
+      </div>
+    </dialog>
+
+    <!-- What a guest cannot reach says so where it is pressed: sign up free (guest.js). Modal, so focus
+         stays in it and goes back to what was pressed when it closes; Escape closes it. -->
+    <dialog class="sheet guest-nudge" id="guest-nudge" aria-labelledby="guest-nudge-text">
+      <p class="guest-nudge__text" id="guest-nudge-text" data-i18n-js>Sign up free to use this. As a guest you can chat with free models.</p>
+      <div class="guest-nudge__do">
+        <button class="btn btn--primary" id="guest-nudge-signup" type="button" data-i18n="guest.signUp">Sign up free</button>
+        <button class="btn btn--ghost" id="guest-nudge-close" type="button" data-i18n="guest.notNow">Not now</button>
       </div>
     </dialog>
 

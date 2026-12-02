@@ -121,6 +121,14 @@ export const api = {
   confirmEmail: (payload) => request('POST', '/api/register/confirm', payload),
   resendConfirmation: (email) => request('POST', '/api/register/resend', { email }),
   logout: () => request('POST', '/api/logout'),
+  /**
+   * Trying Ephapse without an account (1.36.0): `token` from the check that the visitor is a person, and the versions of
+   * the documents the line under the box named (server/guests.js). Sets the guest's session cookie.
+   */
+  guest: (body) => request('POST', '/api/guest', body),
+  /** The administrators' guest switch: `on` true, false, or null to follow the server's settings; and the day so far. */
+  adminGuests: () => request('GET', '/api/admin/guests'),
+  setGuestMode: (on) => request('PUT', '/api/admin/guests', { on }),
   /** Agreeing to the documents as they are now — `versions` as bootstrap's `consent.current` says them. */
   agree: (versions) => request('POST', '/api/consent', versions),
 

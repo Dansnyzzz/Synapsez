@@ -266,7 +266,12 @@ section('a model that cannot run: the notice and the key card, in both languages
   const named = ['vi', 'en'].flatMap((lang) => Object.entries(DICT[lang]).filter(([key, text]) => /^(fallback|needKey)\./.test(key) && PROVIDERS.test(text)).map(([key]) => `${lang}:${key}`));
   check('  none names a provider: the model answering is {model}, the key offered {provider}', named.length === 0, named.join(', '));
   const every = ['vi', 'en'].map((lang) => Object.keys(DICT[lang]).filter((key) => /^(fallback|needKey)\./.test(key)).sort().join());
-  check('  and both languages hold the same of them', every[0] === every[1] && every[0].split(',').length === 19, every[1]);
+  // Twenty since 1.36.0 Task 8: a guest's card, which has no box, says to sign up or try again later (needKey.guest).
+  check('  and both languages hold the same of them', every[0] === every[1] && every[0].split(',').length === 20, every[1]);
+  check(
+    '  a guest\'s card: sign up free, or try again later, in both languages',
+    en['needKey.guest'] === 'Sign up free to add a key of your own, or try again later.' && vi['needKey.guest'] === 'Hãy đăng ký miễn phí để thêm key của riêng bạn, hoặc thử lại sau.',
+  );
   // The browser draws a reason only from the ones it knows (key-card.js); `gone` is one of them, not drawn as `down`.
   const drawn = (/CANT_RUN_REASONS = new Set\(\[([^\]]*)\]\)/.exec(fs.readFileSync(new URL('../public/js/key-card.js', import.meta.url), 'utf8'))?.[1] || '').match(/[a-z_]+/g) || [];
   check('  and the page draws every one of them, `gone` included, not as another', REASONS.every((r) => drawn.includes(r)), drawn.join());
