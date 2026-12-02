@@ -1123,9 +1123,9 @@ export const PERSONAL_LEAVING_REASON =
   'This sends one of your personal details — hidden from the model as a placeholder — out of this app. Check where it is going before it runs.';
 
 /**
- * The policies that keep the holds against a page steering the assistant: Guarded and Auto-run
- * (owner, 2026-12-01 — "Auto-run, giữ 3 chốt", then "Thêm chốt thứ 4 cho Google"). One place, so the three holds, their reasons
- * and the action monitor (`monitorHolds`) cannot disagree about which modes they cover.
+ * The policies that keep the four holds: Guarded and Auto-run (owner, 2026-12-01 — first "Auto-run, giữ 3 chốt"
+ * for the page-steering holds, then "Thêm chốt thứ 4 cho Google" for a change to the Google account). One place, so the
+ * holds, their reasons and the action monitor (`monitorHolds`) cannot disagree about which modes they cover.
  */
 const keepsHolds = (policy) => policy === 'guarded' || policy === 'auto';
 
@@ -1141,7 +1141,7 @@ const keepsHolds = (policy) => policy === 'guarded' || policy === 'auto';
  *
  * @param {{ userId: string, chat: any, messages: any[], calls: any[], groupOutside?: boolean }} from
  */
-export async function approvalContext({ userId, chat, messages, calls, groupOutside }) {
+export async function approvalContext({ userId, chat, messages, calls, groupOutside, automationSkip = false }) {
   const startedBy = [...messages].reverse().find((m) => m.role === 'user' && m.id !== 'continue-note');
   return {
     readOutside: turnReadOutside(messages),
@@ -1151,6 +1151,7 @@ export async function approvalContext({ userId, chat, messages, calls, groupOuts
     source: lastOutsideSource(messages),
     // `rules`: a rule note is never written or changed unasked, under any policy (memory.js).
     rules: await ruleNotesInReach(userId, chat, calls),
+    automationSkip,
   };
 }
 
@@ -1184,7 +1185,7 @@ export async function approvalContext({ userId, chat, messages, calls, groupOuts
  *
  * @param {{ readOutside?: boolean, groupOutside?: boolean, readPrivate?: boolean, named?: Set<string>, rules?: Set<string>|null }} [context]
  */
-export function needsApproval(toolCalls, policy, { readOutside = false, groupOutside = false, readPrivate = false, named = new Set(), rules = null } = {}) {
+export function needsApproval(toolCalls, policy, { readOutside = false, groupOutside = false, readPrivate = false, named = new Set(), rules = null, automationSkip = false } = {}) {
   if (policy === 'readonly' || policy === 'plan') return [];
   const holds = keepsHolds(policy);
   return toolCalls.filter((call) => {
@@ -1194,7 +1195,8 @@ export function needsApproval(toolCalls, policy, { readOutside = false, groupOut
     if (groupOutside && holds && MEMORY_WRITES.has(call.name) && !(call.name === 'remember' && call.input?.scope !== 'own')) return true;
     if (personalInAddress(call) || personalLeaving(call)) return true;
     // The fourth hold (owner, 2026-12-01): a change to the person's Google account asks, as it does under Guarded.
-    if (holds && changesGoogleAccount(call.name, call.input)) return true;
+    // Except for an automation the person set to Skip (its own policy is auto): they chose that for it (owner, 2026-12-02).
+    if (holds && !(policy === 'auto' && automationSkip) && changesGoogleAccount(call.name, call.input)) return true;
     // Auto-run asks about nothing else: a delete, a write outside the workspace, a system path run unasked.
     if (policy === 'auto') return false;
     const risk = assessRisk(call.name, call.input);
@@ -2204,6 +2206,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
    * nothing and keep the account default, exactly as before.
    */
   const policy = policyOverride || prefs.toolPolicy;
+  // An unattended run whose own policy is auto: a scheduled task or workflow the person set to Skip. A run with
+  // none of its own (policy null: bot rounds, Telegram, a default-permission task) is not one.
+  const automationSkip = unattended && policyOverride === 'auto';
 
   // Every line this turn logs from here on carries the prompt version, so a
   // change to the prompt can be measured by filtering on it. See `promptVersion`.
@@ -2422,7 +2427,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     // Re-check the policy rather than trusting that a decision was made. A run
     // cut short before it could ask must still ask on resume.
     // Decided with the same context every other caller uses (`approvalContext`).
-    const taint = await approvalContext({ userId, chat, messages, calls: last.toolCalls, groupOutside });
+    const taint = await approvalContext({ userId, chat, messages, calls: last.toolCalls, groupOutside, automationSkip });
     const { readOutside } = taint;
     // A guest is never asked to allow a tool it does not have: that call is refused when the batch runs (`guestRefusal`).
     const stillPending = needsApproval(guest ? last.toolCalls.filter((c) => !withhold.has(c.name)) : last.toolCalls, policy, taint);
@@ -3445,7 +3450,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       }
     }
 
-    const taint = await approvalContext({ userId, chat, messages, calls: assistant.toolCalls, groupOutside });
+    const taint = await approvalContext({ userId, chat, messages, calls: assistant.toolCalls, groupOutside, automationSkip });
     const { readOutside } = taint;
     // A guest is never asked to allow a tool it does not have, nor is one checked for it: the call is refused as it runs.
     const askable = guest ? assistant.toolCalls.filter((c) => !withhold.has(c.name)) : assistant.toolCalls;

