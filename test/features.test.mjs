@@ -5285,5 +5285,47 @@ section("the owner's guides: guests (docs/guests.md) and the deployment's provid
   );
 }
 
+// The README's settings rows for 1.36.0 (Task 9): the deployment's model keys by name, who spends them, and where the
+// owner's guides are; the guests' rows point to their guide and their switch; PUBLIC_URL says what it now decides.
+section("the README's settings rows: the deployment's model keys, guests, and the one host (1.36.0)");
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const readme = read('README.md');
+  const row = (name) => readme.split(/\r?\n/).find((l) => l.startsWith(`| ${name}`)) || '';
+  const { providerEntry, openAiCompatibleIds } = await import('../server/providers/registry.js');
+  const envKeys = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', ...openAiCompatibleIds().map((id) => providerEntry(id).envKey)];
+  const keysRow = row('`ANTHROPIC_API_KEY`, ');
+  check(
+    'one row names every deployment model key the code reads, and says only guests, administrators and paid plans spend them',
+    envKeys.length === 7 && keysRow.startsWith(`| ${envKeys.map((k) => `\`${k}\``).join(', ')} | **usually leave blank** |`) &&
+      keysRow.includes('Since 1.36.0 only guests trying Ephapse out, administrators and accounts on a paid plan spend them; every other account brings a model key of its own') &&
+      keysRow.includes('[docs/provider-keys.md](docs/provider-keys.md)') && read('server/settings.js').includes('...Object.fromEntries(openAiCompatibleIds().map((id) => [id, providerEntry(id).envKey])),'),
+    keysRow.slice(0, 160),
+  );
+  check(
+    "  and the row that called them a fallback every account without its own key spends against is gone",
+    !readme.includes('A shared fallback every account without its own key spends against') && !row('`ANTHROPIC_API_KEY` etc.'),
+  );
+  check(
+    '  GOOGLE_API_KEY is also web search\'s stand-in for GEMINI_API_KEY, for every account',
+    keysRow.includes('`GOOGLE_API_KEY` also stands in for `GEMINI_API_KEY` in web search, for every account') && /process\.env\.GEMINI_API_KEY \|\| process\.env\.GOOGLE_API_KEY/.test(read('server/search.js')),
+  );
+  check('the Turnstile row links the owner\'s guide', row('`TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`').includes('The owner\'s steps: [docs/guests.md](docs/guests.md).'));
+  check(
+    'the GUEST_MODE row names the switch\'s page, for users or free_tier',
+    row('`GUEST_MODE`').includes('An administrator\'s switch, Settings → People → Guests (in the Administration group, for `users` or `free_tier`; `PUT /api/admin/guests`'),
+  );
+  check(
+    'the PUBLIC_URL row says it decides the one host a guest\'s check is accepted from, and that the other must redirect',
+    row('`PUBLIC_URL`').includes('Since 1.36.0 it is also the one host a guest\'s Turnstile token is accepted from: serve the app on one of `ephapse.net` and `www.ephapse.net` and redirect the other to it, or a guest on the other is refused ([docs/guests.md](docs/guests.md)).') &&
+      /export function ownHostnames\(req\)/.test(read('server/turnstile.js')),
+  );
+  check(
+    'the Accounts section says a newcomer may try it without an account, and links the guide',
+    readme.includes('**Trying it without an account.**') && readme.replace(/\s+/g, ' ').includes('one message, answered by a free model, then sign up free') && readme.includes('[docs/guests.md](docs/guests.md)'),
+  );
+}
+
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);
 process.exit(failures === 0 ? 0 : 1);
