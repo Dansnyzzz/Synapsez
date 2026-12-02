@@ -4587,6 +4587,14 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
         check(`  and in Vietnamese`, /đều hiện ra để bạn duyệt trước khi thực hiện; chỉ automation nào chính bạn đặt "Skip" mới được thay đổi trên tài khoản Google mà không hỏi\./.test(page) && !/bạn có thể tự đổi điều này trong Cài đặt/.test(page));
       }
       check('the Auto-run hint, in both languages, says everything runs unasked, deletes included, and the four cases', /without asking, deletes/.test(say('en', 'policy.auto.hint')) && /four cases/.test(say('en', 'policy.auto.hint')) && /Google account/.test(say('en', 'policy.auto.hint')) && /skill/.test(say('en', 'policy.auto.hint')) && /không hỏi, kể cả xoá/.test(say('vi', 'policy.auto.hint')) && /bốn trường hợp/.test(say('vi', 'policy.auto.hint')) && /tài khoản Google/.test(say('vi', 'policy.auto.hint')) && /kỹ năng/.test(say('vi', 'policy.auto.hint')) && ['en', 'vi'].every((lang) => !/Nothing is gated|Không chặn gì/.test(say(lang, 'policy.auto.hint'))));
+      // Final review S-m1: hold 1 covers a workflow saved after outside content too (agent.js MEMORY_WRITES), so the hint
+      // names it; the chat page's Auto-run entry is the hint word for word (the five modes check above).
+      check(
+        '  its first case names every kind of saved instruction hold 1 covers: a note, a skill, a schedule, a workflow or a bot\'s instructions',
+        say('en', 'policy.auto.hint').includes("saving a note, a skill, a schedule, a workflow or a bot's instructions after reading a web page") &&
+          say('vi', 'policy.auto.hint').includes('lưu ghi chú, kỹ năng, lịch, chuỗi việc hoặc chỉ dẫn của bot sau khi đọc một trang web') &&
+          /const MEMORY_WRITES = new Set\(\[[^\]]*'skill_write', 'skill_edit', 'schedule_task', 'workflow_write'\]\);/.test(read('server/agent.js')),
+      );
     }
     const render = read('public/js/render.js');
     says('  each step shows in the conversation', 'features/chat', { vi: 'Trợ lý làm từng bước, và mỗi bước (tìm kiếm, đọc tệp, chạy lệnh) hiện ra trong cuộc trò chuyện', en: 'The assistant works through it step by step, and each step (a search, a file read, a command run) shows in the conversation' }, ['web_search', 'read_file', 'run_command', 'sandbox_run'].every((tool) => new RegExp(`\\b${tool}: 'step\\.${tool}'`).test(render)));
@@ -5404,8 +5412,8 @@ section('release 1.36.0: both changelogs, the version, the notes for people and 
   both('  administrators pick a model for each provider', [/Administrators choose a suggested model for each provider/], [/Quản trị viên chọn một mô hình gợi ý cho từng nhà cung cấp/]);
   both(
     '  Auto-run is the default for accounts that never chose, a chosen mode is kept, and it still asks in four cases, the Google one except in an automation set to Skip',
-    [/Auto-run is now the default mode for accounts that never chose one; a mode you chose is kept/, /four cases/, /changing your Google account \(except in an automation you set to Skip\)/, /If you already used Auto-run, you will now see these questions/],
-    [/Tự chạy giờ là chế độ mặc định cho tài khoản chưa từng chọn; chế độ bạn đã chọn được giữ nguyên/, /bốn trường hợp/, /thay đổi tài khoản Google của bạn \(trừ trong một automation bạn đặt Skip\)/, /Nếu bạn đã dùng Tự chạy, từ giờ bạn sẽ gặp những câu hỏi này/],
+    [/Auto-run is now the default mode for accounts that never chose one; a mode you chose is kept/, /four cases/, /changing your Google account \(except in an automation you set to Skip\)/, /saving a note, skill, schedule, workflow or bot's instructions after reading a web page/, /If you already used Auto-run, you will now see these questions/],
+    [/Tự chạy giờ là chế độ mặc định cho tài khoản chưa từng chọn; chế độ bạn đã chọn được giữ nguyên/, /bốn trường hợp/, /thay đổi tài khoản Google của bạn \(trừ trong một automation bạn đặt Skip\)/, /lưu ghi chú, kỹ năng, lịch, chuỗi việc hoặc chỉ dẫn của bot sau khi đọc một trang web/, /Nếu bạn đã dùng Tự chạy, từ giờ bạn sẽ gặp những câu hỏi này/],
   );
   both('  a remembered sign-in no longer runs out on somebody using it daily: 30 days from the last visit', [/A remembered sign-in no longer runs out while you use Ephapse: it lasts 30 days from your last visit/], [/Đăng nhập được ghi nhớ không còn hết hạn khi bạn vẫn dùng Ephapse: nó kéo dài 30 ngày kể từ lần bạn ghé gần nhất/]);
   both('  display names in full on the boards and Discover', [/show your display name in full/], [/hiện đầy đủ tên hiển thị của bạn/]);
