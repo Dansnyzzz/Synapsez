@@ -1521,8 +1521,9 @@ async function showDiagram(caption, diagram, { userId, chatId }) {
  */
 async function extractTool({ url, what, fields }, { userId, chatId, signal }) {
   const prefs = await getPrefs(userId);
-  // In an incognito conversation nothing gives way (PRV-022), a page read no more than its turn.
-  const incognito = chatId ? !!(await getStore().getChat(userId, chatId).catch(() => null))?.incognito : false;
+  // In an incognito conversation nothing gives way (PRV-022), a page read no more than its turn. A lookup that fails is
+  // read as incognito (final review L355): it can only stop a fallback, never let one through. Nothing else reads it.
+  const incognito = chatId ? !!(await getStore().getChat(userId, chatId).catch(() => ({ incognito: true })))?.incognito : false;
   const entry = await resolveRunnable(userId, prefs.defaultModel, { incognito });
   return extractFromPage({
     url,

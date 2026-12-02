@@ -415,6 +415,41 @@ section('an ordinary account on Auto with only another provider\'s key: work bes
     const hiddenParallel = await runParallel({ user: await store.getUserById(orcaOnly.id), chatId: 'c-5b-hidden', tasks: ['Say hello.'], stream }).catch((err) => `threw: ${err.message}`);
     check('  run_parallel in one runs no helper on the suggestion', seen.length === 0 && String(hiddenParallel).includes(NO_AUTO_MESSAGE), JSON.stringify([seen, String(hiddenParallel).slice(0, 120)]));
 
+    // Final review L355: a lookup of the conversation that fails (a database hiccup) is read as incognito, never as "not
+    // incognito", so an incognito conversation's helpers cannot give way to a fallback model then either. Each of the three
+    // asks the store itself; here the store throws, in a conversation that is not incognito, and none of them gives way.
+    await store.createChat(orcaOnly.id, { id: 'c-5b-hiccup', title: 'Ordinary' });
+    const realGetChat = store.getChat;
+    try {
+      store.getChat = async () => {
+        throw new Error('The database did not answer.');
+      };
+      const hiccupUser = await store.getUserById(orcaOnly.id);
+      seen.length = 0;
+      const parallelHiccup = await runParallel({ user: hiccupUser, chatId: 'c-5b-hiccup', tasks: ['Say hello.'], stream }).catch((err) => `threw: ${err.message}`);
+      check('a lookup of the conversation that fails: run_parallel runs no helper on the suggestion, as in incognito', seen.length === 0 && String(parallelHiccup).includes(NO_AUTO_MESSAGE), JSON.stringify([seen, String(parallelHiccup).slice(0, 120)]));
+      const { runDeepResearch } = await import('../server/research/index.js');
+      seen.length = 0;
+      const researched = await runDeepResearch({ question: 'Anything new?', userId: orcaOnly.id, user: hiccupUser, chatId: 'c-5b-hiccup', deps: { stream, search: async () => [], readPage: async () => '' } }).then(
+        (r) => ({ returned: JSON.stringify(r).slice(0, 120) }),
+        (err) => ({ thrown: err.message }),
+      );
+      check('  nor does research', seen.length === 0 && researched?.thrown === NO_AUTO_MESSAGE, JSON.stringify([seen, researched]).slice(0, 200));
+      const { CLOUD_IMPLEMENTATIONS } = await import('../server/tools/cloud.js');
+      const askedBeforeRead = asked.length;
+      const extracted = await CLOUD_IMPLEMENTATIONS.extract({ url: 'http://10.0.0.1/page', what: 'the title' }, { userId: orcaOnly.id, chatId: 'c-5b-hiccup' }).then(
+        (r) => ({ returned: String(r).slice(0, 120) }),
+        (err) => ({ thrown: err.message }),
+      );
+      check('  nor does reading a page for what was asked (extract), and nothing is asked of anyone', extracted?.thrown === NO_AUTO_MESSAGE && asked.length === askedBeforeRead, JSON.stringify(extracted));
+    } finally {
+      store.getChat = realGetChat;
+    }
+    // With the store answering, the same ordinary conversation's helpers still give way: only the failed lookup changed.
+    seen.length = 0;
+    const answered = await runParallel({ user: await store.getUserById(orcaOnly.id), chatId: 'c-5b-hiccup', tasks: ['Say hello.'], stream }).catch((err) => `threw: ${err.message}`);
+    check('  and with the store answering, that ordinary conversation\'s helpers still give way to the suggestion', seen.length > 0 && seen.every((id) => id === FREE), JSON.stringify([seen, String(answered).slice(0, 120)]));
+
     // With nothing it can run instead: what Auto needs is said, as before.
     await recommend.setRecommended({ free: 'auto', freeSecond: null, paid: null });
     const none = await resolveRunnable(orcaOnly.id, 'auto').catch((err) => ({ thrown: err.message }));

@@ -75,8 +75,9 @@ export async function runDeepResearch({ question, userId, user, chatId, signal, 
   const search = deps.search;
   const cap = deps.cap || DEFAULT_CAP;
 
-  // In an incognito conversation nothing gives way (PRV-022), research no more than its turn.
-  const incognito = chatId ? !!(await store.getChat(userId, chatId).catch(() => null))?.incognito : false;
+  // In an incognito conversation nothing gives way (PRV-022), research no more than its turn. A lookup that fails is read
+  // as incognito (final review L355): it can only stop a fallback, never let one through. Nothing else reads it.
+  const incognito = chatId ? !!(await store.getChat(userId, chatId).catch(() => ({ incognito: true })))?.incognito : false;
   const entry = deps.entry || (await resolveRunnable(userId, (await getPrefs(userId)).defaultModel, { incognito }));
   /*
    * A clock as well as a token cap. On a deployment the whole turn lives in
