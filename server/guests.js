@@ -64,7 +64,8 @@ export async function guestTurnEnded(userId, chatId, { continuing }) {
     const turn = await getStore().getUserSetting(userId, TURN_SETTING);
     if (turn?.chatId === String(chatId)) await getStore().setUserSetting(userId, TURN_SETTING, { ...turn, open: !!continuing });
   } catch {
-    // Not kept: the guest's next request is counted, which refuses rather than gives.
+    // Not closed: the turn stays open, so the same run asked again with nothing new passes uncounted (one more answer to
+    // the same question).
   }
 }
 /** @param {string} userId */
