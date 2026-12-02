@@ -35,10 +35,11 @@ export const DEFAULT_PREFS = {
    * stored keeps the number it has — Settings → Behaviour is where it changes.
    */
   maxSteps: 60,
-  // Everything runs without asking, except the three cases that stay held under every
-  // mode that runs (agent.js needsApproval): a memory write after reading outside, an
-  // address on a host nobody named after private data and outside words, a personal
-  // detail leaving the app. Asking about everything trains people to click through
+  // Everything runs without asking, except the four cases that stay held under every
+  // mode that runs (agent.js needsApproval): a write that persists instructions (a note,
+  // a skill, a schedule, a bot) after reading outside, an address on a host nobody named
+  // after private data and outside words, a personal detail leaving the app, and a change
+  // to the Google account. Asking about everything trains people to click through
   // without reading, which protects nobody (owner, 2026-12-01).
   // Only the keys an account changed are stored, merged over this object (setPrefs), so
   // changing this moves exactly the accounts that never chose a mode.

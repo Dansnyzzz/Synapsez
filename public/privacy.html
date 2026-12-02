@@ -97,8 +97,8 @@
   <h3>Dùng để làm gì</h3>
   <p>
     Chỉ để làm việc bạn yêu cầu trong cuộc trò chuyện — gửi một thư, tóm tắt một tài liệu, thêm một sự kiện. Mặc định, mọi thay đổi
-    trong tài khoản Google (gửi, tạo, sửa, chia sẻ, xoá) đều hiện ra để bạn duyệt trước khi thực hiện; bạn có thể tự đổi điều này trong
-    Cài đặt. Ephapse không dùng dữ liệu Google cho quảng cáo, không bán, không dùng để lập hồ sơ về bạn, và không dùng để phát triển,
+    trong tài khoản Google (gửi, tạo, sửa, chia sẻ, xoá) đều hiện ra để bạn duyệt trước khi thực hiện; chỉ automation nào chính bạn đặt "Skip"
+    mới được thay đổi trên tài khoản Google mà không hỏi. Ephapse không dùng dữ liệu Google cho quảng cáo, không bán, không dùng để lập hồ sơ về bạn, và không dùng để phát triển,
     cải thiện hay huấn luyện mô hình AI hoặc học máy — của Ephapse hay của bất kỳ ai.
   </p>
   <h3>Gửi tới nhà cung cấp mô hình AI</h3>
@@ -213,7 +213,7 @@
     </ul>
     <p>A Google connection made before the 1.33.1 update may still hold the wider access granted then (reading mail; the whole Drive) until you disconnect every Google product you use in Settings → Connectors — when the last one goes, Ephapse revokes the grant on Google's side — and connect again. Until then Gmail is still used only to send, but the assistant may still see other files in your Drive.</p>
     <h3>How it is used</h3>
-    <p>Only to do what you ask in a conversation — send an email, summarise a document, add an event. By default every change to your Google account (sending, creating, editing, sharing, deleting) is shown to you for approval before it is made; you can change that yourself in Settings. Ephapse does not use Google user data for advertising, does not sell it, does not use it to build a profile of you, and does not use it to develop, improve or train AI or machine-learning models — its own or anyone else's.</p>
+    <p>Only to do what you ask in a conversation — send an email, summarise a document, add an event. By default every change to your Google account (sending, creating, editing, sharing, deleting) is shown to you for approval before it is made; only an automation you yourself set to "Skip" makes changes to your Google account without asking. Ephapse does not use Google user data for advertising, does not sell it, does not use it to build a profile of you, and does not use it to develop, improve or train AI or machine-learning models — its own or anyone else's.</p>
     <h3>Sharing with AI model providers</h3>
     <p>What the assistant reads is sent to the AI model answering the conversation, only to produce the answer. A conversation that holds Google user data is sent only to providers that do not train on it: the Anthropic or OpenAI APIs, or OpenRouter restricted to zero-data-retention endpoints. It is never sent through a Google Gemini API key (to answer, search, make a picture or search documents) or through OrcaRouter. If the model you picked cannot meet that, the assistant says so and sends nothing. A memory note saved from such a conversation, and excerpts of it found when the assistant searches earlier conversations, are read only into conversations that also hold Google user data — and so are held to the same limit. Beyond that, Google user data goes only where you direct it — an email you ask the assistant to send, a service you connected yourself — or where the law requires.</p>
     <h3>Who can see it</h3>

@@ -2786,7 +2786,7 @@ this ruin my afternoon**.
 
 | | |
 |---|---|
-| **Auto-run** *(default)* | Everything runs without asking, destructive actions included, except the three cases below. |
+| **Auto-run** *(default)* | Everything runs without asking, destructive actions included, except the four cases below. |
 | **Guarded** | Ordinary work runs. Risky work stops and asks, with a reason. |
 | **Ask first** | Every change waits for you. |
 | **Plan** | Same tools as read-only, different brief: investigate, then hand back a plan instead of doing the work. |

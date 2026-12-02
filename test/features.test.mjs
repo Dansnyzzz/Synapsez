@@ -4569,8 +4569,14 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     {
       const readme = read('README.md').replace(/\s+/g, ' ');
       const terms = read('public/terms.html');
-      check('the README names Auto-run as the default mode, and the three cases where it still asks', /\| \*\*Auto-run\*\* \*\(default\)\* \|/.test(readme) && !/\*\*Guarded\*\* \*\(default\)\*/.test(readme) && /Auto-run still asks in four cases/.test(readme));
+      check('the README names Auto-run as the default mode, and the four cases where it still asks, in its table row too', /\| \*\*Auto-run\*\* \*\(default\)\* \|/.test(readme) && !/\*\*Guarded\*\* \*\(default\)\*/.test(readme) && /Auto-run still asks in four cases/.test(readme) && /except the four cases below/.test(readme) && !/the three cases/.test(readme) && !/three cases that stay held/.test(read('server/settings.js')));
       check('the terms name it in both languages', terms.includes(`mặc định là "${say('vi', 'policy.auto.label')}"`) && terms.includes(`the default is "${say('en', 'policy.auto.label')}"`) && !/mặc định là "Có kiểm soát"|the default is "Guarded"/.test(terms));
+      // The Google pages say what is true now (owner, 2026-12-02): only an automation set to Skip changes the account unasked.
+      for (const file of ['public/about.html', 'public/privacy.html']) {
+        const page = read(file).replace(/\s+/g, ' ');
+        check(`${file} says, in English, that only an automation set to "Skip" changes the Google account without asking, and no longer offers a Settings switch`, /is shown to you for approval before it is made; only an automation you yourself set to "Skip" makes changes to your Google account without asking\./.test(page) && !/you can change that yourself in Settings/.test(page));
+        check(`  and in Vietnamese`, /đều hiện ra để bạn duyệt trước khi thực hiện; chỉ automation nào chính bạn đặt "Skip" mới được thay đổi trên tài khoản Google mà không hỏi\./.test(page) && !/bạn có thể tự đổi điều này trong Cài đặt/.test(page));
+      }
       check('the Auto-run hint, in both languages, says everything runs unasked, deletes included, and the four cases', /without asking, deletes/.test(say('en', 'policy.auto.hint')) && /four cases/.test(say('en', 'policy.auto.hint')) && /Google account/.test(say('en', 'policy.auto.hint')) && /skill/.test(say('en', 'policy.auto.hint')) && /không hỏi, kể cả xoá/.test(say('vi', 'policy.auto.hint')) && /bốn trường hợp/.test(say('vi', 'policy.auto.hint')) && /tài khoản Google/.test(say('vi', 'policy.auto.hint')) && /kỹ năng/.test(say('vi', 'policy.auto.hint')) && ['en', 'vi'].every((lang) => !/Nothing is gated|Không chặn gì/.test(say(lang, 'policy.auto.hint'))));
     }
     const render = read('public/js/render.js');
