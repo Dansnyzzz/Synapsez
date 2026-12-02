@@ -267,11 +267,12 @@ section('billing information');
   check('another account does not see it', mine.json?.profile === null);
   check('the optional fields may be left out', (await put({ name: 'B', email: 'b@example.test', country: 'US' }, owner)).json?.profile?.address === null);
   // Two optional names for the invoice (the checkout form asks for them): kept sealed with the rest, capped like the name.
-  const named = await put({ name: 'B', email: 'b@example.test', country: 'US', companyName: '  Công ty ABC ', invoiceName: 'Kế toán ABC' }, owner);
-  check('a company name and another invoice name are kept, trimmed', named.status === 200 && named.json?.profile?.companyName === 'Công ty ABC' && named.json.profile.invoiceName === 'Kế toán ABC', JSON.stringify(named.json));
-  check('  and read back for their owner', (await owner.j.call('GET', '/api/billing')).json?.profile?.invoiceName === 'Kế toán ABC');
+  const named = await put({ name: 'B', email: 'b@example.test', country: 'US', companyName: '  Công ty ABC-9f3e1c ', invoiceName: 'Kế toán ABC-9f3e1c' }, owner);
+  check('a company name and another invoice name are kept, trimmed', named.status === 200 && named.json?.profile?.companyName === 'Công ty ABC-9f3e1c' && named.json.profile.invoiceName === 'Kế toán ABC-9f3e1c', JSON.stringify(named.json));
+  check('  and read back for their owner', (await owner.j.call('GET', '/api/billing')).json?.profile?.invoiceName === 'Kế toán ABC-9f3e1c');
   const row2 = await store.getBillingProfile(owner.id);
-  check('  sealed with the rest, not the text', !/ABC/.test(row2?.sealed || ''));
+  // A long unique marker: a three-letter word like ABC turns up in random ciphertext now and then.
+  check('  sealed with the rest, not the text', !!row2?.sealed && /^v2./.test(row2.sealed) && !row2.sealed.includes('9f3e1c') && !row2.sealed.includes('Kế toán') && !row2.sealed.includes('Công ty'));
   check('  left out, both are null', (await put({ name: 'B', email: 'b@example.test', country: 'US' }, owner)).json?.profile?.companyName === null);
   check('  a company name of 121 characters is a 400', (await put({ ...good, companyName: 'c'.repeat(121) })).status === 400);
   check('  another invoice name of 121 characters is a 400', (await put({ ...good, invoiceName: 'i'.repeat(121) })).status === 400);
