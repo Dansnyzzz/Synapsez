@@ -836,6 +836,9 @@ export function createPgStore(connectionString) {
     // Guests whose last message is older than `olderThanMs` (7 days: guests.js GUEST_KEEP_MS), deleted with everything
     // that was theirs: the conversations, their messages and files go by the database's cascade. One made that long ago
     // and never used goes too; one with a turn running now stays for the next sweep. Never an account.
+    // Read from the messages themselves, not `chats.updated_at`, which a rename moves too (final review I-1 c): the privacy
+    // notice says 7 days from the last message. The join is by `messages_chat_seq_idx` (chat_id first). `created_at` is
+    // held to the same 7 days, so a guest is never deleted while its 7-day cookie (auth.js) could still carry it over.
     async sweepGuests(olderThanMs, limit = 500) {
       const cutoff = String(Math.max(0, Number(olderThanMs) || 0));
       const rows = await q(
@@ -843,11 +846,11 @@ export function createPgStore(connectionString) {
           WHERE u.role = 'guest' AND u.id IN (
             SELECT g.id FROM users g
              WHERE g.role = 'guest' AND g.created_at <= NOW() - ($1 || ' milliseconds')::interval
-               AND NOT EXISTS (
-                 SELECT 1 FROM chats c
-                  WHERE c.user_id = g.id
-                    AND (c.updated_at > NOW() - ($1 || ' milliseconds')::interval
-                         OR (c.run_lock_by IS NOT NULL AND c.run_lock_at > NOW() - ($3 || ' milliseconds')::interval)))
+               AND NOT EXISTS (SELECT 1 FROM chats c JOIN messages m ON m.chat_id = c.id
+                                WHERE c.user_id = g.id AND m.created_at > NOW() - ($1 || ' milliseconds')::interval)
+               AND NOT EXISTS (SELECT 1 FROM chats c
+                                WHERE c.user_id = g.id AND c.run_lock_by IS NOT NULL
+                                  AND c.run_lock_at > NOW() - ($3 || ' milliseconds')::interval)
              LIMIT $2)
         RETURNING u.id`,
         [cutoff, Math.max(1, Math.floor(Number(limit) || 500)), String(RUN_LEASE_STALE_MS)],

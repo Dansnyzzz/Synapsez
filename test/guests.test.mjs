@@ -949,16 +949,18 @@ await part('carry-over: signing up or in from a guest session moves its conversa
 
 // ── the sweep ─────────────────────────────────────────────────────
 
-await part('the sweep: a guest idle 7 days goes, with its conversations; one active within 7 days stays', async () => {
+await part('the sweep: a guest goes 7 days after its last message, with its conversations; one with a message within 7 days stays', async () => {
   const idle = await newGuest();
   const kept = await newGuest();
   const idleChat = await newChat(idle.j, 'An old question.');
   const keptChat = await newChat(kept.j, 'A recent question.');
   const sleeper = await account();
   const back = (days) => `NOW() - INTERVAL '${days} days'`;
+  // When a guest's messages were said. The conversation's own time is left alone: a rename moves it too (final review I-1 c).
+  const saidAt = (userId, days) => store.rawQuery(`UPDATE messages SET created_at = ${back(days)} WHERE chat_id IN (SELECT id FROM chats WHERE user_id = $1)`, [userId]);
   await store.rawQuery(`UPDATE users SET created_at = ${back(9)} WHERE id = ANY($1)`, [[idle.id, kept.id, sleeper.id]]);
-  await store.rawQuery(`UPDATE chats SET updated_at = ${back(8)} WHERE user_id = $1`, [idle.id]);
-  await store.rawQuery(`UPDATE chats SET updated_at = ${back(2)} WHERE user_id = $1`, [kept.id]);
+  await saidAt(idle.id, 8);
+  await saidAt(kept.id, 2);
   await store.rawQuery(`UPDATE users SET last_seen_at = ${back(8)} WHERE id = $1`, [sleeper.id]);
   await sweep();
   check('the idle guest is deleted', !(await store.getUserById(idle.id)));
@@ -967,12 +969,38 @@ await part('the sweep: a guest idle 7 days goes, with its conversations; one act
   check('an account idle as long is never swept', !!(await store.getUserById(sleeper.id)));
   check('the seven days are the sweep\'s', guests.GUEST_KEEP_MS === 7 * 24 * 3600_000, String(guests.GUEST_KEEP_MS));
 
+  // Final review I-1 (c): the seven days run from the last message, as the privacy notice says, whatever else moved the
+  // conversation since. A rename today keeps nothing; a message 6 days old keeps it, even with the conversation's own
+  // time set back past it, so only the message can be what keeps it.
+  const renamed = await newGuest();
+  const renamedChat = await newChat(renamed.j, 'A question from last week.');
+  const recent = await newGuest();
+  const recentChat = await newChat(recent.j, 'A question from six days ago.');
+  await store.rawQuery(`UPDATE users SET created_at = ${back(9)} WHERE id = ANY($1)`, [[renamed.id, recent.id]]);
+  await saidAt(renamed.id, 8);
+  await saidAt(recent.id, 6);
+  await store.rawQuery(`UPDATE chats SET updated_at = ${back(8)} WHERE user_id = $1`, [recent.id]);
+  const retitled = await renamed.j.call('PATCH', `/api/chats/${renamedChat.chatId}`, { title: 'Renamed today' });
+  await sweep();
+  check('a guest whose only message is 8 days old is deleted, though its conversation was renamed today', retitled.status === 200 && !(await store.getUserById(renamed.id)), `rename ${retitled.status}`);
+  check('  one whose last message is 6 days old stays, with its conversation', !!(await store.getUserById(recent.id)) && !!(await store.getChat(recent.id, recentChat.chatId)));
+
+  // A guest with no message at all goes 7 days after it was made, when its 7-day cookie has run out (auth.js
+  // `startGuestSession`), and not before: the sweep never deletes a guest whose browser could still carry it over.
+  const silent = await newGuest();
+  const newcomer = await newGuest();
+  await store.rawQuery(`UPDATE users SET created_at = ${back(8)} WHERE id = $1`, [silent.id]);
+  await store.rawQuery(`UPDATE users SET created_at = ${back(6)} WHERE id = $1`, [newcomer.id]);
+  await sweep();
+  check('a guest with no message, made 8 days ago, is deleted', !(await store.getUserById(silent.id)));
+  check('  one with no message made 6 days ago stays, while its cookie still holds', !!(await store.getUserById(newcomer.id)));
+
   // Review M4: a guest made 7 days ago that never wrote a word goes; one whose turn is running right now stays.
   const unused = await newGuest();
   const working = await newGuest();
   const workingChat = await newChat(working.j, 'A long question.');
   await store.rawQuery(`UPDATE users SET created_at = ${back(9)} WHERE id = ANY($1)`, [[unused.id, working.id]]);
-  await store.rawQuery(`UPDATE chats SET updated_at = ${back(8)} WHERE user_id = $1`, [working.id]);
+  await saidAt(working.id, 8);
   await store.claimChatRun(working.id, workingChat.chatId, crypto.randomUUID());
   await sweep();
   check('a guest never used, made more than 7 days ago, is deleted', !(await store.getUserById(unused.id)));
