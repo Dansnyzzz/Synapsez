@@ -4941,12 +4941,21 @@ section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both lan
     /const apiKey = await getApiKey\(userId, embedder\.provider\);/.test(read('server/rag.js')) && /const \[googleKey\] = await getApiKeys\(userId, 'google'\);/.test(read('server/tools/cloud.js')),
   );
   says(
-    "a turn whose model cannot run may be answered by the administrators' free suggestion, which may keep or train; never in incognito, never to CoArena",
+    "a turn whose model cannot run may be answered by the administrators' free suggestion, or failing that by Auto, which may keep or train; never in incognito, never to CoArena",
     {
-      vi: 'Khi mô hình bạn chọn không chạy được — chưa có khoá, hết tín dụng, hết lượt, nhà cung cấp gặp lỗi, hoặc mô hình đã bị nhà cung cấp gỡ — lượt đó có thể được trả lời bằng mô hình miễn phí do quản trị viên gợi ý mà khoá của bạn chạy được, kèm một dòng phía trên câu trả lời nói rõ; đó có thể là một máy chủ miễn phí có thể lưu hoặc huấn luyện trên những gì được gửi tới (xem mục 3). Việc này không bao giờ xảy ra trong cuộc trò chuyện ẩn danh, không bao giờ gửi gì tới CoArena, và cuộc trò chuyện có dữ liệu Google chỉ chuyển tới nơi mục 5 cho phép.',
-      en: 'When the model you chose cannot run — no key for it, no credit, out of requests, its provider failing, or withdrawn by its provider — that turn may be answered instead by the free model the administrators suggest that your keys can run, with a line above the reply saying so; that can be a free endpoint that may keep or train on what it is sent (see 3). This never happens in an incognito conversation, never sends anything to CoArena, and moves a conversation holding Google user data only where 5 allows.',
+      vi: 'Khi mô hình bạn chọn không chạy được — chưa có khoá, hết tín dụng, hết lượt, nhà cung cấp gặp lỗi, hoặc mô hình đã bị nhà cung cấp gỡ — lượt đó có thể được trả lời bằng mô hình miễn phí do quản trị viên gợi ý mà khoá của bạn chạy được, hoặc nếu không có thì bằng Auto, bộ định tuyến miễn phí của OpenRouter, kèm một dòng phía trên câu trả lời nói rõ; đó có thể là một máy chủ miễn phí có thể lưu hoặc huấn luyện trên những gì được gửi tới (xem mục 3). Việc này không bao giờ xảy ra trong cuộc trò chuyện ẩn danh, không bao giờ gửi gì tới CoArena, và cuộc trò chuyện có dữ liệu Google chỉ chuyển tới nơi mục 5 cho phép.',
+      en: "When the model you chose cannot run — no key for it, no credit, out of requests, its provider failing, or withdrawn by its provider — that turn may be answered instead by the free model the administrators suggest that your keys can run, or failing that by Auto, OpenRouter's free router, with a line above the reply saying so; that can be a free endpoint that may keep or train on what it is sent (see 3). This never happens in an incognito conversation, never sends anything to CoArena, and moves a conversation holding Google user data only where 5 allows.",
     },
-    agent.includes('if (chat.incognito || movedThisTurn >= 2) return null;') && agent.includes("/** @param {'no_key' | 'no_credit' | 'out' | 'down' | 'gone'} reason */") && agent.includes('googleData: carriesGoogleData(messages)'),
+    agent.includes('if (chat.incognito || movedThisTurn >= 2) return null;') && agent.includes("/** @param {'no_key' | 'no_credit' | 'out' | 'down' | 'gone'} reason */") && agent.includes('googleData: carriesGoogleData(messages)') &&
+      // The last step of the fallback is Auto (final review I-1 a), so the notice names it.
+      read('server/recommend.js').includes("if (allowed(AUTO_ID)) add(AUTO_ID, 'Auto');"),
+  );
+  says(
+    '  and the summary of what changed says so: the administrators\' suggestion, or Auto',
+    {
+      vi: 'một lượt mà mô hình không chạy được có thể được trả lời bằng mô hình miễn phí quản trị viên gợi ý, hoặc Auto, không bao giờ trong ẩn danh;',
+      en: 'a turn whose model cannot run may be answered by the free model the administrators suggest, or Auto, never in incognito;',
+    },
   );
   const index = read('server/providers/index.js');
   says(
