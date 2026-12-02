@@ -125,7 +125,14 @@ const uploadsView = createUploadsView();
  * under the plan in the side panel. See rail.js.
  */
 const rail = createRail({
-  api,
+  // A guest has no connectors, skills or servers of its own, and is refused the lists (server/guests.js): its context
+  // is empty, and nothing is asked.
+  api: {
+    ...api,
+    connectors: () => (guestNow() ? Promise.resolve({ connectors: [] }) : api.connectors()),
+    skills: () => (guestNow() ? Promise.resolve({ skills: [], added: [] }) : api.skills()),
+    mcpServers: () => (guestNow() ? Promise.resolve({ servers: [] }) : api.mcpServers()),
+  },
   openFile: (file) => viewer.open(file),
   openSettings: (tab) => openSettings(tab),
   openPane: (title, html) => openToolPane(title, html),
@@ -5972,6 +5979,8 @@ async function changeLanguage(language) {
     /* the list keeps whatever it had; the language is still applied */
   });
   onboarding.refresh();
+  // A guest's bar, and the box turned into the way to sign up, are drawn from script too (guest.js).
+  guestView.repaint();
   // The account's own line carries a translated label for screen readers.
   paintAccount($('account-button'), state.boot.user);
   paintPlanLine();

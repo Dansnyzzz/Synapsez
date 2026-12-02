@@ -205,6 +205,8 @@ export function createGuestView({ api, language, signUp, signIn }) {
   let mode = /** @type {'visitor' | 'guest' | null} */ (null);
   /** The sentence the box was turned into, or null while the box is the box. */
   let walled = /** @type {string | null} */ (null);
+  /** The string it was read from, when it was this page's own: said again in a language chosen since. */
+  let walledKey = /** @type {string | null} */ (null);
 
   for (const id of ['guest-signup', 'guest-wall-signup', 'guest-nudge-signup']) {
     $(id).addEventListener('click', () => {
@@ -239,9 +241,15 @@ export function createGuestView({ api, language, signUp, signIn }) {
       paint();
     },
     mode: () => mode,
+    /** The language changed: the bar, and a wall this page wrote, say it in the new one. */
+    repaint() {
+      if (walled && walledKey) walled = t(walledKey);
+      paint();
+    },
     /** The box becomes the way to sign up, with this sentence; null gives the box back. @param {string | null} sentence */
     wall(sentence) {
       walled = sentence || null;
+      walledKey = null;
       paint();
     },
     walled: () => walled,
@@ -256,6 +264,7 @@ export function createGuestView({ api, language, signUp, signIn }) {
       if (Number(allowance.left) > 0 && !allowance.cap) return this.wall(null);
       const cap = allowance.cap === 'ip' || allowance.cap === 'all' ? allowance.cap : 'guest';
       this.wall(t(`guest.wall.${cap}`));
+      walledKey = `guest.wall.${cap}`;
     },
     /** A line under the box: why the check or the door said no. Empty hides it. @param {string} sentence */
     say(sentence) {

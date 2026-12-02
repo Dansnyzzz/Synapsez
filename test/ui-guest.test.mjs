@@ -447,6 +447,25 @@ await part('a blocked feature says "Sign up free"; the picker lists free models 
   check('the account menu: Sign up free, Sign in, the language; no Settings, no Usage, no sign-out', ['signup', 'signin', 'language'].every((r) => menu.rows.includes(r)) && !['settings', 'usage', 'logout', 'feedback'].some((r) => menu.rows.includes(r)), JSON.stringify(menu));
   check('  and the account is called Guest', menu.name === 'Guest', menu.name);
   await page.keyboard.press('Escape');
+
+  // Its language, from that menu: the bar and the box turned into the way to sign up say it at once, and back.
+  const pickLanguage = async (label) => {
+    await page.evaluate(() => document.getElementById('account-button')?.click());
+    await page.waitForTimeout(300);
+    await page.click('.plusmenu--account [data-row="language"]');
+    await page.waitForTimeout(300);
+    await page.evaluate((wanted) => /** @type {HTMLElement | undefined} */ ([...document.querySelectorAll('.plusmenu [role^="menuitem"]')].find((n) => n.textContent.includes(wanted)))?.click(), label);
+    await page.waitForTimeout(900);
+    return page.evaluate(() => ({ bar: document.getElementById('guest-bar-text')?.textContent.trim(), wall: document.getElementById('guest-wall-text')?.textContent.trim(), button: document.getElementById('guest-wall-signup')?.textContent.trim(), lang: document.documentElement.lang }));
+  };
+  const inVi = await pickLanguage('Tiếng Việt');
+  check('a guest\'s language, from its menu: the bar and the box say it at once', inVi.lang === 'vi' && inVi.bar === 'Bạn đã dùng lượt nhắn miễn phí. Hãy đăng ký miễn phí để dùng tiếp: cuộc trò chuyện sẽ đi cùng bạn.' && inVi.wall === 'Bạn đã dùng lượt nhắn miễn phí của mình. Hãy đăng ký miễn phí để dùng tiếp: chỉ mất một phút.' && inVi.button === 'Đăng ký miễn phí để tiếp tục', JSON.stringify(inVi));
+  const inEn = await pickLanguage('English');
+  check('  and back', inEn.lang === 'en' && inEn.button === 'Sign up free to continue' && /^You've had your free message/.test(inEn.wall || ''), JSON.stringify(inEn));
+  // Its conversation, opened from the list: the message and its answer, and the side panel asks for nothing refused.
+  await page.click('#chat-list .chat-item');
+  await page.waitForTimeout(900);
+  check('its conversation opens from the list, the message and its answer in it', (await text(page, '#messages')).includes('Hello from the guest stand-in.'));
   check('nothing the guest pressed reached a route it is refused', refused.length === 0, refused.join(' | '));
 });
 
