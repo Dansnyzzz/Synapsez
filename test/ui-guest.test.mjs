@@ -966,6 +966,68 @@ await part('a guest whose mode is turned off: the sign-in page saying so, never 
     delete process.env.GUEST_MODE;
   }
   await c.v.context.close();
+
+  // The page open when the switch goes Off, and its polls (fix round 2): the first one takes it to the sign-in page;
+  // after that nothing a background request hears changes the page, and no guest request leaves it.
+  const d = await guestWithMessage('Before the switch, with the page left open.');
+  // What wakes the page's polls when a tab is looked at again: the chat list, the worker's status, and the rest.
+  const firePolls = async () => {
+    await d.v.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await d.v.page.waitForTimeout(1500);
+  };
+  await switchOff();
+  try {
+    await firePolls();
+    await d.v.page.waitForSelector('#gate:not([hidden])', { timeout: 10_000 }).catch(() => null);
+    const first = await landed(d.v.page);
+    check('the switch Off under an open page: its first poll takes it to the sign-in page, saying so', sameLanding(first), JSON.stringify(first));
+    d.v.asked.length = 0;
+    d.v.refused.length = 0;
+    await d.v.page.click('#gate-switch');
+    await d.v.page.waitForSelector('#gate-username:visible', { timeout: 5000 }).catch(() => null);
+    // Before anything is typed, there is no draft to bring the step back: the poll must not move it.
+    await firePolls();
+    const untyped = await d.v.page.evaluate(() => ({ signUp: !document.getElementById('gate-username')?.hidden, button: document.getElementById('gate-submit')?.textContent.trim() }));
+    check('  Sign up pressed, nothing typed yet, then the polls fire: still Sign up', untyped.signUp && untyped.button === 'Create account', JSON.stringify(untyped));
+    await d.v.page.fill('#gate-username', 'poll.signup');
+    await d.v.page.fill('#gate-email', 'poll.signup@guest.test');
+    // Halfway through the password, the caret in its box.
+    await d.v.page.click('#gate-password');
+    await d.v.page.keyboard.type('a-long');
+    await firePolls();
+    await firePolls();
+    const typing = await d.v.page.evaluate(() => ({
+      signUp: !document.getElementById('gate-username')?.hidden && document.getElementById('gate-submit')?.textContent.trim(),
+      username: /** @type {HTMLInputElement} */ (document.getElementById('gate-username'))?.value,
+      email: /** @type {HTMLInputElement} */ (document.getElementById('gate-email'))?.value,
+      password: /** @type {HTMLInputElement} */ (document.getElementById('gate-password'))?.value,
+      focus: document.activeElement?.id || '',
+      note: !document.getElementById('gate-note')?.hidden ? document.getElementById('gate-note')?.textContent.trim() : '',
+    }));
+    check('  Sign up pressed and typed into, then the polls fire: still Sign up, what was typed kept, the caret where it was, no note put back', typing.signUp === 'Create account' && typing.username === 'poll.signup' && typing.email === 'poll.signup@guest.test' && typing.password === 'a-long' && typing.focus === 'gate-password' && typing.note === '', JSON.stringify(typing));
+    await d.v.page.fill('#gate-password', PASSWORD);
+    await d.v.page.check('#gate-consent');
+    await d.v.page.click('#gate-submit');
+    await d.v.page.waitForSelector('#gate-confirmcode:visible', { timeout: 8000 }).catch(() => null);
+    const sent = await d.v.page.evaluate(() => document.getElementById('gate-note')?.textContent.trim() || '');
+    await firePolls();
+    const confirming = await d.v.page.evaluate(() => ({
+      code: !!document.getElementById('gate-confirmcode') && !document.getElementById('gate-confirmcode').closest('[hidden]'),
+      note: document.getElementById('gate-note')?.textContent.trim() || '',
+    }));
+    check('  and on the code step, the polls fire again: still the code step, its note unchanged', confirming.code && /poll\.signup@guest\.test/.test(sent) && confirming.note === sent, JSON.stringify({ sent, confirming }));
+    const askedAfter = [...d.v.asked];
+    check('  after the page went to sign in, nothing left it but the session and the sign-up\'s own calls', askedAfter.length > 0 && askedAfter.every((a) => /^(GET \/api\/session|POST \/api\/register(\/confirm|\/resend)?|POST \/api\/login)$/.test(a)), askedAfter.join(' | '));
+    await d.v.page.fill('#gate-confirmcode', codeFor('poll.signup@guest.test') || '000000');
+    await d.v.page.click('#gate-submit');
+    await d.v.page.waitForSelector(`#chat-list [data-chat="${d.chat}"]`, { timeout: 15_000 }).catch(() => null);
+    const account = await store.getUserByEmail('poll.signup@guest.test');
+    const owned = account ? (await store.rawQuery('SELECT id FROM chats WHERE user_id = $1', [account.id])).map((r) => r.id) : [];
+    check('  the code given: the account is in, with the guest\'s conversation', !!d.chat && owned.includes(d.chat), JSON.stringify({ chat: d.chat, owned }));
+  } finally {
+    await switchBack();
+  }
+  await d.v.context.close();
 });
 
 // ── 9c. every menu a guest can open (fix round 1, Important 1) ──────

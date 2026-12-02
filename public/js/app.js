@@ -614,8 +614,11 @@ $('gate-guest').addEventListener('click', () => {
 /**
  * Where a refusal of the door or of a guest's message leaves the page: the sign-in page saying why (guest mode turned
  * off, or a browser that has signed in here since the page loaded), or the box turned into the way to sign up (the one
- * message had, a limit reached). A sentence under the box is already said by guest.js. Met again while the sign-in page
- * is up (a poll refused the same way), it only says why again.
+ * message had, a limit reached). A sentence under the box is already said by guest.js.
+ *
+ * Only the first refusal takes the page to the sign-in page and says why. Once it is up (the person may be on Sign up,
+ * the code step or a reset by then), nothing a background request hears changes it: not its step, its boxes, its caret
+ * nor its note (fix round 2). The way back to the chat goes, since that chat is no longer a guest's.
  *
  * @param {{ to: string, message: string, code: string }} refusal
  */
@@ -623,10 +626,12 @@ function afterRefusal(refusal) {
   if (refusal.to === 'signin') {
     // What the page was told at load no longer holds: no door is offered back.
     if (session?.guest) session.guest = { ...session.guest, on: refusal.code === 'guest_off' ? false : session.guest.on, returning: refusal.code === 'guest_returning' ? true : session.guest.returning };
-    if ($('gate').hidden || gateMode !== 'signin') {
-      guestView.setMode(null);
-      toGate('signin');
+    guestView.setMode(null);
+    if (!$('gate').hidden) {
+      $('gate-guest').hidden = true;
+      return;
     }
+    toGate('signin');
     note(refusal.message);
     return;
   }
@@ -653,7 +658,8 @@ function onGuestRefusal(err) {
   return afterRefusal(refusal);
 }
 
-// Guest mode turned off while a guest's page is open: whatever request heard it, a poll included (api.js).
+// Guest mode turned off while a guest's page is open: the first request that hears it, a poll included (api.js). From
+// then on the page asks nothing a guest would, so this is heard once (api.js `guestEnded`).
 onGuestOff((message) => {
   if (guestNow()) afterRefusal({ to: 'signin', code: 'guest_off', message: message || t('guest.off') });
 });

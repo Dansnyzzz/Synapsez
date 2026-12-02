@@ -12,12 +12,26 @@ let signedIn = false;
 /** @param {boolean} on */
 export const markSignedIn = (on) => {
   signedIn = !!on;
+  // Signed in (app.js `start`): whatever this page heard before is over.
+  if (signedIn) guestEnded = false;
 };
 
 /**
- * Told when any answer says guest mode is off (403 `guest_off`, 1.36.0): a guest's session outlived it, and every request
- * its page makes, a poll included, is refused so from then on. One place hears it, so the page goes to the sign-in page
- * saying why (app.js) instead of each caller showing it as an error. The caller still gets its error.
+ * Whether this page heard that guest mode is off for its guest session (403 `guest_off`, 1.36.0). From then on the page
+ * is no longer a guest's, so the guest's requests stop here, in the one place every one of them passes: the chat list's
+ * and the worker status's polls, the visibility handlers' refreshes, and anything else the page would still ask. Only
+ * who this browser is and signing in or up still go (`STILL_ASKED`), so a sign-up or sign-in from the sign-in page
+ * carries the guest's conversations over. Cleared when an account's page starts (`markSignedIn(true)`).
+ */
+let guestEnded = false;
+const STILL_ASKED = /^\/api\/(?:session|login|logout|register|register\/confirm|register\/resend|password\/forgot|password\/reset)$/;
+/** A request this page no longer makes: refused here, quietly, with nothing sent. */
+const declined = () => Object.assign(new Error(t('guest.off')), { code: 'session_ended', status: 0 });
+
+/**
+ * Told when an answer says guest mode is off (403 `guest_off`, 1.36.0): a guest's session outlived it. One place hears
+ * it, so the page goes to the sign-in page saying why (app.js) instead of each caller showing it as an error; the caller
+ * still gets its error. From then on the page asks nothing a guest would (`guestEnded`), so it is heard once.
  *
  * @type {((message: string) => void) | null}
  */
@@ -34,6 +48,7 @@ export const onGuestOff = (fn) => {
  * @param {{ signal?: AbortSignal }} [options]
  */
 async function request(method, path, body, options = {}) {
+  if (guestEnded && !STILL_ASKED.test(String(path).split('?')[0])) throw declined();
   const res = await fetch(path, {
     method,
     signal: options.signal,
@@ -75,7 +90,10 @@ async function request(method, path, body, options = {}) {
   }
 
   if (!res.ok) {
-    if (res.status === 403 && json.code === 'guest_off') guestOff?.(json.error || '');
+    if (res.status === 403 && json.code === 'guest_off') {
+      guestEnded = true;
+      guestOff?.(json.error || '');
+    }
     const err = /** @type {Error & { code?: string, status?: number, email?: string, sent?: boolean, findings?: any[], suggestion?: any }} */ (new Error(json.error || messageFor(res.status, unparsed)));
     // Callers branch on this — e.g. 'totp_required' is a step, not a failure.
     err.code = json.code;
@@ -809,6 +827,8 @@ export async function runBotChat({ chatId, runId, signal, onEvent, decision = un
 }
 
 export async function runAgent({ chatId, model, handoff, follow, decision, decisionFor, answers, runId, signal, handlers }) {
+  // A page that is no longer a guest's runs nothing (`guestEnded`).
+  if (guestEnded) throw declined();
   const deviceHint = await localDeviceId().catch(() => null);
 
   const res = await fetch(`/api/chats/${chatId}/run`, {
@@ -830,7 +850,10 @@ export async function runAgent({ chatId, model, handoff, follow, decision, decis
     // The refusal carries a reason — a 409 from the run lock, say — and losing
     // it to a generic "HTTP 409" is how a deliberate answer looks like a bug.
     const detail = await res.json().catch(() => ({}));
-    if (res.status === 403 && detail.code === 'guest_off') guestOff?.(detail.error || '');
+    if (res.status === 403 && detail.code === 'guest_off') {
+      guestEnded = true;
+      guestOff?.(detail.error || '');
+    }
     const err = new Error(detail.error || t('api.streamFailed', { status: res.status }));
     err.code = detail.code;
     err.status = res.status;
