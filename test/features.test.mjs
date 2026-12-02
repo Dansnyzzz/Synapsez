@@ -3156,6 +3156,9 @@ section('the administrators\' pick for each provider: what the guide picks and w
       // Fix round 3, items 2 and 4: which key is followed with credit, and how many the deployment's own choices are.
       followed: /the key just kept; else, in route order, the first of their own keys that says it has credit; else the first of their own keys/.test(readme) && !/the key just kept, else the first of their own keys in route order/.test(readme),
       three: /An administrator picks three in Settings → People → \*Recommended models\*/.test(readme) && /the best free one[^.]*, a second free one[^.]*, and the best paid one/.test(readme) && !/An administrator picks two/.test(readme),
+      // Final review L302: the picker marks all three (models.js), so the README says three, not "both".
+      marks: /The model picker marks the three and shows them first\./.test(readme) && !/The model picker marks both/.test(readme) &&
+        fs.readFileSync(new URL('../public/js/models.js', import.meta.url), 'utf8').includes("const which = rec.free?.id === id || rec.freeSecond?.id === id ? 'free' : rec.paid?.id === id ? 'paid' : null;"),
       useChecks: /\*\*Use this model\*\* sends the model it names, and applies it only if it is still the suggestion/.test(readme),
       notice: /Saving a provider's pick does not announce a change to everyone/.test(readme),
       guideOpens: /opens on that pick only for an account that has not chosen a model/.test(readme),

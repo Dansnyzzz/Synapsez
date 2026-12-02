@@ -1465,8 +1465,8 @@ that cannot run the first, and the best paid one; the server refuses a paid mode
 other way round. Beside these three, each provider has picks of its own (below). An account whose key pays
 through the paid model's provider is suggested the paid one; everyone else the free one, and only what
 the account's keys can run. An account that never chose a model uses the suggestion at once (`getPrefs`);
-one that did sees it above the provider cards with **Use this model**. The model picker marks both and
-shows them first.
+one that did sees it above the provider cards with **Use this model**. The model picker marks the three
+and shows them first.
 
 **And a pick for each provider** (owner, 2026-11-30). In the same place, OpenRouter, OrcaRouter, Google Gemini and
 Runcrate each get a free pick and, except Google, whose keys never say whether they have credit, an optional paid
