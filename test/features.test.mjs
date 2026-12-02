@@ -4266,8 +4266,9 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
  * held only to this test's copy of its documentation as read on the day the page gives, since no
  * code states them; and a key page shows a clip only while that provider's facts carry one, so the
  * commit that records Runcrate's or CoArena's clip changes the facts and this says which page
- * to give it to. Guests and paid plans are not described yet: they ship later, and a page must
- * not promise what does not ship.
+ * to give it to. Paid plans are not described yet: they ship later, and a page must not promise
+ * what does not ship. Guests are, since they ship in 1.36.0 (Task 8): one message, in the quick
+ * start and the FAQ only, each held to the server's limits.
  */
 section('the chat when a model cannot run: the line above the reply, and the key card (Task 5c)');
 {
@@ -4729,7 +4730,19 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     const { PAID_PLANS } = await import('../server/billing/plans.js');
     const priced = ['plans', 'faq'].filter((p) => /\d[\d.,]*\s?(?:đ|₫|VND|USD)\b|\$\s?\d|\b(?:per|a|mỗi) (?:month|tháng)\b.*\b(?:USD|đ)\b/i.test(W(p, 'vi') + W(p, 'en')) || PAID_PLANS.some((id) => new RegExp(`\\b${cap(id)}\\b`).test(W(p, 'vi') + W(p, 'en'))) || /billing|thanh toán|nạp tiền|top-?up|pay-as-you-go/i.test(W(p, 'vi') + W(p, 'en')));
     check('  and no price, no paid plan, nothing about billing on the plans page or the FAQ, while billing is not on for everyone by default', billingMode({}) === 'preview' && priced.length === 0, priced.join(' '));
-    check('  nor anything about trying Ephapse without an account, which ships later', PAGES.every((p) => !/guest|khách|without an account|không cần tài khoản/i.test(W(p, 'vi') + W(p, 'en'))));
+    // Trying Ephapse without an account (1.36.0, Task 8): one message, never "20 a day", held to the server's limits,
+    // to the tools a guest has, and to the device note that sends a browser that signed in before to sign in.
+    {
+      const { GUEST_LIMITS } = await import('../server/freeTierPeriod.js');
+      const { GUEST_TOOLS } = await import('../server/tools/definitions.js');
+      const tools = new Set(GUEST_TOOLS);
+      const noAccountTools = ['web_search', 'web_fetch', 'read_file', 'create_file', 'sandbox_run', 'cloud_browser'].every((name) => !tools.has(name));
+      says('the quick start: try it first, one message on a free model, then sign up free', 'index', { vi: 'Chưa muốn tạo tài khoản? Khi trang cho phép, bạn có thể dùng thử trước: một lượt nhắn, do một model miễn phí trả lời, rồi đăng ký miễn phí để dùng tiếp. Cuộc trò chuyện sẽ đi cùng tài khoản mới.', en: 'Not ready to make an account? Where the site allows it, you can try Ephapse first: one message, answered by a free model, then sign up free to keep going. The conversation comes with your new account.' }, GUEST_LIMITS.perGuest === 1, JSON.stringify(GUEST_LIMITS));
+      says('  the FAQ: one message, no web search, files or cloud computer, and a browser that signed in before signs in', 'faq', { vi: 'Được, khi trang cho phép: một lượt nhắn, do một model miễn phí trả lời, không có tìm kiếm trên web, tệp hay máy tính đám mây. Sau đó hãy đăng ký miễn phí để dùng tiếp; cuộc trò chuyện sẽ đi cùng tài khoản mới. Trình duyệt đã từng đăng nhập vào Ephapse thì đăng nhập, không dùng thử.', en: 'Yes, where the site allows it: one message, answered by a free model, with no web search, files or cloud computer. Then sign up free to keep going; the conversation comes with your new account. A browser that has signed in to Ephapse before signs in instead.' }, GUEST_LIMITS.perGuest === 1 && noAccountTools && /if \(browserHasSignedIn\(req\)\) return res\.status\(403\)\.json\(GUEST_SAID\.returning\);/.test(read('server/app.js')), [...tools].join());
+      check('  and no page gives a guest more than one message: no "20 a day", no daily guest allowance', PAGES.every((p) => !/(?:guest|khách|without an account|không cần tài khoản)[^.]*\b(?:20|twenty|hai mươi)\b/i.test(W(p, 'vi') + W(p, 'en'))));
+      const talking = PAGES.filter((p) => /guest|khách|without an account|không cần tài khoản|dùng thử|try Ephapse first/i.test(W(p, 'vi') + W(p, 'en')));
+      check('  nor talks of trying it anywhere but those two places', talking.sort().join() === 'faq,index', talking.join());
+    }
   }
 
   // ── privacy, the FAQ and the quick start ──
