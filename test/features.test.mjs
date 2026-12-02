@@ -5157,5 +5157,133 @@ section('the terms terms-2026-12-02: guests, an account\'s own model keys, the n
   );
 }
 
+// The owner's two guides for 1.36.0 (Task 9), in docs/r2.md's shape: a checklist, numbered steps, what is not yet tried
+// live. Each figure is read from the code that makes it true, each line of the switch's panel from the string it is
+// drawn from, and each of Cloudflare's own facts from its docs as read on the day the guide gives.
+section("the owner's guides: guests (docs/guests.md) and the deployment's provider keys (docs/provider-keys.md) (1.36.0)");
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const has = (p) => fs.existsSync(new URL(p, root));
+  const flat = (s) => String(s).replace(/\s+/g, ' ');
+  const headingsOf = (text) => text.split(/\r?\n/).filter((l) => /^## \d+\. /.test(l));
+  const { en } = await import('../public/js/locales/en.js');
+  const fill = (s, vars = {}) => String(s).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
+  const { GUEST_LIMITS } = await import('../server/freeTierPeriod.js');
+
+  // ── guests ──
+  const guide = has('docs/guests.md') ? read('docs/guests.md') : '';
+  const g = flat(guide);
+  const want = [
+    '## 1. Create the Turnstile widget (free)',
+    '## 2. Set the two keys on Vercel, Production only',
+    '## 3. One main host: set `PUBLIC_URL` and redirect the other',
+    '## 4. Try a guest in a private window',
+    '## 5. The switch: Settings → People → Guests',
+    '## 6. What to watch',
+  ];
+  check('docs/guests.md walks the owner through the six steps, in order', JSON.stringify(headingsOf(guide)) === JSON.stringify(want), headingsOf(guide).join(' | '));
+  // A heading's anchor as GitHub makes it: lower case, punctuation dropped, each space a hyphen (docs/r2.md's links too).
+  const anchor = (h) => `#${h.slice(3).trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/ /g, '-')}`;
+  check('  the checklist links each step', want.every((h) => g.includes(`(${anchor(h)})`)), want.map(anchor).join(' '));
+  check(
+    '  step 1: the widget for ephapse.net and www.ephapse.net, Rest of World, Managed, with Cloudflare\'s free plan as read on 2026-12-02',
+    g.includes('add `ephapse.net` and `www.ephapse.net`') && g.includes('*Rest of World*') && g.includes('*Managed*') &&
+      g.includes('up to 20 widgets, unlimited challenges and 10 hostnames per widget (Cloudflare\'s plans page, read 2026-12-02)') && g.includes("Cloudflare's docs say a hostname covers its subdomains"),
+  );
+  check(
+    '  step 2: the two keys on Vercel, Production only, then a redeploy; without both, guests stay off',
+    g.includes('`TURNSTILE_SITE_KEY`') && g.includes('`TURNSTILE_SECRET_KEY`') && g.includes('**Production** only, then redeploy') && g.includes(en['guestAdmin.noCheck']) && /export function turnstileConfigured/.test(read('server/turnstile.js')),
+  );
+  check(
+    '  step 3: PUBLIC_URL decides the one host a token may be solved on, and the visitor on the other is told to reload, which never helps',
+    g.includes("`PUBLIC_URL`'s host when it is set, otherwise the host the request came to") && g.includes('We could not check that you are a person. Reload the page and try again.') && g.includes('reloading never helps') &&
+      read('server/guests.js').includes("turnstile: Object.freeze({ error: 'We could not check that you are a person. Reload the page and try again.', code: 'turnstile_failed' })") && /export function ownHostnames\(req\)/.test(read('server/turnstile.js')),
+  );
+  check(
+    '  step 4: a private window, the bar\'s words, and what to read when the check fails: 110200 by Cloudflare\'s name, the Referrer-Policy question, the server\'s logged reason',
+    g.includes(en['guest.bar.one']) && g.includes('`110200`, "Domain not authorized"') && g.includes('`Referrer-Policy: no-referrer`') && g.includes('Changing the header is the owner\'s decision') &&
+      g.includes('a guest was refused by the check that it is a person') && read('server/app.js').includes("log.info('a guest was refused by the check that it is a person', { reason: checked.reason });") &&
+      read('server/securityHeaders.js').includes("'Referrer-Policy': 'no-referrer',"),
+  );
+  const panel = [
+    en['guestAdmin.onNow'],
+    fill(en['guestAdmin.limits'], { perIp: String(GUEST_LIMITS.perIpDay) }),
+    fill(en['guestAdmin.today'], { messages: '3', limit: '10', share: `${Math.round(GUEST_LIMITS.allGuestsShare * 100)}%`, capacity: '50' }),
+    fill(en['guestAdmin.refused'], { check: '2', cap: '1' }),
+    fill(en['guestAdmin.kept'], { n: '4' }),
+  ];
+  check(
+    '  step 5: Settings → People → Guests, for users or free_tier, three choices, at once on every instance',
+    g.includes('**Settings → People → Guests**') && g.includes('`users` or `free_tier`') && g.includes(fill(en['guestAdmin.settings'], { state: en['guestAdmin.stateOn'] })) &&
+      /<div data-needs="users free_tier">\r?\n\s*<h3 class="settings__title" data-i18n="guestAdmin.title">Guests<\/h3>/.test(read('public/index.html')) && en['settings.tab.people'] === 'People',
+  );
+  check('  step 6: the panel\'s lines, as the panel draws them', panel.every((line) => g.includes(line)), panel.filter((line) => !g.includes(line)).join(' | '));
+  check(
+    '  and the all-guests limit is 10 a day before the shared OpenRouter key buys credit and 200 after, read once a day; FREE_MODEL_DAILY is optional',
+    GUEST_LIMITS.allGuestsShare * 50 === 10 && GUEST_LIMITS.allGuestsShare * 1000 === 200 && read('server/freeTier.js').includes('return (await sharedOpenRouterPaid(env)) === true ? 1_000 : 50;') &&
+      g.includes('10 a day while the shared `OPENROUTER_API_KEY` has never bought credit') && g.includes('200 once it has') && g.includes('`FREE_MODEL_DAILY` is optional'),
+  );
+  check(
+    '  what a guest gets, each held to the code: one message, 40 a day from one address, never CoArena, no Gemini Pro, 7 days, only what fits',
+    GUEST_LIMITS.perGuest === 1 && GUEST_LIMITS.perIpDay === 40 && g.includes('One message, answered by a free model') && g.includes('At most 40 guest messages a day from one address') &&
+      g.includes('never CoArena') && g.includes('no Gemini Pro') && g.includes('Kept 7 days from the last message') && g.includes("only what fits under that account's limits"),
+  );
+  const UNTRIED_GUESTS = [
+    /The real widget/,
+    /The page policy with the widget's real sub-resources/,
+    /`hostname` and `action` against real tokens/,
+    /`Referrer-Policy: no-referrer`/,
+    /The redirect between `ephapse\.net` and `www\.ephapse\.net`/,
+    /The carry-over in a real browser/,
+    /The sweep on the deployment's heartbeat/,
+    /The shared OpenRouter key's status read by the daily cron/,
+  ];
+  const untriedGuests = guide.slice(guide.indexOf('## Not yet tried live'));
+  const bullets = (text) => text.split(/\r?\n/).filter((l) => /^- \*\*/.test(l));
+  check('  and it lists what is not yet tried live, exactly these eight', guide.includes('## Not yet tried live') && bullets(untriedGuests).length === UNTRIED_GUESTS.length && UNTRIED_GUESTS.every((re) => re.test(flat(untriedGuests))), bullets(untriedGuests).map((l) => l.slice(0, 50)).join(' | '));
+
+  // ── the deployment's provider keys ──
+  const keys = has('docs/provider-keys.md') ? read('docs/provider-keys.md') : '';
+  const k = flat(keys);
+  const { providerEntry } = await import('../server/providers/registry.js');
+  const runcrate = providerEntry('runcrate');
+  const coarena = providerEntry('coarena');
+  check(
+    'docs/provider-keys.md: its steps, in order',
+    JSON.stringify(headingsOf(keys)) === JSON.stringify(['## 1. Runcrate: `RUNCRATE_API_KEY`', '## 2. CoArena: `COARENA_API_KEY`', '## 3. Where they go', '## 4. Run the live check', '## 5. Kilo is gone']),
+    headingsOf(keys).join(' | '),
+  );
+  check('  the variables are the registry\'s', runcrate?.envKey === 'RUNCRATE_API_KEY' && coarena?.envKey === 'COARENA_API_KEY');
+  check(
+    "  Runcrate's account holds no credit and no card, as the code assumes, signed up with GitHub; weekly, from Monday; asked to log nothing",
+    k.includes('**The account must hold no credit and no card.**') && runcrate?.billsPastFree === true && runcrate?.limits?.kind === 'weekly' && runcrate?.limits?.resetsAt === 'monday' &&
+      k.includes('**Sign up with GitHub.**') && k.includes('`free_tier_card_required`') && k.includes('`X-Runcrate-Log: off`') && runcrate?.headers()['X-Runcrate-Log'] === 'off',
+  );
+  check(
+    "  CoArena's three free models, its limits as the registry holds them, and what setting the key means",
+    ['gpt-6-luna', 'gemini-3-8-flash', 'deepseek-v4-1-flash-1017'].every((id) => coarena?.isFree({ id }) && k.includes(`\`${id}\``)) && !coarena?.isFree({ id: 'something-else' }) &&
+      coarena?.limits?.perMinute === 10 && coarena?.limits?.concurrent === 2 && coarena?.limits?.usdPerDay === 1 && coarena?.limits?.resetsAt === '00:00Z' &&
+      k.includes('10 requests a minute, 2 at once, and $1 of use a day at list prices, reset at 00:00 UTC') && k.includes('**What setting it means.**') && coarena?.onlyWhenPicked === true,
+  );
+  check(
+    '  who spends a deployment key, held to the one rule',
+    k.includes('serve guests, administrators and accounts on a paid plan only') && /if \(user\.role === 'guest' \|\| user\.role === 'admin'\) return true;/.test(read('server/sharedModelKeys.js')),
+  );
+  check(
+    '  the live check, as the script takes it, and Kilo gone: nothing reads KILO_API_KEY',
+    k.includes('node --env-file="<path to .env>" scripts/providers-check.mjs') && /const PROVIDERS = \['runcrate', 'coarena'\];/.test(read('scripts/providers-check.mjs')) && k.includes('`KILO_API_KEY`') &&
+      !['server', 'worker', 'scripts', 'public/js'].some((dir) => {
+        const walk = (d) => fs.readdirSync(new URL(`${d}/`, root), { withFileTypes: true }).some((e) => (e.isDirectory() ? !['node_modules', 'vendor'].includes(e.name) && walk(`${d}/${e.name}`) : /\.m?js$/.test(e.name) && read(`${d}/${e.name}`).includes('KILO_API_KEY')));
+        return walk(dir);
+      }),
+  );
+  check(
+    '  and says what was seen live and what was not, with Runcrate\'s refusals from its docs named',
+    keys.includes('## What has been seen live, and what has not') && ['`free_allowance_used`', '`free_tier_paused`', '`free_prompt_too_large`', '`github_link_required`'].every((code) => k.includes(code)) &&
+      ['free_allowance_used', 'free_tier_paused', 'free_prompt_too_large', 'github_link_required'].every((code) => read('server/providers/registry.js').includes(`case '${code}':`)),
+  );
+}
+
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);
 process.exit(failures === 0 ? 0 : 1);
