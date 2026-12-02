@@ -167,6 +167,8 @@ await store.upsertModels([
   { id: 'coarena/arena-free', provider: 'coarena', model: 'arena-free', family: 'other', label: 'Arena Free', context: 100_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: now },
   { id: 'google/gemini-9-flash', provider: 'google', model: 'gemini-9-flash', family: 'google', label: 'Gemini 9 Flash', context: 1_000_000, priceIn: 0.1, priceOut: 0.4, isFree: false, vision: true, releasedAt: now },
   { id: 'google/gemini-9-pro', provider: 'google', model: 'gemini-9-pro', family: 'google', label: 'Gemini 9 Pro', context: 1_000_000, priceIn: 2, priceOut: 8, isFree: false, vision: true, releasedAt: now },
+  // A provider with models, none of them free: its tab has nothing a guest may pick (fix round 1, minor 3).
+  { id: 'runcrate/vendor/paid-only', provider: 'runcrate', model: 'vendor/paid-only', family: 'other', label: 'Paid Only', context: 100_000, priceIn: 1, priceOut: 2, isFree: false, vision: false, releasedAt: now },
 ]);
 
 // ── the browser side ────────────────────────────────────────────────
@@ -388,6 +390,8 @@ await part('the first send: the check that it is a person, then the guest, then 
     const after = await wall();
     const cont = vi ? 'Đăng ký miễn phí để tiếp tục' : 'Sign up free to continue';
     check('  then the box becomes "Sign up free to continue"', !after.composer && after.wall && after.button === cont, JSON.stringify(after));
+    // Its own message had: the bar says so (fix round 1, minor 1).
+    check('  and the bar says the free message was had', after.bar === (vi ? 'Bạn đã dùng lượt nhắn miễn phí. Hãy đăng ký miễn phí để dùng tiếp: cuộc trò chuyện sẽ đi cùng bạn.' : "You've had your free message. Sign up free to keep going: your conversation comes with you."), after.bar);
     await v.page.reload({ waitUntil: 'domcontentloaded' });
     await v.page.waitForSelector('#app:not([hidden])', { timeout: 15_000 }).catch(() => null);
     await v.page.waitForTimeout(900);
@@ -429,14 +433,21 @@ await part('a blocked feature says "Sign up free"; the picker lists free models 
     await page.keyboard.press('Escape');
   }
 
-  // The picker: free models only, never CoArena, and for Google never Pro.
+  // The picker: free models only, never CoArena, and for Google never Pro. The administrators' suggestions as a guest
+  // meets them: a paid one, and a "free" one that is Gemini Pro, are not offered (fix round 1, minor 3).
+  await store.setSetting('recommended_models', { free: 'google/gemini-9-pro', freeSecond: 'openrouter/vendor/free-one:free', paid: 'openrouter/vendor/paid-one', version: new Date().toISOString() });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#model-chip:visible', { timeout: 15_000 }).catch(() => null);
+  await page.waitForTimeout(600);
   await page.evaluate(() => document.getElementById('model-chip')?.click());
   await page.waitForSelector('#models[open] .model-card', { timeout: 8000 }).catch(() => null);
   await page.waitForTimeout(500);
   const listed = await page.evaluate(() => [...document.querySelectorAll('#model-results .model-card')].map((b) => b.dataset.model));
   check('the picker lists the free model and Google\'s free tier', listed.includes('openrouter/vendor/free-one:free') && listed.some((id) => /gemini-9-flash/.test(id)), listed.join(' '));
-  check('  and no paid model, no CoArena, no Gemini Pro', !listed.some((id) => /paid-one|coarena|gemini-9-pro/.test(id)), listed.join(' '));
+  check('  and no paid model, no CoArena, no Gemini Pro, suggested or not', !listed.some((id) => /paid-one|paid-only|coarena|gemini-9-pro/.test(id)), listed.join(' '));
   check('  and no CoArena tab', !(await shown(page, '#provider-filter [data-provider="coarena"]')));
+  check('  nor a tab for a provider none of whose models it may pick: Runcrate, whose one model is paid', !(await shown(page, '#provider-filter [data-provider="runcrate"]')));
+  await store.setSetting('recommended_models', null);
   await closeDialogs(page);
 
   // The account menu: a guest's, with no Settings.
@@ -644,6 +655,23 @@ await part('remember me: ticked, unticked, a wrong password, and a sign-up confi
     check('  after signing out: prefilled, ticked, no guest door', out.email === 'phone.signup@guest.test' && out.ticked && !out.door, JSON.stringify(out));
     await v.context.close();
   }
+  // A confirming link whose answer names no address leaves the one this browser remembered (fix round 1, minor 2).
+  {
+    const v = await visit();
+    await v.context.addInitScript(() => {
+      if (!sessionStorage.getItem('seeded')) {
+        localStorage.setItem('ai-remote:remembered-email', 'kept@guest.test');
+        sessionStorage.setItem('seeded', '1');
+      }
+    });
+    await v.page.route('**/api/register/confirm', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ user: { id: 'u-no-address', role: 'user' } }) }));
+    await v.page.goto(`${ORIGIN}/?confirm=a-link-token`, { waitUntil: 'domcontentloaded' });
+    await v.page.waitForSelector('#app:not([hidden]), #gate:not([hidden])', { timeout: 15_000 }).catch(() => null);
+    await v.page.waitForTimeout(500);
+    const kept = await remembered(v.page);
+    check('a confirming link whose answer names no address leaves the remembered one as it was', kept === 'kept@guest.test', String(kept));
+    await v.context.close();
+  }
 });
 
 // ── 6. the guest's own question card, the key card, the quiet carry-on ─────────
@@ -733,8 +761,10 @@ await part('at the limits: the sentence, with Sign up free; a refused check keep
     await v.page.waitForSelector('#app:not([hidden])', { timeout: 15_000 }).catch(() => null);
     await typeAndSend(v.page, 'Một câu hỏi.');
     await v.page.waitForFunction(() => !!document.getElementById('guest-wall') && !document.getElementById('guest-wall').closest('[hidden]'), null, { timeout: 15_000 }).catch(() => null);
-    const capped = await v.page.evaluate(() => ({ text: document.getElementById('guest-wall-text')?.textContent.trim() || '', button: document.getElementById('guest-wall-signup')?.textContent.trim() || '', errors: [...document.querySelectorAll('.toast--error')].length }));
+    const capped = await v.page.evaluate(() => ({ text: document.getElementById('guest-wall-text')?.textContent.trim() || '', button: document.getElementById('guest-wall-signup')?.textContent.trim() || '', errors: [...document.querySelectorAll('.toast--error')].length, bar: document.getElementById('guest-bar-text')?.textContent.trim() || '' }));
     check('every guest\'s share used: the cap sentence in the page\'s language, with Sign up free to continue', capped.text === 'Lượt nhắn của khách hôm nay đã hết. Hãy đăng ký miễn phí để dùng tiếp, hoặc quay lại vào ngày mai.' && capped.button === 'Đăng ký miễn phí để tiếp tục' && capped.errors === 0, JSON.stringify(capped));
+    // Held back by a limit, its message not had: the bar does not say it was (fix round 1, minor 1).
+    check('  and the bar still says one free message, not that it was had', capped.bar === 'Bạn đang dùng thử Ephapse không cần tài khoản: một lượt nhắn miễn phí.', capped.bar);
     await v.context.close();
   } finally {
     process.env.FREE_MODEL_DAILY = '100000';
@@ -757,9 +787,10 @@ await part('at the limits: the sentence, with Sign up free; a refused check keep
       said: document.getElementById('guest-check-say')?.textContent.trim() || '',
       wall: !!document.getElementById('guest-wall') && !document.getElementById('guest-wall').closest('[hidden]') ? document.getElementById('guest-wall-text')?.textContent.trim() : '',
       chats: document.querySelectorAll('#messages .msg').length,
+      bar: document.getElementById('guest-bar-text')?.textContent.trim() || '',
     }));
     if (code === 'turnstile_failed') check('a check the server refuses: said under the box, what was typed kept, no message drawn', seen.said === error && seen.typed === 'Kept if refused.' && !seen.wall && seen.chats === 0, JSON.stringify(seen));
-    else check('an address that has used its day: the cap sentence, with Sign up free to continue', seen.wall === error, JSON.stringify(seen));
+    else check('an address that has used its day: the cap sentence, with Sign up free to continue, and the bar not saying a message was had', seen.wall === error && seen.bar === "You're trying Ephapse without an account: one free message.", JSON.stringify(seen));
     await v.context.close();
   }
 

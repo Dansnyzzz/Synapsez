@@ -130,8 +130,10 @@ export function modelCard(model, { current = '', mark = '', builtin = false } = 
 /**
  * @param {{ onPick: (id: string) => void, recommended?: () => ({ free?: { id: string, label: string } | null, freeSecond?: { id: string, label: string } | null, paid?: { id: string, label: string } | null } | null), mayPick?: () => (((model: any) => boolean) | null) }} options
  *   `recommended`: the administrators' suggestions (server recommend.js), marked where they appear and shown first.
- *   `mayPick`: when it returns a function, only the models it passes are listed, suggested or not, and no provider tab
- *   is drawn that would list none (a guest: free models only, never CoArena, Google's free tier; guest.js guestMayPick).
+ *   `mayPick`: when it returns a function (a guest's page: free models only, never CoArena, Google's free tier; guest.js
+ *   guestMayPick), the library's models, the built-in ones and the administrators' suggestions are each listed only if
+ *   it passes them, and a provider's tab is hidden when it passes none of that provider's models: a provider it refuses
+ *   outright (CoArena), or a library provider with no free model (the library's `freeByProvider` count).
  */
 export function createModelBrowser({ onPick, recommended = () => null, mayPick = () => null }) {
   const dialog = document.getElementById('models');
@@ -184,7 +186,7 @@ export function createModelBrowser({ onPick, recommended = () => null, mayPick =
     renderFamilies(data.families, family);
     renderStatus(data.status, provider);
     showTabs(data.status);
-    hideUnpickable();
+    hideUnpickable(data.status);
 
     // Vendor chips describe families inside the OpenRouter catalogue, so they
     // mean nothing while a first-party provider is selected.
@@ -280,13 +282,18 @@ export function createModelBrowser({ onPick, recommended = () => null, mayPick =
     }
   }
 
-  // No tab for a provider none of whose models this account may pick (a guest: CoArena), whatever its count.
-  function hideUnpickable() {
+  // No tab for a provider none of whose models this account may pick, whatever its count: one it refuses outright (a
+  // guest: CoArena), or a library provider with no free model, which for a guest is one with nothing in it.
+  function hideUnpickable(status) {
     const allowed = mayPick();
     if (!allowed) return;
+    const free = status?.freeByProvider;
     for (const btn of /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('#provider-filter [data-provider]'))) {
       const id = String(btn.dataset.provider || '');
-      if (id !== 'all' && !allowed({ id: `${id}/`, provider: id, isFree: true, model: 'free' })) btn.hidden = true;
+      if (id === 'all') continue;
+      const refused = !allowed({ id: `${id}/`, provider: id, isFree: true, model: 'free' });
+      const noneFree = LIBRARY.has(id) && !!free && !(Number(free[id]) > 0);
+      if (refused || noneFree) btn.hidden = true;
     }
   }
 
@@ -322,9 +329,14 @@ export function createModelBrowser({ onPick, recommended = () => null, mayPick =
   function suggestedHtml(tier) {
     const rec = recommended() || {};
     // Auto has its own card just below, marked there.
-    // A paid suggestion is not one a guest may pick (`mayPick`); the free ones are the administrators' free picks.
-    const guestList = !!mayPick();
-    const picks = [tier !== 'paid' && rec.free?.id !== 'auto' ? rec.free : null, tier !== 'paid' && rec.freeSecond?.id !== 'auto' ? rec.freeSecond : null, tier !== 'free' && !guestList ? rec.paid : null].filter(Boolean);
+    // Held to `mayPick` like every other row: a free pick counts as free, a paid one as paid, each by its provider.
+    const allowed = mayPick();
+    const pickable = (m, isFree) => !allowed || allowed({ ...m, provider: m.provider || String(m.id).split('/')[0], isFree });
+    const picks = [
+      tier !== 'paid' && rec.free?.id !== 'auto' && rec.free && pickable(rec.free, true) ? rec.free : null,
+      tier !== 'paid' && rec.freeSecond?.id !== 'auto' && rec.freeSecond && pickable(rec.freeSecond, true) ? rec.freeSecond : null,
+      tier !== 'free' && rec.paid && pickable(rec.paid, false) ? rec.paid : null,
+    ].filter(Boolean);
     if (!picks.length || state.query) return '';
     return (
       `<div class="model-group__label">${escapeHtml(t('models.suggested'))}</div>` +

@@ -1253,6 +1253,8 @@ check('library is shared, not per account', (await store.listSharedModels()).len
 
 const libStatus = await store.modelLibraryStatus();
 check('status counts free models', libStatus.total === 2 && libStatus.free === 1);
+// By provider too: a guest's model browser draws no tab for a provider with none it may pick (1.36.0, models.js).
+check('  and the free ones by provider', JSON.stringify(libStatus.freeByProvider) === '{"openrouter":1}' && JSON.stringify(libStatus.byProvider) === '{"openrouter":2}', JSON.stringify(libStatus));
 
 // ── search parsing ──────────────────────────────────────────────────
 section('smart search parsing');

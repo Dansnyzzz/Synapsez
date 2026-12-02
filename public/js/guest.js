@@ -51,7 +51,9 @@ export function guestMayPick(model) {
   const provider = String(model.provider || id.split('/')[0]);
   if (provider === 'coarena') return false;
   if (id === 'auto') return true;
-  return model.isFree === true || googleFreeTier(model);
+  // Google's free is its free tier and nothing else: never a Pro model, however a row or a suggestion is priced.
+  if (provider === 'google') return googleFreeTier(model);
+  return model.isFree === true;
 }
 
 /**
@@ -209,6 +211,8 @@ export function createGuestView({ api, language, signUp, signIn }) {
   let walled = /** @type {string | null} */ (null);
   /** The string it was read from, when it was this page's own: said again in a language chosen since. */
   let walledKey = /** @type {string | null} */ (null);
+  /** Whether it was the guest's own message that was had (not a limit that held it back): only then does the bar say so. */
+  let walledUsed = false;
 
   for (const id of ['guest-signup', 'guest-wall-signup', 'guest-nudge-signup']) {
     $(id).addEventListener('click', () => {
@@ -224,7 +228,7 @@ export function createGuestView({ api, language, signUp, signIn }) {
     app.classList.toggle('is-visitor', mode === 'visitor');
     app.classList.toggle('is-guest', mode === 'guest');
     bar.hidden = !mode;
-    barText.textContent = walled ? t('guest.bar.used') : t('guest.bar.one');
+    barText.textContent = walled && walledUsed ? t('guest.bar.used') : t('guest.bar.one');
     // Agreed by sending: said until the guest is made, when what was agreed is kept with it.
     consent.hidden = mode !== 'visitor';
     wall.hidden = !mode || !walled;
@@ -248,10 +252,16 @@ export function createGuestView({ api, language, signUp, signIn }) {
       if (walled && walledKey) walled = t(walledKey);
       paint();
     },
-    /** The box becomes the way to sign up, with this sentence; null gives the box back. @param {string | null} sentence */
-    wall(sentence) {
+    /**
+     * The box becomes the way to sign up, with this sentence; null gives the box back. `used`: it was the guest's own
+     * message that was had (403 guest_signup, or its allowance spent), so the bar says so; a limit says nothing of it.
+     *
+     * @param {string | null} sentence @param {{ used?: boolean }} [how]
+     */
+    wall(sentence, { used = false } = {}) {
       walled = sentence || null;
       walledKey = null;
+      walledUsed = !!walled && used;
       paint();
     },
     walled: () => walled,
@@ -265,7 +275,7 @@ export function createGuestView({ api, language, signUp, signIn }) {
       if (!allowance) return;
       if (Number(allowance.left) > 0 && !allowance.cap) return this.wall(null);
       const cap = allowance.cap === 'ip' || allowance.cap === 'all' ? allowance.cap : 'guest';
-      this.wall(t(`guest.wall.${cap}`));
+      this.wall(t(`guest.wall.${cap}`), { used: cap === 'guest' });
       walledKey = `guest.wall.${cap}`;
     },
     /** A line under the box: why the check or the door said no. Empty hides it. @param {string} sentence */

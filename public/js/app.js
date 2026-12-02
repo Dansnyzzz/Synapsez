@@ -467,7 +467,8 @@ async function boot() {
       const confirmed = await api.confirmEmail({ token: confirmToken });
       // Remembered as a ticked sign-in is: a confirmed sign-up always is (owner, 2026-12-01), so the next visit after
       // signing out finds the address in the box. And a guest's conversations that came with it are said once in.
-      rememberEmail(confirmed?.user?.email || '');
+      // Only with an address: an answer without one must not forget the one this browser remembered.
+      if (confirmed?.user?.email) rememberEmail(confirmed.user.email);
       keepCarried(confirmed?.carriedOver);
       session = await api.session();
     } catch (err) {
@@ -629,7 +630,8 @@ function afterRefusal(refusal) {
     note(refusal.message);
     return;
   }
-  if (refusal.to === 'wall') guestView.wall(refusal.message);
+  // "You've had your free message" only when it is the guest's own that was had, never at a limit (fix round 1).
+  if (refusal.to === 'wall') guestView.wall(refusal.message, { used: refusal.code === 'guest_signup' });
 }
 
 // The answers a guest's page can meet that belong to being a guest (server/guests.js GUEST_SAID; turnstile.js): every one

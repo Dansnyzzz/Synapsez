@@ -7475,8 +7475,9 @@ export function createPgStore(connectionString) {
            FROM shared_models`,
       );
       const r = rows[0] || {};
-      // How many each provider has: the model browser draws no tab for one with none.
-      const counts = await q(`SELECT provider, COUNT(*)::int AS n FROM shared_models WHERE expires_at IS NULL OR expires_at > NOW() GROUP BY provider`);
+      // How many each provider has: the model browser draws no tab for one with none. And how many of them are free:
+      // a guest's browser draws no tab for a provider with none it may pick (1.36.0, public/js/models.js).
+      const counts = await q(`SELECT provider, COUNT(*)::int AS n, COUNT(*) FILTER (WHERE is_free)::int AS free FROM shared_models WHERE expires_at IS NULL OR expires_at > NOW() GROUP BY provider`);
       return {
         total: Number(r.total || 0),
         free: Number(r.free || 0),
@@ -7484,6 +7485,7 @@ export function createPgStore(connectionString) {
         sparse: Number(r.sparse || 0),
         refreshedAt: r.refreshed_at ?? null,
         byProvider: Object.fromEntries(counts.map((row) => [String(row.provider), Number(row.n || 0)])),
+        freeByProvider: Object.fromEntries(counts.map((row) => [String(row.provider), Number(row.free || 0)])),
       };
     },
 
