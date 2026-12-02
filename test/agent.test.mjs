@@ -3614,7 +3614,8 @@ section('Auto-run is the default and keeps the three holds (1.36.0, Task 7b)');
   check('  the interactive Auto-run chat still asks for the Google write', (await loopGmail('c-skip-chat', { policy: 'auto' })) === true);
   // Which entry point is which: the scheduler and workflows pass the automation's own policy (null when it set none); a group round and Telegram pass none.
   const seen = (file) => fs.readFileSync(new URL(`../server/${file}`, import.meta.url), 'utf8');
-  check('  the entry points: scheduled tasks and workflows pass their own policy, bot rounds and Telegram pass none', /policy: task.policy || null,/.test(seen('scheduler.js')) && /const policy = workflow.policy || null;/.test(seen('workflows.js')) && !/policy/.test(seen('bots/rounds.js').slice(seen('bots/rounds.js').indexOf('await runAgent({'), seen('bots/rounds.js').indexOf('await runAgent({') + 900)) && !/policy:/.test(seen('telegramInbound.js')));
+  const roundCall = seen('bots/rounds.js').slice(seen('bots/rounds.js').indexOf('await runAgent({'), seen('bots/rounds.js').indexOf('await runAgent({') + 900);
+  check('  the entry points: scheduled tasks and workflows pass their own policy, bot rounds and Telegram pass none', seen('scheduler.js').includes('policy: task.policy || null,') && seen('workflows.js').includes('const policy = workflow.policy || null;') && !roundCall.includes('policy') && !seen('telegramInbound.js').includes('policy:'));
 
   // The bots' Needs you list reads a transcript only for a call a context could hold, and survives a chat that is gone.
   const { needsTranscript, approvalContext: contextOf } = await import('../server/agent.js');
