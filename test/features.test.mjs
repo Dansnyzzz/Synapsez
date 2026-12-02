@@ -3732,8 +3732,9 @@ section('the product is Ephapse: the old name is nowhere but where it must stay 
   check('  every exception is still used (a stale one would hide a new miss)', ALLOWED.every((a) => files.some((f) => a.file.test(f) && !BINARY.test(f) && read(f).split(/\r?\n/).some((l) => a.line.test(l)))));
 
   const { LEGAL } = await import('../server/legal.js');
-  // The rename moved no id. The notice has moved on since, for its own reasons (pinned in the 1.33.1 section below).
-  check('the legal version ids the rename left alone are unchanged: nobody was asked to agree again for it', LEGAL.terms === 'terms-2026-11-03' && LEGAL.usage === 'usage-2026-10-26', JSON.stringify(LEGAL));
+  // The rename moved no id. The notice and the terms have moved on since, for their own reasons (the notice in the 1.33.1
+  // section below; both in 1.36.0's).
+  check('the legal version ids the rename left alone were not moved for it: nobody was asked to agree again for it', LEGAL.terms >= 'terms-2026-11-03' && LEGAL.usage === 'usage-2026-10-26', JSON.stringify(LEGAL));
   for (const page of ['privacy', 'terms', 'usage-policy']) {
     const html = read(`public/${page}.html`);
     check(`  ${page}.html says the name changed, in both languages, with the date`, html.includes(`${OLD[0].toUpperCase()}${OLD.slice(1)} nay đổi tên thành Ephapse (www.ephapse.net)`) && html.includes(`${OLD[0].toUpperCase()}${OLD.slice(1)} is now Ephapse (www.ephapse.net)`) && html.includes('Đổi tên: 17/11/2026') && html.includes('Renamed: 17 November 2026'));
@@ -3785,7 +3786,7 @@ section('Google on free review and the public contact address (1.33.1)');
   }
   for (const page of ['terms', 'usage-policy']) {
     const html = read(`public/${page}.html`);
-    check(`  ${page}.html keeps its version and says the address changed, with the date`, html.includes('Địa chỉ liên hệ mới: 18/11/2026') && html.includes('New contact address: 18 November 2026'));
+    check(`  ${page}.html says the address changed, with the date, in a dated line kept through later versions`, html.includes('Địa chỉ liên hệ mới: 18/11/2026') && html.includes('New contact address: 18 November 2026'));
   }
   const notice = read('public/privacy.html');
   const { LEGAL } = await import('../server/legal.js');
@@ -5100,6 +5101,60 @@ section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both lan
     },
   );
   check('  and section 7 no longer says the signed-in browser cookie simply expires after a year', !HALF.en.includes('The signed-in browser cookie expires after a year,') && !HALF.vi.includes('Cookie trình duyệt đã đăng nhập hết hạn sau một năm,'));
+}
+
+// The terms 1.36.0 asks everyone to agree to once (Task 9): they cover guests, say whose keys a model runs on, and name
+// the new providers. The default mode (Task 7b, "Tự chạy" / "Auto-run") rides on the same bump.
+section('the terms terms-2026-12-02: guests, an account\'s own model keys, the new providers, in both languages (1.36.0)');
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const flat = (s) => String(s).replace(/\s+/g, ' ').trim();
+  const words = (html) => flat(html.replace(/<[^>]+>/g, ''));
+  const { LEGAL } = await import('../server/legal.js');
+  const terms = read('public/terms.html');
+  const split = terms.indexOf('<h1 id="en"');
+  const HALF = { vi: words(terms.slice(0, split)), en: words(terms.slice(split)) };
+  const says = (label, phrases, codeHolds = true, codeDetail = '') => {
+    const gone = ['vi', 'en'].filter((lang) => !HALF[lang].includes(flat(phrases[lang]))).map((lang) => `${lang}: "${flat(phrases[lang]).slice(0, 90)}"`);
+    check(label, codeHolds && gone.length === 0, gone.join(' | ') || codeDetail);
+  };
+  const { GUEST_LIMITS } = await import('../server/freeTierPeriod.js');
+  const { googleFreeTier } = await import('../public/js/key-guides.js');
+  const { DEFAULT_PREFS } = await import('../server/settings.js');
+
+  check('the terms are terms-2026-12-02, newer than terms-2026-11-03, so everyone is asked once; the usage policy is unchanged', LEGAL.terms === 'terms-2026-12-02' && LEGAL.terms > 'terms-2026-11-03' && LEGAL.usage === 'usage-2026-10-26', JSON.stringify(LEGAL));
+  says('  and the page shows that version and date in both languages, keeping its dated rename and address lines', { vi: 'Phiên bản terms-2026-12-02, có hiệu lực từ ngày 02/12/2026. Đổi tên: 17/11/2026. Địa chỉ liên hệ mới: 18/11/2026.', en: 'Version terms-2026-12-02, effective 2 December 2026. Renamed: 17 November 2026. New contact address: 18 November 2026.' });
+  says('using Ephapse without an account is agreeing too', { vi: 'Khi tạo tài khoản hoặc dùng Ephapse, kể cả khi dùng thử không cần tài khoản, bạn đồng ý với', en: 'By creating an account or using Ephapse, including trying it without an account, you agree to' });
+  says(
+    'a guest: a browser that never signed in, one message on a free model and no Gemini Pro, agreeing by sending, 7 days, and guests may be turned off',
+    {
+      vi: 'Bạn có thể dùng thử Ephapse không cần tài khoản, với tư cách khách, khi trang cho phép và chỉ từ một trình duyệt chưa từng đăng nhập ở đây: một lượt nhắn với một mô hình miễn phí (không gồm các mô hình Gemini Pro), rồi bạn được mời đăng ký. Gửi lượt nhắn đó là đồng ý với các điều khoản này, Chính sách sử dụng và Chính sách quyền riêng tư, áp dụng cho khách như cho tài khoản. Cuộc trò chuyện của khách bị xoá 7 ngày sau tin nhắn cuối, trừ khi được chuyển vào một tài khoản. Ephapse có thể tắt việc dùng thử bất cứ lúc nào.',
+      en: "You may try Ephapse without an account, as a guest, where the site allows it and only from a browser that has never signed in here: one message on a free model (Gemini Pro models are not among them), then you are asked to sign up. Sending that message is agreeing to these terms, the Usage Policy and the Privacy Policy, which apply to a guest as to an account. A guest's conversation is deleted 7 days after its last message unless it moves into an account. Ephapse may turn guests off at any time.",
+    },
+    GUEST_LIMITS.perGuest === 1 && /export const GUEST_KEEP_MS = 7 \* 24 \* 3600_000;/.test(read('server/guests.js')) && !googleFreeTier('google/gemini-9-pro') && googleFreeTier('google/gemini-9-flash') && /googleFreeTier\(entry\)/.test(read('server/guests.js')),
+  );
+  says(
+    "an account runs models on its own keys; Ephapse's shared ones are for guests, administrators and, once offered, paid plans",
+    {
+      vi: 'Tài khoản chạy mô hình AI bằng khoá mô hình của riêng mình; khoá mô hình dùng chung của Ephapse chỉ dành cho khách dùng thử, quản trị viên và, khi Ephapse có gói trả phí, tài khoản dùng gói đó, và có thể bị giới hạn hoặc ngừng bất cứ lúc nào. Chi phí của các lệnh gọi qua khoá của bạn do nhà cung cấp tính trực tiếp với bạn, theo bảng giá và điều khoản của họ.',
+      en: "An account runs models on model keys of its own; Ephapse's shared model keys are only for guests trying Ephapse, administrators and, once Ephapse offers paid plans, accounts on one, and may be limited or withdrawn at any time. What calls on your keys cost is billed to you directly by the provider, at its prices and under its terms.",
+    },
+    /if \(user\.role === 'guest' \|\| user\.role === 'admin'\) return true;/.test(read('server/sharedModelKeys.js')),
+  );
+  check(
+    '  and the sentence that offered the shared key to anybody whose own was missing is gone, in both languages',
+    !HALF.en.includes("on a shared key of Ephapse's when yours is missing or not working") && !HALF.vi.includes('khi khoá của bạn chưa có hoặc không dùng được'),
+  );
+  says('the providers whose terms apply include Runcrate and CoArena', { vi: '(OpenRouter, Google, Anthropic, OpenAI, OrcaRouter, Runcrate, CoArena…)', en: '(OpenRouter, Google, Anthropic, OpenAI, OrcaRouter, Runcrate, CoArena…)' }, ['runcrate', 'coarena'].every((id) => read('server/providers/registry.js').includes(`id: '${id}',`)));
+  says('Auto-run is the default level, as Task 7b wrote it', { vi: 'mặc định là "Tự chạy"', en: 'the default is "Auto-run"' }, DEFAULT_PREFS.toolPolicy === 'auto');
+  says(
+    'section 9 says what changed since terms-2026-11-03',
+    {
+      vi: 'So với bản terms-2026-11-03: thêm việc dùng thử Ephapse không cần tài khoản, với tư cách khách; tài khoản chạy mô hình bằng khoá của riêng mình, khoá dùng chung của Ephapse chỉ dành cho khách dùng thử, quản trị viên và gói trả phí; Runcrate và CoArena trong các nhà cung cấp có điều khoản áp dụng cho bạn; mức mặc định cạnh ô gửi tin là "Tự chạy".',
+      en: 'Since terms-2026-11-03: trying Ephapse without an account, as a guest; an account runs models on its own model keys, Ephapse\'s shared keys being only for guests, administrators and paid plans; Runcrate and CoArena among the providers whose terms apply to you; the default level beside the Send button is "Auto-run".',
+    },
+  );
 }
 
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);

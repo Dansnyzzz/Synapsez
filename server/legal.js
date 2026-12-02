@@ -19,7 +19,10 @@ export const LEGAL = Object.freeze({
   // account (Cloudflare Turnstile, the 7-day guest cookie); eph_known and remembered sign-ins; display names on the
   // boards and Discover; the Skip clause in the Google section (Task 7b). Asked once.
   notice: 'privacy-2026-12-02',
-  terms: 'terms-2026-11-03',
+  // 1.36.0, one bump: the terms cover guests (sending the one message is agreeing), an account runs models on its own
+  // keys with Ephapse's shared ones for guests, administrators and paid plans, Runcrate and CoArena are named, and
+  // Auto-run is the default level (Task 7b). Asked once, with the notice.
+  terms: 'terms-2026-12-02',
   usage: 'usage-2026-10-26',
 });
 
