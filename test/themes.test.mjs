@@ -183,16 +183,31 @@ section('this quarter’s boards');
   await setPrefs(bob.id, { rankAnonymous: true });
   const hidden = await ranking(alice);
   check('someone who asked is shown without a name', hidden.tokens[0].name === null && hidden.tokens[0].value === 2000);
-  // What a person signs in with is half of a login.
+  // The display name, in full (owner, 2026-12-02: "tôi muốn mục ranking hiển thị display name chứ kh phải a member
+  // full"), even where it is what a name is by default: the username, or the email's first half (auth.js).
   const aliceFigure = hidden.tokens.find((r) => r.name === 'alice').value;
   await store.updateUser(alice.id, { name: 'Alice-Login' });
-  check('a name that is the username is not shown', (await ranking(bob)).tokens.find((r) => r.value === aliceFigure)?.name === null);
+  check('a name that is the username is shown, in full', (await ranking(bob)).tokens.find((r) => r.value === aliceFigure)?.name === 'Alice-Login');
   await store.updateUser(alice.id, { name: 'alice.mail' });
-  check('nor one that is the first half of the email', (await ranking(bob)).tokens.find((r) => r.value === aliceFigure)?.name === null);
+  check('  and so is one that is the first half of the email', (await ranking(bob)).tokens.find((r) => r.value === aliceFigure)?.name === 'alice.mail');
+  check('  on the year\'s board too, and on the spending board', (await ranking(bob, { scope: 'year' })).tokens.find((r) => r.value === aliceFigure)?.name === 'alice.mail' && (await ranking(bob)).spend.find((r) => r.name === 'alice.mail')?.value === 1);
+  check('  and in the person\'s own row, as they see it', (await ranking(alice)).tokens.find((r) => r.isMe)?.name === 'alice.mail');
+  // A name is typed by a person: the boards hand it over as it is, for the page to set as text (ranking-panel.js).
+  await store.updateUser(alice.id, { name: '<b>Alice</b>' });
+  check('  a name holding markup is handed over as it was typed, never turned into markup here', (await ranking(bob)).tokens.find((r) => r.value === aliceFigure)?.name === '<b>Alice</b>');
+  await store.updateUser(alice.id, { name: '   ' });
+  check('  an empty name is no name: the page says "A member"', (await ranking(bob)).tokens.find((r) => r.value === aliceFigure)?.name === null);
   await store.updateUser(alice.id, { name: 'alice' });
   check('and they can still see it is them', (await ranking(bob)).tokens[0].isMe === true);
   check('their preference is reported back', (await ranking(bob)).me.anonymous === true);
   await setPrefs(bob.id, { rankAnonymous: false });
+  // One rule, the boards' and shared skills' (skills.js `authorNames`; owner, 2026-12-02): the display name in full.
+  check('one rule for the boards and shared skills\' authors: the display name in full, nothing for an empty one, never the email', themes.publicName({ name: 'alice-login', username: 'alice-login', email: 'x@example.com' }) === 'alice-login' && themes.publicName({ name: ' alice.mail ', username: 'a', email: 'alice.mail@example.com' }) === 'alice.mail' && themes.publicName({ name: '', username: 'a', email: 'b@example.com' }) === null && !('boardName' in themes) && /publicName\(p\)/.test(fs.readFileSync('server/skills.js', 'utf8')));
+  // Guests are never on the boards (1.36.0, Task 7), whatever they used.
+  const guest = await store.createGuest({ id: 'u-themes-guest' });
+  await store.recordUsage(guest.id, { id: 'e-guest-1', chatId: null, model: 'm', inputTokens: 99_000_000, outputTokens: 0, costUsd: 50, role: 'turn' });
+  const withGuest = await ranking(alice);
+  check('a guest is on neither board, whatever it used', ![...withGuest.tokens, ...withGuest.spend].some((r) => r.value === 99_000_000 || r.value === 50) && withGuest.tokens[0].name === 'bob', JSON.stringify(withGuest.tokens.slice(0, 2)));
 }
 
 section('holding themes');

@@ -4191,6 +4191,13 @@ section('Skills people share: Discover newest first, Add by reference, edits arr
   const store = getStore();
   const me = await store.getUserByEmail('ui@test.local');
   await store.createUser({ id: 'u-ui-sharer', email: 'sharer@test.local', name: 'Lan Tran', passwordHash: 'x', role: 'user' });
+  // Two authors made before the rest, so the newest-first order below is theirs: one whose name is the username it
+  // signed up with, as a name is by default, and one whose name holds markup (owner, 2026-12-02: shown as the boards show it).
+  await store.createUser({ id: 'u-ui-sharer-plain', email: 'plain.sharer@test.local', name: 'plain.sharer', username: 'plain.sharer', passwordHash: 'x', role: 'user' });
+  await store.createUser({ id: 'u-ui-sharer-marked', email: 'marked@test.local', name: '<b>Mai</b>', username: 'mai', passwordHash: 'x', role: 'user' });
+  await writeSkill('u-ui-sharer-plain', { name: 'ui-shared-plain', description: 'A skill by a default name.', instructions: 'Plain steps.', shared: true });
+  await writeSkill('u-ui-sharer-marked', { name: 'ui-shared-marked', description: 'A skill by a marked-up name.', instructions: 'Marked steps.', shared: true });
+  await page.waitForTimeout(30);
   const older = (await writeSkill('u-ui-sharer', { name: 'ui-shared-older', description: 'An older shared skill.', instructions: 'Older steps.', shared: true })).skill;
   await page.waitForTimeout(30);
   const newer = (await writeSkill('u-ui-sharer', { name: 'ui-shared-newer', description: 'A newer shared skill.', instructions: 'Newer steps.', shared: true })).skill;
@@ -4219,6 +4226,13 @@ section('Skills people share: Discover newest first, Add by reference, edits arr
   check('Discover lists what people here share, newest made first', discover.names.slice(0, 2).join() === 'ui-shared-newer,ui-shared-older', JSON.stringify(discover.names));
   check('  not the built-in ones, nor a skill nobody shared', !/Writing a Word document|ui-private/.test(discover.text), discover.text.slice(0, 160));
   check("  each by its author's public name, never an email", discover.by.some((b) => /Lan Tran/.test(b)) && !/@/.test(discover.text), JSON.stringify(discover.by));
+  check('  a default name, the username, in full, as the boards show it (owner, 2026-12-02)', discover.by.some((b) => /^By plain\.sharer · /.test(b)), JSON.stringify(discover.by));
+  const marked = await page.evaluate(() => {
+    const card = [...document.querySelectorAll('#skill-discover .ccard[data-view]')].find((c) => c.textContent.includes('ui-shared-marked'));
+    const by = card?.querySelector('.ccard__by');
+    return { text: by?.textContent || '', bold: !!by?.querySelector('b') };
+  });
+  check('  a name holding <b> is drawn as text, never as markup', /^By <b>Mai<\/b> · /.test(marked.text) && !marked.bold, JSON.stringify(marked));
 
   await page.click(`#skill-discover [data-add="${older.id}"]`);
   await page.waitForTimeout(900);

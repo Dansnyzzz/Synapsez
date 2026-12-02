@@ -548,6 +548,9 @@ section('the boards');
   await store.recordUsage('u-board-b', { id: 'e2', chatId: null, model: 'm', inputTokens: 9000, outputTokens: 0, costUsd: 0.5, role: 'turn' });
   await store.recordUsage(memberRow.id, { id: 'e3', chatId: null, model: 'm', inputTokens: 100, outputTokens: 0, costUsd: 0, role: 'turn' });
   await store.recordUsage(owner.id, { id: 'e4', chatId: null, model: 'm', inputTokens: 99999, outputTokens: 0, costUsd: 99, role: 'turn' });
+  // A name is typed by a person: one holding markup is drawn as the letters it is (owner, 2026-12-02, the boards).
+  await store.createUser({ id: 'u-board-c', email: 'c@test.local', name: '<b>Cuong</b>', username: 'cuong', passwordHash: 'x', role: 'user' });
+  await store.recordUsage('u-board-c', { id: 'e5', chatId: null, model: 'm', inputTokens: 50, outputTokens: 0, costUsd: 0, role: 'turn' });
   await member.reload({ waitUntil: 'domcontentloaded' });
   await member.waitForSelector('#model-chip');
   await member.waitForTimeout(600);
@@ -565,6 +568,14 @@ section('the boards');
   check('administrators are not on them', !/theme\.owner/.test(seen.text));
   check('no email on the page', !/@test\.local/.test(seen.text));
   check('my own row is marked', seen.me);
+  // The display name in full (owner, 2026-12-02), even the one a sign-up gives by default: the username.
+  const mine = await member.evaluate(() => document.querySelector('.ranking__row.is-me .ranking__name')?.firstChild?.textContent?.trim() || '');
+  check('my own row shows my display name, the username I signed up with, not "A member"', mine === 'theme.member', mine);
+  const marked = await member.evaluate(() => {
+    const row = [...document.querySelectorAll('.ranking__name')].find((n) => n.textContent.includes('Cuong'));
+    return { text: row?.textContent.trim() || '', bold: !!row?.querySelector('b') };
+  });
+  check('a name holding <b> is drawn as text, never as markup', marked.text === '<b>Cuong</b>' && !marked.bold, JSON.stringify(marked));
   const places = await member.evaluate(() => [...document.querySelectorAll('.ranking__board')][0].querySelectorAll('.is-place-1, .is-place-2, .is-place-3').length);
   check('the first three of a board wear their own colours', places === 3, String(places));
   const colours = await member.evaluate(() => [1, 2, 3].map((n) => getComputedStyle(document.querySelector(`.ranking__row.is-place-${n}`)).backgroundColor));

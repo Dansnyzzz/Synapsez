@@ -448,9 +448,10 @@ export async function skillNotes(userId, names) {
 /* ── shared skills, as the Skills pages show them (41) ─────────────── */
 
 /**
- * The name each author goes by in public, by their id: the boards' rule
- * (themes.js `publicName`), and nothing for somebody who asked the boards to
- * call them "A member". Never an email, never a username.
+ * The name each author goes by in public, by their id: the boards' rule (themes.js
+ * `publicName`), the display name in full since 2026-12-02, even where it is the
+ * username or the email's first half; and nothing for somebody who asked the boards
+ * to call them "A member", nor for an empty name. Never the email itself.
  *
  * @param {string[]} ids
  * @returns {Promise<Map<string, string|null>>}

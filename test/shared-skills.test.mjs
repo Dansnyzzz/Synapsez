@@ -80,7 +80,7 @@ const dave = jar();
 await admin.call('POST', '/api/register', { name: 'Admin', email: 'admin@shared.test', password: 'a-long-enough-password' });
 await alice.call('POST', '/api/register', { name: 'Alice Nguyen', email: 'alice@shared.test', password: 'a-long-enough-password' });
 await bob.call('POST', '/api/register', { name: 'Bob', email: 'bob@shared.test', password: 'another-long-password' });
-// Carol's name is her email's first half — which is half of a login, so never shown.
+// Carol's name is her email's first half, as a name is by default: shown in full since 2026-12-02, as the boards show it.
 await carol.call('POST', '/api/register', { name: 'carol', email: 'carol@shared.test', password: 'carol-long-password' });
 await dave.call('POST', '/api/register', { name: 'Dave', email: 'dave@shared.test', password: 'dave-long-password' });
 const idOf = async (who) => (await who.call('GET', '/api/bootstrap')).body.user.id;
@@ -146,7 +146,13 @@ section('Discover: every account\'s shared skills, newest made first, by a publi
   check('newest made first', names.join() === 'Weekly report,Invoice filing,Freight quote', names.join());
   check('  each with a short description and when it was made', list.every((s) => s.description && s.createdAt));
   check("  the author by the name they go by", list.find((s) => s.name === 'Freight quote')?.author === 'Alice Nguyen', JSON.stringify(list[2]));
-  check('  and nobody named by half of their login', list.find((s) => s.name === 'Weekly report')?.author === null);
+  // One rule with the boards (themes.js publicName; owner, 2026-12-02): the display name in full, the default one too.
+  check('  a name that is the email\'s first half, the default, in full, as the boards show it', list.find((s) => s.name === 'Weekly report')?.author === 'carol', JSON.stringify(list.find((s) => s.name === 'Weekly report')));
+  await store.updateUser(carolId, { name: '<b>Carol</b>' });
+  check('  a name holding markup is handed over as typed, for the page to set as text', (await discoverOf(bob)).skills.find((s) => s.name === 'Weekly report')?.author === '<b>Carol</b>');
+  await store.updateUser(carolId, { name: '  ' });
+  check('  and an empty name is no name: the page says "a member"', (await discoverOf(bob)).skills.find((s) => s.name === 'Weekly report')?.author === null);
+  await store.updateUser(carolId, { name: 'carol' });
   const text = JSON.stringify(list);
   check('  never an email, an account id or the instructions', !/@/.test(text) && !text.includes(aliceId) && !/step one/.test(text), text.slice(0, 120));
   check('  nothing hidden shown, and no moderation for an ordinary account', moderator === false && list.every((s) => !('hidden' in s)));
