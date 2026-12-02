@@ -4983,10 +4983,10 @@ section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both lan
   const pg = read('server/store/pg.js');
   const adopt = pg.slice(pg.indexOf('async adoptGuest('), pg.indexOf('async sweepGuests('));
   says(
-    'a browser that never signed in may try it: one message on a free model, agreeing by sending, the versions kept with the guest',
+    'a browser without eph_known (nobody signed up or signed in and was remembered there) may try it: one message on a free model, agreeing by sending, the versions kept with the guest',
     {
-      vi: 'Khi trang cho phép, một trình duyệt chưa từng đăng nhập ở đây có thể dùng thử Ephapse với tư cách khách: một lượt nhắn, do một mô hình miễn phí trả lời, rồi đăng ký miễn phí để dùng tiếp. Gửi lượt nhắn đó là đồng ý với Điều khoản dịch vụ, Chính sách sử dụng và chính sách này, như dòng dưới ô nhập tin nhắn ghi; phiên bản nào đã được đồng ý được lưu cùng khách đó.',
-      en: 'Where the site allows it, a browser that has never signed in here can try Ephapse as a guest: one message, answered by a free model, then sign up free to keep going. Sending that message is agreeing to the Terms of Service, the Usage Policy and this policy, as the line under the message box says; which versions were agreed to is kept with the guest.',
+      vi: 'Khi trang cho phép, một trình duyệt không có cookie eph_known ở trên, tức nơi chưa ai đăng ký hay đăng nhập có ghi nhớ ở đây, có thể dùng thử Ephapse với tư cách khách: một lượt nhắn, do một mô hình miễn phí trả lời, rồi đăng ký miễn phí để dùng tiếp. Gửi lượt nhắn đó là đồng ý với Điều khoản dịch vụ, Chính sách sử dụng và chính sách này, như dòng dưới ô nhập tin nhắn ghi; phiên bản nào đã được đồng ý được lưu cùng khách đó.',
+      en: 'Where the site allows it, a browser without the eph_known cookie above, one where nobody has signed up or signed in and been remembered, can try Ephapse as a guest: one message, answered by a free model, then sign up free to keep going. Sending that message is agreeing to the Terms of Service, the Usage Policy and this policy, as the line under the message box says; which versions were agreed to is kept with the guest.',
     },
     GUEST_LIMITS.perGuest === 1 && /export const browserHasSignedIn = \(req\) => knownAccounts\(req\)\.length > 0;/.test(auth) && /guestMayRun = \(entry\) => !!entry && mayBeChosenFor\(entry\.id\) && \(isFreeEntry\(entry\) \|\| googleFreeTier\(entry\)\)/.test(guestsJs),
     JSON.stringify(GUEST_LIMITS),
@@ -5129,10 +5129,10 @@ section('the terms terms-2026-12-02: guests, an account\'s own model keys, the n
   says('  and the page shows that version and date in both languages, keeping its dated rename and address lines', { vi: 'Phiên bản terms-2026-12-02, có hiệu lực từ ngày 02/12/2026. Đổi tên: 17/11/2026. Địa chỉ liên hệ mới: 18/11/2026.', en: 'Version terms-2026-12-02, effective 2 December 2026. Renamed: 17 November 2026. New contact address: 18 November 2026.' });
   says('using Ephapse without an account is agreeing too', { vi: 'Khi tạo tài khoản hoặc dùng Ephapse, kể cả khi dùng thử không cần tài khoản, bạn đồng ý với', en: 'By creating an account or using Ephapse, including trying it without an account, you agree to' });
   says(
-    'a guest: a browser that never signed in, one message on a free model and no Gemini Pro, agreeing by sending, 7 days, and guests may be turned off',
+    'a guest: a browser where nobody signed up or signed in and was remembered, one message on a free model and no Gemini Pro, agreeing by sending, 7 days, and guests may be turned off',
     {
-      vi: 'Bạn có thể dùng thử Ephapse không cần tài khoản, với tư cách khách, khi trang cho phép và chỉ từ một trình duyệt chưa từng đăng nhập ở đây: một lượt nhắn với một mô hình miễn phí (không gồm các mô hình Gemini Pro), rồi bạn được mời đăng ký. Gửi lượt nhắn đó là đồng ý với các điều khoản này, Chính sách sử dụng và Chính sách quyền riêng tư, áp dụng cho khách như cho tài khoản. Cuộc trò chuyện của khách bị xoá 7 ngày sau tin nhắn cuối, trừ khi được chuyển vào một tài khoản. Ephapse có thể tắt việc dùng thử bất cứ lúc nào.',
-      en: "You may try Ephapse without an account, as a guest, where the site allows it and only from a browser that has never signed in here: one message on a free model (Gemini Pro models are not among them), then you are asked to sign up. Sending that message is agreeing to these terms, the Usage Policy and the Privacy Policy, which apply to a guest as to an account. A guest's conversation is deleted 7 days after its last message unless it moves into an account. Ephapse may turn guests off at any time.",
+      vi: 'Bạn có thể dùng thử Ephapse không cần tài khoản, với tư cách khách, khi trang cho phép và chỉ từ một trình duyệt nơi chưa ai đăng ký hay đăng nhập có ghi nhớ ở đây: một lượt nhắn với một mô hình miễn phí (không gồm các mô hình Gemini Pro), rồi bạn được mời đăng ký. Gửi lượt nhắn đó là đồng ý với các điều khoản này, Chính sách sử dụng và Chính sách quyền riêng tư, áp dụng cho khách như cho tài khoản. Cuộc trò chuyện của khách bị xoá 7 ngày sau tin nhắn cuối, trừ khi được chuyển vào một tài khoản. Ephapse có thể tắt việc dùng thử bất cứ lúc nào.',
+      en: "You may try Ephapse without an account, as a guest, where the site allows it and only from a browser where nobody has signed up or signed in and been remembered here: one message on a free model (Gemini Pro models are not among them), then you are asked to sign up. Sending that message is agreeing to these terms, the Usage Policy and the Privacy Policy, which apply to a guest as to an account. A guest's conversation is deleted 7 days after its last message unless it moves into an account. Ephapse may turn guests off at any time.",
     },
     GUEST_LIMITS.perGuest === 1 && /export const GUEST_KEEP_MS = 7 \* 24 \* 3600_000;/.test(read('server/guests.js')) && !googleFreeTier('google/gemini-9-pro') && googleFreeTier('google/gemini-9-flash') && /googleFreeTier\(entry\)/.test(read('server/guests.js')),
   );
@@ -5422,6 +5422,46 @@ section('release 1.36.0: both changelogs, the version, the notes for people and 
   ];
   const bullets = untried.split(/\r?\n/).filter((l) => /^- \*\*/.test(l));
   check('  what is not verified live: exactly these eleven', bullets.length === UNTRIED.length && UNTRIED.every((re) => re.test(flat(untried))), bullets.map((l) => l.slice(0, 50)).join(' | '));
+  check(
+    '  and Task 7b\'s two smaller changes: the Auto-run hint names the four cases, and the Connectors catalogue\'s "asks" marks follow the default mode',
+    s.includes('The Auto-run hint in the mode menu names the four cases, and the Connectors catalogue\'s "asks" marks follow the default mode.') &&
+      /four cases/.test((await import('../public/js/locales/en.js')).en['policy.auto.hint']) && read('server/routes/connectors.js').includes('DEFAULT_PREFS.toolPolicy'),
+  );
+}
+
+// Who may be a guest, as the code decides it (auth.js `browserHasSignedIn`): a browser holding the device note eph_known
+// is sent to sign in, and only a sign-up or a sign-in with "Remember me" writes it, so a sign-in without it leaves a
+// borrowed computer's next visitor free to try. "Never signed in" said more than the code does; nothing this release
+// wrote says it any more.
+section('who may be a guest is said as the code decides it, wherever 1.36.0 says it');
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const flat = (s) => String(s).replace(/\s+/g, ' ');
+  const auth = read('server/auth.js');
+  check(
+    'the code: only a remembered sign-in or a sign-up writes the note, and only the note turns a visitor away',
+    auth.includes("res.setHeader('Set-Cookie', known && remember ? [session, deviceCookie(req, user.id)] : session);") && (auth.match(/\{ known: true \}/g) || []).length === 3 &&
+      read('server/app.js').includes('if (browserHasSignedIn(req)) return res.status(403).json(GUEST_SAID.returning);'),
+  );
+  const said = {
+    'privacy.html': flat(read('public/privacy.html')),
+    'terms.html': flat(read('public/terms.html')),
+    'docs/guests.md': flat(read('docs/guests.md')),
+    'README.md': flat(read('README.md')),
+    'CHANGELOG.md 1.36.0': flat(read('CHANGELOG.md').slice(0, read('CHANGELOG.md').indexOf('(1.35.0)'))),
+  };
+  const loose = Object.entries(said).filter(([, text]) => /browser (?:that )?has never signed in|browser has never signed in|trình duyệt chưa từng đăng nhập ở đây/.test(text)).map(([name]) => name);
+  check('  and no page, guide or note of this release says "a browser that has never signed in"', loose.length === 0, loose.join(', '));
+  const guide = said['docs/guests.md'];
+  check(
+    '  the guide says what writes the note and what does not, and the README and the CHANGELOG say it the same way',
+    guide.includes('Only a browser without the device note `eph_known`, which a sign-up or a sign-in with "Remember me" writes: one holding it is sent to sign in instead. A sign-in without "Remember me" leaves none, so the next visitor at a borrowed computer may still try it as a guest.') &&
+      said['README.md'].includes('a visitor whose browser holds no device note (nobody signed up or signed in with "Remember me" there) lands in the chat') &&
+      said['CHANGELOG.md 1.36.0'].includes('A visitor whose browser holds no remembered sign-in can try Ephapse without an account') &&
+      (await import('../public/js/locales/en.js')).en['gate.remember'] === 'Remember me',
+  );
+  check('  and the guide claims nothing of how often the widget shows itself, which Cloudflare decides', !guide.includes('most visitors see nothing') && guide.includes('so a visitor sees it only when it needs them to do something'));
 }
 
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);

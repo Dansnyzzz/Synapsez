@@ -126,10 +126,10 @@ per-address ones still do. A remembered sign-in lasts 30 days from your last vis
 once a day, with that note renewed for a year), and one not remembered ends when the browser closes.
 
 **Trying it without an account.** Since 1.36.0, where the deployment sets Cloudflare Turnstile's
-two keys, a visitor whose browser has never signed in here lands in the chat: one message, answered
-by a free model, then sign up free, and the conversation comes along. A browser that holds the
-device note above is sent to sign in instead. The rules are under `GUEST_MODE` in the settings
-table; the owner's steps are in [docs/guests.md](docs/guests.md).
+two keys, a visitor whose browser holds no device note (nobody signed up or signed in with "Remember
+me" there) lands in the chat: one message, answered by a free model, then sign up free, and the
+conversation comes along. A browser that holds the note is sent to sign in instead. The rules are
+under `GUEST_MODE` in the settings table; the owner's steps are in [docs/guests.md](docs/guests.md).
 
 Registration is open by default. Set `ALLOW_SIGNUP=false` on a public deployment once the people you
 want are in, and the door closes behind you — the very first account can always be created, or the

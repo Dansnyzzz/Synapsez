@@ -1,8 +1,9 @@
 # Trying Ephapse without an account (guests)
 
-Written for: the person who runs this deployment. Once this is done, a visitor whose browser has
-never signed in here lands in the chat instead of on the sign-in page, sends one message to a free
-model, and is then asked to sign up free. The conversation comes with them into the new account.
+Written for: the person who runs this deployment. Once this is done, a visitor whose browser holds
+no device note (nobody signed up or signed in with "Remember me" there) lands in the chat instead of
+on the sign-in page, sends one message to a free model, and is then asked to sign up free. The
+conversation comes with them into the new account.
 
 **The switch, and when.** Guest mode needs Cloudflare Turnstile's two keys (step 2). Without them it
 is off whatever else says, and a visitor sees the sign-in page exactly as before 1.36.0. With both
@@ -23,8 +24,9 @@ way, at once, on every instance.
   or keys; the server refuses each of them too, whatever the page shows.
 - At most 40 guest messages a day from one address, and all guests together a fifth of the
   deployment's free capacity a day ([§6](#6-what-to-watch)).
-- Only a browser that has never signed in here: one holding the device note `eph_known` is sent to
-  sign in instead.
+- Only a browser without the device note `eph_known`, which a sign-up or a sign-in with "Remember
+  me" writes: one holding it is sent to sign in instead. A sign-in without "Remember me" leaves none,
+  so the next visitor at a borrowed computer may still try it as a guest.
 - Kept 7 days from the last message, then deleted by the sweep. Or carried into the account the
   guest signs up for or signs in to from the same browser: only what fits under that account's
   limits, the rest deleted, and none of the account's own conversations.
@@ -56,8 +58,7 @@ that key: guests are held to Google's free-tier models, not to a free quota.
    `*.vercel.app` address: preview deployments get no Turnstile keys (step 2), so they make no
    guests.
 5. **Widget mode:** *Managed*, the mode Cloudflare recommends. The page draws the widget with
-   `appearance: 'interaction-only'`, so most visitors see nothing, and it shows itself only when it
-   needs the person to do something. Cloudflare's docs make *Invisible* mode conditional on the
+   `appearance: 'interaction-only'`, so a visitor sees it only when it needs them to do something. Cloudflare's docs make *Invisible* mode conditional on the
    privacy policy referencing its Turnstile Privacy Addendum, which Ephapse's has linked since
    privacy-2026-12-02; this guide still asks for Managed, the mode Cloudflare recommends.
 6. Leave **Pre-clearance** off. Ephapse does not use it.
