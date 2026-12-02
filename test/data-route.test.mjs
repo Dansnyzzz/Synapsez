@@ -284,7 +284,7 @@ section('nothing changes for anybody who did not ask');
   await runAgent({ userId: user.id, user, chatId: 'c-off', emit: (type, payload) => events.push({ type, payload }), stream });
   check('no check is made', monitored === 0);
   check('and no prompt appears', !events.some((e) => e.type === 'approval_required'));
-  check('needsApproval itself is unchanged', needsApproval([{ id: 'a', name: 'gmail', input: {} }], 'auto').length === 0);
+  check('needsApproval itself is unchanged', needsApproval([{ id: 'a', name: 'write_file', input: { path: 'a.txt', content: 'x' } }], 'auto').length === 0);
 }
 
 section('sound and video: only to a model that says it takes them');
