@@ -1,6 +1,48 @@
 {
   "entries": [
     {
+      "version": "1.36.0",
+      "date": "2026-12-02",
+      "new": {
+        "vi": [
+          "Khi trang cho phép, bạn có thể dùng thử Ephapse không cần tài khoản: một lượt nhắn, do một mô hình miễn phí trả lời, sau một bước kiểm tra nhanh rằng bạn là người thật. Sau đó hãy đăng ký miễn phí để dùng tiếp, và cuộc trò chuyện đi cùng bạn.",
+          "Thêm hai nhà cung cấp có mô hình miễn phí: Runcrate và CoArena. Trước khi bạn chọn một mô hình CoArena, Ephapse cho bạn biết CoArena giữ những gì, và những gì khác cũng được gửi tới đó khi nó là mô hình mặc định của bạn.",
+          "Trang trợ giúp ở /docs: bắt đầu nhanh, cách lấy key miễn phí của từng nhà cung cấp, một trang cho mỗi tính năng, dùng miễn phí và giới hạn, quyền riêng tư, và câu hỏi thường gặp. \"Cách lấy?\" cạnh mỗi nhà cung cấp trong Cài đặt → Nhà cung cấp mở trang của nó.",
+          "Bắt đầu nhanh giờ mở đầu bằng key, rồi một mô hình đi với key đó; các bước sau ngắn gọn, và mỗi bước có liên kết tới trang trợ giúp của nó."
+        ],
+        "en": [
+          "You can try Ephapse without an account, where the site allows it: one message, answered by a free model, after a quick check that you are a person. Then sign up free to keep going, and your conversation comes with you.",
+          "Two more providers with free models: Runcrate and CoArena. Before you pick a CoArena model, Ephapse tells you what CoArena keeps, and what else goes there while it is your default.",
+          "Help pages at /docs: a quick start, how to get a free key from each provider, a page for each feature, free use and its limits, privacy, and common questions. \"How?\" beside each provider in Settings → Providers opens its page.",
+          "The Quick start now begins with a key, then a model to go with it; the steps after them are short, and each links its help page."
+        ]
+      },
+      "improved": {
+        "vi": [
+          "Các video trong hướng dẫn sắc nét hơn và lớn hơn, nằm cạnh lời giải thích, và mở ra cỡ đầy đủ khi bạn bấm vào.",
+          "Tài khoản của bạn giờ cần key mô hình của riêng mình (miễn phí, khoảng 1 phút); nếu chưa có, bạn được báo một lần. Key mô hình dùng chung của Ephapse chỉ dành cho khách dùng thử, quản trị viên và gói trả phí. Tìm trên web, đọc trang và máy tính đám mây vẫn chạy bằng key của chính Ephapse cho mọi người. Tạo ảnh và tìm trong tài liệu của dự án cần key OpenAI hoặc Google của riêng bạn.",
+          "Khi mô hình bạn chọn không chạy được, câu trả lời đến từ mô hình miễn phí do quản trị viên gợi ý, kèm một dòng phía trên nói lý do; lựa chọn của bạn vẫn giữ nguyên. Khi các key của bạn không còn mô hình nào chạy được, cuộc trò chuyện gợi ý một key ngay tại đó.",
+          "Quản trị viên chọn một mô hình gợi ý cho từng nhà cung cấp, nên gợi ý dành cho bạn đi theo key bạn đã thêm.",
+          "Tự chạy giờ là chế độ mặc định cho tài khoản chưa từng chọn; chế độ bạn đã chọn được giữ nguyên. Tự chạy vẫn dừng lại hỏi trong bốn trường hợp: thay đổi tài khoản Google của bạn (trừ trong một automation bạn đặt Skip), lưu ghi chú, kỹ năng, lịch hoặc chỉ dẫn của bot sau khi đọc một trang web, mở một địa chỉ bạn chưa nhắc tới sau khi đọc dữ liệu riêng của bạn và một trang web, và gửi một chi tiết cá nhân ra khỏi ứng dụng. Nếu bạn đã dùng Tự chạy, từ giờ bạn sẽ gặp những câu hỏi này.",
+          "Đăng nhập được ghi nhớ không còn hết hạn khi bạn vẫn dùng Ephapse: nó kéo dài 30 ngày kể từ lần bạn ghé gần nhất. Một lần đăng ký bạn xác nhận cũng ghi nhớ địa chỉ của bạn trong trình duyệt này.",
+          "Bảng xếp hạng và Khám phá hiện đầy đủ tên hiển thị của bạn, trừ khi bạn chọn hiện \"Một thành viên\"; tên trùng với cả địa chỉ email vẫn hiện \"Một thành viên\".",
+          "Dòng ghi tên mô hình của mỗi câu trả lời giờ ghi đúng mô hình đã trả lời, dù nhà cung cấp nào định tuyến nó.",
+          "Chính sách quyền riêng tư và điều khoản nói rõ tất cả những điều này, kể cả những gì được giữ khi bạn dùng thử Ephapse không cần tài khoản; bạn được hỏi đồng ý một lần."
+        ],
+        "en": [
+          "The guide's videos are sharper and larger, sit beside their words, and open full size when you press them.",
+          "Your account now needs a model key of its own (free, about a minute); if it has none, you are told once. Ephapse's shared model keys are only for guests trying it out, administrators and paid plans. Web search, reading pages and the cloud computer still run on Ephapse's own keys for everyone. Making pictures and searching a project's documents need your own OpenAI or Google key.",
+          "When the model you chose cannot run, the reply comes from the free model the administrators suggest, with a line above it saying why; your own choice stays as it is. When nothing your keys can run is left, the chat offers a key right there.",
+          "Administrators choose a suggested model for each provider, so what is suggested to you follows the key you added.",
+          "Auto-run is now the default mode for accounts that never chose one; a mode you chose is kept. Auto-run still stops to ask in four cases: changing your Google account (except in an automation you set to Skip), saving a note, skill, schedule or bot's instructions after reading a web page, opening an address you did not name after reading your private data and a web page, and sending a personal detail out of the app. If you already used Auto-run, you will now see these questions.",
+          "A remembered sign-in no longer runs out while you use Ephapse: it lasts 30 days from your last visit. A sign-up you confirm also remembers your address in this browser.",
+          "The Ranking boards and Discover show your display name in full, unless you choose to show \"A member\"; a name that is your whole email address still reads \"A member\".",
+          "A reply's model line now names the model that actually answered, whichever provider routed it.",
+          "The privacy policy and the terms say all of this, including what is kept when you try Ephapse without an account; you are asked once to agree."
+        ]
+      }
+    },
+    {
       "version": "1.35.0",
       "date": "2026-11-22",
       "new": {

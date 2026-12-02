@@ -4199,18 +4199,20 @@ section('files kept in their own storage, up to 25 MB (1.35.0)');
 
   // ── the release ──
   const log = JSON.parse(read('public/changelog.json')).entries;
-  const r135 = log[0];
+  // Read by version, as the 1.31.x pins are: 1.36.0 went on top without moving this one.
+  const r135 = log.find((e) => e.version === '1.35.0');
   const all = (lang) => ['new', 'improved', 'fixed'].flatMap((s) => r135?.[s]?.[lang] || []);
-  check('1.35.0 is released first, dated 2026-11-22, in both languages, with arrays of the same length', r135?.version === '1.35.0' && r135.date === '2026-11-22' && all('en').length > 0 && ['new', 'improved', 'fixed'].every((s) => (r135[s]?.vi?.length || 0) === (r135[s]?.en?.length || 0)), r135?.version);
+  check('1.35.0 is released, dated 2026-11-22, in both languages, with arrays of the same length', r135?.version === '1.35.0' && r135.date === '2026-11-22' && all('en').length > 0 && ['new', 'improved', 'fixed'].every((s) => (r135[s]?.vi?.length || 0) === (r135[s]?.en?.length || 0)), r135?.version);
   const words = { en: all('en').join(' '), vi: all('vi').join(' ') };
   check('  it says files up to 25 MB can be sent, from 5 MB, once the storage is switched on, in both languages', /up to 25 MB/.test(words.en) && /\(it was 5 MB\)/.test(words.en) && /switched on/.test(words.en) && /tới 25 MB/.test(words.vi) && /\(trước là 5 MB\)/.test(words.vi) && /được bật/.test(words.vi));
   check('  that files are kept in their own storage, so the app stays fast, and move by themselves with nothing to do', /their own file storage/.test(words.en) && /stays fast/.test(words.en) && /move over by themselves/.test(words.en) && /nothing for you to do/.test(words.en) && /kho tệp riêng/.test(words.vi) && /vẫn nhanh/.test(words.vi) && /tự chuyển sang/.test(words.vi) && /không cần làm gì/.test(words.vi));
   check('  naming no service and no internals, and claiming no check that has not run', !/R2|Cloudflare|bucket|Supabase|Postgres|database|cơ sở dữ liệu|signed|ký|tested|kiểm thử|verified|real browser/i.test(`${words.en} ${words.vi}`), `${words.en} ${words.vi}`.match(/R2|Cloudflare|bucket|Supabase|Postgres|database|cơ sở dữ liệu|signed|ký|tested|kiểm thử|verified|real browser/i)?.[0]);
   const lock = JSON.parse(read('package-lock.json'));
-  check('  package.json and package-lock.json\'s root say 1.35.0', JSON.parse(read('package.json')).version === '1.35.0' && lock.version === '1.35.0' && lock.packages?.['']?.version === '1.35.0', `${lock.version} ${lock.packages?.['']?.version}`);
+  const pkgVersion = JSON.parse(read('package.json')).version;
+  check('  package.json and package-lock.json\'s root say the same version, which 1.35.0 moved them to and later releases move on', lock.version === pkgVersion && lock.packages?.['']?.version === pkgVersion && log.findIndex((e) => e.version === '1.35.0') >= 0, `${pkgVersion} ${lock.version} ${lock.packages?.['']?.version}`);
   const changelog = read('CHANGELOG.md');
   const notes = flat(changelog.slice(changelog.indexOf('(1.35.0)'), changelog.indexOf('(1.34.0)')));
-  check("  CHANGELOG.md's first section is 1.35.0", /^## .*\(([\d.]+)\)\r?$/m.exec(changelog)?.[1] === '1.35.0');
+  check("  CHANGELOG.md carries 1.35.0's section, just above 1.34.0's", /^## 2026-11-22 — .*\(1\.35\.0\)\r?$/m.test(changelog) && changelog.indexOf('(1.35.0)') < changelog.indexOf('(1.34.0)'));
   const section135 = changelog.slice(changelog.indexOf('(1.35.0)'), changelog.indexOf('(1.34.0)'));
   const untriedNotes = section135.slice(section135.indexOf('**Not verified live.**'), section135.indexOf('**Tests.**'));
   check(
@@ -5325,6 +5327,101 @@ section("the README's settings rows: the deployment's model keys, guests, and th
     'the Accounts section says a newcomer may try it without an account, and links the guide',
     readme.includes('**Trying it without an account.**') && readme.replace(/\s+/g, ' ').includes('one message, answered by a free model, then sign up free') && readme.includes('[docs/guests.md](docs/guests.md)'),
   );
+}
+
+// The release (Task 9): 1.36.0 first in both changelogs and in package.json. The notes for people say what changed in
+// plain words and name no service behind a tool; CHANGELOG.md's owner section lists every step left to the owner and
+// everything not yet seen live, as the reports carried them to Task 9.
+section('release 1.36.0: both changelogs, the version, the notes for people and the owner\'s list');
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const flat = (s) => String(s).replace(/\s+/g, ' ');
+  const log = JSON.parse(read('public/changelog.json')).entries;
+  const r136 = log[0];
+  const SECTIONS = ['new', 'improved', 'fixed'];
+  const all = (lang) => SECTIONS.flatMap((s) => r136?.[s]?.[lang] || []);
+  check(
+    '1.36.0 is released first, dated 2026-12-02, in both languages, with arrays of the same length',
+    r136?.version === '1.36.0' && r136.date === '2026-12-02' && all('en').length > 0 && SECTIONS.every((s) => (r136[s]?.vi?.length || 0) === (r136[s]?.en?.length || 0)),
+    `${r136?.version} ${SECTIONS.map((s) => `${s} ${r136?.[s]?.vi?.length || 0}/${r136?.[s]?.en?.length || 0}`).join(', ')}`,
+  );
+  const pkg = JSON.parse(read('package.json'));
+  const lock = JSON.parse(read('package-lock.json'));
+  check('  package.json and package-lock.json\'s root say 1.36.0', pkg.version === '1.36.0' && lock.version === '1.36.0' && lock.packages?.['']?.version === '1.36.0', `${pkg.version} ${lock.version} ${lock.packages?.['']?.version}`);
+  const changelog = read('CHANGELOG.md');
+  check("  CHANGELOG.md's first section is 1.36.0, dated 2026-12-02", /^## 2026-12-02 — .*\(1\.36\.0\)\r?$/m.test(changelog) && /^## .*\(([\d.]+)\)\r?$/m.exec(changelog)?.[1] === '1.36.0');
+
+  // ── the notes for people ──
+  const W = { en: all('en').join(' '), vi: all('vi').join(' ') };
+  const both = (label, en, vi) => check(label, en.every((re) => re.test(W.en)) && vi.every((re) => re.test(W.vi)), [...en.filter((re) => !re.test(W.en)).map(String), ...vi.filter((re) => !re.test(W.vi)).map(String)].join(' '));
+  both('the notes say: try it without an account, one message, then sign up free, the conversation coming along', [/try Ephapse without an account/, /one message, answered by a free model/, /sign up free/, /your conversation comes with you/], [/dùng thử Ephapse không cần tài khoản/, /một lượt nhắn, do một mô hình miễn phí trả lời/, /đăng ký miễn phí/, /cuộc trò chuyện đi cùng bạn/]);
+  both('  two more providers with free models, Runcrate and CoArena, and what the CoArena pick says first', [/Two more providers with free models: Runcrate and CoArena/, /what CoArena keeps/], [/Thêm hai nhà cung cấp có mô hình miễn phí: Runcrate và CoArena/, /CoArena giữ những gì/]);
+  check('  and never "three more": Kilo was dropped, so two came', !/three more|ba nhà cung cấp/i.test(`${W.en} ${W.vi}`));
+  both('  help pages at /docs, and "How?" beside each provider opening its page', [/Help pages at \/docs/, /"How\?" beside each provider/], [/Trang trợ giúp ở \/docs/, /"Cách lấy\?" cạnh mỗi nhà cung cấp/]);
+  both('  the Quick start begins with a key, then a model for it', [/The Quick start now begins with a key, then a model to go with it/], [/Bắt đầu nhanh giờ mở đầu bằng key, rồi một mô hình đi với key đó/]);
+  both('  sharper, larger guide videos that open full size', [/videos are sharper and larger/, /open full size/], [/video .*sắc nét hơn và lớn hơn/, /mở ra cỡ đầy đủ/]);
+  both(
+    '  an account needs a model key of its own; the shared keys are for guests, administrators and paid plans; tools stay on Ephapse\'s keys; pictures and document search need an own OpenAI or Google key',
+    [/needs a model key of its own/, /only for guests trying it out, administrators and paid plans/, /Web search, reading pages and the cloud computer still run on Ephapse's own keys for everyone/, /Making pictures and searching a project's documents need your own OpenAI or Google key/],
+    [/cần key mô hình của riêng mình/, /chỉ dành cho khách dùng thử, quản trị viên và gói trả phí/, /Tìm trên web, đọc trang và máy tính đám mây vẫn chạy bằng key của chính Ephapse cho mọi người/, /Tạo ảnh và tìm trong tài liệu của dự án cần key OpenAI hoặc Google của riêng bạn/],
+  );
+  both('  a model that cannot run gives way to the administrators\' suggestion with a line saying why, or the chat offers a key', [/the reply comes from the free model the administrators suggest, with a line above it saying why/, /the chat offers a key right there/], [/câu trả lời đến từ mô hình miễn phí do quản trị viên gợi ý, kèm một dòng phía trên nói lý do/, /cuộc trò chuyện gợi ý một key ngay tại đó/]);
+  both('  administrators pick a model for each provider', [/Administrators choose a suggested model for each provider/], [/Quản trị viên chọn một mô hình gợi ý cho từng nhà cung cấp/]);
+  both(
+    '  Auto-run is the default for accounts that never chose, a chosen mode is kept, and it still asks in four cases, the Google one except in an automation set to Skip',
+    [/Auto-run is now the default mode for accounts that never chose one; a mode you chose is kept/, /four cases/, /changing your Google account \(except in an automation you set to Skip\)/, /If you already used Auto-run, you will now see these questions/],
+    [/Tự chạy giờ là chế độ mặc định cho tài khoản chưa từng chọn; chế độ bạn đã chọn được giữ nguyên/, /bốn trường hợp/, /thay đổi tài khoản Google của bạn \(trừ trong một automation bạn đặt Skip\)/, /Nếu bạn đã dùng Tự chạy, từ giờ bạn sẽ gặp những câu hỏi này/],
+  );
+  both('  a remembered sign-in no longer runs out on somebody using it daily: 30 days from the last visit', [/A remembered sign-in no longer runs out while you use Ephapse: it lasts 30 days from your last visit/], [/Đăng nhập được ghi nhớ không còn hết hạn khi bạn vẫn dùng Ephapse: nó kéo dài 30 ngày kể từ lần bạn ghé gần nhất/]);
+  both('  display names in full on the boards and Discover', [/show your display name in full/], [/hiện đầy đủ tên hiển thị của bạn/]);
+  both('  and the privacy policy and the terms, asked once', [/The privacy policy and the terms say all of this/, /you are asked once to agree/], [/Chính sách quyền riêng tư và điều khoản nói rõ tất cả những điều này/, /bạn được hỏi đồng ý một lần/]);
+  const behindTools = /Cloudflare|Turnstile|\bR2\b|Supabase|Vercel|\bE2B\b|\bExa\b|Firecrawl|Tavily|Brave|DuckDuckGo|Resend|OpenStreetMap|Nominatim|Overpass|OSRM|Supadata|Postgres|\bNeon\b|Stack Exchange/i;
+  check('  naming no service behind a tool, and claiming no check that has not run', !behindTools.test(`${W.en} ${W.vi}`) && !/tested|verified|kiểm thử|real browser/i.test(`${W.en} ${W.vi}`), (`${W.en} ${W.vi}`.match(behindTools) || `${W.en} ${W.vi}`.match(/tested|verified|kiểm thử|real browser/i))?.[0]);
+
+  // ── CHANGELOG.md: the section, and the owner's list ──
+  const start = changelog.indexOf('(1.36.0)');
+  const section = changelog.slice(start, changelog.indexOf('\n## ', start));
+  const s = flat(section);
+  check('  CHANGELOG.md names both legal bumps, each asked once', s.includes('**Privacy notice privacy-2026-12-02 and terms terms-2026-12-02.**') && s.includes('Everyone is asked once to agree to both'));
+  check(
+    '  and the rule for ordinary accounts, the fourth hold, and the OpenRouter-first default for an account holding both routers\' keys',
+    s.includes('Ordinary accounts now need a model key of their own') && s.includes('tools stay on the deployment\'s keys') && s.includes('under Auto-run, a change to the Google account asks, except in an automation set to Skip') &&
+      s.includes('now starts on OpenRouter\'s newest free model when the administrators\' suggestion cannot run') && read('server/settings.js').includes('// A router\'s key: the newest free model on that router, OpenRouter first') &&
+      read('server/settings.js').includes('for (const router of openAiCompatibleIds()) {') && JSON.stringify((await import('../server/providers/registry.js')).openAiCompatibleIds().slice(0, 2)) === '["openrouter","orcarouter"]',
+  );
+  const owner = flat(section.slice(section.indexOf('**For the owner.**'), section.indexOf('**Not verified live.**')));
+  const OWNER = [
+    ['the Turnstile widget and its two keys on Vercel, Production', /`TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` on Vercel, Production only/],
+    ['a guest tried in a private window, with the Referrer-Policy question and 110200 not shown by the page', /`Referrer-Policy: no-referrer`/],
+    ['  the page swallowing Turnstile\'s error code', /does not show or log Turnstile's error code/],
+    ['one main host and the redirect', /`PUBLIC_URL` decides the one host/],
+    ["Runcrate's shared account with no credit and no card", /Runcrate's shared account must hold no credit and no card/],
+    ['the live provider check', /node --env-file="<path to \.env>" scripts\/providers-check\.mjs/],
+    ['the key clips: recorded on 2026-11-30, Google\'s the older WebM, keys:record to redo one', /`npm run keys:record`/],
+    ['FREE_MODEL_DAILY optional', /`FREE_MODEL_DAILY` is optional now/],
+    ['KILO_API_KEY to delete', /delete `KILO_API_KEY`/],
+    ['billing: the plan cards do not list the shared model keys; billing is an admin-only preview', /do not list the shared model keys as a paid benefit/],
+    ['the gate\'s npm test step has 30 minutes', /`npm test` step now has 30 minutes; every other step keeps 20/],
+  ];
+  for (const [label, re] of OWNER) check(`  the owner's list: ${label}`, re.test(owner), owner.slice(0, 80));
+  check('  and it points to the two guides', owner.includes('[docs/guests.md](docs/guests.md)') && owner.includes('[docs/provider-keys.md](docs/provider-keys.md)'));
+  const untried = section.slice(section.indexOf('**Not verified live.**'), section.indexOf('**Tests.**'));
+  const UNTRIED = [
+    /The real Turnstile widget/,
+    /The page policy with the widget's real sub-resources/,
+    /`hostname` and `action` against real tokens/,
+    /`Referrer-Policy: no-referrer`/,
+    /The redirect between `ephapse\.net` and `www\.ephapse\.net`/,
+    /The carry-over in a real browser/,
+    /The guest sweep on the deployment's heartbeat/,
+    /The shared OpenRouter key's status read by the daily cron/,
+    /A remembered sign-in renewed in a real browser/,
+    /Runcrate's other free-tier refusals/,
+    /The key-making steps in words/,
+  ];
+  const bullets = untried.split(/\r?\n/).filter((l) => /^- \*\*/.test(l));
+  check('  what is not verified live: exactly these eleven', bullets.length === UNTRIED.length && UNTRIED.every((re) => re.test(flat(untried))), bullets.map((l) => l.slice(0, 50)).join(' | '));
 }
 
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);
