@@ -600,7 +600,7 @@ export const en = {
     'Deleting, writing outside the workspace, touching Windows system paths and closing unsaved windows stop and ask. ' +
     'That check is a list of known-dangerous patterns, not a sandbox — something destructive it does not recognise will run.',
   'policy.auto.hint':
-    "Everything runs without asking, deletes and writes outside your workspace included. It still stops to ask in three cases: saving a note or a bot's instructions after reading a web page, opening an address you did not name after reading your private data and a web page, and sending a personal detail out of the app. Fastest, and the one that can lose work.",
+    "Everything runs without asking, deletes and writes outside your workspace included. It still stops to ask in four cases: changing your Google account; saving a note, a skill, a schedule or a bot's instructions after reading a web page; opening an address you did not name after reading your private data and a web page; and sending a personal detail out of the app. Fastest, and the one that can lose work.",
   'policy.ask.hint': 'Every change waits for you. Safest, and the most interrupting — expect to be asked a lot.',
   'policy.plan.hint': 'Explores and reads, then hands back a plan instead of doing the work. Nothing on your machine changes.',
   'policy.readonly.hint': 'The assistant can look at things but the tools that change anything are never even offered to it.',

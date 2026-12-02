@@ -1066,7 +1066,7 @@ export const vi = {
     'Xoá, ghi ra ngoài workspace, đụng vào đường dẫn hệ thống Windows và đóng cửa sổ chưa lưu thì dừng lại hỏi. ' +
     'Phép kiểm tra đó là một danh sách các mẫu nguy hiểm đã biết, không phải sandbox — thứ phá hoại mà nó chưa biết vẫn sẽ chạy.',
   'policy.auto.hint':
-    'Mọi thứ chạy mà không hỏi, kể cả xoá và ghi ra ngoài workspace. Nó vẫn dừng lại hỏi trong ba trường hợp: lưu ghi chú hoặc chỉ dẫn của bot sau khi đọc một trang web, mở một địa chỉ bạn chưa nhắc tới sau khi đọc dữ liệu riêng của bạn và một trang web, và gửi một chi tiết cá nhân ra khỏi ứng dụng. Nhanh nhất, và cũng là cái có thể làm mất việc.',
+    'Mọi thứ chạy mà không hỏi, kể cả xoá và ghi ra ngoài workspace. Nó vẫn dừng lại hỏi trong bốn trường hợp: thay đổi tài khoản Google của bạn; lưu ghi chú, kỹ năng, lịch hoặc chỉ dẫn của bot sau khi đọc một trang web; mở một địa chỉ bạn chưa nhắc tới sau khi đọc dữ liệu riêng của bạn và một trang web; và gửi một chi tiết cá nhân ra khỏi ứng dụng. Nhanh nhất, và cũng là cái có thể làm mất việc.',
   'policy.ask.hint': 'Mọi thay đổi đều chờ bạn duyệt. An toàn nhất, và cũng làm phiền nhất — bạn sẽ bị hỏi rất nhiều.',
   'policy.plan.hint': 'Tìm hiểu và đọc, rồi trả về một kế hoạch thay vì tự làm. Không có gì trên máy bạn bị thay đổi.',
   'policy.readonly.hint': 'Trợ lý được xem, nhưng các tool có thể thay đổi bất cứ thứ gì thì không bao giờ được đưa cho nó.',

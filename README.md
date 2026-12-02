@@ -2793,12 +2793,13 @@ this ruin my afternoon**.
 | **Read-only** | The tools that change anything are never offered to the model at all. |
 
 Auto-run is the default for an account that never chose a mode; an account that chose
-another keeps it. Auto-run still asks in three cases, the same checks Guarded uses (`keepsHolds` in
-`server/agent.js`): a write to memory, notes, instructions or a bot after reading outside content (a bot
-in a group, after another bot's words, included); opening an address on a host the person did not name
-after reading both private data and outside content; and a personal detail put into an address or about to
-leave the app. A change to a rule asks under every mode. Everything else in the next paragraphs runs
-unasked under Auto-run.
+another keeps it. Auto-run still asks in four cases, the same checks Guarded uses (`keepsHolds` in
+`server/agent.js`): any change to the person's Google account (reads run unasked); a write to memory,
+notes, instructions, a skill, a schedule, a workflow or a bot after reading outside content (a bot in a
+group, after another bot's words, included); opening an address on a host the person did not name after
+reading both private data and outside content; and a personal detail put into an address or about to leave
+the app. A change to a rule asks under every mode. Everything else asked about under Guarded, described in the
+next paragraphs, runs unasked under Auto-run.
 
 Under **Guarded**, this runs without asking: reading anything, editing inside the workspace, driving
 the browser sandbox, clicking and typing on the desktop, and everyday shell commands like

@@ -28,7 +28,7 @@ import { claim, publishFrame, release } from './screen.js';
  * second control catching whatever the flag lets through, and there is not.
  *
  * What `assessRisk` in server/tools/definitions.js actually grades, and what the
- * default `guarded` policy does with it:
+ * `guarded` policy does with it (Auto-run asks about none of it):
  *
  *   safe       desktop_look, desktop_windows            — never asks
  *   ordinary   desktop_focus, click, scroll, type, key  — runs without asking

@@ -522,8 +522,8 @@ async function launchApp({ app, args = [] }) {
    * piped into one, and `>` created a file. The app name is chosen by the model,
    * and a model can be talked into things by a web page it is reading.
    *
-   * It is graded `ordinary` in the tool catalogue, so under the default guarded
-   * policy none of that stopped for approval first. The identical bug was found
+   * It is graded `ordinary` in the tool catalogue, so under the guarded and
+   * auto policies none of that stopped for approval first. The identical bug was found
    * and fixed in `open_url` — see the comment above `openCommand` in
    * worker/tools.js — and this call site was missed at the time.
    *
