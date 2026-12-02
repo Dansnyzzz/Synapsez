@@ -205,7 +205,7 @@ section('this quarter’s boards');
   check('their preference is reported back', (await ranking(bob)).me.anonymous === true);
   await setPrefs(bob.id, { rankAnonymous: false });
   // One rule, the boards' and shared skills' (skills.js `authorNames`; owner, 2026-12-02): the display name in full.
-  check('one rule for the boards and shared skills\' authors: the display name in full, nothing for an empty one, never the email', themes.publicName({ name: 'alice-login', username: 'alice-login', email: 'x@example.com' }) === 'alice-login' && themes.publicName({ name: ' alice.mail ', username: 'a', email: 'alice.mail@example.com' }) === 'alice.mail' && themes.publicName({ name: '', username: 'a', email: 'b@example.com' }) === null && !('boardName' in themes) && /publicName\(p\)/.test(fs.readFileSync('server/skills.js', 'utf8')));
+  check('one rule for the boards and shared skills\' authors: the display name in full, nothing for an empty one, never the email', themes.publicName({ name: 'alice-login', username: 'alice-login', email: 'x@example.com' }) === 'alice-login' && themes.publicName({ name: ' alice.mail ', username: 'a', email: 'alice.mail@example.com' }) === 'alice.mail' && themes.publicName({ name: '', username: 'a', email: 'b@example.com' }) === null && !('boardName' in themes) && /publicName\(p\)/.test(fs.readFileSync(new URL('../server/skills.js', import.meta.url), 'utf8')));
   // Guests are never on the boards (1.36.0, Task 7), whatever they used.
   const guest = await store.createGuest({ id: 'u-themes-guest' });
   await store.recordUsage(guest.id, { id: 'e-guest-1', chatId: null, model: 'm', inputTokens: 99_000_000, outputTokens: 0, costUsd: 50, role: 'turn' });

@@ -132,7 +132,6 @@ export function paintPlan(button, text) {
   button.setAttribute('aria-label', text ? t('account.menuForPlan', { name, plan: text }) : t('account.menuFor', { name }));
 }
 
-
 /** @param {HTMLElement} anchor @param {Deps & { guest?: () => boolean, signUp?: () => void, signIn?: () => void }} deps */
 export function openAccountMenu(anchor, deps) {
   if (deps.guest?.() && deps.signUp && deps.signIn) return openGuestMenu(anchor, /** @type {any} */ (deps));

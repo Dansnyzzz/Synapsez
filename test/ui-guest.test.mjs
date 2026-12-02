@@ -98,7 +98,7 @@ turnstile.__testing.standIn(async (token) => {
   return { success: drawn?.sitekey === SITE_KEY, action: drawn?.action ?? '', hostname: '127.0.0.1' };
 });
 
-const PORT = 5241;
+const PORT = 5243; // one port a suite: 5241 is test/chat-limit.test.mjs's, 5246 test/ui-billing.test.mjs's
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const server = createApp().listen(PORT);
 await new Promise((r) => server.once('listening', r));
@@ -801,7 +801,7 @@ await part('at the limits: the sentence, with Sign up free; a refused check keep
   await f.page.evaluate(() => { window.__turnstileFails = true; });
   await typeAndSend(f.page, 'Never sent.');
   await f.page.waitForTimeout(1200);
-  const failed = await f.page.evaluate(() => ({ said: document.getElementById('guest-check-say')?.textContent.trim() || '', typed: /** @type {HTMLTextAreaElement} */ (document.getElementById('input'))?.value, guest: false }));
+  const failed = await f.page.evaluate(() => ({ said: document.getElementById('guest-check-say')?.textContent.trim() || '', typed: /** @type {HTMLTextAreaElement} */ (document.getElementById('input'))?.value }));
   check('the check failing in the page: said in words, what was typed kept, no guest asked for', failed.said === 'We could not check that you are a person. Reload the page and try again.' && failed.typed === 'Never sent.' && !f.asked.includes('POST /api/guest'), JSON.stringify(failed));
   await f.context.close();
 });

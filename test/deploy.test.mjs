@@ -113,8 +113,9 @@ section('vercel.json');
       declared['Content-Security-Policy'].replace(/ https:\/\/\*\.r2\.cloudflarestorage\.com/g, '').replace("media-src 'self'; ", '') === CONTENT_SECURITY_POLICY,
     declared['Content-Security-Policy'],
   );
-  // Two scripts from elsewhere: Google's loader for the Drive Picker, and the Picker's own frame (owner, 2026-11-18); and
-  // the check that a guest is a person, Cloudflare Turnstile, its script and its frame from its one origin (1.36.0, Task 8).
+  // Two script origins besides this one: Google's loader for the Drive Picker (owner, 2026-11-18), whose Picker opens in a
+  // frame from docs.google.com; and the check that a guest is a person, Cloudflare Turnstile, whose script and frame both
+  // come from its one origin (1.36.0, Task 8).
   const directive = (csp, name) => (String(csp || '').split(/;\s*/).find((d) => d.startsWith(`${name} `)) || '').split(/\s+/).slice(1);
   const policies = [SECURITY_HEADERS['Content-Security-Policy'], declared['Content-Security-Policy']];
   check('  including the strict script policy, with Google\'s Picker loader and Turnstile\'s origin its only additions', policies.every((csp) => directive(csp, 'script-src').join(' ') === "'self' https://apis.google.com https://challenges.cloudflare.com"), policies.map((csp) => directive(csp, 'script-src').join(' ')).join(' | '));
