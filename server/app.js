@@ -2832,7 +2832,12 @@ export function createApp() {
       }
       const runSeq = await store.claimChatRun(req.user.id, chatId, runId);
       if (!runSeq) {
-        if (guestTaken?.ok) await guestTaken.giveBack();
+        // Given back, and its turn forgotten too: the note just written would otherwise let the same run's id pass
+        // uncounted later while the count reads 0, a second answer (final review L382).
+        if (guestTaken?.ok) {
+          await guestTaken.giveBack();
+          await forgetGuestTurn(req.user.id);
+        }
         return res.status(409).json({
           error: 'This conversation is already running somewhere else. Wait for it, or stop it there.',
           code: 'already_running',

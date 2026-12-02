@@ -663,6 +663,20 @@ await part('limits: one message per guest, then sign up; 40 an address a day; a 
   await store.claimChatRun(asking.g.id, asking.c, asking.r);
   const withAnswer = await asking.g.j.call('POST', `/api/chats/${asking.c}/run`, { model: 'auto', runId: asking.r, answers: { toolCallId: 'call_q', given: [{ picks: ['Yes'], other: 'and tell me more' }] } });
   check('the same run\'s id carrying an answer, while its lease is live: counted, so refused', signupRefusal(withAnswer), `${withAnswer.status} ${JSON.stringify(withAnswer.json)}`);
+  // Final review L382: a try refused 409 because the conversation runs elsewhere is given back and its turn forgotten, so
+  // the same run's id asked again is counted, never a second answer while the count reads 0.
+  const busy = await newGuest();
+  const busyChat = await newChat(busy.j, 'Is it free now?');
+  const elsewhereRun = crypto.randomUUID();
+  await store.claimChatRun(busy.id, busyChat.chatId, elsewhereRun);
+  const busyRun = crypto.randomUUID();
+  const clash = await busy.j.call('POST', `/api/chats/${busyChat.chatId}/run`, { model: 'auto', runId: busyRun });
+  check('a run refused 409 while the conversation runs elsewhere: the try is given back', clash.status === 409 && clash.json?.code === 'already_running' && (await freeTier.guestRoom?.({ userId: busy.id }))?.used === 0, `${clash.status} ${JSON.stringify(clash.json)}`);
+  await store.releaseChatRun(busy.id, busyChat.chatId, elsewhereRun);
+  const sameAgain = await run(busy.j, busyChat.chatId, { model: 'auto', runId: busyRun });
+  check('  and the same run asked again once it is free is counted: answered, its one message used', sameAgain.status === 200 && /Hello from the guest stand-in/.test(sameAgain.said) && (await freeTier.guestRoom?.({ userId: busy.id }))?.used === 1, `${sameAgain.status} ${JSON.stringify(await freeTier.guestRoom?.({ userId: busy.id }))}`);
+  const afterClash = await busy.j.call('POST', `/api/chats/${busyChat.chatId}/run`, { model: 'auto', runId: busyRun });
+  check('  so asking once more is refused: 403 guest_signup, one answer in all', signupRefusal(afterClash), `${afterClash.status} ${JSON.stringify(afterClash.json)}`);
 
   // A try that got no answer is given back: nothing could run, so nothing was had.
   const unlucky = await newGuest();
