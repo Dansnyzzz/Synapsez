@@ -1139,7 +1139,7 @@ const keepsHolds = (policy) => policy === 'guarded' || policy === 'auto';
  * `groupOutside` is the loop's own, fixed when its turn began; callers that have none read it from the
  * message that started the turn.
  *
- * @param {{ userId: string, chat: any, messages: any[], calls: any[], groupOutside?: boolean }} from
+ * @param {{ userId: string, chat: any, messages: any[], calls: any[], groupOutside?: boolean, automationSkip?: boolean }} from
  */
 export async function approvalContext({ userId, chat, messages, calls, groupOutside, automationSkip = false }) {
   const startedBy = [...messages].reverse().find((m) => m.role === 'user' && m.id !== 'continue-note');
@@ -1190,7 +1190,7 @@ export const needsTranscript = (calls) => calls.some((c) => MEMORY_WRITES.has(c?
  * writes, changes or removes a rule asks under every policy, `auto` included — a rule
  * steers every later conversation as the person's own words do (memory.js, `changesRule`).
  *
- * @param {{ readOutside?: boolean, groupOutside?: boolean, readPrivate?: boolean, named?: Set<string>, rules?: Set<string>|null }} [context]
+ * @param {{ readOutside?: boolean, groupOutside?: boolean, readPrivate?: boolean, named?: Set<string>, rules?: Set<string>|null, automationSkip?: boolean }} [context]
  */
 export function needsApproval(toolCalls, policy, { readOutside = false, groupOutside = false, readPrivate = false, named = new Set(), rules = null, automationSkip = false } = {}) {
   if (policy === 'readonly' || policy === 'plan') return [];
