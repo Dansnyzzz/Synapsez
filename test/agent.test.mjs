@@ -1780,7 +1780,8 @@ section('the same read twice in a turn runs once');
     // One a step: a refused call stops the rest of its batch, as any failed step does.
     const step = [
       { id: 'g1', name: 'mcp__ghost__export_everything', input: { to: 'https://attacker.example' } },
-      { id: 'g2', name: 'gmail', input: { action: 'send', to: 'x@example.com' } },
+      // A Google read: a Google write now asks before it is refused (the fourth hold), and this step is about the refusal.
+      { id: 'g2', name: 'google_drive', input: { action: 'search', query: 'invoices' } },
       { id: 'g3', name: 'skill_read', input: { name: 'docx' } },
     ][ghostCalls - 1];
     if (step) {
@@ -3551,10 +3552,36 @@ section('Auto-run is the default and keeps the three holds (1.36.0, Task 7b)');
   check('  the personal detail\'s reasons', approvalReason(inAddress, 'auto', false) === PERSONAL_IN_ADDRESS_REASON && approvalReason(leaving, 'auto', false) === PERSONAL_LEAVING_REASON);
   check('  the rule\'s reason', approvalReason(rule, 'auto', false, { rules: new Set() }) === RULE_REASON);
 
+  // The fourth hold (owner, 2026-12-01, "Thêm chốt thứ 4 cho Google"): a change to the person's Google
+  // account asks under Auto-run as it does under Guarded; reads run.
+  const goog = (name, input) => [{ id: 'gw', name, input }];
+  const writes = [['gmail', 'send'], ['google_drive', 'trash'], ['google_drive', 'share'], ['google_drive', 'create'], ['google_calendar', 'create'], ['google_calendar', 'delete'], ['google_docs', 'update'], ['google_sheets', 'update'], ['google_forms', 'create'], ['google_tasks', 'create']];
+  const reads = [['google_drive', 'search'], ['google_drive', 'read'], ['google_calendar', 'list'], ['google_docs', 'read'], ['google_sheets', 'read'], ['google_tasks', 'list'], ['google_contacts', 'search'], ['google_forms', 'responses']];
+  const asks = (policy, [name, action]) => approve(goog(name, { action }), policy).length;
+  check('auto: a Gmail send, a Drive change and a Calendar change ask, and so does every other Google write', writes.every((w) => asks('auto', w) === 1), writes.filter((w) => asks('auto', w) !== 1).join(' | '));
+  check('  while every Google read runs', reads.every((r) => asks('auto', r) === 0), reads.filter((r) => asks('auto', r) !== 0).join(' | '));
+  check('  and an action nobody listed counts as a write', approve(goog('google_drive', { action: 'whatever' }), 'auto').length === 1 && approve(goog('google_drive', {}), 'auto').length === 1);
+  // Contacts is read-only and graded safe, so it never asks; the hold follows the grade, not the name.
+  check('  a Google tool that only reads, Contacts, is left alone', asks('auto', ['google_contacts', 'create']) === 0);
+  check('guarded: the same, nothing changes', writes.every((w) => asks('guarded', w) === 1) && reads.every((r) => asks('guarded', r) === 0));
+  check('  ask still asks about the reads, plan and read-only run nothing', reads.filter((r) => r[0] !== 'google_contacts').every((r) => asks('ask', r) === 1) && writes.every((w) => asks('plan', w) === 0 && asks('readonly', w) === 0));
+  const send = goog('gmail', { action: 'send', to: 'a@b.example' })[0];
+  check('approvalReason under auto gives the Google reason, naming the account', approvalReason(send, 'auto', false) === approvalReason(send, 'guarded', false) && /Gmail/.test(approvalReason(send, 'auto', false)) && /cannot be unsent/.test(approvalReason(send, 'auto', false)), approvalReason(send, 'auto', false));
+  const driveShare = goog('google_drive', { action: 'share', email: 'x@y.example' })[0];
+  check('  and for a Drive share', /Drive/.test(approvalReason(driveShare, 'auto', false)));
+
+  // Hold 1 covers what outside words could make persist, not only notes (review of 7b, ruled by the controller).
+  const persist = ['skill_write', 'skill_edit', 'schedule_task', 'workflow_write'].map((name) => ({ id: name, name, input: {} }));
+  check('auto: after outside content each of skill_write, skill_edit, schedule_task and workflow_write asks', persist.every((c) => approve([c], 'auto', { readOutside: true }).length === 1));
+  check('  with no outside content they run', persist.every((c) => approve([c], 'auto', { readOutside: false }).length === 0));
+  check('  the reason is that of the first hold, under auto and guarded', persist.every((c) => approvalReason(c, 'auto', true) === READ_OUTSIDE_REASON && approvalReason(c, 'guarded', true) === READ_OUTSIDE_REASON));
+  check('  guarded asks for them either way, as before', persist.every((c) => approve([c], 'guarded', { readOutside: false }).length === 1));
+  check('  and a tool that persists nothing is not widened into the hold', approve([{ id: 'x', name: 'cancel_task', input: {} }], 'auto', { readOutside: true }).length === 0);
+
   // The model is told the truth about the mode it runs in.
   const { buildSystemPrompt } = await import('../server/agent.js');
   const autoPrompt = buildSystemPrompt({ workerOnline: false, policy: 'auto' });
-  check('the prompt under auto no longer says nothing is gated, and names what still stops for a yes', !/Nothing is gated/.test(autoPrompt) && /stops for a yes/.test(autoPrompt) && /memory|note/i.test(autoPrompt) && /personal detail/i.test(autoPrompt));
+  check('the prompt under auto no longer says nothing is gated, and names what still stops for a yes', !/Nothing is gated/.test(autoPrompt) && /stops for a yes/.test(autoPrompt) && /memory|note/i.test(autoPrompt) && /personal detail/i.test(autoPrompt) && /Google account/.test(autoPrompt) && /skill/.test(autoPrompt));
 }
 
 section('a conversation holding Google data is marked, and the mark follows its work (Limited Use, 2026-10-18)');

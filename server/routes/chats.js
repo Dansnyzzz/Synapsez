@@ -1,10 +1,8 @@
 import crypto from 'node:crypto';
-import { riskReason } from '../tools/definitions.js';
 import { resolveRunnable } from '../autoPick.js';
 import { getStore } from '../store/index.js';
 import { pastedOpening, verifyOwned } from '../attachments.js';
-import { deriveTitle, needsApproval as pendingApproval, normaliseOrder, TURN_BUDGET_MS } from '../agent.js';
-import { changesRule, ruleNotesInReach, RULE_REASON } from '../memory.js';
+import { deriveTitle, needsApproval as pendingApproval, approvalContext, approvalReason, normaliseOrder, TURN_BUDGET_MS } from '../agent.js';
 import { normaliseQuestions, askLayout } from '../tools/askOptions.js';
 import { compact as compactChat, measure as measureContext, transcriptTokens, viewToSend, shouldCompact, MAX_FOLDS_PER_STEP, FOLD_AGAIN_MS, foldSaid } from '../compact.js';
 import { contextBreakdown, fixedPart } from '../contextParts.js';
@@ -176,9 +174,10 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
       }
       if (!question && last?.role === 'assistant' && last.toolCalls?.length) {
         const prefs = await getPrefs(req.user.id);
-        // A rule note asks under every policy, so a reload still shows its card (memory.js, owner 2026-11-12).
-        const rules = await ruleNotesInReach(req.user.id, chat, last.toolCalls);
-        const gated = pendingApproval(last.toolCalls, prefs.toolPolicy, { rules });
+        // Decided with what the loop decided with (outside words, private data, named hosts, rule notes, a group's
+        // lines), so a card a hold stopped on is rebuilt after a reload, under every policy that holds.
+        const context = await approvalContext({ userId: req.user.id, chat, messages: normaliseOrder(messages), calls: last.toolCalls });
+        const gated = pendingApproval(last.toolCalls, prefs.toolPolicy, context);
         // What the independent check stopped still waits for an answer after a reload.
         const held = last.held || {};
         if (gated.length || Object.keys(held).length) {
@@ -187,7 +186,7 @@ export function mountChatRoutes(api, { wrap, body, isRunning }) {
             name: c.name,
             input: c.input,
             needsApproval: gated.some((p) => p.id === c.id) || c.id in held,
-            reason: translateMessage(held[c.id] ?? (changesRule(c, rules) ? RULE_REASON : riskReason(c.name, c.input)), languageOf(req)),
+            reason: translateMessage(held[c.id] ?? approvalReason(c, prefs.toolPolicy, context.readOutside, context), languageOf(req)),
           }));
         }
       }

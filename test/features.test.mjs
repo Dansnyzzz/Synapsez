@@ -2643,9 +2643,9 @@ section('connectors: each Google product its own, the catalogue page, logos, and
   const server = listening(() => http.createServer(app));
   try {
     const catalog = async () => (await (await fetch(`http://127.0.0.1:${server.address().port}/api/connectors/catalog`)).json()).entries;
-    // The mode is the default's (Auto-run, owner 2026-12-01) until the account chooses: nothing here asks yet, then Guarded does.
+    // The mode is the default's (Auto-run, owner 2026-12-01) until the account chooses: a Google change asks under it (the fourth hold), and under Guarded as well.
     const byDefault = (await catalog()).find((e) => e.id === 'google:drive');
-    check("the catalogue follows the default mode: under Auto-run Drive's trash does not ask", byDefault.tools.find((t) => t.name === 'trash')?.asks === false, JSON.stringify(byDefault.tools));
+    check("the catalogue follows the default mode: under Auto-run, which holds Google changes, Drive's search runs and its trash asks", byDefault.tools.find((t) => t.name === 'search')?.asks === false && byDefault.tools.find((t) => t.name === 'trash')?.asks === true, JSON.stringify(byDefault.tools));
     const catalogSource = fs.readFileSync(new URL('../server/routes/connectors.js', import.meta.url), 'utf8');
     check('  and the route reads the default for an account it cannot read, never a mode of its own', /prefs\.toolPolicy \|\| DEFAULT_PREFS\.toolPolicy/.test(catalogSource) && !/'guarded'|'auto'/.test(catalogSource));
     const { setPrefs: chooseMode } = await import('../server/settings.js');
@@ -4569,9 +4569,9 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     {
       const readme = read('README.md').replace(/\s+/g, ' ');
       const terms = read('public/terms.html');
-      check('the README names Auto-run as the default mode, and the three cases where it still asks', /\| \*\*Auto-run\*\* \*\(default\)\* \|/.test(readme) && !/\*\*Guarded\*\* \*\(default\)\*/.test(readme) && /Auto-run still asks in three cases/.test(readme));
+      check('the README names Auto-run as the default mode, and the three cases where it still asks', /\| \*\*Auto-run\*\* \*\(default\)\* \|/.test(readme) && !/\*\*Guarded\*\* \*\(default\)\*/.test(readme) && /Auto-run still asks in four cases/.test(readme));
       check('the terms name it in both languages', terms.includes(`mặc định là "${say('vi', 'policy.auto.label')}"`) && terms.includes(`the default is "${say('en', 'policy.auto.label')}"`) && !/mặc định là "Có kiểm soát"|the default is "Guarded"/.test(terms));
-      check('the Auto-run hint, in both languages, says everything runs unasked, deletes included, and the three cases', /without asking, deletes/.test(say('en', 'policy.auto.hint')) && /three cases/.test(say('en', 'policy.auto.hint')) && /không hỏi, kể cả xoá/.test(say('vi', 'policy.auto.hint')) && /ba trường hợp/.test(say('vi', 'policy.auto.hint')) && ['en', 'vi'].every((lang) => !/Nothing is gated|Không chặn gì/.test(say(lang, 'policy.auto.hint'))));
+      check('the Auto-run hint, in both languages, says everything runs unasked, deletes included, and the four cases', /without asking, deletes/.test(say('en', 'policy.auto.hint')) && /four cases/.test(say('en', 'policy.auto.hint')) && /Google account/.test(say('en', 'policy.auto.hint')) && /skill/.test(say('en', 'policy.auto.hint')) && /không hỏi, kể cả xoá/.test(say('vi', 'policy.auto.hint')) && /bốn trường hợp/.test(say('vi', 'policy.auto.hint')) && /tài khoản Google/.test(say('vi', 'policy.auto.hint')) && /kỹ năng/.test(say('vi', 'policy.auto.hint')) && ['en', 'vi'].every((lang) => !/Nothing is gated|Không chặn gì/.test(say(lang, 'policy.auto.hint'))));
     }
     const render = read('public/js/render.js');
     says('  each step shows in the conversation', 'features/chat', { vi: 'Trợ lý làm từng bước, và mỗi bước (tìm kiếm, đọc tệp, chạy lệnh) hiện ra trong cuộc trò chuyện', en: 'The assistant works through it step by step, and each step (a search, a file read, a command run) shows in the conversation' }, ['web_search', 'read_file', 'run_command', 'sandbox_run'].every((tool) => new RegExp(`\\b${tool}: 'step\\.${tool}'`).test(render)));

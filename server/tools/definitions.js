@@ -2898,9 +2898,11 @@ const ALWAYS_SENSITIVE = new Set([
    * on its own, hours or days from now, through `runAgent` with no one at the
    * approval bar — every `ordinary` call in that run executes: `write_file`,
    * `edit_file`, `move_file`, a `run_command` the pattern list does not
-   * recognise. They were graded `ordinary`, so under the default policy a single
-   * page carrying an injected instruction could set up recurring work on the
-   * owner's machine without anyone being asked. `send_email` is here because
+   * recognise. They were graded `ordinary`, so under a policy that asks only about the
+   * sensitive a single page carrying an injected instruction could set up
+   * recurring work on the owner's machine without anyone being asked. Under
+   * Auto-run, which asks about nothing else, they still ask after outside words
+   * (agent.js `MEMORY_WRITES`, the first hold). `send_email` is here because
    * "the audience is not the person who could have said no"; a scheduled run has
    * exactly that property, only delayed.
    *
@@ -3212,6 +3214,18 @@ export const GOOGLE_READS = {
   google_contacts: ['search', 'list'],
 };
 
+/** Whether a call to a Google tool is a write: any action that `GOOGLE_READS` does not list as a read. */
+const googleWrites = (name, input) => !GOOGLE_READS[name].includes(gradeText(input?.action));
+
+/**
+ * Whether a call changes the person's Google account: a Google tool, graded sensitive. It follows the
+ * grade, so a Google tool that only reads (Contacts) never counts. Auto-run asks for these (owner,
+ * 2026-12-01, the fourth hold), keeping what the privacy notice and the About page promise.
+ */
+export function changesGoogleAccount(name, input) {
+  return !!GOOGLE_READS[name] && assessRisk(name, input) === 'sensitive';
+}
+
 /** What a Google write is about to do, in the words the approval prompt shows. */
 function googleRiskReason(name, input = {}) {
   const action = gradeText(input?.action);
@@ -3340,7 +3354,7 @@ export function assessRisk(name, rawInput = {}) {
 
   // Google: reading the account is ordinary; sending, sharing, deleting and
   // writing into it are not, whatever the product.
-  if (GOOGLE_READS[name]) return GOOGLE_READS[name].includes(gradeText(input?.action)) ? 'ordinary' : 'sensitive';
+  if (GOOGLE_READS[name]) return googleWrites(name, input) ? 'sensitive' : 'ordinary';
 
   // The shell is judged by what it is about to run, not by the fact that it is
   // the shell. `npm test` and `git status` are the texture of ordinary work and
@@ -3401,8 +3415,8 @@ export function assessRisk(name, rawInput = {}) {
      * "launching a shell to get around the shell rule is not [ordinary]". Every
      * interpreter is a way round the shell rule too, and none of them was here:
      * `python -c`, `node -e`, `perl -e`, `ruby -e`, `mshta`, `wscript`,
-     * `cscript`. Anything unmatched falls through to `ordinary`, which under the
-     * default `guarded` policy runs with **no approval prompt** — and
+     * `cscript`. Anything unmatched falls through to `ordinary`, which under
+     * Guarded and Auto-run runs with **no approval prompt** — and
      * `launchApp` hands the name and args straight to `Start-Process
      * -ArgumentList` or to `spawn`. The same payload through `run_command` would
      * at least have met `looksDestructive` and its exfiltration patterns; this

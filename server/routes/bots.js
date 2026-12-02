@@ -13,7 +13,7 @@ import { cleanFilters, newHookSecret, newRouteId, sealHookSecret, sendTestHook }
 import { disableTelegram, enableTelegram, setTelegramOthers, telegramView } from '../telegramInbound.js';
 import { limit as rateLimit } from '../ratelimit.js';
 import { withMarkup } from '../pricing.js';
-import { needsApproval } from '../agent.js';
+import { needsApproval, approvalContext, normaliseOrder } from '../agent.js';
 import { taskState } from '../../public/js/automation-status.js';
 import { listMemory, pin, remember, restoreVersion, undoForget } from '../bots/memory.js';
 import { runGroupRound, unwatchedModel, RESUMABLE } from '../bots/rounds.js';
@@ -143,7 +143,7 @@ export function mountBotRoutes(api, { wrap, origin = () => null }) {
         if (asking) {
           const q = asking.input?.questions?.[0]?.question || asking.input?.question || '';
           items.push({ kind: 'question', bot: w.bot_id, chatId: w.chat_id, text: String(q).slice(0, 200) });
-        } else if (needsApproval(calls, prefs.toolPolicy).length || held.length) {
+        } else if (held.length || needsApproval(calls, prefs.toolPolicy, await approvalContext({ userId: req.user.id, chat: await store.getChat(req.user.id, w.chat_id), messages: normaliseOrder(await store.listMessages(req.user.id, w.chat_id)), calls })).length) {
           items.push({ kind: 'approval', bot: w.bot_id, chatId: w.chat_id, text: calls.map((c) => c?.name).filter(Boolean).join(', ').slice(0, 200) });
         } else continue;
         waitingChats.add(w.chat_id);

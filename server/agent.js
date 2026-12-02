@@ -13,7 +13,7 @@ import { withMarkup } from './pricing.js';
 import { budgetStop, normaliseStop } from './providers/stop.js';
 import { AUTO_ID, isAuto, pickAutoModel, resolveForUser, PICK_A_MODEL } from './autoPick.js';
 import { settleAccountModel, goneModel, isModelGoneError, isLibraryModel, moveAccountToAuto } from './modelRetirement.js';
-import { availableTools, assessRisk, riskReason, TOOLS_BY_NAME, URL_ARGUMENT, guestWithheld, guestToolRefused } from './tools/definitions.js';
+import { availableTools, assessRisk, changesGoogleAccount, riskReason, TOOLS_BY_NAME, URL_ARGUMENT, guestWithheld, guestToolRefused } from './tools/definitions.js';
 import { guestMayRun, GUEST_SAID, isGuest, guestTurnEnded } from './guests.js';
 import { routeFor } from './dataRoute.js';
 import { heldByMonitor } from './actionMonitor.js';
@@ -426,7 +426,7 @@ export function buildSystemPrompt({ workerOnline, worker, policy, extra, skills,
   } else if (policy === 'auto') {
     lines.push(
       'Auto-run: almost every tool call runs the moment you make it, destructive ones included — the user chose not to be asked.',
-      'Three cases still stop for a yes, and a denial is a decision, so adapt rather than retrying the same call: saving a note, a bot\'s instructions or a bot\'s memory after you have read something from outside; opening an address on a host the user did not name after you have read both their private data and outside words; and sending one of their personal details out of the app. A change to a standing rule stops for a yes too.',
+      'Four cases still stop for a yes, and a denial is a decision, so adapt rather than retrying the same call: saving a note, a skill, a schedule, a workflow or a bot\'s instructions or memory after you have read something from outside; opening an address on a host the user did not name after you have read both their private data and outside words; sending one of their personal details out of the app; and any change to their Google account (reading it runs at once). A change to a standing rule stops for a yes too.',
       'That trust is the user\'s to give and yours to be careful with. Re-read before you overwrite, and say plainly what you changed.',
     );
   } else {
@@ -1012,15 +1012,17 @@ export function outboundRefusal(call, policy, sent) {
   };
 }
 
-/** The memory tools that write — what a page would use to plant a standing instruction. */
+/** The tools that write — what a page would use to plant a standing instruction. */
 // `remember` is a bot's own memory (server/bots/tools.js): planted the same way, so held the same way.
 // So are a bot's instructions, which every later turn of that bot follows as the person's own words:
 // Chief making or changing a bot after reading a page asks first.
-const MEMORY_WRITES = new Set(['memory_write', 'memory_append', 'memory_edit', 'remember', 'create_bot', 'update_bot']);
+// A skill, a scheduled task and a workflow persist instructions the same way (SEC-027): a skill's words go into the
+// trusted part of every later prompt, a schedule or workflow runs unwatched. After outside words they ask too.
+const MEMORY_WRITES = new Set(['memory_write', 'memory_append', 'memory_edit', 'remember', 'create_bot', 'update_bot', 'skill_write', 'skill_edit', 'schedule_task', 'workflow_write']);
 
 /** Why such a write asks, said in the approval prompt (HAR-005). */
 export const READ_OUTSIDE_REASON =
-  'This conversation has read something from outside — a page, a search result, a server. A note saved now is read at the start of every later conversation, so check it carries nothing that came from there.';
+  'This conversation has read something from outside — a page, a search result, a server. A note, skill or schedule saved now is read or run in every later conversation, so check it carries nothing that came from there.';
 
 /**
  * Whether this conversation has read anything from outside (HAR-005): any tool
@@ -1122,10 +1124,35 @@ export const PERSONAL_LEAVING_REASON =
 
 /**
  * The policies that keep the holds against a page steering the assistant: Guarded and Auto-run
- * (owner, 2026-12-01 — "Auto-run, giữ 3 chốt"). One place, so the three holds, their reasons
+ * (owner, 2026-12-01 — "Auto-run, giữ 3 chốt", then "Thêm chốt thứ 4 cho Google"). One place, so the three holds, their reasons
  * and the action monitor (`monitorHolds`) cannot disagree about which modes they cover.
  */
 const keepsHolds = (policy) => policy === 'guarded' || policy === 'auto';
+
+/**
+ * What a decision about a step's calls is made with, read from the stored conversation: whether it has read
+ * from outside or private data, the hosts the person named, where the outside words came from, the rule notes
+ * in reach, and whether a group's lines are in the turn. The loop (the first run of a step and its resume),
+ * a reload of the chat (routes/chats.js) and the bots' Needs you list (routes/bots.js) all decide with this
+ * one answer, so a card the loop stopped on is the card they rebuild.
+ *
+ * `groupOutside` is the loop's own, fixed when its turn began; callers that have none read it from the
+ * message that started the turn.
+ *
+ * @param {{ userId: string, chat: any, messages: any[], calls: any[], groupOutside?: boolean }} from
+ */
+export async function approvalContext({ userId, chat, messages, calls, groupOutside }) {
+  const startedBy = [...messages].reverse().find((m) => m.role === 'user' && m.id !== 'continue-note');
+  return {
+    readOutside: turnReadOutside(messages),
+    groupOutside: groupOutside ?? !!startedBy?.groupLines,
+    readPrivate: turnReadPrivate(messages),
+    named: hostsNamed(messages),
+    source: lastOutsideSource(messages),
+    // `rules`: a rule note is never written or changed unasked, under any policy (memory.js).
+    rules: await ruleNotesInReach(userId, chat, calls),
+  };
+}
 
 /**
  * The calls in a step that must stop for a yes.
@@ -1166,6 +1193,8 @@ export function needsApproval(toolCalls, policy, { readOutside = false, groupOut
     if (readOutside && readPrivate && holds && reachesUnnamed(call, named)) return true;
     if (groupOutside && holds && MEMORY_WRITES.has(call.name) && !(call.name === 'remember' && call.input?.scope !== 'own')) return true;
     if (personalInAddress(call) || personalLeaving(call)) return true;
+    // The fourth hold (owner, 2026-12-01): a change to the person's Google account asks, as it does under Guarded.
+    if (holds && changesGoogleAccount(call.name, call.input)) return true;
     // Auto-run asks about nothing else: a delete, a write outside the workspace, a system path run unasked.
     if (policy === 'auto') return false;
     const risk = assessRisk(call.name, call.input);
@@ -2392,11 +2421,11 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   if (last?.role === 'assistant' && last.toolCalls?.length) {
     // Re-check the policy rather than trusting that a decision was made. A run
     // cut short before it could ask must still ask on resume.
-    const readOutside = turnReadOutside(messages);
-    // `rules`: a rule note is never written or changed unasked, under any policy (memory.js).
-    const taint = { readPrivate: turnReadPrivate(messages), named: hostsNamed(messages), source: lastOutsideSource(messages), rules: await ruleNotesInReach(userId, chat, last.toolCalls) };
+    // Decided with the same context every other caller uses (`approvalContext`).
+    const taint = await approvalContext({ userId, chat, messages, calls: last.toolCalls, groupOutside });
+    const { readOutside } = taint;
     // A guest is never asked to allow a tool it does not have: that call is refused when the batch runs (`guestRefusal`).
-    const stillPending = needsApproval(guest ? last.toolCalls.filter((c) => !withhold.has(c.name)) : last.toolCalls, policy, { readOutside, groupOutside, ...taint });
+    const stillPending = needsApproval(guest ? last.toolCalls.filter((c) => !withhold.has(c.name)) : last.toolCalls, policy, taint);
 
     /**
      * A question still waiting for its answer.
@@ -3416,11 +3445,11 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
       }
     }
 
-    const readOutside = turnReadOutside(messages);
-    const taint = { readPrivate: turnReadPrivate(messages), named: hostsNamed(messages), source: lastOutsideSource(messages), rules: await ruleNotesInReach(userId, chat, assistant.toolCalls) };
+    const taint = await approvalContext({ userId, chat, messages, calls: assistant.toolCalls, groupOutside });
+    const { readOutside } = taint;
     // A guest is never asked to allow a tool it does not have, nor is one checked for it: the call is refused as it runs.
     const askable = guest ? assistant.toolCalls.filter((c) => !withhold.has(c.name)) : assistant.toolCalls;
-    const pending = needsApproval(askable, policy, { readOutside, groupOutside, ...taint });
+    const pending = needsApproval(askable, policy, taint);
     const held = await monitorHolds({ toolCalls: askable, pending, policy, readOutside, thought: assistant.thinking, prefs, entry, userId, chatId, messages, signal, googleData, stream });
     if (held.size) await store.holdToolCalls(userId, chatId, assistant.id, Object.fromEntries(held));
     if (pending.length || held.size) {
