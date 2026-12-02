@@ -350,7 +350,8 @@ export async function suggestionFor(status, recommended = null, options = {}) {
  * 1. Each provider's free pick (`byProvider.<id>.free`), for the providers this account can reach: its own keys first,
  *    then the rest, each in route order. The key just kept on the chat's key card is followed: its provider first. The
  *    failed provider's pick is left out, and so is that of any provider that did not answer this turn (`avoid`), unless the
- *    reason is credit: a key without credit still runs its provider's free models.
+ *    reason is credit, or the model has gone (its provider's other models still answer): a key without credit still runs its
+ *    provider's free models.
  * 2. The deployment's free choices (`free`, `freeSecond`), routed as `pickRoute` routes a suggestion today.
  * 3. Auto, when the account can run it.
  *

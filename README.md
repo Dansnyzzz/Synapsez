@@ -1489,7 +1489,8 @@ provider layer puts on its refusal (`cantRunReason`), never from its words: no k
 paid model refused for credit (`no_credit`), out of requests (`out`: rate limited, every key resting, a free allowance spent, a
 cap or a budget reached) or its provider failing on every key (`down`). Before a word of the reply, the turn answers on the
 first of these the account can run: each provider's free pick (own keys first, in route order; the failed provider's own pick
-left out unless the reason is credit), then the deployment's free choices as `pickRoute` routes them, then Auto. It is always a
+left out unless the reason is credit, or the model has gone (its provider's other models still answer)), then the deployment's
+free choices as `pickRoute` routes them, then Auto. It is always a
 free model, never CoArena, never the model that failed, and only a provider a conversation holding Google data may go to; it
 is held to every check a chosen model is (the shared key's quota, the trifecta gate, the effort). It moves at most twice a
 turn, from a free model or a paid one, for that turn only: the account's model is not written. One line above the reply says

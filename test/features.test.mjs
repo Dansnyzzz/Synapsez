@@ -4828,7 +4828,11 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
       const said5c = {
         heading: readme5c.includes('### When the chosen model cannot run'),
         reasons: readme5c.includes('no key the account may use for it (`no_key`), a paid model refused for credit (`no_credit`), out of requests (`out`') && readme5c.includes('or its provider failing on every key (`down`)'),
-        order: readme5c.includes("each provider's free pick (own keys first, in route order; the failed provider's own pick left out unless the reason is credit), then the deployment's free choices as `pickRoute` routes them, then Auto"),
+        // Final review L354: the failed provider's pick is kept for `gone` too (its other models still answer), and the
+        // README and fallbackFor's own doc block say so, beside the line that does it.
+        order: readme5c.includes("each provider's free pick (own keys first, in route order; the failed provider's own pick left out unless the reason is credit, or the model has gone (its provider's other models still answer)), then the deployment's free choices as `pickRoute` routes them, then Auto") &&
+          rec5c.replace(/\s*\*\s*/g, ' ').includes('unless the reason is credit, or the model has gone (its provider\'s other models still answer): a key without credit still runs its provider\'s free models.') &&
+          rec5c.includes("if (failed && reason !== 'no_credit' && reason !== 'gone') away.add(providerOf(failed));"),
         free: readme5c.includes('It is always a free model, never CoArena, never the model that failed'),
         kept: readme5c.includes("for that turn only: the account's model is not written"),
         incognito: readme5c.includes('An incognito conversation never gives way.'),
