@@ -374,6 +374,16 @@ section('Telegram to Chief: turned on, linked, gated, answered once');
     const sent = live.calls.filter((c) => c.method === 'sendMessage').at(-1)?.body.text || '';
     check(`an answer broken off is sent with what it lacks said (${language}), and marked as failed`, sent.startsWith('Here is the first half') && sent.endsWith(words) && reactions.at(-1) === '❌', sent);
   }
+  // A step that waits for a yes (1.36.0, Task 7b): said in the person's language, with nothing of the call in it.
+  for (const [language, words] of [['en', "This is waiting for your yes in the app, under this bot's \"Needs you\"."], ['vi', 'Việc này đang chờ bạn đồng ý trong ứng dụng, ở mục "Cần bạn" của bot này.']]) {
+    await setPrefs(uid, { language });
+    const waiting = async ({ emit }) => {
+      emit('approval_required', { toolCalls: [{ id: 'g', name: 'gmail', input: { action: 'send', to: 'secret-person@example.com' }, needsApproval: true, reason: 'Sends an email from your Gmail to secret-person@example.com.' }] });
+    };
+    await tg.runTelegramTurn({ ...job, key: `${job.key}-wait-${language}`, runAgent: waiting });
+    const sent = live.calls.filter((c) => c.method === 'sendMessage').at(-1)?.body.text || '';
+    check(`a turn that stops for a yes tells the person where it waits (${language}), naming no call and no service`, sent === words && !/secret-person|gmail|telegram/i.test(sent) && reactions.at(-1) !== '❌', sent);
+  }
   await setPrefs(uid, { language: null });
   check('only api.telegram.org was asked', [...fake.calls, ...live.calls].every((c) => c.url.startsWith('https://api.telegram.org/')));
 

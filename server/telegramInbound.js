@@ -199,6 +199,8 @@ export async function runTelegramTurn({ userId, message, text, key, botUsername 
   let failed = '';
   let said = '';
   let cutOff = false;
+  // The turn stopped for a yes only the app can give (1.36.0, Task 7b).
+  let waitingForYes = false;
   try {
     const words = botUsername ? text.replace(new RegExp(`@${botUsername.replace(/[^\w]/g, '')}\\b`, 'ig'), '').trim() : text;
     const asked = await store.appendMessage(userId, chat.id, { id: crypto.randomUUID(), role: 'user', text: words.slice(0, 8000), origin: 'webhook', via: 'telegram' });
@@ -220,6 +222,7 @@ export async function runTelegramTurn({ userId, message, text, key, botUsername 
       signal: controller.signal,
       emit: (event, data) => {
         if (event === 'error') failed = String(data?.message || 'failed');
+        else if (event === 'approval_required') waitingForYes = true;
       },
     });
     const after = await store.messagesSince(userId, chat.id, Number(asked.seq));
@@ -236,10 +239,14 @@ export async function runTelegramTurn({ userId, message, text, key, botUsername 
   const stopped = controller.signal.aborted;
   // An answer its provider broke off is sent as far as it got, and said not to be finished (Task 2c).
   const unfinished = said.trim() && cutOff && failed ? `\n\n(${translateMessage(`I could not finish this answer: ${failed.slice(0, 300)}`, /** @type {any} */ (prefs)?.language === 'vi' ? 'vi' : 'en')})` : '';
-  const reply = said.trim() + unfinished || (stopped ? 'Stopped.' : failed ? `I could not answer: ${failed.slice(0, 300)}` : 'I have nothing to say to that.');
+  // Said in the person's language, with nothing of the call in it.
+  const language = /** @type {any} */ (prefs)?.language === 'vi' ? 'vi' : 'en';
+  const waiting = waitingForYes && !said.trim() && !failed && !stopped;
+  const reply = waiting ? translateMessage('This is waiting for your yes in the app, under this bot\'s "Needs you".', language) : said.trim() + unfinished || (stopped ? 'Stopped.' : failed ? `I could not answer: ${failed.slice(0, 300)}` : 'I have nothing to say to that.');
   const sent = await sendTelegramNow({ userId, chatId: message.chat.id, text: reply, key: `reply:${key}`, replyTo: message.message_id, fetchImpl }).catch((err) => ({ sent: false, dropped: String(err?.message || err), later: false }));
-  await react(userId, message, said.trim() && !failed ? '✅' : '❌', fetchImpl);
-  await store.setHookReceipt(key, { status: said.trim() && !failed ? 'ran' : stopped ? 'stopped' : 'failed', reason: failed ? failed.slice(0, 200) : sent.dropped || null });
+  // Waiting for a yes is not a failure: the 👀 stays, and the receipt says so.
+  if (!waiting) await react(userId, message, said.trim() && !failed ? '✅' : '❌', fetchImpl);
+  await store.setHookReceipt(key, { status: waiting ? 'waiting' : said.trim() && !failed ? 'ran' : stopped ? 'stopped' : 'failed', reason: failed ? failed.slice(0, 200) : sent.dropped || null });
   return { status: 'ran', sent };
 }
 
