@@ -4959,13 +4959,22 @@ section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both lan
   );
   const index = read('server/providers/index.js');
   says(
-    '  OpenRouter and OrcaRouter are told the conversation: its id on your key, a keyed hash on Ephapse\'s, none in incognito',
+    '  OpenRouter and OrcaRouter are told the conversation, and through OrcaRouter OpenAI: its id on your key, a keyed hash on Ephapse\'s, none in incognito',
     {
-      vi: 'OpenRouter và OrcaRouter cũng được báo một yêu cầu thuộc cuộc trò chuyện nào, để giữ nó trên máy chủ đang có bộ nhớ đệm của cuộc trò chuyện đó: với khoá của bạn, đó là mã của cuộc trò chuyện; với khoá của Ephapse, đó là một mã băm có khoá của mã ấy, không nối ngược về cuộc trò chuyện được nếu không có khoá bí mật của Ephapse. Không bao giờ là tên, email hay tài khoản của bạn, và không có gì cho cuộc trò chuyện ẩn danh.',
-      en: 'OpenRouter and OrcaRouter are also told which conversation a request belongs to, so they can keep it on the server that holds its cache: on your own key, the conversation\'s id; on Ephapse\'s key, a keyed hash of it that cannot be joined back to the conversation without Ephapse\'s secret. Never your name, email or account, and nothing for an incognito conversation.',
+      vi: 'OpenRouter và OrcaRouter cũng được báo một yêu cầu thuộc cuộc trò chuyện nào, để giữ nó trên máy chủ đang có bộ nhớ đệm của cuộc trò chuyện đó: với khoá của bạn, đó là mã của cuộc trò chuyện; với khoá của Ephapse, đó là một mã băm có khoá của mã ấy, không nối ngược về cuộc trò chuyện được nếu không có khoá bí mật của Ephapse. Qua OrcaRouter, một mô hình OpenAI được đưa cùng mã đó làm khoá bộ nhớ đệm câu lệnh (prompt-cache key), nên OpenAI cũng nhận được mã này. Không bao giờ là tên, email hay tài khoản của bạn, và không có gì cho cuộc trò chuyện ẩn danh.',
+      en: 'OpenRouter and OrcaRouter are also told which conversation a request belongs to, so they can keep it on the server that holds its cache: on your own key, the conversation\'s id; on Ephapse\'s key, a keyed hash of it that cannot be joined back to the conversation without Ephapse\'s secret. Through OrcaRouter, an OpenAI model is given the same identifier as its prompt-cache key, so OpenAI receives it too. Never your name, email or account, and nothing for an incognito conversation.',
     },
     registry.providerEntry('openrouter')?.session?.body === 'session_id' && registry.providerEntry('orcarouter')?.session?.header === 'X-OrcaRouter-Session-Id' &&
-      ['runcrate', 'coarena'].every((id) => registry.providerEntry(id)?.session === null) && index.includes('if (!shared) return id;') && index.includes("crypto.createHmac('sha256', key).update(id)") && agent.includes('conversation: chat.incognito ? null : chatId'),
+      ['runcrate', 'coarena'].every((id) => registry.providerEntry(id)?.session === null) && index.includes('if (!shared) return id;') && index.includes("crypto.createHmac('sha256', key).update(id)") && agent.includes('conversation: chat.incognito ? null : chatId') &&
+      // OrcaRouter passes an OpenAI model's `prompt_cache_key` through unchanged (final review I-1 b): the conversation's own.
+      /if \(id\.startsWith\('openai\/'\)\) \{\s*if \(key\) params\.prompt_cache_key = key;/.test(read('server/providers/openaiCompatible.js')),
+  );
+  says(
+    '  and the summary of what changed says so',
+    {
+      vi: 'OpenRouter và OrcaRouter được báo yêu cầu thuộc cuộc trò chuyện nào, và qua OrcaRouter, cả OpenAI;',
+      en: 'OpenRouter and OrcaRouter are told which conversation a request belongs to, and through OrcaRouter, OpenAI;',
+    },
   );
   says(
     "  the monthly tidy of notes runs on the account's own OpenRouter key, and does not run without one",
