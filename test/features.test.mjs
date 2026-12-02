@@ -5020,12 +5020,18 @@ section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both lan
       read('server/turnstile.js').includes("if (remoteip) body.set('remoteip', String(remoteip));"),
   );
   says(
-    '  held by a 7-day session cookie that names no account and never writes eph_known; the address only as a keyed hash for its day',
+    '  held by a 7-day session cookie that names no account and never writes eph_known; its session and agreement keep the network and browser type; the address otherwise only as a keyed hash for its day',
     {
-      vi: 'Sau đó khách được giữ bằng một cookie phiên (HttpOnly, có chữ ký) chỉ ghi khách đó, không gắn với tài khoản nào, kéo dài 7 ngày; nó không bao giờ tạo cookie eph_known. Để tính giới hạn mỗi ngày, địa chỉ IP của khách chỉ được giữ dưới dạng mã băm có khoá, đổi theo từng ngày, và bị xoá khi ngày đó qua.',
-      en: "The guest is then held by a session cookie (HttpOnly, signed) that names the guest and no account, and lasts 7 days; it never writes the eph_known cookie. For the daily limits, the guest's IP address is kept only as a keyed hash that changes every day, deleted once that day is over.",
+      vi: 'Sau đó khách được giữ bằng một cookie phiên (HttpOnly, có chữ ký) chỉ ghi khách đó, không gắn với tài khoản nào, kéo dài 7 ngày; nó không bao giờ tạo cookie eph_known. Giống như lần đăng nhập của một tài khoản, phiên của khách và bản ghi những gì khách đã đồng ý lưu mạng gửi yêu cầu (không bao giờ là nguyên địa chỉ IP) và loại trình duyệt, và bị xoá cùng khách. Ngoài ra, để tính giới hạn mỗi ngày, địa chỉ IP của khách chỉ được giữ dưới dạng mã băm có khoá, đổi theo từng ngày, và bị xoá khi ngày đó qua.',
+      en: "The guest is then held by a session cookie (HttpOnly, signed) that names the guest and no account, and lasts 7 days; it never writes the eph_known cookie. Like an account's sign-in, the guest's session and the record of what it agreed to keep the network it came from (never the full address) and the browser type, and are deleted with the guest. For the daily limits, its IP address is otherwise kept only as a keyed hash that changes every day, deleted once that day is over.",
     },
-    /export const GUEST_KEEP_MS = 7 \* 24 \* 3600_000;/.test(guestsJs) && auth.includes('await issue(req, res, guest, true, null, { maxAgeSec: Math.floor(GUEST_KEEP_MS / 1000) });') &&
+    // Final review I-1 (d): the guest's session row (auth.js `issue`) and its `consent_given` record (audit.js) keep the
+    // network and the browser type, as an account's do, and both go with the guest by the database's cascade.
+    /async function issue\([\s\S]*?agent: agentOf\(req\.headers\['user-agent'\]\),\s*network: networkOf\(req\.ip\),/.test(auth) &&
+      /network: networkOf\(req\?\.ip\),\s*agent: agentOf\(req\?\.headers\?\.\['user-agent'\]\),/.test(read('server/audit.js')) &&
+      read('server/app.js').includes("if (Object.keys(agreed).length) await audit(req, guest.id, 'consent_given', agreed);") &&
+      ['sessions', 'audit_events'].every((table) => new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([^;]*?user_id\\s+TEXT NOT NULL REFERENCES users\\(id\\) ON DELETE CASCADE`).test(read('server/store/schema.sql'))) &&
+      /export const GUEST_KEEP_MS = 7 \* 24 \* 3600_000;/.test(guestsJs) && auth.includes('await issue(req, res, guest, true, null, { maxAgeSec: Math.floor(GUEST_KEEP_MS / 1000) });') &&
       auth.includes("res.setHeader('Set-Cookie', known && remember ? [session, deviceCookie(req, user.id)] : session);") && auth.includes('if (!payload?.sid || payload.rem !== 1 || !req.sessionId || isGuest(user)) return;') &&
       read('server/ratelimit.js').includes('.update(`${now.toISOString().slice(0, 10)}|${clientKey(req)}`)') && pg.includes("DELETE FROM rate_limits WHERE (bucket LIKE 'guestmsg:%' OR bucket LIKE 'guest:ip:%') AND expires_at <= NOW()") && read('server/scheduler.js').includes('store.pruneGuestCounts(),'),
   );
