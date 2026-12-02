@@ -5417,6 +5417,16 @@ section('release 1.36.0: both changelogs, the version, the notes for people and 
       s.includes('now starts on OpenRouter\'s newest free model when the administrators\' suggestion cannot run') && read('server/settings.js').includes('// A router\'s key: the newest free model on that router, OpenRouter first') &&
       read('server/settings.js').includes('for (const router of openAiCompatibleIds()) {') && JSON.stringify((await import('../server/providers/registry.js')).openAiCompatibleIds().slice(0, 2)) === '["openrouter","orcarouter"]',
   );
+  // Final review I-2: 1.35.x has no role check, so it reads a guest's cookie as an ordinary account's. The notes say what to
+  // do before a rollback, and so do the README's deploy notes, where the other "no going back" lines are. Every table that
+  // holds a guest's rows goes with the user by the cascade; its message counts are counters that run out by themselves.
+  const ROLLBACK = "**Rolling back below 1.36.0:** 1.35.x has no guests. It reads a guest's session cookie as an ordinary account's, with every tool and the shared model keys. Before any rollback, switch guests off (Settings → People → Guests) and delete them with `DELETE FROM users WHERE role = 'guest';`: their conversations and sessions go with them, and their message counts run out by themselves. Never roll back below 1.35.0 (R2).";
+  check(
+    '  rolling back below 1.36.0: guests switched off and deleted first, in the notes and in the README\'s deploy notes',
+    s.includes(ROLLBACK) && !s.includes('has not been tried') && flat(read('README.md')).includes(ROLLBACK) &&
+      ['chats', 'sessions'].every((table) => new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([^;]*?user_id\\s+TEXT NOT NULL REFERENCES users\\(id\\) ON DELETE CASCADE`).test(read('server/store/schema.sql'))) &&
+      read('server/freeTier.js').includes('userEnds: new Date(now.getTime() + GUEST_COUNT_MS),'),
+  );
   const owner = flat(section.slice(section.indexOf('**For the owner.**'), section.indexOf('**Not verified live.**')));
   const OWNER = [
     ['the Turnstile widget and its two keys on Vercel, Production', /`TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` on Vercel, Production only/],

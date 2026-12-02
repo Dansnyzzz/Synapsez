@@ -2332,6 +2332,11 @@ back into `ENCRYPTION_KEY_PREVIOUS` or the person enters it again. **No going ba
 once it has written anything: 1.25.0 reads every v2 value as "not configured" (keys, two-step codes,
 hooks), so a rollback past it means re-entering them.
 
+**Rolling back below 1.36.0:** 1.35.x has no guests. It reads a guest's session cookie as an ordinary
+account's, with every tool and the shared model keys. Before any rollback, switch guests off (Settings →
+People → Guests) and delete them with `DELETE FROM users WHERE role = 'guest';`: their conversations and
+sessions go with them, and their message counts run out by themselves. Never roll back below 1.35.0 (R2).
+
 **Page views and page speed.** On Vercel the app loads Vercel Web Analytics and Speed Insights
 (`@vercel/analytics`, `@vercel/speed-insights`, copied into `public/vendor/vercel` by
 `npm run vendor:insights`). Turn both on once in the dashboard (**Analytics** and **Speed Insights**
