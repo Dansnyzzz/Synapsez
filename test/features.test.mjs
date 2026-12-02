@@ -2325,6 +2325,12 @@ section('the guide says only what is true: the key first, then the model picked 
     );
     check('  OpenRouter\'s free limits are its own figures, as the provider table and its docs page have them', /\b20\b/.test(en['onb.3.limits']) && /\b50\b/.test(en['onb.3.limits']) && /1,000/.test(en['onb.3.limits']) && /\b20\b/.test(vi['onb.3.limits']) && /\b50\b/.test(vi['onb.3.limits']) && /1\.000/.test(vi['onb.3.limits']) && openrouter.limits.perMinute === 20 && /20 requests a minute, and 50 a day, or 1,000 a day/.test(read('../public/docs/keys/openrouter.html')));
     check('  then the one-model line', /\$\{p\('onb\.3\.note', 'hint'\)\}/.test(guideSource) && /One model for the whole account/.test(en['onb.3.note']));
+    check(
+      '  and what happens when a model cannot run: the administrators\' free suggestion, or failing that Auto',
+      en['onb.3.fallback'].includes('If your model cannot run, that turn uses a free model the administrators suggest for your keys, or failing that Auto, and your model stays as it is.') &&
+        vi['onb.3.fallback'].includes('Nếu model của bạn không chạy được, lượt đó dùng một model miễn phí do quản trị viên gợi ý cho các key của bạn, hoặc nếu không có thì Auto, và model của bạn vẫn giữ nguyên.'),
+      `${en['onb.3.fallback']} | ${vi['onb.3.fallback']}`,
+    );
   }
 
   // Skipping (owner, 2026-11-30): never past the key and the model; Continue needs no key.
@@ -4797,13 +4803,13 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
       const { cantRunReason } = await import('../server/providers/index.js');
       const reasons = ['no_key', 'refused_credits', 'rate_limited'].map((code) => cantRunReason({ code })).concat(cantRunReason({ upstream: true }));
       says(
-        'faq: a model that cannot run (no key, no credit, out of requests, not answering) gives way to a free model the administrators suggest, and a line says why',
+        'faq: a model that cannot run (no key, no credit, out of requests, not answering) gives way to a free model the administrators suggest, or failing that Auto, and a line says why',
         'faq',
         {
-          vi: 'Nếu model bạn chọn chưa có key, cần key có credit, đang hết lượt hoặc không trả lời, câu trả lời đó do một model miễn phí quản trị viên gợi ý cho các key của bạn viết, và một dòng phía trên nói vì sao.',
-          en: 'If the model you chose has no key, needs a key with credit, is out of requests or is not answering, that reply comes from a free model the administrators suggest for your keys, and a line above it says why.',
+          vi: 'Nếu model bạn chọn chưa có key, cần key có credit, đang hết lượt hoặc không trả lời, câu trả lời đó do một model miễn phí quản trị viên gợi ý cho các key của bạn viết, hoặc nếu không có thì do Auto, bộ định tuyến miễn phí, và một dòng phía trên nói vì sao.',
+          en: 'If the model you chose has no key, needs a key with credit, is out of requests or is not answering, that reply comes from a free model the administrators suggest for your keys, or failing that from Auto, the free router, and a line above it says why.',
         },
-        JSON.stringify(reasons) === '["no_key","no_credit","out","down"]' && /export async function fallbackFor\(/.test(rec5c) && /emit\('model_fallback', /.test(agent5c),
+        JSON.stringify(reasons) === '["no_key","no_credit","out","down"]' && /export async function fallbackFor\(/.test(rec5c) && /emit\('model_fallback', /.test(agent5c) && /\n\s*if \(allowed\(AUTO_ID\)\) add\(AUTO_ID, 'Auto'\);/.test(rec5c),
       );
       says(
         '  the model chosen stays, and the line offers the one that answered from now on',
@@ -5408,7 +5414,7 @@ section('release 1.36.0: both changelogs, the version, the notes for people and 
     [/needs a model key of its own/, /only for guests trying it out, administrators and paid plans/, /Web search, reading pages and the cloud computer still run on Ephapse's own keys for everyone/, /Making pictures and searching a project's documents need your own OpenAI or Google key/],
     [/cần key mô hình của riêng mình/, /chỉ dành cho khách dùng thử, quản trị viên và gói trả phí/, /Tìm trên web, đọc trang và máy tính đám mây vẫn chạy bằng key của chính Ephapse cho mọi người/, /Tạo ảnh và tìm trong tài liệu của dự án cần key OpenAI hoặc Google của riêng bạn/],
   );
-  both('  a model that cannot run gives way to the administrators\' suggestion with a line saying why, or the chat offers a key', [/the reply comes from the free model the administrators suggest, with a line above it saying why/, /the chat offers a key right there/], [/câu trả lời đến từ mô hình miễn phí do quản trị viên gợi ý, kèm một dòng phía trên nói lý do/, /cuộc trò chuyện gợi ý một key ngay tại đó/]);
+  both('  a model that cannot run gives way to the administrators\' suggestion, or failing that Auto, with a line saying why, or the chat offers a key', [/the reply comes from the free model the administrators suggest, or failing that from Auto, with a line above it saying why/, /the chat offers a key right there/], [/câu trả lời đến từ mô hình miễn phí do quản trị viên gợi ý, hoặc nếu không có thì từ Auto, kèm một dòng phía trên nói lý do/, /cuộc trò chuyện gợi ý một key ngay tại đó/]);
   both('  administrators pick a model for each provider', [/Administrators choose a suggested model for each provider/], [/Quản trị viên chọn một mô hình gợi ý cho từng nhà cung cấp/]);
   both(
     '  Auto-run is the default for accounts that never chose, a chosen mode is kept, and it still asks in four cases, the Google one except in an automation set to Skip',
@@ -5426,6 +5432,32 @@ section('release 1.36.0: both changelogs, the version, the notes for people and 
   const section = changelog.slice(start, changelog.indexOf('\n## ', start));
   const s = flat(section);
   check('  CHANGELOG.md names both legal bumps, each asked once', s.includes('**Privacy notice privacy-2026-12-02 and terms terms-2026-12-02.**') && s.includes('Everyone is asked once to agree to both'));
+  // The fallback is described as the privacy notice and fallbackFor have it: the administrators' free suggestion, then Auto.
+  check(
+    '  and the fallback as the privacy notice has it: the administrators\' free suggestion, or failing that Auto',
+    s.includes('A model that cannot run gives way to the administrators\' free suggestion, or failing that Auto, with a line saying why, or the chat offers a key.') &&
+      s.includes('the turn answers on the administrators\' free suggestion the account can run, or failing that on Auto: never CoArena, never in an incognito conversation.'),
+  );
+  // The class, not the instance: no sentence a person reads that says a turn or a reply goes to the administrators'
+  // suggestion leaves Auto out, in either language — the interface's strings, the help pages, both changelogs, the
+  // privacy notice, the terms, the README and docs/.
+  {
+    const { en: enDict } = await import('../public/js/locales/en.js');
+    const { vi: viDict } = await import('../public/js/locales/vi.js');
+    const pages = (dir) => fs.readdirSync(new URL(dir, root), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? pages(`${dir}${e.name}/`) : e.name.endsWith('.html') ? [`${dir}${e.name}`] : []));
+    const docsMd = fs.readdirSync(new URL('docs/', root)).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`);
+    const texts = [
+      ...Object.entries(enDict).map(([k, v]) => [`en ${k}`, String(v)]),
+      ...Object.entries(viDict).map(([k, v]) => [`vi ${k}`, String(v)]),
+      ...log.flatMap((entry) => SECTIONS.flatMap((sec) => ['en', 'vi'].flatMap((lang) => (entry[sec]?.[lang] || []).map((line) => [`changelog.json ${entry.version} ${lang}`, line])))),
+      ['CHANGELOG.md 1.36.0', section],
+      ...[...pages('public/docs/'), 'public/privacy.html', 'public/terms.html', 'README.md', ...docsMd].map((p) => [p, read(p).replace(/<[^>]+>/g, ' ')]),
+    ];
+    const suggestion = /administrators suggest|administrators' (?:free )?suggestion|quản trị viên gợi ý/;
+    const turn = /\b(?:reply|turn|answers|gives way)\b|câu trả lời|lượt/;
+    const without = texts.flatMap(([where, text]) => flat(text).split(/(?<=[.;!?])\s+/).filter((line) => suggestion.test(line) && turn.test(line) && !/\bAuto\b/.test(line)).map((line) => `${where}: ${line.slice(0, 120)}`));
+    check('  no sentence a person reads gives a turn to the administrators\' suggestion and leaves Auto out', without.length === 0, without.join(' | '));
+  }
   check(
     '  and the rule for ordinary accounts, the fourth hold, and the OpenRouter-first default for an account holding both routers\' keys',
     s.includes('Ordinary accounts now need a model key of their own') && s.includes('tools stay on the deployment\'s keys') && s.includes('under Auto-run, a change to the Google account asks, except in an automation set to Skip') &&

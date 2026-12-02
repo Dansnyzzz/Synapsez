@@ -3194,7 +3194,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
         }
       }
       // The model cannot run (Task 5c; see `giveWay` above): before a word of the reply, the turn gives way to the
-      // administrators' free suggestion, or ends with the key card. A fallback that has gone from its provider gives way too:
+      // administrators' free suggestion, or failing that Auto, or ends with the key card. A fallback that has gone from its provider gives way too:
       // moving the account to Auto on its word would write the account's model, which a fallback never does. So does the
       // account's own model gone with no Auto to move to: for this turn only, the account's model is not written, and the line
       // says it is no longer offered (`gone`, fix round 2), not that it is not answering.

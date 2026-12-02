@@ -3092,7 +3092,7 @@ section('a model that has gone is replaced by Auto, at the start of a turn or in
   check('an own-key account over its shared allowance, moved to Auto, stops at the shared limit', orcaEvents.some((e) => e.type === 'error' && e.payload?.code === 'quota_exceeded') && orcaEntries.length === 1, JSON.stringify(orcaEntries));
 }
 
-section('a model that cannot run gives way to the administrators\' free suggestion, or the chat offers a key (Task 5c)');
+section('a model that cannot run gives way to the administrators\' free suggestion, or failing that Auto, or the chat offers a key (Task 5c)');
 {
   const { setApiKey, getPrefs, providerStatus } = await import('../server/settings.js');
   const { streamCompletion } = await import('../server/providers/index.js');

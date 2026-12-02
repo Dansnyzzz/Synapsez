@@ -15,7 +15,7 @@
  */
 export const LEGAL = Object.freeze({
   // 1.36.0, one bump for the whole release: Runcrate, and CoArena when picked; own model keys, Ephapse's for guests,
-  // administrators and paid plans only; the fallback to the administrators' free suggestion; trying it without an
+  // administrators and paid plans only; the fallback to the administrators' free suggestion, or failing that Auto; trying it without an
   // account (Cloudflare Turnstile, the 7-day guest cookie); eph_known and remembered sign-ins; display names on the
   // boards and Discover; the Skip clause in the Google section (Task 7b). Asked once.
   notice: 'privacy-2026-12-02',

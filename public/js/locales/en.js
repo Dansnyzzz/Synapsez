@@ -1618,7 +1618,7 @@ export const en = {
   'onb.3.limits':
     "OpenRouter's limits for free models: 20 requests a minute and 50 a day — 1,000 a day once the OpenRouter account has bought at least 10 USD of credit. One message can take several requests, because every step the assistant takes is a call to the model.",
   'onb.3.fallback':
-    'When a key is out of requests, Ephapse moves on to your next key, and waits if it opens again soon. If your model cannot run, that turn uses a free model the administrators suggest for your keys, and your model stays as it is.',
+    'When a key is out of requests, Ephapse moves on to your next key, and waits if it opens again soon. If your model cannot run, that turn uses a free model the administrators suggest for your keys, or failing that Auto, and your model stays as it is.',
   'onb.3.note': 'One model for the whole account: change it anywhere and it changes everywhere, open conversations included.',
 
   'onb.4.title': 'Your cloud computer',
