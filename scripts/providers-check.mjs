@@ -4,7 +4,8 @@
 // Their entries in server/providers/registry.js (and their facts in public/js/provider-facts.js)
 // hold what their docs say and what their services answered on 2026-11-23. A fact seen live says
 // "checked 2026-11-23" there; one still "from docs, unconfirmed" is asked about here. For each
-// fact this prints CONFIRMED, or exactly what to change and where:
+// fact this prints CONFIRMED, or exactly what to change and where (a key refused at its own address
+// and by the chat alike prints that it is mistyped or revoked, once step 3 has answered):
 //   1. its model list, asked with no key and with a wrong one — never with the real key: which
 //      rows the app keeps, which it marks free, and which the provider marks free;
 //   2. the key, at the provider's own key address (Runcrate /v1/auth/key, CoArena /api/v1/key):
@@ -227,14 +228,23 @@ async function check(id) {
         const gone = named.filter((wanted) => !rows.some((one) => one.id === wanted));
         if (gone.length) change('registry.js COARENA_FREE', `not in its list any more, so take them out: ${gone.join(', ')}`);
         else confirmed('registry.js COARENA_FREE', 'all three named free models are listed');
-        const prices = rows.map((row) => Number(row.pricing?.prompt)).filter((n) => n > 0);
-        if (prices.length && Math.max(...prices) < 0.0001) change('registry.js coarena models.pricePer', `its prices look per token (largest ${Math.max(...prices)}): drop pricePer: 'million'`);
-        else if (prices.length) confirmed('registry.js coarena models.pricePer', `its prices read per million (e.g. ${prices[0]})`);
+        // Its unit changed once (per million on 2026-11-23, per token on 2026-12-03): say which it is now, and that the app's reader
+        // (models.js `unitOf`) gives the same per-million figure for the first priced row.
+        const priced = rows.find((row) => Number(row.pricing?.prompt) > 0 && Number(row.pricing?.completion) > 0);
+        if (priced) {
+          const perToken = Number(priced.pricing.prompt) < 0.001 && Number(priced.pricing.completion) < 0.001;
+          const wanted = Number(priced.pricing.prompt) * (perToken ? 1e6 : 1);
+          const read = library.rowFacts(priced, id).priceIn;
+          say(`        prices seen: ${perToken ? 'per token' : 'per million'} (${priced.id}: ${priced.pricing.prompt} / ${priced.pricing.completion})`);
+          if (read != null && Math.abs(read - wanted) <= wanted * 1e-9) confirmed('server/models.js unitOf', `the app reads ${priced.id} as ${read} per million, as its ${perToken ? 'per-token' : 'per-million'} prices say`);
+          else change('server/models.js unitOf', `the app reads ${priced.id} as ${read} per million, but its prices (${priced.pricing.prompt}) say ${wanted}: read its unit again`);
+        }
       }
     }
   }
 
   // 2. The key, at its own address.
+  let held = null;
   {
     const url = `${entry.baseURL}${entry.account.path}`;
     const real = await ask(url, { key, headers });
@@ -243,6 +253,8 @@ async function check(id) {
     const shown = figures ? Object.fromEntries(Object.entries(figures).filter(([name]) => name !== 'label')) : null;
     verdict(id, '2. key check', real.status === 200 && (wrong.status === 401 || wrong.status === 403), `GET ${entry.account.path}: the key → ${real.status}, a wrong key → ${wrong.status}${shown ? `; figures ${JSON.stringify(shown)}` : ''}`);
     if (real.status === 200 && (wrong.status === 401 || wrong.status === 403)) confirmed(`registry.js ${id} checkKey`, `${entry.account.path} takes the key and refuses a wrong one`);
+    // A 401 may be the key, not the address: it is told apart after step 3, whose chat is refused the same way for a dead key.
+    else if (real.status === 401) held = { path: entry.account.path, wrong: wrong.status };
     else change(`registry.js ${id} checkKey`, `${entry.account.path} answered the key ${real.status} and a wrong key ${wrong.status}: find another key-scoped address`);
     if (id === 'coarena' && figures) {
       if (figures.perMinute != null && figures.perMinute - 1 !== 9) change('freeTier.js COARENA_FREE_MINUTE', `this account allows ${figures.perMinute} a minute: the ceiling should be ${figures.perMinute - 1}`);
@@ -256,9 +268,11 @@ async function check(id) {
   say(`        the free model asked below: ${model || '(none found)'}`);
 
   // 3. One streamed answer, stopped at 200 tokens.
+  let chatCode = null;
   if (model) {
     const out = await stream(`${entry.baseURL}/chat/completions`, key, { model, max_tokens: 200, messages: [{ role: 'user', content: 'Say hello in five words.' }] }, headers);
     const ok = out.status === 200 && (out.deltas > 0 || out.reasoning > 0);
+    chatCode = out.status === 401 || out.status === 403 ? String(out.errorBody?.error?.code ?? out.errorBody?.code ?? '') : null;
     verdict(id, '3. streamed answer', ok, `${out.status}; ${out.chunks} chunks, ${out.deltas} with text, ${out.reasoning} with reasoning, finish ${out.finish ?? 'none'}, [DONE] ${out.done ? 'yes' : 'no'}, answered by ${out.answeredBy ?? 'not said'}, usage ${out.usage ? JSON.stringify(out.usage) : 'none'} (${out.ms} ms)${out.text ? `; said "${clean(out.text).slice(0, 80)}"` : ''}${out.errorBody ? `; error: ${shapeOfError(out.errorBody, '')}` : ''}`);
     if (ok) confirmed(`registry.js ${id} models`, 'a free model streams');
     else say('        → NOTE no streamed text came back: look at the status and error above before relying on this provider');
@@ -267,6 +281,12 @@ async function check(id) {
       if (seen.length) say(`        headers on a chat: ${seen.join(' | ')}`);
     }
   } else verdict(id, '3. streamed answer', false, 'no free model to ask');
+
+  // Step 2's 401, said once step 3 has told a dead key from a wrong address: the chat refused the key too.
+  if (held) {
+    if (chatCode === 'invalid_api_key' || chatCode === 'missing_api_key') say('        → the key is refused at every address: it is mistyped or revoked — replace it (nothing to change in registry.js)');
+    else change(`registry.js ${id} checkKey`, `${held.path} answered the key 401 and a wrong key ${held.wrong}: find another key-scoped address`);
+  }
 
   // 4. One tool call.
   if (model) {
