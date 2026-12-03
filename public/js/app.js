@@ -7979,7 +7979,7 @@ const browser = createModelBrowser({
   // The administrators' suggestions, marked and shown first (owner, 2026-11-02).
   recommended: () => state.boot?.recommended || null,
   onPick: (modelId) => chooseModel(modelId),
-  // A guest's list (1.36.0): free models only, never CoArena, and Google's free tier, as the server holds it to.
+  // A guest's list (1.36.0): free models only (CoArena's too since 1.36.1), and Google's free tier, as the server holds it to.
   mayPick: () => (guestNow() ? guestMayPick : null),
 });
 

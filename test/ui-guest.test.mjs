@@ -433,8 +433,9 @@ await part('a blocked feature says "Sign up free"; the picker lists free models 
     await page.keyboard.press('Escape');
   }
 
-  // The picker: free models only, never CoArena, and for Google never Pro. The administrators' suggestions as a guest
-  // meets them: a paid one, and a "free" one that is Gemini Pro, are not offered (fix round 1, minor 3).
+  // The picker: free models only, CoArena's too since 1.36.1 (the owner, 2026-12-03), and for Google never Pro. The
+  // administrators' suggestions as a guest meets them: a paid one, and a "free" one that is Gemini Pro, are not offered
+  // (fix round 1, minor 3).
   await store.setSetting('recommended_models', { free: 'google/gemini-9-pro', freeSecond: 'openrouter/vendor/free-one:free', paid: 'openrouter/vendor/paid-one', version: new Date().toISOString() });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#model-chip:visible', { timeout: 15_000 }).catch(() => null);
@@ -443,9 +444,9 @@ await part('a blocked feature says "Sign up free"; the picker lists free models 
   await page.waitForSelector('#models[open] .model-card', { timeout: 8000 }).catch(() => null);
   await page.waitForTimeout(500);
   const listed = await page.evaluate(() => [...document.querySelectorAll('#model-results .model-card')].map((b) => b.dataset.model));
-  check('the picker lists the free model and Google\'s free tier', listed.includes('openrouter/vendor/free-one:free') && listed.some((id) => /gemini-9-flash/.test(id)), listed.join(' '));
-  check('  and no paid model, no CoArena, no Gemini Pro, suggested or not', !listed.some((id) => /paid-one|paid-only|coarena|gemini-9-pro/.test(id)), listed.join(' '));
-  check('  and no CoArena tab', !(await shown(page, '#provider-filter [data-provider="coarena"]')));
+  check('the picker lists the free model, Google\'s free tier and CoArena\'s free model (1.36.1)', listed.includes('openrouter/vendor/free-one:free') && listed.some((id) => /gemini-9-flash/.test(id)) && listed.includes('coarena/arena-free'), listed.join(' '));
+  check('  and no paid model, no Gemini Pro, suggested or not', !listed.some((id) => /paid-one|paid-only|gemini-9-pro/.test(id)), listed.join(' '));
+  check('  and a CoArena tab, as it has a free model a guest may pick', await shown(page, '#provider-filter [data-provider="coarena"]'));
   check('  nor a tab for a provider none of whose models it may pick: Runcrate, whose one model is paid', !(await shown(page, '#provider-filter [data-provider="runcrate"]')));
   await store.setSetting('recommended_models', null);
   await closeDialogs(page);

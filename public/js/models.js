@@ -65,7 +65,7 @@ export function priceLine(model) {
 }
 
 // The line on a model's card that says what its provider keeps, and what else goes there once it is
-// the account's default, for one a person has to pick themselves (provider-facts.js `pickNote`);
+// the account's default, for a provider that keeps what it is sent (provider-facts.js `pickNote`);
 // empty for every other. The owner, 2026-11-25: "Everything, with a notice", before the pick.
 export function pickNoteHtml(model, id = '') {
   const note = FACT_OF.get(String(model?.provider || ''))?.pickNote;
@@ -130,10 +130,10 @@ export function modelCard(model, { current = '', mark = '', builtin = false } = 
 /**
  * @param {{ onPick: (id: string) => void, recommended?: () => ({ free?: { id: string, label: string } | null, freeSecond?: { id: string, label: string } | null, freeThird?: { id: string, label: string } | null, paid?: { id: string, label: string } | null } | null), mayPick?: () => (((model: any) => boolean) | null) }} options
  *   `recommended`: the administrators' suggestions (server recommend.js), marked where they appear and shown first.
- *   `mayPick`: when it returns a function (a guest's page: free models only, never CoArena, Google's free tier; guest.js
+ *   `mayPick`: when it returns a function (a guest's page: free models only, Google's free tier; guest.js
  *   guestMayPick), the library's models, the built-in ones and the administrators' suggestions are each listed only if
  *   it passes them, and a provider's tab is hidden when it passes none of that provider's models: a provider it refuses
- *   outright (CoArena), or a library provider with no free model (the library's `freeByProvider` count).
+ *   outright, or a library provider with no free model (the library's `freeByProvider` count).
  */
 export function createModelBrowser({ onPick, recommended = () => null, mayPick = () => null }) {
   const dialog = document.getElementById('models');
@@ -282,8 +282,8 @@ export function createModelBrowser({ onPick, recommended = () => null, mayPick =
     }
   }
 
-  // No tab for a provider none of whose models this account may pick, whatever its count: one it refuses outright (a
-  // guest: CoArena), or a library provider with no free model, which for a guest is one with nothing in it.
+  // No tab for a provider none of whose models this account may pick, whatever its count: one it refuses outright, or a
+  // library provider with no free model, which for a guest is one with nothing in it.
   function hideUnpickable(status) {
     const allowed = mayPick();
     if (!allowed) return;

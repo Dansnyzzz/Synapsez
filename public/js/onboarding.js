@@ -20,8 +20,8 @@ import { modelCard, priceLine } from './models.js';
  *      is Continue. Nothing moves on by itself;
  *   2. the model, picked for the keys step 1 left: the server's suggestion for them
  *      (recommend.js suggestionFor), so the administrators' own free and paid choices, a paid
- *      one only through a provider whose key says it has credit, and never CoArena. It opens
- *      already chosen, marked "Suggested", and is taken only when Continue is pressed;
+ *      one only through a provider whose key says it has credit; CoArena's too since 1.36.1. It
+ *      opens already chosen, marked "Suggested", and is taken only when Continue is pressed;
  *   3. what this is; 4. the cloud computer; 5. the five levels of freedom; 6. Automations and
  *      the Bot page; 7. one real task. A sentence each, its clip and "Read more →".
  *
@@ -299,7 +299,8 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   // - the deployment's paid choice, only where its own provider's key said it has credit;
   // - and the model in use, when it is none of these.
   // Nothing this account cannot run is listed, and with no pick nothing is: step 2 then asks for a key.
-  // None of them is CoArena's unless the person put it in use themselves (registry.js `mayBeChosenFor`).
+  // CoArena's may be among them since 1.36.1 (the owner, 2026-12-03): what it keeps is said under them (`facts`, its
+  // `pickNote`), as the model browser says it on its card.
   function offered() {
     const rec = recommended() || {};
     const pick = suggestion()?.id ? suggestion() : null;
@@ -334,14 +335,14 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     return [limits && t(limits), own && sentence(own), t('onb.3.fallback')].filter(Boolean);
   }
 
-  // A key kept on step 1 that none of the models offered runs on (CoArena's, which is never picked for
-  // anybody, or one the administrators have no pick for): its own free models, for the person to pick.
+  // A key kept on step 1 that none of the models offered runs on (one the administrators have no pick for,
+  // nor a choice it runs): its own free models, for the person to pick, under one line for any provider.
   function ownModels(list, on) {
     const last = added.at(-1);
     if (!last || list.some((m) => providerOfModel(m.id) === last)) return '';
     const found = lookUp(`free:${last}`, async () => (await models({ provider: last, tier: 'free', limit: 3 })).models || []);
     if (!found?.length) return '';
-    return `<p class="onb__own-lede">${escapeHtml(last === 'coarena' ? t('onb.3.coarena') : t('onb.3.other', { provider: NAMES[last] || last }))}</p>
+    return `<p class="onb__own-lede">${escapeHtml(t('onb.3.other', { provider: NAMES[last] || last }))}</p>
           <div class="onb__own">${found.map((m) => modelCard(m, { current: on })).join('')}</div>`;
   }
 
@@ -349,9 +350,9 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     const { pick, list } = offered();
     const on = selected();
     // Nothing this account can run is picked (review B4; fix round 2, item 2), so nothing is said to be.
-    // A key kept that nothing here runs on (CoArena's alone) has its own models listed: the person chooses
-    // one, told that nothing is chosen for them with these keys and that another provider's key can be
-    // added. With no list either, a key comes first.
+    // A key kept that nothing here runs on (one the administrators have no pick for) has its own models
+    // listed: the person chooses one, told that nothing is chosen for them with these keys and that another
+    // provider's key can be added. With no list either, a key comes first.
     if (!pick) {
       const toKeys = `<button class="btn btn--small" type="button" data-to-keys>${escapeHtml(t('onb.3.toKeys'))}</button>`;
       const own = ownModels(list, on);

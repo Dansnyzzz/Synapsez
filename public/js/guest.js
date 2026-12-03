@@ -40,8 +40,9 @@ export function guestDoorOpen(session) {
 
 /**
  * Whether a guest's model picker offers this model: Auto, one priced at nothing, or one on Google's free tier (every
- * Gemini model but the Pro ones, the rule the server holds a guest to, key-guides.js), and never CoArena, which only a
- * person's own pick may send anything to. The server refuses the rest anyway (403 guest_free_only).
+ * Gemini model but the Pro ones, the rule the server holds a guest to, key-guides.js). CoArena's free ones too since
+ * 1.36.1 (the owner, 2026-12-03), as the server's `guestMayRun` has it. The server refuses the rest anyway (403
+ * guest_free_only).
  *
  * @param {any} model
  */
@@ -49,7 +50,6 @@ export function guestMayPick(model) {
   if (!model) return false;
   const id = String(model.id || '');
   const provider = String(model.provider || id.split('/')[0]);
-  if (provider === 'coarena') return false;
   if (id === 'auto') return true;
   // Google's free is its free tier and nothing else: never a Pro model, however a row or a suggestion is priced.
   if (provider === 'google') return googleFreeTier(model);

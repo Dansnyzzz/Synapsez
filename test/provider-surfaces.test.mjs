@@ -1029,6 +1029,11 @@ section('who reads which rule (1.36.1): every reader of `onlyWhenPicked`, `mayBe
     const gone = Object.keys(expected).filter((reader) => !found.includes(reader));
     check(`${name}: every reader is accounted for, opened or shut`, !unaccounted.length && !gone.length, `not in a list: ${unaccounted.join(', ') || '—'}; listed but not found: ${gone.join(', ') || '—'}`);
   }
+  // Nothing decides by CoArena's name instead of asking one of these: the guest picker (guest.js) and the guide's own list
+  // (onboarding.js) each held such a copy until 1.36.1. The table's entry itself, and the live check's figures, are the
+  // only code that names it.
+  const byName = sources.filter((file) => !['server/providers/registry.js', 'scripts/providers-check.mjs'].includes(file)).filter((file) => read(file).split('\n').some((line) => !/^\s*(?:\/\/|\/\*|\*)/.test(line) && /[!=]==?\s*['"]coarena['"]|['"]coarena['"]\s*[!=]==?/.test(line)));
+  check('no code decides by CoArena\'s name: each asks the rule', byName.length === 0, byName.join());
   // The flags, for CoArena and no other, and the picker's note on the providers that keep what they are sent and no other.
   check('CoArena keeps what it is sent and is never lent; no other provider is either', same(TABLE.filter((id) => registry.keepsWhatItIsSent?.(id)), ['coarena']) && same(TABLE.filter((id) => !registry.mayBeLent?.(`${id}/x`)), ['coarena']) && registry.keepsWhatItIsSent?.('coarena/gpt-6-luna') === true && registry.mayBeLent?.('auto') === true && registry.mayBeLent?.('anthropic/claude-opus-5') === true);
   check('  the model picker\'s note is on exactly the providers that keep what they are sent', TABLE.every((id) => !!FACT(id)?.pickNote === registry.keepsWhatItIsSent?.(id)), TABLE.map((id) => `${id}:${!!FACT(id)?.pickNote}`).join());
@@ -1228,7 +1233,7 @@ section('CoArena (1.36.1): suggested, fallen back to and run for a guest like an
   const readsColumn = ['server/agent.js', 'server/scheduler.js', 'server/workflows.js', 'server/bots/rounds.js', 'server/bots/prompt.js', 'server/resume.js', 'server/turnContinue.js', 'server/telegramInbound.js'].filter((file) => /(?:task|bot|self|workflow|wf|step|chat)\??\.model\b/.test(read(file).replace(/^\s*(?:\/\/|\*).*$/gm, '')));
   check('no run reads a task\'s, a bot\'s, a workflow\'s or a chat\'s kept model', readsColumn.length === 0, readsColumn.join());
 
-  // A model that is gone: what replaces it is nobody's pick, so it is never CoArena's.
+  // A model that is gone moves to Auto (modelRetirement.js), never to one of CoArena's.
   const { settleAccountModel } = await import('../server/modelRetirement.js');
   for (const [gone, person] of [['coarena/withdrawn', withRouter], ['runcrate/withdrawn', withRouter], ['openrouter/lab/withdrawn:free', withRouter], ['runcrate/withdrawn', both], ['coarena/withdrawn', only]]) {
     await setPrefs(person.id, { defaultModel: gone });

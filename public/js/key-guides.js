@@ -53,7 +53,7 @@ export function providerOrder(recommended) {
 /**
  * The provider whose key the chat's key card offers when nothing the account holds can answer: the first in the guide's
  * order whose key it does not hold, not the one that failed, one with a key guide, and never one a person has to pick for
- * themselves (CoArena), which `mayOffer` says. Null when there is none left to offer.
+ * themselves, which `mayOffer` says (none since 1.36.1: CoArena's key is offered too). Null when there is none left to offer.
  *
  * @param {{ recommended: any, held: string[], failed: string | null, mayOffer: (id: string) => boolean }} about
  * @returns {string | null}

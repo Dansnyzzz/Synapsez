@@ -1600,7 +1600,6 @@ export const en = {
   'onb.3.why.paid': 'A key of yours has paid for credit, so the best paid model is offered.',
   'onb.3.inUse': 'In use',
   'onb.3.spends': 'This one spends the credit on your {provider} key.',
-  'onb.3.coarena': 'Ephapse never picks CoArena for you. Its free models, if you want one:',
   'onb.3.other': 'None of the suggested models runs on {provider}. Its free models, if you want one:',
   'onb.2.title': 'Add an API key',
   'onb.2.body':

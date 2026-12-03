@@ -703,7 +703,9 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
   await rec.setRecommended({ free: 'auto', freeSecond: 'openrouter/vendor/second:free', paid: 'openrouter/vendor/best-paid' });
 
   // The CoArena list, with real rows (review, E): a CoArena key kept on step 1, and nothing else to run. Step 2 lists
-  // its free models with what CoArena keeps; none is picked by itself; one pressed, and Continue keeps it.
+  // its free models with what CoArena keeps; none is picked by itself; one pressed, and Continue keeps it. Since 1.36.1
+  // CoArena may be suggested, so this is the list any provider the administrators have no pick for gets (`onb.3.other`);
+  // with a CoArena pick, step 2 suggests it (the section after this one).
   await store.upsertModels([
     { id: 'coarena/lab/co-one', provider: 'coarena', model: 'lab/co-one', family: 'other', label: 'Co One', context: 100_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: new Date().toISOString() },
     { id: 'coarena/lab/co-two', provider: 'coarena', model: 'lab/co-two', family: 'other', label: 'Co Two', context: 100_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: new Date().toISOString() },
@@ -726,14 +728,14 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
     cards: [...document.querySelectorAll('.onb__own [data-model]')].map((card) => ({ id: card.getAttribute('data-model'), pressed: card.getAttribute('aria-pressed'), note: card.querySelector('.model-card__note')?.textContent || '' })),
     lede: document.querySelector('.onb__own-lede')?.textContent || '',
   }));
-  check('a CoArena key kept: step 2 lists its free models, each with what CoArena keeps, under a line saying it is never picked for you', listed.cards.length >= 2 && listed.cards.every((c) => /keeps what it is sent/.test(c.note)) && /never picks CoArena/.test(listed.lede), JSON.stringify(listed));
+  check('a CoArena key kept, with no CoArena pick: step 2 lists its free models, each with what CoArena keeps, under the line any provider with no pick gets, and nothing says CoArena is never picked', listed.cards.length >= 2 && listed.cards.every((c) => /keeps what it is sent/.test(c.note)) && listed.lede === fill(WORDS.en['onb.3.other'], { provider: 'CoArena' }) && !/never picks/.test(listed.lede), JSON.stringify(listed));
   check('  none of them is picked by itself', listed.cards.every((c) => c.pressed === 'false') && saves.length === 0, JSON.stringify([listed.cards, saves]));
   // Fix round 2, item 2: nothing is said to be picked; the person chooses, told that nothing is chosen for them
   // with this key, and how to add another; "add a key first" is not said, nor CoArena's note twice. Both languages.
   for (const lang of ['en', 'vi']) {
     const dict = WORDS[lang];
     const seen = await step2In(lang, '.onb__own [data-model]');
-    const ok = seen.text.includes(fill(dict['onb.3.chooseOwn'], { next: dict['action.next'] })) && seen.text.includes(dict['onb.3.noPickOwn']) && !seen.text.includes(fill(dict['onb.3.body'], { next: dict['action.next'] })) && !seen.text.includes(dict['onb.3.needKey']) && seen.text.split(dict['onb.3.coarena']).length === 2;
+    const ok = seen.text.includes(fill(dict['onb.3.chooseOwn'], { next: dict['action.next'] })) && seen.text.includes(dict['onb.3.noPickOwn']) && !seen.text.includes(fill(dict['onb.3.body'], { next: dict['action.next'] })) && !seen.text.includes(dict['onb.3.needKey']) && seen.text.split(fill(dict['onb.3.other'], { provider: 'CoArena' })).length === 2 && !('onb.3.coarena' in dict);
     check(`  ${lang}: "choose one yourself", that nothing is chosen with this key and another can be added; never "one is picked" or "add a key first"`, ok, seen.text.slice(0, 240));
   }
   if (listed.cards.length) {
@@ -746,6 +748,50 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
   }
   page.off('request', listen);
   await page.evaluate(() => document.getElementById('onboarding').close());
+
+  // 1.36.1 (the owner, 2026-12-03, "Cho CoArena vào gợi ý"): with a CoArena pick, a CoArena key alone is suggested it.
+  // Step 2 opens on it, marked Suggested as the main model, what CoArena keeps said under it, in both languages and at
+  // 390 px; and Continue leaves the account on it.
+  {
+    await rec.setProviderPick('coarena', { free: 'coarena/lab/co-one' });
+    const never = (await store.getUserSetting('u-usage', 'prefs')) || {};
+    delete never.defaultModel;
+    await store.setUserSetting('u-usage', 'prefs', never);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#model-chip');
+    await page.waitForTimeout(600);
+    await page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+    await page.evaluate(() => document.getElementById('open-onboarding')?.click());
+    await page.waitForSelector('#onboarding[open]');
+    await page.click('#onb-steps [data-step="2"]');
+    await page.waitForSelector('.onb__model', { timeout: 8000 }).catch(() => {});
+    const shown = () =>
+      page.evaluate(() => ({
+        rows: [...document.querySelectorAll('.onb__model')].map((row) => ({ id: row.getAttribute('data-use-model'), role: row.querySelector('.onb__model-role')?.textContent || '', tag: !!row.querySelector('.onb__tag'), pressed: row.getAttribute('aria-pressed') })),
+        facts: [...document.querySelectorAll('.onb__facts li')].map((li) => li.textContent.trim()),
+        own: document.querySelectorAll('.onb__own [data-model]').length,
+      }));
+    const en = await shown();
+    check('with a CoArena pick, a CoArena key alone: step 2 suggests it, the main model, chosen already, and no list to pick from (1.36.1)', en.rows[0]?.id === 'coarena/lab/co-one' && en.rows[0].tag && /Main model/.test(en.rows[0].role) && en.rows[0].pressed === 'true' && en.own === 0, JSON.stringify(en));
+    check('  what CoArena keeps is said under it, in the picker\'s words', en.facts.includes(WORDS.en['models.pickNote.coarena']), JSON.stringify(en.facts));
+    const vi = await step2In('vi', '.onb__model');
+    check('  in Vietnamese too: suggested, and what CoArena keeps', vi.text.includes(WORDS.vi['onb.suggested']) && vi.text.includes(WORDS.vi['models.pickNote.coarena']) && vi.text.includes('Co One'), vi.text.slice(0, 240));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(250);
+    const narrow = await page.evaluate(() => {
+      const row = /** @type {HTMLElement | null} */ (document.querySelector('.onb__model[data-use-model="coarena/lab/co-one"]'));
+      const box = row?.getBoundingClientRect();
+      return { inside: !!box && box.width > 0 && box.left >= 0 && box.right <= window.innerWidth + 1, page: document.documentElement.scrollWidth > window.innerWidth + 1 };
+    });
+    check('  at 390 px the suggestion fits, and nothing scrolls sideways', narrow.inside && !narrow.page, JSON.stringify(narrow));
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.click('#onb-next');
+    await page.waitForFunction(() => document.querySelector('#onb-steps [aria-current="step"]')?.dataset.step === '3', null, { timeout: 5000 }).catch(() => {});
+    check('  Continue leaves the account on it', (await (await import('../server/settings.js')).getPrefs('u-usage')).defaultModel === 'coarena/lab/co-one');
+    await page.evaluate(() => document.getElementById('onboarding').close());
+    await rec.setProviderPick('coarena', {});
+  }
+
   await setApiKey('u-usage', 'coarena', '');
   {
     const stored = (await store.getUserSetting('u-usage', 'prefs')) || {};
@@ -877,21 +923,24 @@ section('Settings → Providers: "Use" applies the model its card names');
     JSON.stringify({ before409, after409, kept409 }),
   );
   await rec.setProviderPick('google', { free: 'google/gemini-flash-latest' });
-  // Fix round 3, item 1: a CoArena key pasted is not followed, so the card's "Use" works and applies what it names.
+  // Fix round 3, item 1 kept a CoArena key pasted from being followed. Since 1.36.1 (the owner, 2026-12-03) it is, as any
+  // provider's: with a CoArena pick, the card after the key names that pick, and its "Use" applies it.
   // From an explicit choice that no suggestion here is, so the card has its button whatever ran before this.
   {
     const prefs = (await store.getUserSetting('u-usage', 'prefs')) || {};
     await store.setUserSetting('u-usage', 'prefs', { ...prefs, defaultModel: 'anthropic/claude-opus-5' });
   }
+  await rec.setProviderPick('coarena', { free: 'coarena/lab/co-two' });
   await page.fill('[data-key="coarena"]', 'coa_' + 'Uv6W8x'.repeat(5) + 'Uv');
   await page.click('[data-save-key="coarena"]');
-  await page.waitForFunction(() => /Auto/.test(document.querySelector('.psuggest__title')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  await page.waitForFunction(() => /Co Two/.test(document.querySelector('.psuggest__title')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
   const coNamed = await page.evaluate(() => document.querySelector('.psuggest__title')?.textContent || '');
   const coButton = await page.evaluate(() => !!document.getElementById('use-suggestion'));
   await page.click('#use-suggestion').catch(() => {});
   await page.waitForTimeout(800);
   const coStored = ((await store.getUserSetting('u-usage', 'prefs')) || {}).defaultModel;
-  check('  a CoArena key pasted after it: the card names the pick for the keys as they are, and "Use" stores it, no error', /Auto/.test(coNamed) && coButton && coStored === 'auto', JSON.stringify({ coNamed, coButton, coStored }));
+  await rec.setProviderPick('coarena', {});
+  check('  a CoArena key pasted after it is followed (1.36.1): the card names CoArena\'s pick, and "Use" stores it, no error', /Co Two/.test(coNamed) && coButton && coStored === 'coarena/lab/co-two', JSON.stringify({ coNamed, coButton, coStored }));
   await page.evaluate(() => document.getElementById('settings').close());
   await setApiKey('u-usage', 'coarena', '');
   await setApiKey('u-usage', 'google', '');
@@ -1005,9 +1054,13 @@ section('a key kept without its provider having answered for it: said in the gui
   await page.waitForTimeout(600);
 }
 
-section('an account whose only key is CoArena\'s is asked to pick, and the picker opens');
+// 1.36.1 (the owner, 2026-12-03): CoArena may be chosen now, so a CoArena key alone lands on CoArena's newest free model
+// (test/autopick). What is asked to pick is an account whose keys' lists have not been read yet (settings.js `pickNeeded`):
+// CoArena's is emptied here, as before the daily refresh lands.
+section('an account whose only key\'s list is empty (CoArena\'s here) is asked to pick, and the picker opens');
 {
   const { setApiKey } = await import('../server/settings.js');
+  await store.pruneMissingModels('coarena', ['coarena/none-listed-yet']);
   await setApiKey('u-usage', 'coarena', `coa_${'Pq7rS2tU5v'.repeat(3)}Pq`);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => /choose/i.test(document.getElementById('model-chip')?.textContent || ''), null, { timeout: 15_000 }).catch(() => {});

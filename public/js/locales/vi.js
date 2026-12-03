@@ -1585,7 +1585,6 @@ export const vi = {
   'onb.3.why.paid': 'Một key của bạn đã nạp tiền, nên model trả phí tốt nhất được đưa ra.',
   'onb.3.inUse': 'Đang dùng',
   'onb.3.spends': 'Model này tiêu credit trên key {provider} của bạn.',
-  'onb.3.coarena': 'Ephapse không bao giờ tự chọn CoArena cho bạn. Model miễn phí của CoArena, nếu bạn muốn chọn:',
   'onb.3.other': 'Không model gợi ý nào chạy trên {provider}. Model miễn phí của nhà cung cấp này, nếu bạn muốn chọn:',
   'onb.2.title': 'Thêm API key',
   'onb.2.body':

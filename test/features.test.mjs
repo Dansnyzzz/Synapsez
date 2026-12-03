@@ -2267,8 +2267,8 @@ section('the guide says only what is true: the key first, then the model picked 
     check('  the pick is labelled the main model (or the paid one), the others listed only where this account can run them, the deployment\'s other free choice labelled only as also free (Task 5c: a turn that cannot run may give way to another provider\'s pick first)',/const list = \[\{ id: pick\.id, label: pick\.label, role: pick\.kind === 'paid' \? 'paid' : 'first' \}\];/.test(guideSource) && /if \(model\?\.id && runsHere\(model\.id\) && !list\.some\(\(o\) => o\.id === model\.id\)\)/.test(guideSource) && /const runsHere = \(id\) => !!status\(\)\[providerOfModel\(id\) \|\| ''\]\?\.configured;/.test(guideSource) && /const second = \[rec\.free, rec\.freeSecond, rec\.freeThird\]\.find\(\(m\) => m\?\.id && m\.id !== pick\.id && runsHere\(m\.id\)\);/.test(guideSource) && /add\(second, pick\.kind === 'paid' \? 'first' : 'second'\);/.test(guideSource) && en['onb.3.role.second'] === 'Also free' && vi['onb.3.role.second'] === 'Cũng miễn phí' && !/fallback|dự phòng/i.test(en['onb.3.role.second'] + vi['onb.3.role.second']));
     // Review B4: no runnable pick, so "add a key first", and no model claimed as picked or in use; a kept key's own models still listed.
     // Fix round 2, item 2: "One is picked for your keys" only where one is. With none and a kept key's own list
-    // (CoArena alone), the person chooses one themselves, told that nothing is chosen for them with these keys;
-    // with none and no list, "add a key first". The CoArena note is not said twice.
+    // (a provider the administrators have no pick for, CoArena's among them since 1.36.1), the person chooses one
+    // themselves, told that nothing is chosen for them with these keys; with none and no list, "add a key first".
     {
       const noPick = /if \(!pick\) \{([\s\S]*?)\n {4}\}/.exec(guideSource)?.[1] || '';
       check(
@@ -2282,12 +2282,14 @@ section('the guide says only what is true: the key first, then the model picked 
           (guideSource.match(/'onb\.3\.body'/g) || []).length === 1,
       );
       check(
-        '  its words, in both languages: Continue named as the button is; no "never picks CoArena" twice; nothing that says no key was added',
+        '  its words, in both languages: Continue named as the button is; nothing of CoArena; nothing that says no key was added',
         [en, vi].every((dict) => /\{next\}/.test(dict['onb.3.chooseOwn'] || '') && !!dict['onb.3.noPickOwn'] && !/CoArena/.test(dict['onb.3.noPickOwn']) && !/add a key first|thêm một key trước/i.test(dict['onb.3.noPickOwn'])),
         `${en['onb.3.chooseOwn']} | ${en['onb.3.noPickOwn']}`,
       );
     }
-    check('  a CoArena key kept on step 1 lists its free models for the person to pick, each with what CoArena keeps', /if \(!last \|\| list\.some\(\(m\) => providerOfModel\(m\.id\) === last\)\) return '';/.test(guideSource) && /models\(\{ provider: last, tier: 'free', limit: 3 \}\)/.test(guideSource) && /last === 'coarena' \? t\('onb\.3\.coarena'\)/.test(guideSource) && /modelCard\(m, \{ current: on \}\)/.test(guideSource) && /const note = FACT_OF\.get\(String\(model\?\.provider \|\| ''\)\)\?\.pickNote;/.test(read('../public/js/models.js')) && /never picks CoArena/.test(en['onb.3.coarena']));
+    // 1.36.1 (the owner, 2026-12-03): CoArena may be suggested, so its list is any provider's with no pick, under the same
+    // line, and "Ephapse never picks CoArena for you" is gone from both languages.
+    check('  a key kept on step 1 that nothing offered runs on (CoArena\'s with no CoArena pick) lists its free models for the person to pick, each with what its provider keeps', /if \(!last \|\| list\.some\(\(m\) => providerOfModel\(m\.id\) === last\)\) return '';/.test(guideSource) && /models\(\{ provider: last, tier: 'free', limit: 3 \}\)/.test(guideSource) && /t\('onb\.3\.other', \{ provider: NAMES\[last\] \|\| last \}\)/.test(guideSource) && !/onb\.3\.coarena/.test(guideSource) && !('onb.3.coarena' in en) && !('onb.3.coarena' in vi) && /modelCard\(m, \{ current: on \}\)/.test(guideSource) && /const note = FACT_OF\.get\(String\(model\?\.provider \|\| ''\)\)\?\.pickNote;/.test(read('../public/js/models.js')));
     check('  the pick is taken only on Continue (its button or →), never when the step opens or is pressed', (guideSource.match(/useModel\(/g) || []).length === 1 && /async function applyPick\(\) \{\s*const id = selected\(\);\s*if \(id && id !== currentModel\(\)\) await useModel\(id\);\s*\}/.test(guideSource) && (guideSource.match(/applyPick\(\)/g) || []).length === 2 && /async function forward\(\) \{[\s\S]{0,300}if \(part\(\) === 3\) \{\s*await applyPick\(\);/.test(guideSource) && /next\.addEventListener\('click', \(\) => void forward\(\)\);/.test(guideSource) && /event\.key === 'ArrowRight' && step < TOTAL\) \{\s*event\.preventDefault\(\);\s*void forward\(\);/.test(guideSource) && /chosen = button\.dataset\.useModel \|\| button\.dataset\.model \|\| null;\s*render\(\);/.test(guideSource) && /useModel: \(id\) => chooseModel\(id\),/.test(appSource));
     // Fix round 2, item 1 (a bug class): a suggestion shown in one place and applied from another, worked out with
     // different inputs. Each surface that shows one, and the press that applies it, here side by side.
@@ -2939,7 +2941,7 @@ section('keys: recognised wherever pasted, checked with their provider, one Open
 
   // A model that cannot run gives way to the administrators' free suggestion the account can run (Task 5c, owner 2026-11-30):
   // one function chooses, and the agent loop asks it. Each provider's free pick first, own keys first, in route order; then
-  // the deployment's free choices; then Auto. Free only, never CoArena, never in incognito.
+  // the deployment's free choices; then Auto. Free only (CoArena's too since 1.36.1), never in incognito.
   {
     await store.upsertModels([row('runcrate/lab/rc-free', 'RC Free', true), row('coarena/lab/co-free', 'Co Free', true)]);
     const picks = {
