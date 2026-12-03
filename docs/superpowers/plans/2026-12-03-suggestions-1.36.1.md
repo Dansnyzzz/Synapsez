@@ -283,8 +283,18 @@ This is release 1.36.1, branch `suggestions-1.36.1`, worktree `D:/tmp/eph-patch`
    - It keeps every `{n}`. `server-i18n` checks this.
    - It uses the words vi.js already uses: "key", "Cài đặt → Nhà cung cấp", "key của bản triển khai".
 6. **Confidentiality.** These are the provider's own label (`{0}`), as today. No sentence names a service behind a tool.
+7. **A model the provider does not have is gone, read by its code.**
+   - `isModelGoneError` (`server/modelRetirement.js` ~93) also returns true for a 404 whose provider `error.code` is `model_not_found`. Read the code the way `providers/index.js` `refusalBody` reads it, never by words.
+   - A 403 with that code (no access) stays not gone.
+   - **Measured 2026-12-03:**
+     - Runcrate: 404 `{"error":{"code":"model_not_found","type":"not_found_error","message":"Unknown model: '…'"}}`. Its words match no pattern today.
+     - CoArena: 404 `{"error":{"code":"model_not_found","type":"invalid_request_error","message":"The model `…` does not exist or is not offered through the Model API. …"}}`.
 
 **Tests, red first:**
+- **A gone model.** Runcrate's body (red today), then CoArena's:
+  - each is read as gone;
+  - a turn whose model gets it gives way as for any withdrawn model;
+  - a 403 `model_not_found` is not gone.
 - **`server-i18n`.** Red on the extractor alone, then green when the vi lines land.
 - **One case per row of the table,** own key and deployment key, through `streamCompletion` with stand-in answers. For each:
   - the notice text is the row's;

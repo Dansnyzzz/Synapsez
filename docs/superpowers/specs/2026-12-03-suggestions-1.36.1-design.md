@@ -123,6 +123,10 @@ The one rule is `mayBeChosenFor` (`server/providers/registry.js:810`), which eve
   | RATE_LIMITED, other | `{0}: {1} is rate limited for now.` | `{0}: the deployment key is rate limited for now.` |
 
 - **Vietnamese.** Each line gets its vi, and `the deployment key` its own entry (`key của bản triển khai`, as vi.js says it today), so a value inside a sentence is translated too.
+- **A model the provider does not have is read as gone, by its code.** This was found by the controller's live check at 4ad410a (2026-12-03).
+  - **Runcrate** answers an unknown model with 404 `model_not_found`, "Unknown model: '…'". `isModelGoneError` (`server/modelRetirement.js`) reads only words, and those words match none of its patterns. A withdrawn Runcrate model that an account follows therefore ends the turn instead of giving way.
+  - **CoArena's** 404 `model_not_found` ("…does not exist…") is caught by its words alone.
+  - **The fix.** A 404 whose `error.code` is `model_not_found` is gone, read by the code, for every provider. A 403 with that code means no access, and stays as it is.
 - **Unchanged.** The end-of-turn errors (`deadError`, `expiredError`, `refusalError`, `capError`, `sharedError`) and what each kind does to the key (rest, dead, remembered) are unchanged.
 
 ### F. A reply never reserves the whole window (found from the owner's production log, 2026-12-03)
