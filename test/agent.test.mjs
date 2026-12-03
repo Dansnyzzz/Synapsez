@@ -949,14 +949,14 @@ section('output budget follows the model');
   }
 
   // The reply shares the window with the prompt actually being sent. A cap
-  // published at 90% of the window, on an 80,000-token conversation, is what
+  // published at 90% of the window, on a long conversation, is what
   // came back from the provider as a 400.
   {
     const nearlyWhole = { context: 262_144, maxOutput: 235_929 };
-    const budget = outputBudget(nearlyWhole, 80_000);
-    check('the reply is fitted beside the prompt', budget + 80_000 <= 262_144, String(budget));
-    check('  and still gets everything left', budget === 262_144 - 80_000 - 1024, String(budget));
-    check('  a small prompt leaves the published cap alone', outputBudget(nearlyWhole, 1000) === 235_929);
+    const budget = outputBudget(nearlyWhole, 150_000);
+    check('the reply is fitted beside the prompt', budget + 150_000 <= 262_144, String(budget));
+    check('  and still gets everything left', budget === 262_144 - 150_000 - 1024, String(budget));
+    check('  a small prompt leaves the published cap alone, up to the ceiling (131,072, the most any reply asks for)', outputBudget(nearlyWhole, 1000) === 131_072);
     const { estimatePromptTokens } = __testing;
     const picture = 'A'.repeat(900_000);
     const est = estimatePromptTokens({ system: 'x'.repeat(3000), messages: [{ content: [{ data: picture }] }] });

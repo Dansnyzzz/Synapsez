@@ -87,6 +87,11 @@ async function* streamOne(entry, common) {
   }
 }
 
+// Measured with Runcrate, 2026-12-03: 30,038 prompt + 200,000 out answered; 30,038 + 1,017,520 got 413
+// free_prompt_too_large; 37 + 1,017,520 got 529 "Free capacity is full right now"; 37 + 131,072 answered.
+// No reply this app asks for needs more than 131,072.
+const OUTPUT_CEILING = 131_072;
+
 /**
  * How many output tokens to ask this model for.
  *
@@ -105,10 +110,15 @@ async function* streamOne(entry, common) {
  *
  * And never past the provider's usual figure (its entry's `usualMaxTokens`) unless the turn needs a
  * long output (`long`): CoArena holds and bills a call's whole max_tokens however early it stops
- * (Task 2b). A smaller cap of the model's own, or of the window, still wins.
+ * (Task 2b), and Runcrate's free capacity sizes a request by prompt plus max_tokens. A smaller cap of
+ * the model's own, or of the window, still wins.
+ *
+ * And never past OUTPUT_CEILING, long or not, the outermost cap: a provider that lists the whole
+ * window as its output (Runcrate: 1,048,576 of 1,048,576; OpenRouter: 235,929 of 262,144) refuses a
+ * request that reserves it (release 1.36.1).
  */
 export function outputBudget(entry, promptTokens = 0, { long = false } = {}) {
-  const budget = fullBudget(entry, promptTokens);
+  const budget = Math.min(OUTPUT_CEILING, fullBudget(entry, promptTokens));
   const usual = Number(providerEntry(entry?.provider)?.usualMaxTokens);
   return !long && usual > 0 ? Math.min(budget, usual) : budget;
 }

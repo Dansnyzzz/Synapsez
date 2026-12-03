@@ -635,6 +635,10 @@ const RUNCRATE = {
   // the deployment's account keeps neither, and Settings tells a person so (keys.runcrateBills).
   isFree: (model) => model?.freeTier === true,
   billsPastFree: true,
+  // Free capacity sizes a request by its prompt plus its max_tokens (measured 2026-12-03), and the
+  // list gives max_output_length equal to the whole window (1,048,576). So a normal reply asks 32,768,
+  // and only a turn that needs a long output asks for more (providers/index.js `outputBudget`).
+  usualMaxTokens: 32_768,
   // Its docs: "resets every Monday", no zone named; a refusal says when (`free_tier.resets_at`).
   limits: { kind: 'weekly', resetsAt: 'monday' },
   // Every refusal is read by `error.code` (its docs and its OpenAPI, read 2026-11-23; nesting
