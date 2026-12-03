@@ -2209,7 +2209,9 @@ export const en = {
   'recommend.autoOption': 'Auto — OpenRouter’s free router',
   'recommend.saved': 'Saved',
   'recommend.byProvider': 'For each provider',
-  'recommend.byProviderHint': 'Somebody whose key is this provider’s gets its pick: the paid one when the key says it has credit, the free one otherwise. A provider with no pick is served by the four above. CoArena is never suggested.',
+  'recommend.byProviderHint': 'Somebody whose key is this provider’s gets its pick: the paid one when the key says it has credit, the free one otherwise. A provider with no pick is served by the four above. Google and CoArena take a free pick only: their keys never say whether they have credit.',
+  // Under the pick of a provider that keeps what it is sent (provider-facts.js `pickNote`), once (1.36.1).
+  'recommend.keepsNote': '{provider} keeps every prompt and reply and may license them; people who use this suggestion agree to that in the privacy notice.',
   'recommend.pickFree': 'Free pick',
   'recommend.pickPaid': 'Paid pick, when the key has credit',
   'recommend.noPick': '— No pick —',

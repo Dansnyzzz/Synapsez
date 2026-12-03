@@ -2194,7 +2194,9 @@ export const vi = {
   'recommend.autoOption': 'Auto — bộ định tuyến miễn phí của OpenRouter',
   'recommend.saved': 'Đã lưu',
   'recommend.byProvider': 'Theo từng nhà cung cấp',
-  'recommend.byProviderHint': 'Ai dùng key của nhà cung cấp này sẽ được gợi ý model chọn ở đây: model trả phí khi key báo có credit, nếu không thì model miễn phí. Nhà cung cấp chưa có lựa chọn sẽ dùng bốn lựa chọn ở trên. CoArena không bao giờ được gợi ý.',
+  'recommend.byProviderHint': 'Ai dùng key của nhà cung cấp này sẽ được gợi ý model chọn ở đây: model trả phí khi key báo có credit, nếu không thì model miễn phí. Nhà cung cấp chưa có lựa chọn sẽ dùng bốn lựa chọn ở trên. Google và CoArena chỉ có model miễn phí được chọn: key của họ không bao giờ cho biết có credit hay không.',
+  // Under the pick of a provider that keeps what it is sent (provider-facts.js `pickNote`), once (1.36.1).
+  'recommend.keepsNote': '{provider} giữ mọi prompt và câu trả lời và có thể cấp phép chúng; người dùng gợi ý này đồng ý điều đó trong thông báo quyền riêng tư.',
   'recommend.pickFree': 'Model miễn phí',
   'recommend.pickPaid': 'Model trả phí, khi key có credit',
   'recommend.noPick': '— Chưa chọn —',

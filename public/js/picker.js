@@ -67,6 +67,9 @@ export function enhanceSelect(select) {
   button.setAttribute('aria-expanded', 'false');
   if (select.title) button.title = select.title;
   nameFor(select, button);
+  // What describes it goes with it: the button is what a screen reader reaches, the select is hidden from it.
+  const described = select.getAttribute('aria-describedby');
+  if (described) button.setAttribute('aria-describedby', described);
   select.before(wrap);
   wrap.append(button, select);
   select.tabIndex = -1;

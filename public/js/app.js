@@ -7621,16 +7621,22 @@ async function loadRecommended() {
     // paid pick, in the order the server lists the providers. Each select is named with its provider and
     // which pick it is, on the select itself: the picker over it takes its button's name from there (picker.js).
     const providers = Object.keys(options.byProvider || {});
+    // A provider's name: as the boot has it, else its facts' (a provider nobody here holds a key for, CoArena say).
+    const nameOf = (provider) => state.boot.providerMeta?.[provider]?.label || FACT_OF.get(provider)?.label || provider;
+    // A provider that keeps what it is sent (provider-facts.js `pickNote`, registry.js `keepsWhatItIsSent`: CoArena) says so
+    // once, under its name, and its selects are described by it (1.36.1, the owner: "Cho CoArena vào gợi ý"): whoever is
+    // suggested its model agrees to that in the privacy notice.
+    const keeps = (provider) => !!FACT_OF.get(provider)?.pickNote;
     const pickSelect = (provider, kind) => {
       const id = `rec-p-${provider}-${kind}`;
       const chosen = current.byProvider?.[provider]?.[kind] || '';
       const list = options.byProvider[provider][kind] || [];
       return `<div class="rec__pick"><span class="rec__kind" aria-hidden="true">${escapeHtml(t(kind === 'free' ? 'recommend.pickFree' : 'recommend.pickPaid'))}</span>
-        <select id="${id}" class="sselect sselect--wide" aria-label="${escapeHtml(`${state.boot.providerMeta?.[provider]?.label || provider} · ${t(kind === 'free' ? 'recommend.pickFree' : 'recommend.pickPaid')}`)}"><option value="">${escapeHtml(t('recommend.noPick'))}</option>${list.map((m) => `<option value="${escapeHtml(m.id)}"${m.id === chosen ? ' selected' : ''}>${escapeHtml(m.id === 'auto' ? t('recommend.autoOption') : m.label)}</option>`).join('')}</select>
+        <select id="${id}" class="sselect sselect--wide" aria-label="${escapeHtml(`${nameOf(provider)} · ${t(kind === 'free' ? 'recommend.pickFree' : 'recommend.pickPaid')}`)}"${keeps(provider) ? ` aria-describedby="rec-p-${provider}-help"` : ''}><option value="">${escapeHtml(t('recommend.noPick'))}</option>${list.map((m) => `<option value="${escapeHtml(m.id)}"${m.id === chosen ? ' selected' : ''}>${escapeHtml(m.id === 'auto' ? t('recommend.autoOption') : m.label)}</option>`).join('')}</select>
         <p class="rec__note" id="${id}-status" role="status" aria-live="polite"></p><p class="rec__note rec__note--error" id="${id}-error" role="alert"></p></div>`;
     };
     const pickRow = (provider) => `<div class="rec__row rec__row--pick">
-          <div class="rec__label"><span class="rec__provider" id="rec-p-${provider}">${escapeHtml(state.boot.providerMeta?.[provider]?.label || provider)}</span></div>
+          <div class="rec__label"><span class="rec__provider" id="rec-p-${provider}">${escapeHtml(nameOf(provider))}</span>${keeps(provider) ? `<p id="rec-p-${provider}-help">${escapeHtml(t('recommend.keepsNote', { provider: nameOf(provider) }))}</p>` : ''}</div>
           <div class="rec__field rec__pair">${pickSelect(provider, 'free')}${options.byProvider[provider].paid ? pickSelect(provider, 'paid') : ''}</div>
         </div>`;
     const grouped = (list, chosen) => {

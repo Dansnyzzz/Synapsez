@@ -9,8 +9,9 @@
 // a key is made, and `usage` where its figures are shown, when that is another page. `guide.clip`
 // is null until its recording is made; the quick start's key card and its docs page show none meanwhile.
 // `pickNote` is the locale key of the line the model picker shows on each of its models, for a
-// provider used only when a person picks it (registry.js `onlyWhenPicked`): what it keeps, and what
-// goes there with the account's default model (the owner, 2026-11-25: "Everything, with a notice").
+// provider that keeps what it is sent (registry.js `keepsWhatItIsSent`, test/provider-surfaces holds the
+// two together): what it keeps, and what goes there with the account's default model (the owner,
+// 2026-11-25: "Everything, with a notice"). Settings → People says it once under that provider's pick too.
 // `limitsNote` is the locale key of the provider's own published limits for its free models, which the
 // guide's model step shows for a free pick on it (the docs' key page states the same figures), or null.
 // `freeModels`: a key of it gives free models, as its line in Settings and the guide says (`providers.about.*`, `onb.keys.about.*`);

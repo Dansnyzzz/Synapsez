@@ -1057,6 +1057,17 @@ section('Settings offers them, and an administrator\'s suggestion may land on th
   check('  its key check answers with nothing about credit', checked?.ok === true && checked?.paid === null, JSON.stringify(checked));
   const paidPick = await said(setProviderPick('coarena', { free: LUNA, paid: KIMI }));
   check('  so it takes no paid pick, as Google does, said in both languages', !!NO_CREDIT_SIGNAL?.has('coarena') && paidPick === 'CoArena\'s keys never say whether they have credit, so it takes no paid pick.' && translateMessage(paidPick, 'vi') !== paidPick, paidPick);
+  // Settings → People says the same over the picks, in both languages, and no longer that CoArena is never suggested; under
+  // CoArena's own pick, once, what it keeps and that people agree to it (test/ui-admin-users draws both).
+  {
+    const { en } = await import('../public/js/locales/en.js');
+    const { vi } = await import('../public/js/locales/vi.js');
+    const names = [...(NO_CREDIT_SIGNAL || [])].map((id) => (id === 'google' ? 'Google' : entry(id)?.label));
+    const hint = { en: en['recommend.byProviderHint'] || '', vi: vi['recommend.byProviderHint'] || '' };
+    check('  the hint over the picks names each provider that takes a free pick only, in both languages, and nothing of "never suggested"', names.length === 2 && names.every((name) => hint.en.includes(name) && hint.vi.includes(name)) && /free pick only/.test(hint.en) && /chỉ có model miễn phí/.test(hint.vi) && !/never suggested/i.test(hint.en) && !/không bao giờ được gợi ý/.test(hint.vi), JSON.stringify(hint));
+    const help = { en: (en['recommend.keepsNote'] || '').replace('{provider}', 'CoArena'), vi: (vi['recommend.keepsNote'] || '').replace('{provider}', 'CoArena') };
+    check('  and the line under CoArena\'s pick, word for word in both', help.en === 'CoArena keeps every prompt and reply and may license them; people who use this suggestion agree to that in the privacy notice.' && help.vi === 'CoArena giữ mọi prompt và câu trả lời và có thể cấp phép chúng; người dùng gợi ý này đồng ý điều đó trong thông báo quyền riêng tư.', JSON.stringify(help));
+  }
   const wrong = [await said(setProviderPick('coarena', { free: KIMI })), await said(setProviderPick('coarena', { free: FIRST }))];
   check('  nor a paid model as its free pick, nor another provider\'s', wrong[0] === 'CoArena\'s free pick has to be a free model.' && wrong[1] === 'That is not one of CoArena\'s models: pick one it offers itself.', wrong.join(' | '));
   const alone = await suggestionFor(await providerStatus(await newUser({ coarena: KEYS.coarena })));

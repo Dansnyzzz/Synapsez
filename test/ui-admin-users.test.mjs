@@ -95,6 +95,9 @@ await store.upsertModels([
   { id: 'openrouter/acme/big', provider: 'openrouter', model: 'acme/big', family: 'acme', label: 'Acme Big', context: 200000, maxOutput: 8000, priceIn: 1, priceOut: 2, isFree: false, releasedAt: new Date().toISOString(), vision: false },
   { id: 'openrouter/nvidia/nemotron:free', provider: 'openrouter', model: 'nvidia/nemotron:free', family: 'nvidia', label: 'Nemotron (free)', context: 128000, maxOutput: 8000, priceIn: 0, priceOut: 0, isFree: true, releasedAt: new Date().toISOString(), vision: false },
   { id: 'openrouter/lab/third-free', provider: 'openrouter', model: 'lab/third-free', family: 'lab', label: 'Third (free)', context: 64000, maxOutput: 8000, priceIn: 0, priceOut: 0, isFree: true, releasedAt: new Date().toISOString(), vision: false },
+  // CoArena's (1.36.1): a free one for its pick and the top three, a paid one for the best paid model.
+  { id: 'coarena/gpt-6-luna', provider: 'coarena', model: 'gpt-6-luna', family: 'openai', label: 'GPT-6 Luna', context: 400000, maxOutput: 32000, priceIn: 0, priceOut: 0, isFree: true, releasedAt: new Date().toISOString(), vision: false },
+  { id: 'coarena/kimi-k3', provider: 'coarena', model: 'kimi-k3', family: 'moonshot', label: 'Kimi K3', context: 256000, maxOutput: 32000, priceIn: 0.6, priceOut: 2.5, isFree: false, releasedAt: new Date().toISOString(), vision: false },
 ]);
 
 const reload = async () => {
@@ -294,8 +297,9 @@ section('a model picked for each provider (owner, 2026-11-30)');
     }),
   );
   // Fix round 2, item 4: no paid select for Google, whose keys never say whether they have credit.
-  check('a free and a paid pick for OpenRouter, OrcaRouter and Runcrate, a free one only for Google Gemini, and none for CoArena', JSON.stringify(rows.map((r) => r.id)) === JSON.stringify(['openrouter', 'orcarouter', 'google', 'runcrate'].flatMap((p) => (p === 'google' ? [`rec-p-${p}-free`] : [`rec-p-${p}-free`, `rec-p-${p}-paid`]))), rows.map((r) => r.id).join());
-  check("  each picker's button named with its provider and which pick it is", rows.every((r) => /^(OpenRouter|OrcaRouter|Google Gemini|Runcrate) · (Free pick|Paid pick, when the key has credit)$/.test(r.name)), rows.map((r) => r.name).join(' | '));
+  // 1.36.1: CoArena too, a free pick only, as its keys never say whether they have credit either.
+  check('a free and a paid pick for OpenRouter, OrcaRouter and Runcrate, a free one only for Google Gemini and CoArena', JSON.stringify(rows.map((r) => r.id)) === JSON.stringify(['openrouter', 'orcarouter', 'google', 'runcrate', 'coarena'].flatMap((p) => (p === 'google' || p === 'coarena' ? [`rec-p-${p}-free`] : [`rec-p-${p}-free`, `rec-p-${p}-paid`]))), rows.map((r) => r.id).join());
+  check("  each picker's button named with its provider and which pick it is", rows.every((r) => /^(OpenRouter|OrcaRouter|Google Gemini|Runcrate|CoArena) · (Free pick|Paid pick, when the key has credit)$/.test(r.name)), rows.map((r) => r.name).join(' | '));
   check("  each offers only that provider's own models, and Google's free pick not its Pro models", rows.every((r) => r.options.filter(Boolean).every((v) => v === 'auto' ? r.id === 'rec-p-openrouter-free' : v.startsWith(`${r.id.split('-')[2]}/`))) && rows.find((r) => r.id === 'rec-p-google-free')?.options.includes('google/gemini-flash-latest') && !rows.find((r) => r.id === 'rec-p-google-free')?.options.includes('google/gemini-pro-latest'), JSON.stringify(rows.map((r) => [r.id, r.options.length])));
   const sent = [];
   const listen = (r) => {
@@ -420,6 +424,87 @@ section('the limit field does not remove a limit by being left');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(500);
   check('  but a new number is saved', Number((await store.getUserByEmail('member02@test.local')).monthly_token_limit) === 9000);
+}
+
+// 1.36.1 (the owner, 2026-12-03, "Cho CoArena vào gợi ý"): CoArena may be suggested. Its slot among the providers' picks
+// saves as the others do, and says once, in the reader's language, what CoArena keeps and that people agree to it.
+section('CoArena among the picks (1.36.1): its slot saves, its help line said once, in both languages, and at 390 px');
+{
+  const { getRecommended } = await import('../server/recommend.js');
+  const LUNA = 'coarena/gpt-6-luna';
+  const HELP = {
+    en: 'CoArena keeps every prompt and reply and may license them; people who use this suggestion agree to that in the privacy notice.',
+    vi: 'CoArena giữ mọi prompt và câu trả lời và có thể cấp phép chúng; người dùng gợi ý này đồng ý điều đó trong thông báo quyền riêng tư.',
+  };
+  const seen = (help) =>
+    page.evaluate((said) => {
+      const line = document.getElementById('rec-p-coarena-help');
+      const box = /** @type {HTMLSelectElement | null} */ (document.getElementById('rec-p-coarena-free'));
+      const button = box?.closest('.picker')?.querySelector('.picker__btn');
+      const panel = document.getElementById('panel-admin')?.textContent || '';
+      const values = (id) => [...(/** @type {HTMLSelectElement} */ (document.getElementById(id))?.options || [])].map((o) => o.value);
+      return {
+        help: line?.textContent.trim() || '',
+        once: panel.split(said).length - 1,
+        lines: document.querySelectorAll('#admin-recommended [id^="rec-p-"][id$="-help"]').length,
+        inRow: !!line?.closest('.rec__row')?.querySelector('#rec-p-coarena-free'),
+        described: (button?.getAttribute('aria-describedby') || '').split(' ').includes('rec-p-coarena-help'),
+        lede: document.querySelector('#admin-recommended .rec__lede')?.textContent.trim() || '',
+        own: values('rec-p-coarena-free'),
+        top: ['rec-free', 'rec-free-second', 'rec-free-third'].map(values),
+        paid: values('rec-paid'),
+      };
+    }, help);
+
+  await setLanguage('en');
+  await reload();
+  await openPeople();
+  await page.waitForSelector('#rec-p-coarena-free');
+  const en = await seen(HELP.en);
+  check('its help line, under CoArena\'s name in its row, word for word', en.help === HELP.en && en.inRow, en.help);
+  check('  said once on the page, and no other provider has one', en.once === 1 && en.lines === 1, JSON.stringify([en.once, en.lines]));
+  check('  and the button of its select is described by it, for a screen reader', en.described);
+  check('its own free models only, as its pick: no paid one', JSON.stringify(en.own) === JSON.stringify(['', LUNA]), en.own.join());
+  check('  and its free one is among the top three\'s, its paid one among the best paid model\'s', en.top.every((list) => list.includes(LUNA) && !list.includes('coarena/kimi-k3')) && en.paid.includes('coarena/kimi-k3'), JSON.stringify(en.top.map((list) => list.filter((v) => v.startsWith('coarena/')))));
+  check('the hint over the picks no longer says CoArena is never suggested, and says who takes a free pick only', !/never suggested/i.test(en.lede) && /Google/.test(en.lede) && /CoArena/.test(en.lede) && /free pick only/.test(en.lede), en.lede);
+
+  const sent = [];
+  const listen = (r) => {
+    if (r.method() === 'PUT' && /\/api\/admin\/recommended/.test(new URL(r.url()).pathname)) sent.push(`${new URL(r.url()).pathname} ${r.postData()}`);
+  };
+  page.on('request', listen);
+  await page.selectOption('#rec-p-coarena-free', LUNA);
+  await page.waitForFunction(() => /Saved/.test(document.getElementById('rec-p-coarena-free-status')?.textContent || ''));
+  check('choosing CoArena\'s free pick saves it, as its pair, and it is stored', sent.length === 1 && /\/providers\/coarena /.test(sent[0]) && /"free":"coarena\/gpt-6-luna"/.test(sent[0]) && /"paid":null/.test(sent[0]) && (await getRecommended()).byProvider.coarena?.free === LUNA, JSON.stringify(sent));
+  await page.selectOption('#rec-free', LUNA);
+  await page.waitForFunction(() => /Saved/.test(document.getElementById('rec-free-status')?.textContent || ''));
+  check('  and as top 1 it saves too', (await getRecommended()).free === LUNA, JSON.stringify(await getRecommended()));
+  page.off('request', listen);
+
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.waitForTimeout(200);
+  const narrow = await page.evaluate(() => {
+    const inside = (el) => {
+      const box = /** @type {HTMLElement} */ (el)?.getBoundingClientRect();
+      return !!box && box.width > 0 && box.left >= 0 && box.right <= window.innerWidth + 1;
+    };
+    return { row: inside(document.getElementById('rec-p-coarena-free')?.closest('.rec__row')), help: inside(document.getElementById('rec-p-coarena-help')), page: document.documentElement.scrollWidth > window.innerWidth + 1 };
+  });
+  check('at 390 px CoArena\'s row and its help line fit, and the page does not scroll sideways', narrow.row && narrow.help && !narrow.page, JSON.stringify(narrow));
+  await page.setViewportSize({ width: 1280, height: 860 });
+
+  await setLanguage('vi');
+  await reload();
+  await openPeople();
+  await page.waitForSelector('#rec-p-coarena-free');
+  const vi = await seen(HELP.vi);
+  check('in Vietnamese: the help line word for word, said once, describing its select', vi.help === HELP.vi && vi.once === 1 && vi.lines === 1 && vi.described && vi.inRow, vi.help);
+  check('  and the hint over the picks says what the English does: Google and CoArena a free pick only, nothing of "never suggested"', !/không bao giờ được gợi ý/.test(vi.lede) && /Google/.test(vi.lede) && /CoArena/.test(vi.lede) && /chỉ/.test(vi.lede), vi.lede);
+  check('  and the value it saved is still shown chosen', vi.own.length === 2 && (await page.evaluate(() => /** @type {HTMLSelectElement} */ (document.getElementById('rec-p-coarena-free')).value)) === LUNA);
+  await setLanguage('en');
+  const { setRecommended, setProviderPick } = await import('../server/recommend.js');
+  await setRecommended({ free: 'auto' });
+  await setProviderPick('coarena', {});
 }
 
 await browser.close();
