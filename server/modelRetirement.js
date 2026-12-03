@@ -81,6 +81,17 @@ export const MODEL_GONE =
 const NO_ACCESS = /do not have access|don't have access|not have access to|permission|not allowed to access|unauthori[sz]ed/i;
 
 /**
+ * A 404 whose provider `error.code` is `model_not_found` (the SDK keeps the body at `.error`, and may put the code on the error itself).
+ *
+ * @param {any} failure
+ */
+function isModelNotFound(failure) {
+  const status = Number(failure?.status) || Number(failure?.statusCode) || 0;
+  const code = failure?.error?.code ?? failure?.code;
+  return status === 404 && code === 'model_not_found';
+}
+
+/**
  * Whether a provider's failure says the model itself has gone.
  *
  * This moves an account to Auto for good, so the words are not enough on their
@@ -94,6 +105,9 @@ export function isModelGoneError(error) {
   // The provider's own words, which the dispatcher keeps beside its sentence (providers/index.js `because`).
   const failure = /** @type {any} */ (error)?.cause?.message ? /** @type {any} */ (error).cause : /** @type {any} */ (error);
   const message = String(failure?.message || error || '');
+  // A provider that names the missing model by its code, in whatever words: read by the code, never by the words (Runcrate's
+  // "Unknown model: '…'" matches none of them). A 403 with it is no access, and stays as it is.
+  if (isModelNotFound(failure) || isModelNotFound(error)) return true;
   if (!MODEL_GONE.test(message) || DATA_POLICY.test(message) || NO_ACCESS.test(message)) return false;
   const status = Number(failure?.status) || Number(/^(\d{3})\b/.exec(message)?.[1]) || 0;
   if (status) return status === 404 || status === 410;

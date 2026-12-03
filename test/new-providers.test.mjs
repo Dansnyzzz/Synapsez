@@ -1297,6 +1297,27 @@ section('every refused key says why, in the person\'s language (1.36.1, Task 4)'
   }
 }
 
+section('a model the provider does not have is gone, read by its code (1.36.1, Task 4)');
+{
+  const { isModelGoneError } = await import('../server/modelRetirement.js');
+  const wire = (status, error) => Object.assign(new Error(`${status} ${error.message}`), { status, error });
+  const runcrate = wire(404, { code: 'model_not_found', type: 'not_found_error', message: "Unknown model: 'lab/withdrawn'" });
+  const coarena = wire(404, { code: 'model_not_found', type: 'invalid_request_error', message: 'The model `lab/withdrawn` does not exist or is not offered through the Model API.' });
+  check('Runcrate\'s 404 model_not_found, whose words match no pattern, is a model gone', isModelGoneError(runcrate));
+  check('  and so is CoArena\'s', isModelGoneError(coarena));
+  check('  as the dispatcher hands it on, with the provider\'s error as its cause', isModelGoneError(Object.assign(new Error('Runcrate: that model is not answering.'), { cause: runcrate })));
+  // Through the real dispatcher: what a turn is handed when the model is not there, which agent.js reads to give way.
+  for (const [id, error] of [['runcrate', runcrate.error], ['coarena', coarena.error]]) {
+    const fake = fakeOpenAI({ base: BASE[id], turns: [{ refuse: { status: 404, body: { error } } }] });
+    const restore = serve([fake]);
+    const run = await turn({ userId: await newUser({ [id]: KEYS[id] }), entry: freeEntry(id) });
+    restore();
+    check(`  ${LABEL[id]}'s 404 through a turn: the error it ends with reads as a model gone`, !!run.error && isModelGoneError(run.error), run.error?.message);
+  }
+  check('  a 403 with that code is no access, not a model gone', !isModelGoneError(wire(403, { code: 'model_not_found', message: "Unknown model: 'lab/x'" })));
+  check('  and a 404 with another code and no words is not', !isModelGoneError(wire(404, { code: 'route_not_found', message: 'No such route' })));
+}
+
 check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));
 
 await store.close?.();
