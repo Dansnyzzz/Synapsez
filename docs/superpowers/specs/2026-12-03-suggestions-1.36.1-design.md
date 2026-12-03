@@ -1,4 +1,4 @@
-# 1.36.1: a third free suggestion, CoArena may be suggested, its prices read right, and every refused key says why (design)
+# 1.36.1: a third free suggestion, CoArena may be suggested, its prices read right, every refused key says why, and no reply reserves the whole window (design)
 
 **Status:** the owner's decisions of 2026-12-03, written down. The plan is `docs/superpowers/plans/2026-12-03-suggestions-1.36.1.md`.
 - **Branch.** `suggestions-1.36.1`, in the worktree `D:/tmp/eph-patch`, from `main` at `42792ea` (1.36.0).
@@ -95,7 +95,9 @@ The one rule is `mayBeChosenFor` (`server/providers/registry.js:810`), which eve
 ### E. Every refused key says why, in the person's language (found from the owner's screenshot, 2026-12-03)
 
 **What the owner saw.** The owner's own Runcrate key showed "Runcrate: key 1 was refused, trying the next one.", in English.
-- **Why the key was refused.** The live check of the Runcrate key in `.env` got `401 invalid_api_key`, "Invalid or revoked API key". On 2026-11-24 the same `Bearer` header was answered 200, so the app's request is right and the key is not.
+- **Why it was refused.** The owner's production log later showed the cause: `413 free_prompt_too_large`, on the own key and then the deployment key. That 413 came from the app's own `max_tokens` (section F), not from either key.
+- **A separate finding.** The first live check got `401 invalid_api_key` for the Runcrate key in `.env`. The cause was two `RUNCRATE_API_KEY` lines in that file, one with a revoked key. The owner removed the duplicate, and the next run was answered.
+- **What the notice told them.** It named neither cause, and that is this section's fault.
 
 **Three faults in the app:**
 1. **One sentence for every cause.** `providers/index.js` (~1057, 1069, 1083, 1162) says "{label}: {which} was refused, trying the next one." for a dead key, an account that needs a card or GitHub, terms not accepted, a limit, a missing credit and a rate limit alike. A person cannot tell what to do.
@@ -122,6 +124,39 @@ The one rule is `mayBeChosenFor` (`server/providers/registry.js:810`), which eve
 
 - **Vietnamese.** Each line gets its vi, and `the deployment key` its own entry (`key của bản triển khai`, as vi.js says it today), so a value inside a sentence is translated too.
 - **Unchanged.** The end-of-turn errors (`deadError`, `expiredError`, `refusalError`, `capError`, `sharedError`) and what each kind does to the key (rest, dead, remembered) are unchanged.
+
+### F. A reply never reserves the whole window (found from the owner's production log, 2026-12-03)
+
+**What the owner's log showed.** A turn on `runcrate/deepseek-ai/DeepSeek-V4.1-Flash-1017` failed twice, once on the owner's own key and once on the deployment key. Both spans read `error.type: "413"` and `gen_ai.request.max_tokens: 1017520`.
+
+**Why the app asks for that.** Runcrate lists `max_output_length` 1,048,576, equal to `context_length`, for its free models. `outputBudget` (`providers/index.js` ~110–157) gives `context − prompt − 1024` = 1,048,576 − 30,032 − 1,024 = 1,017,520. Runcrate's entry has no `usualMaxTokens`.
+
+**Measured (2026-12-03, owner-approved probe, `deepseek-ai/DeepSeek-V4.1-Flash-1017`, owner's key):**
+
+| Prompt tokens | `max_tokens` | Answer |
+|---|---|---|
+| 37 | 8,192 / 65,536 / 131,072 | 200 |
+| 37 | 1,017,520 | 529 `overloaded`, "Free capacity is full right now", 2 of 2 |
+| 30,038 | 8,192 / 98,000 / 131,072 / 200,000 | 200 |
+| 30,038 | 1,017,520 | 413 `free_prompt_too_large` |
+
+- **What this shows.** Free capacity sizes a request by its prompt **plus its `max_tokens`**. Reserving about the whole window is always refused: as too large (413) when the prompt is long, and as full capacity (529) when it is short.
+- **What the app did with each.**
+  - The 529 is read as busy and waited on.
+  - The 413 is read as "too long for free".
+
+  The person was told neither true thing. Every Runcrate free turn in production fell back.
+- **What the docs say.** Runcrate's docs state no limit (its free page, docs and OpenAPI, read 2026-12-03).
+
+**The fix.**
+- **A ceiling for every provider.** No request asks for more than **131,072** output tokens, long or not.
+  - **Why:** no reply this app asks for needs more. Providers that list the whole window as output refuse a request that reserves it.
+  - **The order of the caps.** The model's own smaller cap and the window rule still win; the ceiling is the outermost cap.
+- **Runcrate's usual figure.** `usualMaxTokens: 32_768`, beside CoArena's 8,192.
+  - **Why:** free capacity counts the reservation, so a normal reply asks only for what it needs. A longer conversation then still fits.
+  - **A long output** (a cut-off tool call) may still ask for up to the ceiling.
+- **The span says the provider's code.** `genaiSpan.js` `errorType` keeps the status in `error.type`. Beside it, a new `error.code` attribute carries the provider's own `error.code` when it is a plain identifier (`/^[a-z][a-z0-9_.-]{0,63}$/i`), and never its words. Then the next 413 reads `free_prompt_too_large` in one look.
+- **The tests change with it.** `test/new-providers.test.mjs` pins "OpenRouter and Runcrate as before" (~708). That pin changes with the reason.
 
 ## Tests
 

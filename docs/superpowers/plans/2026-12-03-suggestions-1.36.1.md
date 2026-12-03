@@ -4,7 +4,8 @@
 
 **Goal:** administrators set three free suggestions instead of two, and may suggest CoArena's models, for accounts and guests alike. The privacy page and the terms say so. Two faults the owner's live test found (2026-12-03) are fixed with it:
 - CoArena's prices are read in the unit it now uses (Task 3);
-- every refused key says why, in the person's language (Task 4).
+- every refused key says why, in the person's language (Task 4);
+- no reply reserves the whole window: Runcrate refused every free turn because the app asked for `max_tokens` 1,017,520 (Task 5).
 
 **Architecture:**
 - **Top 3.** `server/recommend.js` gains `freeThird` beside `freeSecond`. Every reader of the stored choice reads it, in order.
@@ -295,9 +296,50 @@ This is release 1.36.1, branch `suggestions-1.36.1`, worktree `D:/tmp/eph-patch`
 
 ---
 
-### Task 5: The privacy page, the terms, the docs, and release 1.36.1
+### Task 5: A reply never reserves the whole window, and the span says the provider's code
 
-This is release 1.36.1, branch `suggestions-1.36.1`. It is the last task. Read the reports of Tasks 1 to 4, in the SDD workspace, for their "for the release" notes.
+This is release 1.36.1, branch `suggestions-1.36.1`, worktree `D:/tmp/eph-patch`. It stands alone. Read the spec's section "F" first: its table holds the measured answers, and the numbers below come from it.
+
+**Files:**
+- Modify: `server/providers/index.js`:
+  - `outputBudget` / `fullBudget` (~90–157): a ceiling of `131_072` on every result, long or not. Write it as a named constant with a comment giving the measurement (Runcrate, 2026-12-03: 30,038 + 200,000 answered, 30,038 + 1,017,520 got 413, 37 + 1,017,520 got 529). Put the cap outermost; every smaller cap still wins.
+  - The doc comment above `outputBudget` says the ceiling and why.
+- Modify: `server/providers/registry.js`, Runcrate's entry (~610–686): `usualMaxTokens: 32_768`. Its comment says free capacity sizes a request by prompt plus `max_tokens` (measured 2026-12-03), and that the list gives `max_output_length` equal to the whole window.
+- Modify: `server/util/genaiSpan.js`:
+  - `errorType` stays as it is;
+  - add an `error.code` attribute beside `error.type`, holding the provider's own code when it is a plain identifier (`/^[a-z][a-z0-9_.-]{0,63}$/i`), else nothing;
+  - the code comes from the error's body (`refusalBody(error)` in `providers/index.js`, or the same nesting it reads: `error.error.code`, `error.code`). Never a message, never a body.
+- Test:
+  - `test/new-providers.test.mjs` (~700–712): the outputBudget pins;
+  - `test/agent.test.mjs`, if it pins a budget above 131,072;
+  - the suite that covers `genaiSpan.js` (find it with `grep -rln genaiSpan test`).
+
+**Interfaces:**
+- Produces: `outputBudget(entry, promptTokens, { long })` is never above 131,072.
+- Produces: the span log carries `error.code` when the provider gave one.
+
+**Requirements:**
+1. **The ceiling.**
+   - A Runcrate-shaped entry (`{ provider: 'runcrate', context: 1_048_576, maxOutput: 1_048_576 }`) with a 30,032-token prompt gives 32,768, and 131,072 with `long`.
+   - An OpenRouter entry whose `maxOutput` is 235,929 of 262,144 gives 131,072.
+   - Every entry under the ceiling gives what it gives today. Pin three: CoArena 8,192; a model capped at 4,000; a 6,000 window.
+2. **Shared code names no provider.** The existing pin "shared code names no provider for it" (~712) still holds for the ceiling.
+3. **The span.**
+   - `free_prompt_too_large` on a 413 is logged as `error.type: "413"` and `error.code: "free_prompt_too_large"`.
+   - A code with spaces or over 64 characters is left out.
+   - A thrown error with no body has no `error.code`.
+   - The span never logs the provider's message.
+4. **Comments.** Update the comment at the old Runcrate pin, and any comment in `outputBudget` that says only CoArena has a usual figure.
+
+**Tests, red first:** each requirement above, red before the change. Prove the 1,017,520 case first: the old code gives it for the Runcrate entry and the 30,032 prompt.
+
+**Before reporting, run:** `new-providers`, `provider-registry`, `agent`, `honest-turns`, the genaiSpan suite, `compact` (it calls `outputBudget` with `long`), then the full `npm test`, lint and typecheck.
+
+---
+
+### Task 6: The privacy page, the terms, the docs, and release 1.36.1
+
+This is release 1.36.1, branch `suggestions-1.36.1`. It is the last task. Read the reports of Tasks 1 to 5, in the SDD workspace, for their "for the release" notes.
 
 **Files:**
 - Modify:
@@ -322,10 +364,10 @@ This is release 1.36.1, branch `suggestions-1.36.1`. It is the last task. Read t
 3. **The class grep.** `grep -rni "coarena" public docs README.md CHANGELOG.md server/i18n public/js/locales`. Every sentence that says CoArena is never suggested, never a fallback, or never for guests changes. Each is pinned red first in `test/features.test.mjs`.
 4. **The release notes.**
    - **`public/changelog.json`:** 1.36.1, with vi and en the same length, as the pins require.
-   - **`CHANGELOG.md`:** all four changes: top 3; CoArena may now be suggested, with what it keeps; CoArena's prices read in its new unit; refused keys that say why, in vi too. Its owner section carries forward 1.36.0's open steps, and adds:
+   - **`CHANGELOG.md`:** all five changes: top 3; CoArena may now be suggested, with what it keeps; CoArena's prices read in its new unit; refused keys that say why, in vi too; Runcrate's free models answer again, because no request reserves more than 131,072 output tokens (Runcrate's own usual figure is 32,768), with the measured table from the spec's section F. Its owner section carries forward 1.36.0's open steps, and adds:
      - the deployment's `COARENA_API_KEY` is now spent by guests and fallbacks within CoArena's free plan ($1 a day, 10 requests a minute on this account, 2 at once);
      - read the changed legal sentences;
-     - **the Runcrate key in `.env` is refused by Runcrate** (`401 invalid_api_key`, live check 2026-12-03): make a new key on runcrate.ai/dashboard, put it in `.env` and in Vercel's `RUNCRATE_API_KEY`, and paste the new one in Settings → Providers. The app checks a pasted key at once and says if Runcrate refuses it;
+     - **keep one `RUNCRATE_API_KEY` line in `.env`.** On 2026-12-03 a duplicate line held a revoked key, and the live check read it (401). The keys on the Runcrate dashboard (`test`, `ephapse`) answer;
      - CoArena's prices in the library right themselves at the next library refresh. Which of `pricing` and `list_pricing` CoArena bills is not confirmed.
    - **Rollback.** Rolling back to 1.36.0 reads `freeThird` as nothing and skips a stored CoArena suggestion (`pickRoute` refuses it). Say which choice then serves. Also keep the 1.36.0 rule: never roll back below 1.36.0 without switching guests off and deleting them first.
    - **`README.md`:** the admin's suggestions (three free and one paid, and the CoArena pick).
