@@ -100,7 +100,8 @@ import { periodOf } from '../freeTierPeriod.js';
  *   before the press, the privacy page says so, and a pick of it kept for later runs only while it is the default (`keptPick`)
  * @property {boolean} [neverLent]  never lent where nobody chose it nor was it suggested: the eyes lent to a model that cannot
  *   see, the new-models news (`mayBeLent`)
- * @property {number} [usualMaxTokens]   the most a turn asks for unless it needs a long output: a provider that bills the whole limit
+ * @property {number} [usualMaxTokens]   the most a turn asks for unless it needs a long output: a provider that bills the whole limit,
+ *   or sizes a request by its reservation (Runcrate's free capacity counts the prompt plus `max_tokens`)
  * @property {(key: string, get: KeyGet) => Promise<KeyCheck>} checkKey
  */
 

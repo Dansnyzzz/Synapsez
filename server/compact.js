@@ -630,8 +630,9 @@ const SYSTEM = [
  * How a fold finds room for itself (review N-3). What a summary needs of the reply: half as much again as it usually runs
  * to (a tenth of what it stands for), and never less than a floor a reasoning model can work in (15% of a small window).
  * A cut leaves room for that twice over, or for the model's whole cap. An ordinary fold asks for all there is, as any
- * reply does. Where a cut call is billed whole (an entry's `usualMaxTokens`), or the fold is late and made at an earlier
- * cut, the first try asks for what a summary needs, or for half, and the second for all; a small cap is asked for at once.
+ * reply does. Where a cut call is billed whole, or sized by its reservation (Runcrate) (an entry's `usualMaxTokens`), or the
+ * fold is late and made at an earlier cut, the first try asks for what a summary needs, or for half, and the second for all;
+ * a small cap is asked for at once.
  */
 const SUMMARY_SHARE = 0.15;
 const SUMMARY_FLOOR = 4_000;
@@ -834,7 +835,8 @@ export async function compact({ userId, chatId, entry, prefs, messages, signal, 
   const prompt = [{ id: 'compact', role: 'user', text: transcript }];
   // Worked out once, as the provider layer does, and handed to it, so the bound on `expected` is the real cap.
   // `long`: a fold cannot carry on where it stopped, so a provider's usual figure is not its cap (review I-8). The second
-  // try asks for all there is, and so does the first unless it would be billed whole or is late (N-3, round 3).
+  // try asks for all there is, and so does the first unless it would be billed whole, or sized by its reservation (Runcrate),
+  // or is late (N-3, round 3).
   const all = outputBudget(writer, estimatePromptTokens({ system: SYSTEM, messages: prompt, tools: [] }), { long: true });
   const sparing = whole > SMALL_CAP && (late || Number(providerEntry(writer?.provider)?.usualMaxTokens) > 0);
   const first = sparing ? Math.min(all, Math.max(needOf(transcript.length), Math.floor(all / 2))) : all;
