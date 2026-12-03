@@ -27,6 +27,7 @@ delete process.env.DATABASE_URL;
 delete process.env.POSTGRES_URL;
 removeTemp(process.env.DATA_DIR);
 
+const { startChatSpan } = await import('../server/util/genaiSpan.js');
 const { __testing } = await import('../server/providers/index.js');
 const { classify, waitFrom, headerOf } = __testing;
 
@@ -287,6 +288,38 @@ section('the rotation reacts to what actually came out');
     check('  and no content anywhere in them', !lines.some((l) => /the-secret-(prompt|reply)-text/.test(l)), lines.find((l) => /the-secret/.test(l)) || '');
   }
 
+  // The span says the provider's own code beside the status (Task 5): "413" alone hid free_prompt_too_large.
+  {
+    const lines = [];
+    const original = { info: console.info, warn: console.warn, log: console.log };
+    const capture = (...args) => lines.push(args.map(String).join(' '));
+    console.info = capture;
+    console.warn = capture;
+    console.log = capture;
+    const ended = (error) => {
+      lines.length = 0;
+      startChatSpan({ provider: 'runcrate', model: 'm/x', maxTokens: 1000 }).end({ error });
+      return lines.find((l) => l.includes('gen_ai.span')) || '';
+    };
+    let nested, flat, spaced, long, bare, other;
+    try {
+      nested = ended(Object.assign(new Error('Free prompt "the-secret-words" too large'), { status: 413, error: { code: 'free_prompt_too_large', message: 'the-secret-words' } }));
+      flat = ended(Object.assign(new Error('x'), { status: 400, code: 'bad_request' }));
+      spaced = ended(Object.assign(new Error('x'), { status: 400, error: { code: 'two words here' } }));
+      long = ended(Object.assign(new Error('x'), { status: 400, error: { code: 'a'.repeat(65) } }));
+      bare = ended(Object.assign(new Error('Free prompt too large'), { status: 413 }));
+      other = ended(Object.assign(new Error('x'), { code: 'ECONNRESET' }));
+    } finally {
+      Object.assign(console, original);
+    }
+    check('a 413 with free_prompt_too_large is logged as error.type 413 and error.code free_prompt_too_large', /error\.type=413/.test(nested) && /error\.code=free_prompt_too_large/.test(nested), nested);
+    check('  never its words', !/the-secret-words/.test(nested), nested);
+    check('  a code the error carries itself is read too', /error\.code=bad_request/.test(flat), flat);
+    check('  a code with spaces, or over 64 characters, is left out', !/error\.code/.test(spaced) && !/error\.code/.test(long), spaced + long);
+    check('  a thrown error with no body has no error.code', /error\.type=413/.test(bare) && !/error\.code/.test(bare), bare);
+    check('  and a code of Node\'s own is the type, not a second attribute', /error\.type=ECONNRESET/.test(other) && !/error\.code/.test(other), other);
+  }
+
   // Nothing was shown, so nothing is lost: the second key picks the turn up and
   // the reader never learns there was a first.
   {
@@ -480,7 +513,7 @@ section('the rotation reacts to what actually came out');
 
   /**
    * The screenshot: a free model publishing a 235,929-token output cap on a
-   * 262,144 window, asked for all of it on top of an 80,000-token conversation.
+   * 262,144 window, asked for the most a reply is ever asked for (131,072, the ceiling) on top of a 150,000-token conversation.
    * The provider measured the overflow and refused; the same key is asked again
    * for what fits, and nobody sees anything but the reply.
    */
@@ -488,8 +521,8 @@ section('the rotation reacts to what actually came out');
     const big = { provider: 'openrouter', model: 'nex/n2.5-mini:free', context: 262_144, maxOutput: 235_929 };
     const refusal = err(
       400,
-      "400 This endpoint's maximum context length is 262144 tokens. However, you requested about 316800 tokens " +
-        '(71928 of text input, 1445 of image input, 7498 of tool input, 235929 in the output).',
+      "400 This endpoint's maximum context length is 262144 tokens. However, you requested about 281943 tokens " +
+        '(141928 of text input, 1445 of image input, 7498 of tool input, 131072 in the output).',
     );
     const run = await drive(
       [{ throw: refusal }, { emit: [{ type: 'text', delta: 'fits now' }, { type: 'done', stopReason: 'stop' }] }],
@@ -501,7 +534,7 @@ section('the rotation reacts to what actually came out');
     check('on the same key', run.seen.length === 2 && run.seen[0] === run.seen[1], run.seen.join(','));
     check(
       'asking for only what fits beside the measured input',
-      run.budgets[1] === 262_144 - (316_800 - 235_929) - 512,
+      run.budgets[1] === 262_144 - (281_943 - 131_072) - 512,
       run.budgets.join(','),
     );
   }
@@ -512,8 +545,8 @@ section('the rotation reacts to what actually came out');
     const refusal = () =>
       err(
         400,
-        'maximum context length is 262144 tokens. However, you requested about 300000 tokens ' +
-          '(100000 of text input, 200000 in the output).',
+        'maximum context length is 262144 tokens. However, you requested about 281072 tokens ' +
+          '(150000 of text input, 131072 in the output).',
       );
     const run = await drive([{ throw: refusal() }, { throw: refusal() }], ['only-key'], undefined, big);
     check('a second refusal ends the turn', run.error !== null && run.seen.length === 2, run.seen.join(','));

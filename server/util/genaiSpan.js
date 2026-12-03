@@ -31,6 +31,17 @@ const errorType = (error) => {
 };
 
 /**
+ * The provider's own code for a failure, from the body the way the refusal reader finds it
+ * (`error.error.code`, else a string `error.code`), only when it is a plain identifier. Never a message.
+ */
+const errorCode = (error) => {
+  const failure = /** @type {any} */ (error);
+  const inner = failure?.error && typeof failure.error === 'object' ? failure.error : {};
+  const code = inner.code ?? failure?.code;
+  return typeof code === 'string' && /^[a-z][a-z0-9_.-]{0,63}$/i.test(code) ? code : null;
+};
+
+/**
  * Open a span for one call. `end` closes it once, with what the call returned
  * or how it failed.
  *
@@ -58,7 +69,7 @@ export function startChatSpan({ provider, model, maxTokens, shared }) {
         ...(Number.isFinite(usage.input) ? { 'gen_ai.usage.input_tokens': usage.input } : {}),
         ...(Number.isFinite(usage.output) ? { 'gen_ai.usage.output_tokens': usage.output } : {}),
         ...(Number.isFinite(usage.cacheRead) ? { 'gen_ai.usage.cache_read.input_tokens': usage.cacheRead } : {}),
-        ...(error ? { 'error.type': errorType(error) } : aborted ? { 'error.type': 'cancelled' } : {}),
+        ...(error ? { 'error.type': errorType(error), ...(errorCode(error) && errorCode(error) !== errorType(error) ? { 'error.code': errorCode(error) } : {}) } : aborted ? { 'error.type': 'cancelled' } : {}),
         'ephapse.key': shared ? 'shared' : 'own',
         duration_ms: since(started),
       };
