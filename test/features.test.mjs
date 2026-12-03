@@ -5752,8 +5752,8 @@ section('the docs say CoArena may be suggested, a fallback and a guest\'s, where
   const STRICT = { vi: `${vi['memory.providerPrivacy']} ở mức Nghiêm ngặt`, en: `${en['memory.providerPrivacy']} set to Strict` };
   check('  (Settings names them so: Provider privacy, and its Strict choice)', en['memory.providerPrivacy'] === 'Provider privacy' && vi['memory.providerPrivacy'] === 'Quyền riêng tư với nhà cung cấp' && /^Strict\b/.test(en['memory.providerPrivacy.strict']) && /^Nghiêm ngặt\b/.test(vi['memory.providerPrivacy.strict']));
   const CHOSEN = {
-    vi: `Model của CoArena cũng có thể được chọn cho bạn khi quản trị viên gợi ý: làm gợi ý, model mặc định hoặc model dự phòng. Khi ${STRICT.vi}, chỉ model bạn tự chọn mới được gửi tới CoArena.`,
-    en: `CoArena's models may also be chosen for you when the administrators suggest one: as a suggestion, your default or a fallback. With ${STRICT.en}, only a model you pick yourself is sent to CoArena.`,
+    vi: `Model của CoArena cũng có thể được chọn cho bạn: làm gợi ý của quản trị viên, model mặc định hoặc model dự phòng. Khi ${STRICT.vi}, chỉ model bạn tự chọn mới được gửi tới CoArena.`,
+    en: `CoArena's models may also be chosen for you: as the administrators' suggestion, your default or a fallback. With ${STRICT.en}, only a model you pick yourself is sent to CoArena.`,
   };
   // Guests are spoken of on the quick start and the FAQ only (1.36.0, "the user docs"); the binding notice says a
   // guest's model may be CoArena's (privacy-2026-12-03's section above).

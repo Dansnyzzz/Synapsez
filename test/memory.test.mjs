@@ -806,9 +806,10 @@ section('agreeing to the terms: recorded at sign-up, asked of an account that ne
   // terms and the usage policy as they still are, is asked once more; agreeing to the new notice asks no more.
   await store.recordAudit(bobId, { kind: 'consent_given', detail: { notice: 'privacy-2026-12-02', terms: LEGAL.terms, usage: LEGAL.usage } });
   const asked = (await bob.call('GET', '/api/bootstrap')).body.consent;
+  // Read by order, not by name, so a later notice keeps it true; features.test pins privacy-2026-12-03 itself.
   check(
-    'an account that agreed to privacy-2026-12-02 is asked again for privacy-2026-12-03, the terms unchanged (1.36.1)',
-    LEGAL.notice === 'privacy-2026-12-03' && LEGAL.terms === 'terms-2026-12-02' && asked?.agreed === false && asked?.current?.notice === 'privacy-2026-12-03',
+    'an account that agreed to privacy-2026-12-02 is asked again for the newer notice, privacy-2026-12-03 since 1.36.1',
+    LEGAL.notice > 'privacy-2026-12-02' && asked?.agreed === false && asked?.current?.notice === LEGAL.notice,
     JSON.stringify(asked),
   );
   const renewed = await bob.call('POST', '/api/consent', LEGAL);
