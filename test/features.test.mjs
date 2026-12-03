@@ -5865,8 +5865,11 @@ section('release 1.36.1: both changelogs, the version, the notes for people, the
   both('the notes say: three free suggestions, any of them tried before Auto', [/suggest three free models instead of two/, /before Auto/], [/gợi ý ba mô hình miễn phí thay vì hai/, /trước khi tới Auto/]);
   both('  the suggestions may be CoArena\'s, for accounts and guests, what CoArena keeps, and never chosen under Strict', [/may now be CoArena's, for accounts and guests alike/, /CoArena keeps what it is sent/, /With Strict provider privacy, Ephapse never chooses a CoArena model for you/], [/giờ có thể là của CoArena, cho tài khoản và khách dùng thử như nhau/, /CoArena giữ những gì được gửi tới/, /Với quyền riêng tư Nghiêm ngặt, Ephapse không bao giờ tự chọn mô hình CoArena cho bạn/]);
   both('  a refused key says why, in your language, and promises no next key', [/A refused key now says why, in your language/, /no longer promises a next key/], [/Key bị từ chối giờ nói rõ lý do, bằng ngôn ngữ của bạn/, /không còn hứa một key tiếp theo/]);
-  both('  Runcrate\'s free models answer again; CoArena\'s prices are right again; a withdrawn model gives way', [/Runcrate's free models answer again/, /CoArena's models, and what a turn on one is estimated to cost, are right again/, /A model its provider has withdrawn now gives way to another/], [/Các mô hình miễn phí của Runcrate trả lời lại được/, /Giá hiện cạnh các mô hình của CoArena, và chi phí ước tính của một lượt trên chúng, đúng trở lại/, /Mô hình đã bị nhà cung cấp gỡ giờ nhường chỗ cho mô hình khác/]);
-  both('  and the privacy policy, asked once', [/The privacy policy says when a CoArena model may be chosen for you; you are asked once to agree/], [/Chính sách quyền riêng tư nói rõ khi nào một mô hình CoArena có thể được chọn cho bạn; bạn được hỏi đồng ý một lần/]);
+  // A withdrawn model gave way before 1.36.1 too; Runcrate's, answered by its code alone, is what is new (the final review, M-4).
+  both('  Runcrate\'s free models answer again; CoArena\'s prices are right again; a withdrawn Runcrate model gives way', [/Runcrate's free models answer again/, /CoArena's models, and what a turn on one is estimated to cost, are right again/, /A Runcrate model that has been withdrawn now gives way to another/], [/Các mô hình miễn phí của Runcrate trả lời lại được/, /Giá hiện cạnh các mô hình của CoArena, và chi phí ước tính của một lượt trên chúng, đúng trở lại/, /Mô hình Runcrate đã bị gỡ giờ nhường chỗ cho mô hình khác/]);
+  check('    and no line says any withdrawn model is new in giving way', !/A model its provider has withdrawn now gives way/.test(W.en) && !/Mô hình đã bị nhà cung cấp gỡ giờ nhường chỗ/.test(W.vi));
+  both('  and the privacy policy, asked once, and no CoArena model chosen for you until you agree', [/The privacy policy says when a CoArena model may be chosen for you; you are asked once to agree, and no CoArena model is chosen for you until you do/], [/Chính sách quyền riêng tư nói rõ khi nào một mô hình CoArena có thể được chọn cho bạn; bạn được hỏi đồng ý một lần, và trước khi bạn đồng ý, không mô hình CoArena nào được chọn cho bạn/]);
+  both('  and step 2 of the Quick start says which model is used until you pick one', [/Step 2 of the Quick start now says which model is used until you pick one, instead of saying that none is chosen for you/], [/Bước 2 của Bắt đầu nhanh giờ nói model nào được dùng cho tới khi bạn tự chọn, thay vì nói chưa có model nào được chọn cho bạn/]);
   const behindTools = /Cloudflare|Turnstile|\bR2\b|Supabase|Vercel|\bE2B\b|\bExa\b|Firecrawl|Tavily|Brave|DuckDuckGo|Resend|OpenStreetMap|Nominatim|Overpass|OSRM|Supadata|Postgres|\bNeon\b|Stack Exchange/i;
   check('  naming no service behind a tool, and claiming no check that has not run', !behindTools.test(`${W.en} ${W.vi}`) && !/tested|verified|kiểm thử|real browser/i.test(`${W.en} ${W.vi}`), (`${W.en} ${W.vi}`.match(behindTools) || `${W.en} ${W.vi}`.match(/tested|verified|kiểm thử|real browser/i))?.[0]);
 
@@ -5885,8 +5888,15 @@ section('release 1.36.1: both changelogs, the version, the notes for people, the
     ['a withdrawn model read by its code', /\*\*A withdrawn model gives way, read by its code\*\*/],
     ['the 131,072 ceiling, Runcrate\'s 32,768', /\*\*No request reserves more than 131,072 output tokens\*\*[\s\S]*Runcrate's usual figure is 32,768/],
     ['the span\'s error.code', /\*\*The span says the provider's code\*\*/],
+    // The final review's fixes (2026-12-03): the owner's I-1 and I-3, and I-2.
+    ['CoArena waits for each account\'s agreement, a guest never held back, at once on the instance that saved', /\*\*CoArena waits for each account's agreement\*\*[^*]*A guest agrees by sending its one message, so a guest is never held back\. Agreeing takes effect at once on the instance that saved[^*]*and everywhere within a minute/],
+    ['the guide says what runs until a model is picked', /\*\*The guide says what runs until a model is picked\*\*[^*]*"None of the suggested models runs on the keys you have\. Until you pick one, \{provider\}'s newest free model is used\."/],
+    ['no access is not a model gone, and a model gone by its code is said in the app\'s sentence', /unless its words say no access or a data policy[^*]*said in the app's own sentence \("Runcrate could not find this model\. Pick another model\."\), never in the provider's words/],
+    ['Strict at once on the instance that saved, everywhere within a minute (M-5)', /Saving Strict now takes effect at once on the instance that saved, and everywhere within a minute/],
+    ['which prompt count is whose (L66)', /30,032 is the app's own estimate, in the owner's production log; the table's 30,038 is Runcrate's count of the probe's prompt/],
   ];
   for (const [label, re] of CHANGES) check(`  CHANGELOG.md says it: ${label}`, re.test(s), label);
+  check('  and no longer says Strict takes effect "at once" alone', !/Saving Strict now takes effect at once:/.test(s));
   const TABLE = [
     '| Prompt tokens | `max_tokens` | Answer |',
     '| 37 | 8,192 / 65,536 / 131,072 | 200 |',
@@ -5903,6 +5913,11 @@ section('release 1.36.1: both changelogs, the version, the notes for people, the
       ROLLBACK.includes('CoArena\'s prices are read a million times too small again') && ROLLBACK.includes('Runcrate\'s free models are refused again') &&
       ROLLBACK.includes('never roll back below 1.36.0 without switching guests off and deleting them first, and never below 1.35.0'),
     ROLLBACK.slice(0, 120),
+  );
+  // The final review (M-3): what 1.36.0 does with the agreements and the admin page, which the paragraph left out.
+  check(
+    '  and what 1.36.0 does with an agreement to privacy-2026-12-03, and with a stored CoArena top 1 or 2 on its admin page',
+    ROLLBACK.includes('everyone who agreed to privacy-2026-12-03 is asked again, for privacy-2026-12-02') && ROLLBACK.includes("1.36.0's admin page cannot show a stored CoArena top 1 or 2") && ROLLBACK.includes('writes that choice over the stored CoArena one'),
   );
   check(
     '  and the README\'s deploy notes say it beside 1.36.0\'s rule',
@@ -5928,6 +5943,12 @@ section('release 1.36.1: both changelogs, the version, the notes for people, the
     ['the changed legal sentences to read', /Read the changed sentences of the privacy notice/],
     ['one RUNCRATE_API_KEY line in .env', /Keep one `RUNCRATE_API_KEY` line in `\.env`[\s\S]*?On 2026-12-03 a duplicate line held a revoked key/],
     ['CoArena\'s library prices right themselves; pricing or list_pricing unconfirmed', /right themselves at the next library refresh[\s\S]*which of `pricing` and `list_pricing` CoArena bills[^.]*not confirmed/i],
+    // The owner's rulings on the final review (2026-12-03), each with its words.
+    ['ruling: CoArena waits for each account\'s agreement, so a CoArena suggestion reaches only accounts that agreed, and guests', /Your rulings on the final review \(2026-12-03\)[\s\S]*?\*\*CoArena waits for each account's agreement\*\* \("Chờ đồng ý trang mới"\)[^\n]*reaches only accounts that have agreed, and guests/],
+    ['ruling: the newest free model stays the default, and the guide says so', /\*\*The newest free model stays the default\*\* \("Tự chọn model free mới nhất"\)[^\n]*The guide's step 2 now says so/],
+    ['ruling: "Use it" and "Use this model" stay one press', /\*\*"Use it" and "Use this model" stay one press\*\* \("Không, trang quyền riêng tư là đủ"\)/],
+    ['ruling: status lines name the provider on a suggested or fallback turn', /\*\*Status lines name the provider\*\* \("Giữ, ghi vào ghi chú cho chủ"\)[^\n]*"CoArena: the deployment key has used its free allowance for now\."/],
+    ['the four refusal sentences\' Vietnamese is on the line after each English key (L67)', /English keys at lines 1557, 1586, 1588 and 1904, each with its Vietnamese on the line after \(1558, 1587, 1589 and 1905\)/],
   ];
   for (const [label, re] of OWNER) check(`  the owner's list: ${label}`, re.test(owner), label);
   const vi = read('server/i18n/vi.js');
@@ -5935,10 +5956,19 @@ section('release 1.36.1: both changelogs, the version, the notes for people, the
     '  (the four refusal sentences 1.36.0 added are in server/i18n/vi.js, for the owner to read)',
     ['so nothing is remembered and saved notes are not read', 'so earlier conversations are not searched from it', 'so earlier conversations are not read from it', 'so no skill is saved or changed from it'].every((piece) => vi.includes(`This conversation could not be looked up just now, ${piece}. Try again in a moment.`)),
   );
+  // The lines the owner's list cites (the final review, L67): each English key, with its Vietnamese on the line after.
+  const viLines = vi.split(/\r?\n/);
+  check(
+    '  (and the lines the owner\'s list cites hold them: the English key at 1557, 1586, 1588 and 1904, the Vietnamese on the line after each)',
+    [1557, 1586, 1588, 1904].every((n) => viLines[n - 1]?.includes('This conversation could not be looked up just now') && viLines[n]?.includes('Lúc này không tra được cuộc trò chuyện này')),
+    [1557, 1586, 1588, 1904].map((n) => `${n}: ${String(viLines[n - 1]).trim().slice(0, 40)} / ${String(viLines[n]).trim().slice(0, 30)}`).join(' | '),
+  );
   const untried = section.slice(section.indexOf('**Not verified live.**'), section.indexOf('**Tests.**'));
   const UNTRIED = [/The refusal notices' new sentences in production/, /The 131,072 ceiling against a real long Runcrate conversation/, /CoArena suggested, fallen back to and run for guests in production/, /Which of `pricing` and `list_pricing` CoArena bills/, /`providers-check`'s "refused at every address" verdict/];
   const bullets = untried.split(/\r?\n/).filter((l) => /^- \*\*/.test(l));
   check('  what is not verified live: exactly these five', bullets.length === UNTRIED.length && UNTRIED.every((re) => re.test(flat(untried))), bullets.map((l) => l.slice(0, 50)).join(' | '));
+  // The final review (M-7, L65): "stand-ins only" said of everything but the price reader, which ran against the live list.
+  check('  and stand-ins only for everything but the price reader, which providers-check ran against CoArena\'s live list', flat(untried).includes("Apart from the price reader, which `providers-check` ran against CoArena's live list (12 of 12 steps passed at 4ad410a, under **Checked live** above), every change here was tested against stand-ins only.") && !flat(untried).includes('**Not verified live.** Every change here was tested against stand-ins only.'));
   // History is kept as it was released, with one line saying what 1.36.1 changed of it.
   const s136 = changelog.slice(changelog.indexOf('(1.36.0)'), changelog.indexOf('\n## ', changelog.indexOf('(1.36.0)')));
   check(

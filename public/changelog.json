@@ -16,23 +16,25 @@
       "improved": {
         "vi": [
           "Key bị từ chối giờ nói rõ lý do, bằng ngôn ngữ của bạn: không được chấp nhận, đã hết hạn, nhà cung cấp cần thẻ hoặc cần chấp nhận điều khoản, cuộc trò chuyện quá dài cho các mô hình miễn phí, chạm giới hạn hay đã dùng hết hạn mức miễn phí. Nó không còn hứa một key tiếp theo có thể không có.",
-          "Chính sách quyền riêng tư nói rõ khi nào một mô hình CoArena có thể được chọn cho bạn; bạn được hỏi đồng ý một lần."
+          "Chính sách quyền riêng tư nói rõ khi nào một mô hình CoArena có thể được chọn cho bạn; bạn được hỏi đồng ý một lần, và trước khi bạn đồng ý, không mô hình CoArena nào được chọn cho bạn."
         ],
         "en": [
           "A refused key now says why, in your language: not accepted, expired, a card or terms its provider asks for, a conversation too long for its free models, a limit reached or its free allowance used. It no longer promises a next key that may not be there.",
-          "The privacy policy says when a CoArena model may be chosen for you; you are asked once to agree."
+          "The privacy policy says when a CoArena model may be chosen for you; you are asked once to agree, and no CoArena model is chosen for you until you do."
         ]
       },
       "fixed": {
         "vi": [
           "Các mô hình miễn phí của Runcrate trả lời lại được. Mỗi yêu cầu từng xin chỗ cho một câu trả lời dài bằng cả cửa sổ của mô hình, điều mà dung lượng miễn phí của Runcrate từ chối; giờ mỗi yêu cầu chỉ xin chỗ vừa đủ cho câu trả lời.",
           "Giá hiện cạnh các mô hình của CoArena, và chi phí ước tính của một lượt trên chúng, đúng trở lại: CoArena đã đổi đơn vị giá. Giá tự sửa ở lần làm mới danh sách mô hình tiếp theo.",
-          "Mô hình đã bị nhà cung cấp gỡ giờ nhường chỗ cho mô hình khác, như khi bất kỳ mô hình nào không chạy được, thay vì kết thúc lượt."
+          "Mô hình Runcrate đã bị gỡ giờ nhường chỗ cho mô hình khác, như khi bất kỳ mô hình nào không chạy được, thay vì kết thúc lượt.",
+          "Bước 2 của Bắt đầu nhanh giờ nói model nào được dùng cho tới khi bạn tự chọn, thay vì nói chưa có model nào được chọn cho bạn."
         ],
         "en": [
           "Runcrate's free models answer again. Each request asked for room for a reply as long as the model's whole window, which Runcrate's free capacity refuses; now a request asks only for the room a reply needs.",
           "The prices shown beside CoArena's models, and what a turn on one is estimated to cost, are right again: CoArena changed the unit of its prices. They correct themselves once the model list next refreshes.",
-          "A model its provider has withdrawn now gives way to another, as when any model cannot run, instead of ending the turn."
+          "A Runcrate model that has been withdrawn now gives way to another, as when any model cannot run, instead of ending the turn.",
+          "Step 2 of the Quick start now says which model is used until you pick one, instead of saying that none is chosen for you."
         ]
       }
     },
