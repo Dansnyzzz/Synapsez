@@ -1205,6 +1205,98 @@ section('the guide: a key card for each, with no clip until it is recorded');
   check('  a suite with no guard of its own: the stray never reaches its fetch, and the run fails', child.status === 1 && /^No network in tests/.test(child.stdout) && !/the network answered/.test(child.stdout) && /elsewhere\.example/.test(child.stderr), `exit ${child.status}: ${child.stdout.trim()} | ${child.stderr.trim().slice(0, 200)}`);
 }
 
+section('every refused key says why, in the person\'s language (1.36.1, Task 4)');
+{
+  const { translateEvent } = await import('../server/i18n/index.js');
+  const refusal = (status, body, headers) => ({ refuse: { status, body, headers } });
+  const OTHER_KEYS = { openrouter: 'sk-or-v1-notice-one' };
+  const ENV = { runcrate: 'RUNCRATE_API_KEY', coarena: 'COARENA_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
+  const BASES = { ...BASE, openrouter: 'https://openrouter.ai/api/v1' };
+  const NAME = { ...LABEL, openrouter: 'OpenRouter' };
+  const deploymentKey = (id, n) => (id === 'runcrate' ? `rc_live_${String(n).padStart(64, 'a')}` : id === 'coarena' ? `coa_${String(n).padStart(32, 'a')}` : `sk-or-v1-notice-dep-${n}`);
+  const resetsAt = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  // [what it is, provider, the refusal, own key en | vi, deployment key en | vi]. {L} is the provider's label.
+  const rows = [
+    ['KEY_DEAD, not expired', 'runcrate', refusal(401, { error: { code: 'invalid_api_key', message: VENDOR } }),
+      '{L}: key 1 was not accepted. It may be mistyped or revoked: check it in Settings → Providers.', '{L}: key 1 không được chấp nhận. Có thể key bị gõ sai hoặc đã bị thu hồi: hãy kiểm tra trong Cài đặt → Nhà cung cấp.',
+      '{L}: the deployment key was not accepted.', '{L}: key của bản triển khai không được chấp nhận.'],
+    ['KEY_DEAD, expired', 'coarena', refusal(401, { error: { code: 'api_key_expired', message: VENDOR } }),
+      '{L}: key 1 has expired. Make a new one on {L} and add it in Settings → Providers.', '{L}: key 1 đã hết hạn. Hãy tạo key mới trên {L} và thêm vào Cài đặt → Nhà cung cấp.',
+      '{L}: the deployment key has expired.', '{L}: key của bản triển khai đã hết hạn.'],
+    ['REFUSED card', 'runcrate', refusal(402, { error: { code: 'free_tier_card_required', message: VENDOR } }),
+      '{L} refuses key 1 for free models: its account needs a card on file, or a GitHub account at least 30 days old.', '{L} từ chối key 1 cho các model miễn phí: tài khoản cần có thẻ đã lưu, hoặc một tài khoản GitHub từ 30 ngày tuổi trở lên.',
+      '{L} refuses the deployment key for free models.', '{L} từ chối key của bản triển khai cho các model miễn phí.'],
+    ['REFUSED github', 'runcrate', refusal(402, { error: { code: 'github_link_required', message: VENDOR } }),
+      '{L} refuses key 1 for free models: its account must have a GitHub account linked.', '{L} từ chối key 1 cho các model miễn phí: tài khoản phải liên kết với một tài khoản GitHub.',
+      '{L} refuses the deployment key for free models.', '{L} từ chối key của bản triển khai cho các model miễn phí.'],
+    ['REFUSED terms', 'coarena', refusal(403, { error: { code: 'model_api_terms_required', message: VENDOR } }),
+      '{L} refuses key 1: its account must accept the API terms on {L}\'s site.', '{L} từ chối key 1: tài khoản phải chấp nhận điều khoản API trên trang của {L}.',
+      '{L} refuses the deployment key until its account accepts the API terms.', '{L} từ chối key của bản triển khai cho đến khi tài khoản chấp nhận điều khoản API.'],
+    ['REFUSED too_long', 'runcrate', refusal(413, { error: { code: 'free_prompt_too_large', message: VENDOR } }),
+      '{L}: this conversation is too long for the free models on key 1.', '{L}: cuộc trò chuyện này quá dài đối với các model miễn phí trên key 1.',
+      '{L}: this conversation is too long for the free models on the deployment key.', '{L}: cuộc trò chuyện này quá dài đối với các model miễn phí trên key của bản triển khai.'],
+    ['REFUSED any other cause', 'runcrate', refusal(402, { error: { code: 'insufficient_credits', message: VENDOR } }),
+      '{L}: key 1 cannot run this model.', '{L}: key 1 không chạy được model này.',
+      '{L}: the deployment key cannot run this model.', '{L}: key của bản triển khai không chạy được model này.'],
+    ['UNPAID', 'openrouter', refusal(402, { error: { code: 402, message: VENDOR } }),
+      '{L}: key 1 cannot run this model.', '{L}: key 1 không chạy được model này.',
+      '{L}: the deployment key cannot run this model.', '{L}: key của bản triển khai không chạy được model này.'],
+    ['CAPPED', 'openrouter', refusal(402, { error: { code: 402, message: VENDOR, metadata: { limit_source: 'openrouter_key_limit' } } }),
+      '{L}: key 1 has reached a limit set on it.', '{L}: key 1 đã chạm giới hạn đặt cho nó.',
+      '{L}: the deployment key has reached its limit for now.', '{L}: key của bản triển khai đã chạm giới hạn trong lúc này.'],
+    ['RATE_LIMITED, a free allowance spent', 'runcrate', refusal(429, { error: { code: 'free_allowance_used', message: VENDOR, free_tier: { resets_at: resetsAt } } }),
+      '{L}: key 1 has used its free allowance for now.', '{L}: key 1 đã dùng hết hạn mức miễn phí trong lúc này.',
+      '{L}: the deployment key has used its free allowance for now.', '{L}: key của bản triển khai đã dùng hết hạn mức miễn phí trong lúc này.'],
+    ['RATE_LIMITED, other', 'runcrate', refusal(429, { error: { code: 'rate_limit_exceeded', message: VENDOR } }, { 'retry-after': '3' }),
+      '{L}: key 1 is rate limited for now.', '{L}: key 1 đang bị giới hạn tần suất trong lúc này.',
+      '{L}: the deployment key is rate limited for now.', '{L}: key của bản triển khai đang bị giới hạn tần suất trong lúc này.'],
+  ];
+  let n = 0;
+  for (const [what, id, answer, ownEn, ownVi, depEn, depVi] of rows) {
+    const L = NAME[id];
+    const say = (text) => text.replaceAll('{L}', L);
+    // The person's own key.
+    {
+      const fake = fakeOpenAI({ base: BASES[id], turns: [answer] });
+      const restore = serve([fake]);
+      const run = await turn({ userId: await newUser({ [id]: KEYS[id] ?? OTHER_KEYS[id] }), entry: freeEntry(id) });
+      restore();
+      const notices = run.events.filter((e) => e.type === 'notice').map((e) => e.text);
+      check(`${what}, own key: the row's sentence, with no promise of a next key`, notices.includes(say(ownEn)) && !notices.some((text) => /\bnext\b/.test(text)) && notices.every((text) => !text.includes(VENDOR)), notices.join(' | '));
+      check('  and in Vietnamese', translateEvent({ type: 'status', message: say(ownEn) }, 'vi').message === say(ownVi), translateEvent({ type: 'status', message: say(ownEn) }, 'vi').message);
+    }
+    // The deployment's.
+    {
+      n += 1;
+      process.env[ENV[id]] = deploymentKey(id, n);
+      const fake = fakeOpenAI({ base: BASES[id], turns: [answer] });
+      const restore = serve([fake]);
+      const run = await turn({ userId: await rider(), entry: freeEntry(id) });
+      restore();
+      delete process.env[ENV[id]];
+      const notices = run.events.filter((e) => e.type === 'notice').map((e) => e.text);
+      check(`${what}, deployment key: the row's sentence`, notices.includes(say(depEn)) && !notices.some((text) => /\bnext\b/.test(text)), notices.join(' | '));
+      check('  and in Vietnamese', translateEvent({ type: 'status', message: say(depEn) }, 'vi').message === say(depVi), translateEvent({ type: 'status', message: say(depEn) }, 'vi').message);
+    }
+  }
+  const waiting = translateEvent({ type: 'status', message: 'Runcrate: every key is rate limited. Waiting 12s.' }, 'vi').message;
+  check('"every key is rate limited. Waiting" has its Vietnamese', waiting === 'Runcrate: mọi key đều đang bị giới hạn tần suất. Đang chờ 12 giây.', waiting);
+
+  // Nothing else moves: each kind ends the turn with the error and code it ended with before.
+  const ends = [
+    ['KEY_DEAD', 'runcrate', refusal(401, { error: { code: 'invalid_api_key', message: VENDOR } }), undefined],
+    ['REFUSED', 'runcrate', refusal(402, { error: { code: 'free_tier_card_required', message: VENDOR } }), 'refused_card'],
+    ['CAPPED', 'openrouter', refusal(402, { error: { code: 402, message: VENDOR, metadata: { limit_source: 'openrouter_key_limit' } } }), 'capped'],
+  ];
+  for (const [what, id, answer, code] of ends) {
+    const fake = fakeOpenAI({ base: BASES[id], turns: [answer] });
+    const restore = serve([fake]);
+    const run = await turn({ userId: await newUser({ [id]: KEYS[id] ?? OTHER_KEYS[id] }), entry: freeEntry(id) });
+    restore();
+    check(`${what} still ends the turn with its own error and code`, run.error?.code === code && !!run.error?.message, `${run.error?.code} ${run.error?.message}`);
+  }
+}
+
 check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));
 
 await store.close?.();

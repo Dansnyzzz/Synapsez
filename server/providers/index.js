@@ -384,6 +384,63 @@ export function classify(error, provider = null, model = null) {
   return { kind: 'FATAL', retryAfterMs: null };
 }
 
+/**
+ * What a refused key is told as (1.36.1): one sentence for each cause, the way classify read it, so a person can tell a key to
+ * replace from an account to fix from a limit to wait out. None promises a next key: what is tried next says its own line.
+ * The sentences are read by `scripts/server-messages.js` (a notice's `text`), so each one needs its line in server/i18n/vi.js.
+ *
+ * @param {string} label  the provider's name
+ * @param {string} which  `key 2`, or `the deployment key`
+ * @param {boolean} shared  whether it is the deployment's key
+ * @param {{ kind: string, why?: string, expired?: boolean, resetsAt?: string }} verdict
+ */
+function refusalNotice(label, which, shared, { kind, why, expired, resetsAt }) {
+  return {
+    type: 'notice',
+    text:
+      kind === 'KEY_DEAD'
+        ? expired
+          ? shared
+            ? `${label}: the deployment key has expired.`
+            : `${label}: ${which} has expired. Make a new one on ${label} and add it in Settings → Providers.`
+          : shared
+            ? `${label}: the deployment key was not accepted.`
+            : `${label}: ${which} was not accepted. It may be mistyped or revoked: check it in Settings → Providers.`
+        : kind === 'REFUSED' && why === 'card'
+          ? shared
+            ? `${label} refuses the deployment key for free models.`
+            : `${label} refuses ${which} for free models: its account needs a card on file, or a GitHub account at least 30 days old.`
+          : kind === 'REFUSED' && why === 'github'
+            ? shared
+              ? `${label} refuses the deployment key for free models.`
+              : `${label} refuses ${which} for free models: its account must have a GitHub account linked.`
+            : kind === 'REFUSED' && why === 'terms'
+              ? shared
+                ? `${label} refuses the deployment key until its account accepts the API terms.`
+                : `${label} refuses ${which}: its account must accept the API terms on ${label}'s site.`
+              : kind === 'REFUSED' && why === 'too_long'
+                ? shared
+                  ? `${label}: this conversation is too long for the free models on the deployment key.`
+                  : `${label}: this conversation is too long for the free models on ${which}.`
+                : kind === 'CAPPED'
+                  ? shared
+                    ? `${label}: the deployment key has reached its limit for now.`
+                    : `${label}: ${which} has reached a limit set on it.`
+                  : kind === 'RATE_LIMITED'
+                    ? resetsAt
+                      ? shared
+                        ? `${label}: the deployment key has used its free allowance for now.`
+                        : `${label}: ${which} has used its free allowance for now.`
+                      : shared
+                        ? `${label}: the deployment key is rate limited for now.`
+                        : `${label}: ${which} is rate limited for now.`
+                    : // Any other refusal (credits, the model, billing, permission …) and a 402 with no cause: the end of the turn says why in full.
+                      shared
+                      ? `${label}: the deployment key cannot run this model.`
+                      : `${label}: ${which} cannot run this model.`,
+  };
+}
+
 /** Wait, but give up the moment the caller does. */
 function pause(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -1054,7 +1111,7 @@ async function* streamAny(opts) {
               await setKeyMeta(userId, provider, key, { refused: { why, until: new Date(Date.now() + REFUSAL_HOLD_MS).toISOString() } }).catch(() => {});
             }
           }
-          yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
+          yield refusalNotice(label, which, shared, { kind, why, expired, resetsAt });
           break;
         }
 
@@ -1066,7 +1123,7 @@ async function* streamAny(opts) {
           gaveUp.add(key);
           if (shared) sharedRefusal = 'capped';
           await keepCap(key, shared, verdict);
-          yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
+          yield refusalNotice(label, which, shared, { kind, why, expired, resetsAt });
           break;
         }
 
@@ -1080,7 +1137,7 @@ async function* streamAny(opts) {
             askedAgainAt = null;
           }
           if (!freeModel) await keepCap(key, shared, { why: 'unpaid', retryAfterMs: CAP_ASK_MS });
-          yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
+          yield refusalNotice(label, which, shared, { kind, why, expired, resetsAt });
           break;
         }
 
@@ -1159,7 +1216,7 @@ async function* streamAny(opts) {
         // Said out loud rather than swallowed: a fallback that nobody can see is
         // indistinguishable from the first key having worked, right up until the
         // bill or the outage says otherwise.
-        yield { type: 'notice', text: `${label}: ${which} was refused, trying the next one.` };
+        yield refusalNotice(label, which, shared, { kind, why, expired, resetsAt });
         break;
       }
     }
