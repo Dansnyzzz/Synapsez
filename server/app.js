@@ -1513,7 +1513,7 @@ export function createApp() {
         const stored = (await getStore().getUserSetting(req.user.id, 'prefs')) || {};
         // The pick for the key just kept (owner, 2026-11-30), and the one the account runs without it:
         // when they differ, the account is not on the pick until it is taken (the guide's Continue).
-        // Never a provider used only when picked (CoArena): its card's "Use" could not follow it (fix round 3).
+        // Never a provider used only when picked (none since 1.36.1): its card's "Use" could not follow it (fix round 3).
         const followed = saved.kind === 'provider' && followable(saved.id, providers) ? saved.id : null;
         const [suggestion, plain] = await Promise.all([suggestionFor(providers, null, { follow: followed }).catch(() => null), suggestionFor(providers).catch(() => null)]);
         res.status(201).json({
@@ -3056,7 +3056,7 @@ export function createApp() {
       // Each provider's own models for its pick (owner, 2026-11-30): free ones for the free pick, paid
       // ones for the paid one. Google's are built in: its free tier is every Gemini model but the Pro ones, by the one rule
       // the pick itself and a guest's models are held to (key-guides.js `googleFreeTier`), so the list cannot differ from them.
-      // A provider whose keys never say whether they have credit (Google) is offered no paid pick: null.
+      // A provider whose keys never say whether they have credit (Google, CoArena) is offered no paid pick: null.
       const byProvider = Object.fromEntries(
         PICK_PROVIDERS.map((provider) => {
           if (provider === 'google') {
@@ -3080,7 +3080,8 @@ export function createApp() {
 
   // One provider's pick: its free model, and its paid one if any (owner, 2026-11-30). Administrators with
   // the "models" permission only; the checks are the server's own (recommend.js setProviderPick): the
-  // provider takes a pick (never CoArena), each model is its own, free for the free pick and paid for the paid.
+  // provider takes a pick (`PICK_PROVIDERS`, CoArena too since 1.36.1), each model is its own, free for the free pick and
+  // paid for the paid.
   admin.put(
     '/recommended/providers/:provider',
     requirePermission('models'),

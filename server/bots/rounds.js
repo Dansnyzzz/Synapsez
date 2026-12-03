@@ -129,8 +129,8 @@ function reportWhy(report, nameOf) {
   return `What you handed on is back: ${said.join(' ') || 'nobody answered.'} Answer with what came of it — for the user, or hand on the next step with @Name.`;
 }
 
-// The model for a round nobody is watching, or that nobody said the chip of: what the group kept, unless it is one people
-// pick for themselves that is no longer their default (registry.js `keptPick`) — then null, and the account's default is
+// The model for a round nobody is watching, or that nobody said the chip of: what the group kept, unless it is one of a
+// provider that keeps what it is sent (CoArena) that is no longer their default (registry.js `keptPick`) — then null, and the account's default is
 // followed (review N-1).
 export const unwatchedModel = async (userId, kept) => keptPick(kept, (await getPrefs(userId).catch(() => /** @type {any} */ ({}))).defaultModel);
 

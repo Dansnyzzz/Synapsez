@@ -98,7 +98,8 @@ export async function modelForRole(userId, role, entry, prefs = null, options = 
   try {
     const settings = prefs || (await getStore().getUserSetting(userId, 'prefs')) || {};
 
-    // Kept from an earlier choice, for work nobody watches: one people pick for themselves holds while it is the default.
+    // Kept from an earlier choice, for work nobody watches: one of a provider that keeps what it is sent (CoArena) holds
+    // while it is the default (registry.js `keptPick`).
     if (keptPick(settings.cheapModel, settings.defaultModel)) {
       const chosen = await resolveForUser(userId, settings.cheapModel);
       if (chosen && (!googleData || mayReceiveGoogleData(chosen.provider))) return note(role, entry, chosen, 'set in preferences');
