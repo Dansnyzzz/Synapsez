@@ -24,7 +24,7 @@ export async function recommendedVersion() {
  * The notice for this account, or null when it has nothing to hear.
  *
  * @param {{ id: string, created_at?: any }} user
- * @param {{ recommended: { free?: any, freeSecond?: any, paid?: any }, suggestion?: any }} context
+ * @param {{ recommended: { free?: any, freeSecond?: any, freeThird?: any, paid?: any }, suggestion?: any }} context
  *   `recommended`: the suggestions with their labels (recommendedWithLabels); `suggestion`:
  *   the one for this account's keys, which "Use it" switches to
  */
@@ -40,6 +40,7 @@ export async function suggestionNotice(user, { recommended, suggestion = null })
     version,
     free: view(recommended?.free),
     freeSecond: view(recommended?.freeSecond),
+    freeThird: view(recommended?.freeThird),
     paid: view(recommended?.paid),
     suggestion: suggestion ? { id: suggestion.id, label: suggestion.label, inUse: !!suggestion.inUse } : null,
   };

@@ -101,6 +101,74 @@ section('a change made while the page is open is said within the poll');
   await page.click('#suggest-later');
 }
 
+section('the model picker marks all four suggestions (top 3, 1.36.1)');
+{
+  const at = new Date().toISOString();
+  const row = (id, label, free) => {
+    const [provider, ...rest] = id.split('/');
+    return { id, provider, model: rest.join('/'), family: rest[0], label, context: 100000, maxOutput: 8000, priceIn: free ? 0 : 3, priceOut: free ? 0 : 15, isFree: free, releasedAt: at, vision: false };
+  };
+  await store.upsertModels([
+    row('openrouter/lab/top-one:free', 'Top One', true),
+    row('openrouter/lab/top-two:free', 'Top Two', true),
+    row('openrouter/lab/top-three:free', 'Top Three', true),
+    row('openrouter/lab/best-paid', 'Best Paid', false),
+  ]);
+  // A version from before the account existed: the notice stays quiet, so nothing sits over the picker.
+  await store.setSetting('recommended_models', {
+    free: 'openrouter/lab/top-one:free',
+    freeSecond: 'openrouter/lab/top-two:free',
+    freeThird: 'openrouter/lab/top-three:free',
+    paid: 'openrouter/lab/best-paid',
+    version: new Date(Date.now() - 86_400_000).toISOString(),
+  });
+  // Each suggestion is marked twice: in the Suggested group at the top, and where it sits in the list.
+  const marks = () =>
+    page.evaluate(() => {
+      const tags = [...document.querySelectorAll('dialog[open] .tag--suggested')];
+      const nameOf = (tag) => (tag.closest('button, .model-card')?.textContent || '').trim().split(/[\r\n]/)[0].replace(/\s*Suggested.*$/, '');
+      return { tags: tags.map((tag) => tag.textContent), names: [...new Set(tags.map(nameOf))] };
+    });
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  const closePicker = () => page.evaluate(() => document.querySelectorAll('dialog[open]').forEach((d) => /** @type {HTMLDialogElement} */ (d).close()));
+
+  await page.reload();
+  await page.waitForSelector('#model-chip');
+  await page.click('#model-chip');
+  await page.waitForSelector('dialog[open] .tag--suggested');
+  const en = await marks();
+  check('four models carry the suggested mark', en.names.length === 4 && en.tags.length === 8, JSON.stringify(en));
+  check('  three are free and one is paid, in English', en.tags.filter((tag) => tag === 'Suggested · free').length === 6 && en.tags.filter((tag) => tag === 'Suggested · paid').length === 2, JSON.stringify(en.tags));
+  check('  the third free one is among them', en.names.includes('Top Three'), JSON.stringify(en.names));
+  await closePicker();
+
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.click('#model-chip');
+  await page.waitForSelector('dialog[open] .tag--suggested');
+  const narrow = await marks();
+  check('at 390 px all four are marked, and the page does not scroll sideways', narrow.names.length === 4 && !(await overflow()), JSON.stringify(narrow.tags));
+  await closePicker();
+  await page.setViewportSize({ width: 1280, height: 860 });
+
+  // By keyboard: the chip opens the picker with Enter and Escape puts it away, the focus back on the chip.
+  await page.focus('#model-chip');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('dialog[open] .tag--suggested');
+  const inside = await page.evaluate(() => !!document.activeElement?.closest('dialog[open]'));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+  check('by keyboard: Enter opens the picker with focus inside it, Escape closes it', inside);
+
+  await setPrefs('u-suggest', { language: 'vi', onboarded: true, qualityGate: false, defaultModel: 'openai/plain' });
+  await page.reload();
+  await page.waitForSelector('#model-chip');
+  await page.click('#model-chip');
+  await page.waitForSelector('dialog[open] .tag--suggested');
+  const vi = await marks();
+  check('in Vietnamese the four are marked too', vi.tags.filter((tag) => tag === 'Gợi ý · miễn phí').length === 6 && vi.tags.filter((tag) => tag === 'Gợi ý · trả phí').length === 2, JSON.stringify(vi.tags));
+  await closePicker();
+}
+
 section('nothing went wrong in the page');
 check('no errors', pageErrors.length === 0, pageErrors.join(' | ').slice(0, 400));
 

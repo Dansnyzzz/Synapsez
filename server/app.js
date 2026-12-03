@@ -1221,7 +1221,7 @@ export function createApp() {
         store.modelLibraryStatus(),
         store.latestConsent(req.user.id),
       ]);
-      const recommended = await recommendedWithLabels(providers).catch(() => ({ free: null, freeSecond: null, paid: null }));
+      const recommended = await recommendedWithLabels(providers).catch(() => ({ free: null, freeSecond: null, freeThird: null, paid: null }));
       const suggestion = await suggestionFor(providers).catch(() => null);
       const chose = !!((await store.getUserSetting(req.user.id, 'prefs').catch(() => null)) || {}).defaultModel;
       // Whether this account may ride the deployment's model keys (sharedModelKeys.js), not whether the deployment has
@@ -1246,7 +1246,7 @@ export function createApp() {
         guest: await guestBoot(req.user, { address: isGuest(req.user) ? addressHash(req) : null, returning: browserHasSignedIn(req) }),
         // The key rows Settings draws — see OFFERED_KEY_PROVIDERS.
         providerMeta: keyProviderMeta(providers),
-        // The administrators' two suggestions, marked in the model picker, and
+        // The administrators' four suggestions, marked in the model picker, and
         // the one for this account's keys (recommend.js, owner 2026-11-02).
         recommended,
         suggestion: suggestion ? { ...suggestion, inUse: !chose || prefs.defaultModel === suggestion.id } : null,
@@ -1362,7 +1362,7 @@ export function createApp() {
     wrap(async (req, res) => {
       const providers = await providerStatus(req.user.id);
       const [recommended, suggestion, prefs] = await Promise.all([
-        recommendedWithLabels(providers).catch(() => ({ free: null, freeSecond: null, paid: null })),
+        recommendedWithLabels(providers).catch(() => ({ free: null, freeSecond: null, freeThird: null, paid: null })),
         suggestionFor(providers).catch(() => null),
         getPrefs(req.user.id),
       ]);
@@ -3101,7 +3101,7 @@ export function createApp() {
     requirePermission('models'),
     wrap(async (req, res) => {
       try {
-        const current = await setRecommended({ free: req.body?.free, freeSecond: req.body?.freeSecond, paid: req.body?.paid });
+        const current = await setRecommended({ free: req.body?.free, freeSecond: req.body?.freeSecond, freeThird: req.body?.freeThird, paid: req.body?.paid });
         // Whoever made the change has nothing to hear about it.
         await markSuggestionSeen(req.user.id, current.version).catch(() => {});
         res.json({ current });

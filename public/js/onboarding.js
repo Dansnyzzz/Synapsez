@@ -308,7 +308,7 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     const add = (model, role) => {
       if (model?.id && runsHere(model.id) && !list.some((o) => o.id === model.id)) list.push({ id: model.id, label: model.label, role });
     };
-    const second = [rec.free, rec.freeSecond].find((m) => m?.id && m.id !== pick.id && runsHere(m.id));
+    const second = [rec.free, rec.freeSecond, rec.freeThird].find((m) => m?.id && m.id !== pick.id && runsHere(m.id));
     add(second, pick.kind === 'paid' ? 'first' : 'second');
     if (pick.kind === 'free' && rec.paid?.id && hasCredit(rec.paid.id)) add(rec.paid, 'paid');
     const inUse = currentModel();

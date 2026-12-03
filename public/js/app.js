@@ -5727,7 +5727,7 @@ $('key-notice-close').addEventListener('click', () => {
  * of the suggestion, and one this tab has not met asks for the notice). Use it, Later
  * or closing it is the answer; server/suggestionNotice.js remembers it. */
 
-/** @type {{ version: string, free: any, freeSecond: any, paid: any, suggestion: any } | null} */
+/** @type {{ version: string, free: any, freeSecond: any, freeThird: any, paid: any, suggestion: any } | null} */
 let suggestNotice = null;
 /** The version of the suggestion this tab last met. */
 let knownRecommended = /** @type {string | null} */ (null);
@@ -5740,6 +5740,7 @@ function paintSuggestNotice() {
   const parts = [
     notice.free && t('suggestNotice.free', { model: named(notice.free) }),
     notice.freeSecond && t('suggestNotice.free', { model: named(notice.freeSecond) }),
+    notice.freeThird && t('suggestNotice.free', { model: named(notice.freeThird) }),
     notice.paid && t('suggestNotice.paid', { model: named(notice.paid) }),
   ].filter(Boolean);
   $('suggest-banner-text').textContent = parts.length ? `${t('suggestNotice.title')} — ${parts.join(' · ')}` : t('suggestNotice.title');
@@ -7608,7 +7609,7 @@ const guestSwitch = createGuestSwitch($('admin-guests'), { api, toast });
 
 /**
  * The models suggested to everyone (server/recommend.js, owner 2026-11-02 and
- * 2026-11-04): two free ones, the first tried first — Auto, OpenRouter's free
+ * 2026-11-04, 2026-12-03): three free ones, the first tried first — Auto, OpenRouter's free
  * router, counts — and a paid one, chosen from the library, grouped by maker. Each
  * says which router it is on, because both often list the same model.
  */
@@ -7659,6 +7660,12 @@ async function loadRecommended() {
           </div>
         </div>
         <div class="rec__row">
+          <div class="rec__label"><label for="rec-free-third">${escapeHtml(t('recommend.freeThird'))}</label><p>${escapeHtml(t('recommend.freeThirdHint'))}</p></div>
+          <div class="rec__field"><select id="rec-free-third" class="sselect sselect--wide"><option value="">${escapeHtml(t('recommend.none'))}</option>${grouped(options.free, current.freeThird)}</select>
+          <p class="rec__note" id="rec-free-third-status" role="status" aria-live="polite"></p><p class="rec__note rec__note--error" id="rec-free-third-error" role="alert"></p>
+          </div>
+        </div>
+        <div class="rec__row">
           <div class="rec__label"><label for="rec-paid">${escapeHtml(t('recommend.paid'))}</label><p>${escapeHtml(t('recommend.paidHint'))}</p></div>
           <div class="rec__field"><select id="rec-paid" class="sselect sselect--wide"><option value="">${escapeHtml(t('recommend.none'))}</option>${grouped(options.paid, current.paid)}</select>
           <p class="rec__note" id="rec-paid-status" role="status" aria-live="polite"></p><p class="rec__note rec__note--error" id="rec-paid-error" role="alert"></p>
@@ -7677,13 +7684,13 @@ async function loadRecommended() {
 /**
  * Each recommended-model select saves the moment it changes (owner, 2026-11-16: no Save button). The select is
  * disabled while its save is out. What is wanted is kept per select, newest only, and saved one at a time: the server
- * takes all three choices at once, so a second save sent while the first is out could undo it. Each save sends what the
+ * takes all four choices at once, so a second save sent while the first is out could undo it. Each save sends what the
  * server has confirmed for the others, never a choice still on its way. A refusal puts the confirmed choice back and
  * says why under the select, unless a newer choice for it is already waiting.
  */
 function wireRecommended(host, providers = []) {
   // A provider offered no paid pick (Google) has no paid select: only the selects drawn.
-  const ids = ['rec-free', 'rec-free-second', 'rec-paid', ...providers.flatMap((provider) => [`rec-p-${provider}-free`, `rec-p-${provider}-paid`]).filter((id) => $(id))];
+  const ids = ['rec-free', 'rec-free-second', 'rec-free-third', 'rec-paid', ...providers.flatMap((provider) => [`rec-p-${provider}-free`, `rec-p-${provider}-paid`]).filter((id) => $(id))];
   const select = (id) => /** @type {HTMLSelectElement} */ ($(id));
   /** What the server holds for each, as last confirmed. */
   const known = Object.fromEntries(ids.map((id) => [id, select(id).value]));
@@ -7712,7 +7719,7 @@ function wireRecommended(host, providers = []) {
       // A provider's pick is saved as its pair, with the other half as the server confirmed it.
       const provider = id.startsWith('rec-p-') ? id.slice('rec-p-'.length, id.lastIndexOf('-')) : null;
       if (provider) await api.setProviderPick(provider, { free: next[`rec-p-${provider}-free`] || null, paid: next[`rec-p-${provider}-paid`] || null });
-      else await api.setRecommended({ free: next['rec-free'], freeSecond: next['rec-free-second'] || null, paid: next['rec-paid'] || null });
+      else await api.setRecommended({ free: next['rec-free'], freeSecond: next['rec-free-second'] || null, freeThird: next['rec-free-third'] || null, paid: next['rec-paid'] || null });
       known[id] = chosen;
       saved = true;
     } catch (err) {

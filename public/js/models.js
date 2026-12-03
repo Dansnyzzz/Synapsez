@@ -128,7 +128,7 @@ export function modelCard(model, { current = '', mark = '', builtin = false } = 
 }
 
 /**
- * @param {{ onPick: (id: string) => void, recommended?: () => ({ free?: { id: string, label: string } | null, freeSecond?: { id: string, label: string } | null, paid?: { id: string, label: string } | null } | null), mayPick?: () => (((model: any) => boolean) | null) }} options
+ * @param {{ onPick: (id: string) => void, recommended?: () => ({ free?: { id: string, label: string } | null, freeSecond?: { id: string, label: string } | null, freeThird?: { id: string, label: string } | null, paid?: { id: string, label: string } | null } | null), mayPick?: () => (((model: any) => boolean) | null) }} options
  *   `recommended`: the administrators' suggestions (server recommend.js), marked where they appear and shown first.
  *   `mayPick`: when it returns a function (a guest's page: free models only, never CoArena, Google's free tier; guest.js
  *   guestMayPick), the library's models, the built-in ones and the administrators' suggestions are each listed only if
@@ -316,13 +316,13 @@ export function createModelBrowser({ onPick, recommended = () => null, mayPick =
   /** The mark on a suggested model: the free one, or the paid one. */
   const suggestedTag = (id) => {
     const rec = recommended() || {};
-    const which = rec.free?.id === id || rec.freeSecond?.id === id ? 'free' : rec.paid?.id === id ? 'paid' : null;
+    const which = rec.free?.id === id || rec.freeSecond?.id === id || rec.freeThird?.id === id ? 'free' : rec.paid?.id === id ? 'paid' : null;
     return which ? `<span class="tag tag--suggested">${escapeHtml(t(which === 'free' ? 'models.suggestedFree' : 'models.suggestedPaid'))}</span>` : '';
   };
 
   /**
    * The suggestions, first — for somebody who has no idea which is best, the
-   * two the administrators picked are the answer, one press away. Not on a
+   * suggestions the administrators picked are the answer, one press away. Not on a
    * search, which is looking for something else; only where they belong (the
    * free one on the paid tab is noise, and the other way round).
    */
@@ -335,6 +335,7 @@ export function createModelBrowser({ onPick, recommended = () => null, mayPick =
     const picks = [
       tier !== 'paid' && rec.free?.id !== 'auto' && rec.free && pickable(rec.free, true) ? rec.free : null,
       tier !== 'paid' && rec.freeSecond?.id !== 'auto' && rec.freeSecond && pickable(rec.freeSecond, true) ? rec.freeSecond : null,
+      tier !== 'paid' && rec.freeThird?.id !== 'auto' && rec.freeThird && pickable(rec.freeThird, true) ? rec.freeThird : null,
       tier !== 'free' && rec.paid && pickable(rec.paid, false) ? rec.paid : null,
     ].filter(Boolean);
     if (!picks.length || state.query) return '';

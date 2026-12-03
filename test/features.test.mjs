@@ -2259,7 +2259,7 @@ section('the guide says only what is true: the key first, then the model picked 
     // Review B2 (fix round 1): "funded" is "some provider pays"; a paid row is offered only where its own provider's key said it has credit.
     check('  a paid row only where that model\'s own provider\'s key said it has credit, never because some other key did', /const hasCredit = \(id\) => \{\s*const held = status\(\)\[providerOfModel\(id\) \|\| ''\];\s*return !!held\?\.own && \(held\.keys \|\| \[\]\)\.some\(\(k\) => k\.paid === true\);\s*\};/.test(guideSource) && /if \(pick\.kind === 'free' && rec\.paid\?\.id && hasCredit\(rec\.paid\.id\)\) add\(rec\.paid, 'paid'\);/.test(guideSource) && !/funded/.test(guideSource));
     // Review B3: the pick is the main model whatever the administrators numbered it; the others only where their provider is configured; "fallback" only relative to the pick.
-    check('  the pick is labelled the main model (or the paid one), the others listed only where this account can run them, the deployment\'s other free choice labelled only as also free (Task 5c: a turn that cannot run may give way to another provider\'s pick first)',/const list = \[\{ id: pick\.id, label: pick\.label, role: pick\.kind === 'paid' \? 'paid' : 'first' \}\];/.test(guideSource) && /if \(model\?\.id && runsHere\(model\.id\) && !list\.some\(\(o\) => o\.id === model\.id\)\)/.test(guideSource) && /const runsHere = \(id\) => !!status\(\)\[providerOfModel\(id\) \|\| ''\]\?\.configured;/.test(guideSource) && /const second = \[rec\.free, rec\.freeSecond\]\.find\(\(m\) => m\?\.id && m\.id !== pick\.id && runsHere\(m\.id\)\);/.test(guideSource) && /add\(second, pick\.kind === 'paid' \? 'first' : 'second'\);/.test(guideSource) && en['onb.3.role.second'] === 'Also free' && vi['onb.3.role.second'] === 'Cũng miễn phí' && !/fallback|dự phòng/i.test(en['onb.3.role.second'] + vi['onb.3.role.second']));
+    check('  the pick is labelled the main model (or the paid one), the others listed only where this account can run them, the deployment\'s other free choice labelled only as also free (Task 5c: a turn that cannot run may give way to another provider\'s pick first)',/const list = \[\{ id: pick\.id, label: pick\.label, role: pick\.kind === 'paid' \? 'paid' : 'first' \}\];/.test(guideSource) && /if \(model\?\.id && runsHere\(model\.id\) && !list\.some\(\(o\) => o\.id === model\.id\)\)/.test(guideSource) && /const runsHere = \(id\) => !!status\(\)\[providerOfModel\(id\) \|\| ''\]\?\.configured;/.test(guideSource) && /const second = \[rec\.free, rec\.freeSecond, rec\.freeThird\]\.find\(\(m\) => m\?\.id && m\.id !== pick\.id && runsHere\(m\.id\)\);/.test(guideSource) && /add\(second, pick\.kind === 'paid' \? 'first' : 'second'\);/.test(guideSource) && en['onb.3.role.second'] === 'Also free' && vi['onb.3.role.second'] === 'Cũng miễn phí' && !/fallback|dự phòng/i.test(en['onb.3.role.second'] + vi['onb.3.role.second']));
     // Review B4: no runnable pick, so "add a key first", and no model claimed as picked or in use; a kept key's own models still listed.
     // Fix round 2, item 2: "One is picked for your keys" only where one is. With none and a kept key's own list
     // (CoArena alone), the person chooses one themselves, told that nothing is chosen for them with these keys;
@@ -2892,6 +2892,29 @@ section('keys: recognised wherever pasted, checked with their provider, one Open
   check('  a paid model cannot be the second free one', /has to be a free model/.test(badSecond), badSecond);
   await rec.setRecommended({ free: FREE, freeSecond: FREE });
   check('  and the same one twice is one', (await rec.getRecommended()).freeSecond === null);
+  // Top 3 (1.36.1): kept, cleared, checked as the second is; an old stored choice reads it as null; the chain tries it after the second.
+  await store.upsertModels([row('orcarouter/lab/t1-free', 'T1 (Free)', true), row('runcrate/lab/t2-free', 'T2 (Free)', true), row('openrouter/lab/t3-free', 'T3 (free)', true)]);
+  await rec.setRecommended({ free: FREE, freeSecond: 'openrouter/nvidia/nemotron:free', freeThird: 'openrouter/lab/t3-free' });
+  check('the third free choice is kept and read back', (await rec.getRecommended()).freeThird === 'openrouter/lab/t3-free', JSON.stringify(await rec.getRecommended()));
+  await rec.setRecommended({ free: FREE, freeSecond: 'openrouter/nvidia/nemotron:free' });
+  check('  and cleared by leaving it out', (await rec.getRecommended()).freeThird === null);
+  await store.setSetting('recommended_models', { free: FREE, freeSecond: null, paid: null, version: 'old' });
+  check('  a choice stored before 1.36.1 reads it as null', (await rec.getRecommended()).freeThird === null && (await rec.getRecommended()).free === FREE);
+  let badThird = '';
+  await rec.setRecommended({ free: FREE, freeThird: 'openrouter/anthropic/claude-best' }).catch((err) => (badThird = err.message));
+  check('  a paid model cannot be the third free one', /has to be a free model/.test(badThird), badThird);
+  badThird = '';
+  await rec.setRecommended({ free: FREE, freeThird: 'openrouter/lab/not-in-the-library' }).catch((err) => (badThird = err.message));
+  check('  nor one that is not in the library', /not in the library/.test(badThird), badThird);
+  await rec.setRecommended({ free: FREE, freeSecond: FREE, freeThird: FREE });
+  check('  and the same one again is one', (await rec.getRecommended()).freeSecond === null && (await rec.getRecommended()).freeThird === null);
+  await rec.setRecommended({ free: 'orcarouter/lab/t1-free', freeSecond: 'runcrate/lab/t2-free', freeThird: 'openrouter/lab/t3-free' });
+  const onlyOpenRouter = held({ openrouter: [{ paid: false }] });
+  check('top 1 and 2 not runnable, top 3 runnable: the suggestion is top 3', (await rec.suggestionFor(onlyOpenRouter))?.id === 'openrouter/lab/t3-free', JSON.stringify(await rec.suggestionFor(onlyOpenRouter)));
+  const chain = (await rec.fallbackFor(onlyOpenRouter, { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).map((c) => c.id);
+  check('  and the fallback lands on top 3 before Auto', JSON.stringify(chain) === JSON.stringify(['openrouter/lab/t3-free', 'auto']), JSON.stringify(chain));
+  const named = await rec.recommendedWithLabels(onlyOpenRouter);
+  check('  and the picker is given it, named', named.freeThird?.id === 'openrouter/lab/t3-free' && named.freeThird.label === 'T3 (free)', JSON.stringify(named));
   await rec.setRecommended({ free: FREE, freeSecond: 'openrouter/nvidia/nemotron:free' });
 
   check('with an OpenRouter key, the same model through OpenRouter', (await rec.suggestionFor(orOnly))?.id === 'openrouter/deepseek/deepseek-v4.1-flash:free', JSON.stringify(await rec.suggestionFor(orOnly)));
@@ -3161,10 +3184,10 @@ section('the administrators\' pick for each provider: what the guide picks and w
       never: /CoArena is never one/.test(readme),
       // Fix round 3, items 2 and 4: which key is followed with credit, and how many the deployment's own choices are.
       followed: /the key just kept; else, in route order, the first of their own keys that says it has credit; else the first of their own keys/.test(readme) && !/the key just kept, else the first of their own keys in route order/.test(readme),
-      three: /An administrator picks three in Settings → People → \*Recommended models\*/.test(readme) && /the best free one[^.]*, a second free one[^.]*, and the best paid one/.test(readme) && !/An administrator picks two/.test(readme),
-      // Final review L302: the picker marks all three (models.js), so the README says three, not "both".
-      marks: /The model picker marks the three and shows them first\./.test(readme) && !/The model picker marks both/.test(readme) &&
-        fs.readFileSync(new URL('../public/js/models.js', import.meta.url), 'utf8').includes("const which = rec.free?.id === id || rec.freeSecond?.id === id ? 'free' : rec.paid?.id === id ? 'paid' : null;"),
+      three: /An administrator picks four in Settings → People → \*Recommended models\*/.test(readme) && /the best free one[^.]*, a second free one[^.]*, a third free one[^.]*, and the best paid one/.test(readme) && !/An administrator picks two/.test(readme),
+      // Final review L302: the picker marks all four (models.js), so the README says four, not "both".
+      marks: /The model picker marks the four and shows them first\./.test(readme) && !/The model picker marks both/.test(readme) &&
+        fs.readFileSync(new URL('../public/js/models.js', import.meta.url), 'utf8').includes("const which = rec.free?.id === id || rec.freeSecond?.id === id || rec.freeThird?.id === id ? 'free' : rec.paid?.id === id ? 'paid' : null;"),
       useChecks: /\*\*Use this model\*\* sends the model it names, and applies it only if it is still the suggestion/.test(readme),
       notice: /Saving a provider's pick does not announce a change to everyone/.test(readme),
       guideOpens: /opens on that pick only for an account that has not chosen a model/.test(readme),

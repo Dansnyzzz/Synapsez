@@ -1459,13 +1459,13 @@ and a date, which is enough to tell one key from another and not enough to use o
 
 ### The models suggested to everyone
 
-An administrator picks three in Settings → People → *Recommended models* (`server/recommend.js`), each saved the moment it is picked (there is no Save button; a pick made while another is saving waits for it, and a refused one returns to its old value with the reason under it): the best
+An administrator picks four in Settings → People → *Recommended models* (`server/recommend.js`), each saved the moment it is picked (there is no Save button; a pick made while another is saving waits for it, and a refused one returns to its old value with the reason under it): the best
 free one (Auto, OpenRouter's free router, by default, and counted as free), a second free one for an account
-that cannot run the first, and the best paid one; the server refuses a paid model as a free suggestion and the
-other way round. Beside these three, each provider has picks of its own (below). An account whose key pays
+that cannot run the first, a third free one for an account that can run neither, and the best paid one; the server refuses a paid model as a free suggestion and the
+other way round. Beside these four, each provider has picks of its own (below). An account whose key pays
 through the paid model's provider is suggested the paid one; everyone else the free one, and only what
 the account's keys can run. An account that never chose a model uses the suggestion at once (`getPrefs`);
-one that did sees it above the provider cards with **Use this model**. The model picker marks the three
+one that did sees it above the provider cards with **Use this model**. The model picker marks the four
 and shows them first.
 
 **And a pick for each provider** (owner, 2026-11-30). In the same place, OpenRouter, OrcaRouter, Google Gemini and

@@ -17,11 +17,11 @@ const AUTO_ID = 'auto';
  * Which is suggested depends on the keys the person has given: a key whose account
  * has paid for credit (asked when the key was saved — keyIntake.js), or a key of a
  * provider that has no free models at all (Anthropic, OpenAI), gets the paid one;
- * anyone else the first free one their keys can run, then the second. Auto,
+ * anyone else the first free one their keys can run, then the second, then the third. Auto,
  * OpenRouter's free router, counts as a free model, and is the free one until an
  * administrator picks another. A suggestion the person's keys cannot run is not made.
  *
- * Two free ones, because the best free model is not free for everybody:
+ * Three free ones, because the best free model is not free for everybody:
  * DeepSeek V4.1 Flash on OrcaRouter costs nothing, and refuses a workspace that
  * has not paid enough (see `routeWorks`).
  *
@@ -36,12 +36,12 @@ const AUTO_ID = 'auto';
  * And one pick for each provider (owner, 2026-11-30, "Admin chọn theo nhà cung cấp"): a free
  * model, and a paid one if they like, chosen from that provider's own models. Somebody whose
  * key is that provider's gets its pick: the paid one when the key says it has credit, the free
- * one otherwise. The deployment's three above are for a provider with no pick. Kept in the same
+ * one otherwise. The deployment's four above are for a provider with no pick. Kept in the same
  * setting as `byProvider`, so nothing about the database changes. See `suggestionFor`.
  */
 
 const SETTING = 'recommended_models';
-export const DEFAULT_RECOMMENDED = Object.freeze({ free: AUTO_ID, freeSecond: null, paid: null });
+export const DEFAULT_RECOMMENDED = Object.freeze({ free: AUTO_ID, freeSecond: null, freeThird: null, paid: null });
 
 // Which router a model reached through several is suggested on: each entry's `routeRank`
 // (registry.js), the owner's rule.
@@ -76,6 +76,7 @@ export async function getRecommended() {
   return {
     free: named(stored?.free, DEFAULT_RECOMMENDED.free),
     freeSecond: named(stored?.freeSecond, DEFAULT_RECOMMENDED.freeSecond),
+    freeThird: named(stored?.freeThird, DEFAULT_RECOMMENDED.freeThird),
     paid: named(stored?.paid, DEFAULT_RECOMMENDED.paid),
     byProvider,
     // When the choice last changed: what everyone is told about once (suggestionNotice.js).
@@ -108,15 +109,16 @@ async function freeness(id) {
 }
 
 /**
- * Set the three, checked: a free one must be free and the paid one must not be —
+ * Set the four, checked: a free one must be free and the paid one must not be —
  * a "free" suggestion that bills somebody is the one mistake this must never make.
- * The second free one and the paid one may be cleared.
+ * The second and third free ones and the paid one may be cleared.
  */
-export async function setRecommended({ free, freeSecond, paid }) {
+export async function setRecommended({ free, freeSecond, freeThird, paid }) {
   const freeId = String(free || '').trim() || AUTO_ID;
   const secondId = String(freeSecond || '').trim() || null;
+  const thirdId = String(freeThird || '').trim() || null;
   const paidId = String(paid || '').trim() || null;
-  for (const id of [freeId, secondId, paidId]) {
+  for (const id of [freeId, secondId, thirdId, paidId]) {
     if (id && !mayBeChosenFor(id)) {
       const { label } = providerEntry(String(id).split('/')[0]);
       throw Object.assign(new Error(`${label}'s models are used only when a person picks one, so they cannot be suggested to everyone.`), { status: 400 });
@@ -125,8 +127,9 @@ export async function setRecommended({ free, freeSecond, paid }) {
   const f = await freeness(freeId);
   if (!f.known) throw Object.assign(new Error('That free model is not in the library.'), { status: 400 });
   if (!f.free) throw Object.assign(new Error('The free suggestion has to be a free model.'), { status: 400 });
-  if (secondId) {
-    const s = await freeness(secondId);
+  for (const id of [secondId, thirdId]) {
+    if (!id) continue;
+    const s = await freeness(id);
     if (!s.known) throw Object.assign(new Error('That free model is not in the library.'), { status: 400 });
     if (!s.free) throw Object.assign(new Error('The free suggestion has to be a free model.'), { status: 400 });
   }
@@ -136,10 +139,11 @@ export async function setRecommended({ free, freeSecond, paid }) {
     if (p.free) throw Object.assign(new Error('The paid suggestion has to be a paid model — the free one is chosen beside it.'), { status: 400 });
   }
   // The same model twice is one suggestion: a second choice that adds nothing is none.
-  const value = { free: freeId, freeSecond: secondId === freeId ? null : secondId, paid: paidId };
-  // A new version only when the choice changed: saving the same three again tells nobody anything.
+  const second = secondId === freeId ? null : secondId;
+  const value = { free: freeId, freeSecond: second, freeThird: thirdId === freeId || thirdId === second ? null : thirdId, paid: paidId };
+  // A new version only when the choice changed: saving the same four again tells nobody anything.
   const before = await getStore().getSetting(SETTING).catch(() => null);
-  const same = !!before && before.free === value.free && (before.freeSecond || null) === value.freeSecond && (before.paid || null) === value.paid;
+  const same = !!before && before.free === value.free && (before.freeSecond || null) === value.freeSecond && (before.freeThird || null) === value.freeThird && (before.paid || null) === value.paid;
   const version = same && before.version ? before.version : new Date().toISOString();
   // Each provider's pick stays as it was: it is set on its own (`setProviderPick`).
   await getStore().setSetting(SETTING, { ...(before || {}), ...value, version });
@@ -313,7 +317,7 @@ const ownOrder = (status, kind) => [...new Set([...routerOrder(kind), ...PICK_PR
 export async function suggestionFor(status, recommended = null, options = {}) {
   // Only a provider that may be followed is: any other is as if none was given.
   const follow = followable(options.follow, status) ? options.follow : null;
-  const rec = { freeSecond: null, byProvider: {}, ...(recommended || (await getRecommended())) };
+  const rec = { freeSecond: null, freeThird: null, byProvider: {}, ...(recommended || (await getRecommended())) };
   const paying = paidProviders(status);
   const funded = paying.size > 0;
   // One provider (the controller's rulings, fix rounds 2 and 3): the key just kept; else the first own
@@ -332,6 +336,7 @@ export async function suggestionFor(status, recommended = null, options = {}) {
   if (rec.paid) tries.push({ id: rec.paid, kind: 'paid' });
   if (rec.free) tries.push({ id: rec.free, kind: 'free' });
   if (rec.freeSecond) tries.push({ id: rec.freeSecond, kind: 'free' });
+  if (rec.freeThird) tries.push({ id: rec.freeThird, kind: 'free' });
   for (const choice of tries) {
     const id = await pickRoute(choice.id, choice.kind, status, paying);
     if (!id) continue;
@@ -352,11 +357,11 @@ export async function suggestionFor(status, recommended = null, options = {}) {
  *    failed provider's pick is left out, and so is that of any provider that did not answer this turn (`avoid`), unless the
  *    reason is credit, or the model has gone (its provider's other models still answer): a key without credit still runs its
  *    provider's free models.
- * 2. The deployment's free choices (`free`, `freeSecond`), routed as `pickRoute` routes a suggestion today.
+ * 2. The deployment's free choices (`free`, `freeSecond`, `freeThird`), routed as `pickRoute` routes a suggestion today.
  * 3. Auto, when the account can run it.
  *
- * Only the picks of step 1 leave the failed provider out (the task's rule is written for them): the deployment's second free model
- * is what takes over when the first is out (owner, 2026-11-06; on OrcaRouter, hy4-preview has a free allowance of its own,
+ * Only the picks of step 1 leave the failed provider out (the task's rule is written for them): the deployment's second and third free models
+ * are what take over when the first is out (owner, 2026-11-06; on OrcaRouter, hy4-preview has a free allowance of its own,
  * seen LIVE), and Auto is what a free model on OpenRouter whose host failed moves to. Each is free (`freeness`; a Gemini
  * pick by `pickFreeness`), may be chosen for somebody (`mayBeChosenFor`: never CoArena) and runs on the keys this account
  * may use (`providerStatus`). Never the model that failed, nor one already tried this turn. A conversation holding Google
@@ -369,7 +374,7 @@ export async function suggestionFor(status, recommended = null, options = {}) {
  */
 export async function fallbackFor(status, { failed = null, reason = null, follow = null, incognito = false, googleData = false, tried = [], avoid = [] } = {}, recommended = null) {
   if (incognito) return [];
-  const rec = { freeSecond: null, byProvider: {}, ...(recommended || (await getRecommended())) };
+  const rec = { freeSecond: null, freeThird: null, byProvider: {}, ...(recommended || (await getRecommended())) };
   const away = new Set(avoid);
   // A model that has gone (`gone`) leaves its provider in: its other models still answer.
   if (failed && reason !== 'no_credit' && reason !== 'gone') away.add(providerOf(failed));
@@ -389,7 +394,7 @@ export async function fallbackFor(status, { failed = null, reason = null, follow
     const about = await pickFreeness(provider, id);
     if (about.known && about.free) add(id, about.label);
   }
-  for (const choice of [rec.free, rec.freeSecond]) {
+  for (const choice of [rec.free, rec.freeSecond, rec.freeThird]) {
     if (!choice) continue;
     const id = await pickRoute(choice, 'free', status, new Set());
     if (!id || !allowed(id)) continue;
@@ -416,7 +421,7 @@ export async function keyToOfferFor(status, failed) {
 }
 
 /**
- * The three, with their names — for the picker's marks. Given an account's keys,
+ * The four, with their names — for the picker's marks. Given an account's keys,
  * each is named through the router that account would reach it by, so what the
  * picker marks is what pressing it would run.
  *
@@ -430,6 +435,6 @@ export async function recommendedWithLabels(status = null) {
     const about = await freeness(routed);
     return about.known ? { id: routed, label: about.label } : null;
   };
-  const [free, freeSecond, paid] = await Promise.all([named(rec.free, 'free'), named(rec.freeSecond, 'free'), named(rec.paid, 'paid')]);
-  return { free, freeSecond, paid };
+  const [free, freeSecond, freeThird, paid] = await Promise.all([named(rec.free, 'free'), named(rec.freeSecond, 'free'), named(rec.freeThird, 'free'), named(rec.paid, 'paid')]);
+  return { free, freeSecond, freeThird, paid };
 }

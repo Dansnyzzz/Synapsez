@@ -94,6 +94,7 @@ await store.upsertModels([
   { id: 'orcarouter/deepseek/deepseek-v4.1-flash-free', provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-free', family: 'deepseek', label: 'DeepSeek V4.1 Flash (Free)', context: 1048576, maxOutput: 384000, priceIn: 0, priceOut: 0, isFree: true, releasedAt: new Date().toISOString(), vision: true },
   { id: 'openrouter/acme/big', provider: 'openrouter', model: 'acme/big', family: 'acme', label: 'Acme Big', context: 200000, maxOutput: 8000, priceIn: 1, priceOut: 2, isFree: false, releasedAt: new Date().toISOString(), vision: false },
   { id: 'openrouter/nvidia/nemotron:free', provider: 'openrouter', model: 'nvidia/nemotron:free', family: 'nvidia', label: 'Nemotron (free)', context: 128000, maxOutput: 8000, priceIn: 0, priceOut: 0, isFree: true, releasedAt: new Date().toISOString(), vision: false },
+  { id: 'openrouter/lab/third-free', provider: 'openrouter', model: 'lab/third-free', family: 'lab', label: 'Third (free)', context: 64000, maxOutput: 8000, priceIn: 0, priceOut: 0, isFree: true, releasedAt: new Date().toISOString(), vision: false },
 ]);
 
 const reload = async () => {
@@ -130,6 +131,7 @@ section('the notes under the headings are gone');
   await openPeople();
   const vi = await text();
   check('Vietnamese: the same notes are gone', gone(vi, ['Ai cũng có thể đăng ký', 'Gợi ý cho mọi người', 'Mỗi dịch vụ có một hạn mức', 'Giữ trong hạn mức miễn phí']), vi.slice(0, 200));
+  check('  and the third free model is named in Vietnamese', vi.includes('Model miễn phí thứ ba (top 3)') && vi.includes('Khi tài khoản không chạy được cả hai model đầu.'));
   await setLanguage('en');
   await reload();
   await openPeople();
@@ -239,6 +241,37 @@ section('the recommended models save themselves');
   await page.waitForFunction(() => /Saved/.test(document.getElementById('rec-free-second-status')?.textContent || ''));
   const stored = await getRecommended();
   check('the second choice saves too, keeping the first', saves.length === 2 && stored.freeSecond === 'openrouter/nvidia/nemotron:free' && stored.free === 'orcarouter/deepseek/deepseek-v4.1-flash-free', JSON.stringify(stored));
+  // Top 3 (1.36.1): a third row, with the same picker and a clear option, saved on its own, keeping the first two.
+  const third = await page.evaluate(() => ({
+    label: document.querySelector('label[for="rec-free-third"]')?.textContent || '',
+    hint: document.querySelector('label[for="rec-free-third"]')?.parentElement?.querySelector('p')?.textContent || '',
+    none: /** @type {HTMLSelectElement} */ (document.getElementById('rec-free-third')).options[0].value === '',
+    sameOptions: [...document.querySelectorAll('#rec-free-third option')].length === [...document.querySelectorAll('#rec-free-second option')].length,
+  }));
+  check('there is a third free choice, named for top 3, with a clear option and the same models as top 2', third.label === 'Third free model (top 3)' && third.none && third.sameOptions && /neither of the first two/.test(third.hint), JSON.stringify(third));
+  await page.selectOption('#rec-free-third', 'openrouter/lab/third-free');
+  await page.waitForFunction(() => /Saved/.test(document.getElementById('rec-free-third-status')?.textContent || ''));
+  const withThird = await getRecommended();
+  check('  it saves, keeping the first two', saves.length === 3 && withThird.freeThird === 'openrouter/lab/third-free' && withThird.freeSecond === 'openrouter/nvidia/nemotron:free' && withThird.free === 'orcarouter/deepseek/deepseek-v4.1-flash-free', JSON.stringify(withThird));
+  // The select sits behind the page's own picker: the keyboard reaches its button, and the button is named.
+  const button = page.locator('#rec-free-third').locator('xpath=ancestor::*[contains(@class,"picker")][1]').locator('.picker__btn');
+  await button.focus();
+  const named = await page.evaluate(() => {
+    const at = /** @type {HTMLElement} */ (document.activeElement);
+    return { picker: at?.classList.contains('picker__btn'), name: document.getElementById(at?.getAttribute('aria-labelledby') || '')?.textContent || '' };
+  });
+  check('  and by keyboard the row is reachable, its button named for it', named.picker && /Third free model/.test(named.name), JSON.stringify(named));
+  await page.selectOption('#rec-free-third', '');
+  await page.waitForFunction(() => /Saved/.test(document.getElementById('rec-free-third-status')?.textContent || ''));
+  check('  and it clears', (await getRecommended()).freeThird === null);
+  await page.setViewportSize({ width: 390, height: 780 });
+  const narrow = await page.evaluate(() => {
+    const row = document.getElementById('rec-free-third')?.closest('.rec__row');
+    const box = /** @type {HTMLElement} */ (row).getBoundingClientRect();
+    return { inside: box.left >= 0 && box.right <= window.innerWidth + 1, page: document.documentElement.scrollWidth > window.innerWidth + 1 };
+  });
+  check('at 390 px the third row fits and the page does not scroll sideways', narrow.inside && !narrow.page, JSON.stringify(narrow));
+  await page.setViewportSize({ width: 1280, height: 860 });
   await page.waitForFunction(() => !document.getElementById('rec-free-status').textContent.trim(), null, { timeout: 8000 });
   check('"Saved" clears itself after a few seconds', true);
 

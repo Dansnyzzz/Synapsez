@@ -12271,7 +12271,7 @@ a.cite-item:focus-visible .cite-item__title { text-decoration: underline; text-u
   .psuggest .btn { width: 100%; }
 }
 
-/* The administrators' two suggestions (Settings → People). */
+/* The administrators' four suggestions (Settings → People). */
 .rec { display: grid; gap: 14px; margin-bottom: 8px; }
 .rec__row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: center; gap: 18px; }
 .rec__label label { font-weight: 600; }
