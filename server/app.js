@@ -256,9 +256,11 @@ export function readableFailure(error) {
   if (error?.code === 'no_key') return NO_KEY_SAID;
   const said = unwrapped(error?.message || error || 'Something went wrong.');
   // A provider's own words, where the dispatcher kept them beside its sentence (providers/index.js `because`): looked at for the
-  // two below and never shown. One from elsewhere is all there is.
+  // two below and never shown, so taken only where one of them matches the words and says it in this app's sentence. A model
+  // gone by its code alone (Runcrate's "Unknown model: '…'") keeps the dispatcher's sentence (the final review of 1.36.1,
+  // I-2). One from elsewhere is all there is.
   const theirs = error?.cause?.message ? unwrapped(error.cause.message) : '';
-  const message = theirs && (DATA_POLICY.test(theirs) || isModelGoneError(error.cause)) ? theirs : said;
+  const message = theirs && (DATA_POLICY.test(theirs) || (MODEL_GONE.test(theirs) && isModelGoneError(error.cause))) ? theirs : said;
 
   /*
    * Strict provider privacy found nobody to serve the model. OpenRouter says

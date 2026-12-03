@@ -105,10 +105,14 @@ export function isModelGoneError(error) {
   // The provider's own words, which the dispatcher keeps beside its sentence (providers/index.js `because`).
   const failure = /** @type {any} */ (error)?.cause?.message ? /** @type {any} */ (error).cause : /** @type {any} */ (error);
   const message = String(failure?.message || error || '');
+  // Words that say no access, or a data policy, outweigh any code (the final review of 1.36.1, I-2): OpenAI answers a key
+  // whose organisation cannot use a model with 404 `model_not_found` and "… or you do not have access to it", and the model is
+  // there. So they are asked first.
+  if (DATA_POLICY.test(message) || NO_ACCESS.test(message)) return false;
   // A provider that names the missing model by its code, in whatever words: read by the code, never by the words (Runcrate's
   // "Unknown model: '…'" matches none of them). A 403 with it is no access, and stays as it is.
   if (isModelNotFound(failure) || isModelNotFound(error)) return true;
-  if (!MODEL_GONE.test(message) || DATA_POLICY.test(message) || NO_ACCESS.test(message)) return false;
+  if (!MODEL_GONE.test(message)) return false;
   const status = Number(failure?.status) || Number(/^(\d{3})\b/.exec(message)?.[1]) || 0;
   if (status) return status === 404 || status === 410;
   return /\bmodel\b|no endpoints found for /i.test(message);

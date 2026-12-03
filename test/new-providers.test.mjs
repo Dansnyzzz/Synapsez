@@ -1312,15 +1312,28 @@ section('a model the provider does not have is gone, read by its code (1.36.1, T
   check('  and so is CoArena\'s', isModelGoneError(coarena));
   check('  as the dispatcher hands it on, with the provider\'s error as its cause', isModelGoneError(Object.assign(new Error('Runcrate: that model is not answering.'), { cause: runcrate })));
   // Through the real dispatcher: what a turn is handed when the model is not there, which agent.js reads to give way.
+  const { readableFailure } = await import('../server/app.js');
   for (const [id, error] of [['runcrate', runcrate.error], ['coarena', coarena.error]]) {
     const fake = fakeOpenAI({ base: BASE[id], turns: [{ refuse: { status: 404, body: { error } } }] });
     const restore = serve([fake]);
     const run = await turn({ userId: await newUser({ [id]: KEYS[id] }), entry: freeEntry(id) });
     restore();
     check(`  ${LABEL[id]}'s 404 through a turn: the error it ends with reads as a model gone`, !!run.error && isModelGoneError(run.error), run.error?.message);
+    // The final review (I-2): on a turn that does not give way (a task, a bot round with a kept model), what the person is
+    // told is the app's sentence, never the provider's words, which `readableFailure` looks at only to choose a sentence.
+    const told = run.error ? readableFailure(run.error) : '';
+    check(`    and what the person is told of it is the app's sentence, never ${LABEL[id]}'s own words`, !!told && !told.includes(error.message) && !/Unknown model|Model API/.test(told) && (told === run.error.message || /^The model this account uses is no longer available — /.test(told)), told);
   }
   check('  a 403 with that code is no access, not a model gone', !isModelGoneError(wire(403, { code: 'model_not_found', message: "Unknown model: 'lab/x'" })));
   check('  and a 404 with another code and no words is not', !isModelGoneError(wire(404, { code: 'route_not_found', message: 'No such route' })));
+  // The final review (I-2): the code is read after the words that say no access or a data policy, never before them. OpenAI
+  // answers a key whose organisation cannot use a model with exactly this 404, code and all: the model exists, and moving
+  // the account to Auto for good would send its conversations to a provider it never chose.
+  const openai = wire(404, { code: 'model_not_found', type: 'invalid_request_error', param: null, message: 'The model `x` does not exist or you do not have access to it.' });
+  const handedOn = Object.assign(new Error('OpenAI could not find this model. Pick another model.'), { status: 404, cause: openai });
+  check('  OpenAI\'s 404 model_not_found "… or you do not have access to it" is no access, not a model gone, bare or handed on', !isModelGoneError(openai) && !isModelGoneError(handedOn));
+  check('    and what the person is told of it is the app\'s sentence, not "no longer available"', readableFailure(handedOn) === handedOn.message, readableFailure(handedOn));
+  check('  nor is a 404 model_not_found whose words name a data policy', !isModelGoneError(wire(404, { code: 'model_not_found', message: 'No endpoints found matching your data policy (Free model publication)' })));
 }
 
 check('no request from this suite went past the stand-ins', offline.length === 0, offline.slice(0, 3).join(' | '));
