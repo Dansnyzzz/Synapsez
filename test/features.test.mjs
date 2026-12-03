@@ -5441,19 +5441,20 @@ section('release 1.36.0: both changelogs, the version, the notes for people and 
   const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
   const flat = (s) => String(s).replace(/\s+/g, ' ');
   const log = JSON.parse(read('public/changelog.json')).entries;
-  const r136 = log[0];
+  // Read by version, as the 1.35.0 pins are: 1.36.1 went on top without moving this one.
+  const r136 = log.find((e) => e.version === '1.36.0');
   const SECTIONS = ['new', 'improved', 'fixed'];
   const all = (lang) => SECTIONS.flatMap((s) => r136?.[s]?.[lang] || []);
   check(
-    '1.36.0 is released first, dated 2026-12-02, in both languages, with arrays of the same length',
+    '1.36.0 is released, dated 2026-12-02, in both languages, with arrays of the same length',
     r136?.version === '1.36.0' && r136.date === '2026-12-02' && all('en').length > 0 && SECTIONS.every((s) => (r136[s]?.vi?.length || 0) === (r136[s]?.en?.length || 0)),
     `${r136?.version} ${SECTIONS.map((s) => `${s} ${r136?.[s]?.vi?.length || 0}/${r136?.[s]?.en?.length || 0}`).join(', ')}`,
   );
   const pkg = JSON.parse(read('package.json'));
   const lock = JSON.parse(read('package-lock.json'));
-  check('  package.json and package-lock.json\'s root say 1.36.0', pkg.version === '1.36.0' && lock.version === '1.36.0' && lock.packages?.['']?.version === '1.36.0', `${pkg.version} ${lock.version} ${lock.packages?.['']?.version}`);
+  check('  package.json and package-lock.json\'s root say the same version, which 1.36.0 moved them to and later releases move on', lock.version === pkg.version && lock.packages?.['']?.version === pkg.version && pkg.version >= '1.36.0' && log.findIndex((e) => e.version === '1.36.0') >= 0, `${pkg.version} ${lock.version} ${lock.packages?.['']?.version}`);
   const changelog = read('CHANGELOG.md');
-  check("  CHANGELOG.md's first section is 1.36.0, dated 2026-12-02", /^## 2026-12-02 — .*\(1\.36\.0\)\r?$/m.test(changelog) && /^## .*\(([\d.]+)\)\r?$/m.exec(changelog)?.[1] === '1.36.0');
+  check("  CHANGELOG.md carries 1.36.0's section, dated 2026-12-02, just above 1.35.0's", /^## 2026-12-02 — .*\(1\.36\.0\)\r?$/m.test(changelog) && changelog.indexOf('(1.36.0)') < changelog.indexOf('(1.35.0)'));
 
   // ── the notes for people ──
   const W = { en: all('en').join(' '), vi: all('vi').join(' ') };
@@ -5506,6 +5507,8 @@ section('release 1.36.0: both changelogs, the version, the notes for people and 
       ...Object.entries(viDict).map(([k, v]) => [`vi ${k}`, String(v)]),
       ...log.flatMap((entry) => SECTIONS.flatMap((sec) => ['en', 'vi'].flatMap((lang) => (entry[sec]?.[lang] || []).map((line) => [`changelog.json ${entry.version} ${lang}`, line])))),
       ['CHANGELOG.md 1.36.0', section],
+      // 1.36.1's section says the same of the fallback, and is held to the same rule (the class, not one release).
+      ['CHANGELOG.md 1.36.1', changelog.slice(changelog.indexOf('(1.36.1)'), changelog.indexOf('(1.36.0)'))],
       ...[...pages('public/docs/'), 'public/privacy.html', 'public/terms.html', 'README.md', ...docsMd].map((p) => [p, read(p).replace(/<[^>]+>/g, ' ')]),
     ];
     const suggestion = /administrators suggest|administrators' (?:free )?suggestion|quản trị viên gợi ý/;
@@ -5806,6 +5809,117 @@ section('the docs say CoArena may be suggested, a fallback and a guest\'s, where
     gone: !/CoArena is never one|never CoArena/.test(readme),
   };
   check('README: the guide, the best paid refusal, Strict, the fallback, the key card, guests and the Strict row say what 1.36.1 does, and no "never CoArena" is left', Object.values(said).every(Boolean), JSON.stringify(said));
+}
+
+// The release (1.36.1): first in both changelogs and in package.json. The notes for people say what changed in plain
+// words and name no service behind a tool; CHANGELOG.md says all five changes with the measured table, the live checks
+// and what they left unverified, the rollback, and the owner's list carried forward from 1.36.0 with what 1.36.1 adds.
+section('release 1.36.1: both changelogs, the version, the notes for people, the measured table and the owner\'s list');
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const flat = (s) => String(s).replace(/\s+/g, ' ');
+  const log = JSON.parse(read('public/changelog.json')).entries;
+  const r = log[0];
+  const SECTIONS = ['new', 'improved', 'fixed'];
+  const all = (lang) => SECTIONS.flatMap((s) => r?.[s]?.[lang] || []);
+  check(
+    '1.36.1 is released first, dated 2026-12-03, in both languages, with arrays of the same length',
+    r?.version === '1.36.1' && r.date === '2026-12-03' && all('en').length > 0 && SECTIONS.every((s) => (r[s]?.vi?.length || 0) === (r[s]?.en?.length || 0)),
+    `${r?.version} ${SECTIONS.map((s) => `${s} ${r?.[s]?.vi?.length || 0}/${r?.[s]?.en?.length || 0}`).join(', ')}`,
+  );
+  const pkg = JSON.parse(read('package.json'));
+  const lock = JSON.parse(read('package-lock.json'));
+  check('  package.json and package-lock.json\'s root say 1.36.1', pkg.version === '1.36.1' && lock.version === '1.36.1' && lock.packages?.['']?.version === '1.36.1', `${pkg.version} ${lock.version} ${lock.packages?.['']?.version}`);
+  const changelog = read('CHANGELOG.md');
+  check("  CHANGELOG.md's first section is 1.36.1, dated 2026-12-03, just above 1.36.0's", /^## 2026-12-03 — .*\(1\.36\.1\)\r?$/m.test(changelog) && /^## .*\(([\d.]+)\)\r?$/m.exec(changelog)?.[1] === '1.36.1' && changelog.indexOf('(1.36.1)') < changelog.indexOf('(1.36.0)'));
+
+  // ── the notes for people ──
+  const W = { en: all('en').join(' '), vi: all('vi').join(' ') };
+  const both = (label, enRes, viRes) => check(label, enRes.every((re) => re.test(W.en)) && viRes.every((re) => re.test(W.vi)), [...enRes.filter((re) => !re.test(W.en)).map(String), ...viRes.filter((re) => !re.test(W.vi)).map(String)].join(' '));
+  both('the notes say: three free suggestions, any of them tried before Auto', [/suggest three free models instead of two/, /before Auto/], [/gợi ý ba mô hình miễn phí thay vì hai/, /trước khi tới Auto/]);
+  both('  the suggestions may be CoArena\'s, for accounts and guests, what CoArena keeps, and never chosen under Strict', [/may now be CoArena's, for accounts and guests alike/, /CoArena keeps what it is sent/, /With Strict provider privacy, Ephapse never chooses a CoArena model for you/], [/giờ có thể là của CoArena, cho tài khoản và khách dùng thử như nhau/, /CoArena giữ những gì được gửi tới/, /Với quyền riêng tư Nghiêm ngặt, Ephapse không bao giờ tự chọn mô hình CoArena cho bạn/]);
+  both('  a refused key says why, in your language, and promises no next key', [/A refused key now says why, in your language/, /no longer promises a next key/], [/Key bị từ chối giờ nói rõ lý do, bằng ngôn ngữ của bạn/, /không còn hứa một key tiếp theo/]);
+  both('  Runcrate\'s free models answer again; CoArena\'s prices are right again; a withdrawn model gives way', [/Runcrate's free models answer again/, /CoArena's models, and what a turn on one is estimated to cost, are right again/, /A model its provider has withdrawn now gives way to another/], [/Các mô hình miễn phí của Runcrate trả lời lại được/, /Giá hiện cạnh các mô hình của CoArena, và chi phí ước tính của một lượt trên chúng, đúng trở lại/, /Mô hình đã bị nhà cung cấp gỡ giờ nhường chỗ cho mô hình khác/]);
+  both('  and the privacy policy, asked once', [/The privacy policy says when a CoArena model may be chosen for you; you are asked once to agree/], [/Chính sách quyền riêng tư nói rõ khi nào một mô hình CoArena có thể được chọn cho bạn; bạn được hỏi đồng ý một lần/]);
+  const behindTools = /Cloudflare|Turnstile|\bR2\b|Supabase|Vercel|\bE2B\b|\bExa\b|Firecrawl|Tavily|Brave|DuckDuckGo|Resend|OpenStreetMap|Nominatim|Overpass|OSRM|Supadata|Postgres|\bNeon\b|Stack Exchange/i;
+  check('  naming no service behind a tool, and claiming no check that has not run', !behindTools.test(`${W.en} ${W.vi}`) && !/tested|verified|kiểm thử|real browser/i.test(`${W.en} ${W.vi}`), (`${W.en} ${W.vi}`.match(behindTools) || `${W.en} ${W.vi}`.match(/tested|verified|kiểm thử|real browser/i))?.[0]);
+
+  // ── CHANGELOG.md: the section ──
+  const start = changelog.indexOf('(1.36.1)');
+  const section = changelog.slice(start, changelog.indexOf('\n## ', start));
+  const s = flat(section);
+  const CHANGES = [
+    ['top 3', /\*\*Top 3\*\*/],
+    ['CoArena may be suggested, with what it keeps', /\*\*CoArena may be suggested\*\*[^*]*CoArena keeps every prompt and reply, may license them in datasets, and nothing sent can be withdrawn/],
+    ['what stays shut', /\*\*What stays shut\.\*\*/],
+    ['Strict', /\*\*Strict provider privacy\*\*/],
+    ['the best paid refusal', /\*\*The best paid model\*\*/],
+    ['CoArena\'s prices in their new unit', /\*\*CoArena's prices, in the unit its list now uses\*\*/],
+    ['refused keys say why, in Vietnamese too', /\*\*A refused key says why\*\*[^*]*in Vietnamese and English/],
+    ['a withdrawn model read by its code', /\*\*A withdrawn model gives way, read by its code\*\*/],
+    ['the 131,072 ceiling, Runcrate\'s 32,768', /\*\*No request reserves more than 131,072 output tokens\*\*[\s\S]*Runcrate's usual figure is 32,768/],
+    ['the span\'s error.code', /\*\*The span says the provider's code\*\*/],
+  ];
+  for (const [label, re] of CHANGES) check(`  CHANGELOG.md says it: ${label}`, re.test(s), label);
+  const TABLE = [
+    '| Prompt tokens | `max_tokens` | Answer |',
+    '| 37 | 8,192 / 65,536 / 131,072 | 200 |',
+    '| 37 | 1,017,520 | 529 `overloaded`, "Free capacity is full right now", 2 of 2 |',
+    '| 30,038 | 8,192 / 98,000 / 131,072 / 200,000 | 200 |',
+    '| 30,038 | 1,017,520 | 413 `free_prompt_too_large` |',
+  ];
+  check('  and the measured table, row by row, beside the ceiling the code holds', TABLE.every((row) => section.includes(row)) && /const OUTPUT_CEILING = 131_072;/.test(read('server/providers/index.js')) && /usualMaxTokens: 32_768,/.test(read('server/providers/registry.js')), TABLE.filter((row) => !section.includes(row)).join(' | '));
+  check('  the notice moved and the terms did not, asked once', s.includes('**Privacy notice privacy-2026-12-03; the terms stay terms-2026-12-02.**') && s.includes('Everyone is asked once to agree to the notice.'));
+  const ROLLBACK = s.slice(s.indexOf('**Rolling back to 1.36.0**'), s.indexOf('**Checked live.**'));
+  check(
+    '  rolling back to 1.36.0: freeThird read as nothing, a stored CoArena suggestion refused and which then serves, prices and Runcrate broken again, and the 1.36.0 and 1.35.0 rules',
+    ROLLBACK.includes('reads `freeThird` as nothing') && ROLLBACK.includes('refuses a stored CoArena suggestion (`pickRoute`)') && ROLLBACK.includes('the suggestion is then the next of the administrators\' choices that is not CoArena\'s and that the account can run') &&
+      ROLLBACK.includes('CoArena\'s prices are read a million times too small again') && ROLLBACK.includes('Runcrate\'s free models are refused again') &&
+      ROLLBACK.includes('never roll back below 1.36.0 without switching guests off and deleting them first, and never below 1.35.0'),
+    ROLLBACK.slice(0, 120),
+  );
+  check(
+    '  and the README\'s deploy notes say it beside 1.36.0\'s rule',
+    flat(read('README.md')).includes("**Rolling back to 1.36.0** changes nothing in the database. It reads `freeThird` as nothing and refuses a stored CoArena suggestion, so the next of the administrators' choices that is not CoArena's and that the account can run serves;") &&
+      flat(read('README.md')).indexOf('**Rolling back to 1.36.0**') > flat(read('README.md')).indexOf('**Rolling back below 1.36.0:**'),
+  );
+  const live = s.slice(s.indexOf('**Checked live.**'), s.indexOf('**For the owner.**'));
+  check(
+    '  what was checked live: the probe, providers-check 12 of 12 at 4ad410a with the unit confirmed, Runcrate streaming and tools, the verdict not exercised, CoArena\'s day',
+    live.includes('owner-approved probe') && live.includes('12 of 12') && live.includes('4ad410a') && live.includes('CONFIRMED server/models.js unitOf: the app reads deepseek-v4-1-flash-1017 as 0.18 per million') &&
+      live.includes("Runcrate's streamed answers and tool calls") && live.includes('was not exercised') && live.includes('$0.383 of its $1 day'),
+  );
+  const owner = s.slice(s.indexOf('**For the owner.**'), s.indexOf('**Not verified live.**'));
+  const OWNER = [
+    ['Turnstile\'s keys on Vercel, then a guest in a private window', /`TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` on Vercel, Production only[^.]*\. Then try a guest in a private window/],
+    ['one main host and the redirect', /`PUBLIC_URL`[^.]*one of `www\.ephapse\.net` and `ephapse\.net`[^.]*redirect the other/],
+    ["Runcrate's shared account with no credit and no card", /Runcrate's shared account must hold no credit and no card/],
+    ['the live provider check', /node --env-file="<path to \.env>" scripts\/providers-check\.mjs/],
+    ['the key clips', /`npm run keys:record -- --provider=<id>`/],
+    ['the .vercelignore decision', /`\.vercelignore`[\s\S]*?`\.recordings\/chrome-profile\/`[\s\S]*?`\.env` stays excluded/],
+    ['the four incognito refusal sentences\' Vietnamese, which exist', /four refusal sentences 1\.36\.0 added[\s\S]*?`server\/i18n\/vi\.js`[\s\S]*?They are there/],
+    ['COARENA_API_KEY now spent by guests and fallbacks within CoArena\'s free plan', /`COARENA_API_KEY` is now spent by guests and fallbacks[^.]*\$1 a day[^.]*10 requests a minute on this account[^.]*2 at once/],
+    ['the changed legal sentences to read', /Read the changed sentences of the privacy notice/],
+    ['one RUNCRATE_API_KEY line in .env', /Keep one `RUNCRATE_API_KEY` line in `\.env`[\s\S]*?On 2026-12-03 a duplicate line held a revoked key/],
+    ['CoArena\'s library prices right themselves; pricing or list_pricing unconfirmed', /right themselves at the next library refresh[\s\S]*which of `pricing` and `list_pricing` CoArena bills[^.]*not confirmed/i],
+  ];
+  for (const [label, re] of OWNER) check(`  the owner's list: ${label}`, re.test(owner), label);
+  const vi = read('server/i18n/vi.js');
+  check(
+    '  (the four refusal sentences 1.36.0 added are in server/i18n/vi.js, for the owner to read)',
+    ['so nothing is remembered and saved notes are not read', 'so earlier conversations are not searched from it', 'so earlier conversations are not read from it', 'so no skill is saved or changed from it'].every((piece) => vi.includes(`This conversation could not be looked up just now, ${piece}. Try again in a moment.`)),
+  );
+  const untried = section.slice(section.indexOf('**Not verified live.**'), section.indexOf('**Tests.**'));
+  const UNTRIED = [/The refusal notices' new sentences in production/, /The 131,072 ceiling against a real long Runcrate conversation/, /CoArena suggested, fallen back to and run for guests in production/, /Which of `pricing` and `list_pricing` CoArena bills/, /`providers-check`'s "refused at every address" verdict/];
+  const bullets = untried.split(/\r?\n/).filter((l) => /^- \*\*/.test(l));
+  check('  what is not verified live: exactly these five', bullets.length === UNTRIED.length && UNTRIED.every((re) => re.test(flat(untried))), bullets.map((l) => l.slice(0, 50)).join(' | '));
+  // History is kept as it was released, with one line saying what 1.36.1 changed of it.
+  const s136 = changelog.slice(changelog.indexOf('(1.36.0)'), changelog.indexOf('\n## ', changelog.indexOf('(1.36.0)')));
+  check(
+    '  and 1.36.0\'s section keeps its words, with one line under its heading saying 1.36.1 changed its CoArena rule',
+    /\(1\.36\.0\)\r?\n\r?\n\*Since 1\.36\.1, CoArena may be suggested, fallen back to and run for guests: the sentences below that say it never is describe 1\.36\.0\.\*\r?\n/.test(s136) && s136.includes('never CoArena, never in an incognito conversation.'),
+  );
 }
 
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);

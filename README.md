@@ -2353,6 +2353,11 @@ account's, with every tool and the shared model keys. Before any rollback, switc
 People → Guests) and delete them with `DELETE FROM users WHERE role = 'guest';`: their conversations and
 sessions go with them, and their message counts run out by themselves. Never roll back below 1.35.0 (R2).
 
+**Rolling back to 1.36.0** changes nothing in the database. It reads `freeThird` as nothing and refuses a stored
+CoArena suggestion, so the next of the administrators' choices that is not CoArena's and that the account can run
+serves; from its next library refresh CoArena's prices are read a million times too small again, and Runcrate's free
+models are refused again. CHANGELOG.md's 1.36.1 notes say the rest.
+
 **Page views and page speed.** On Vercel the app loads Vercel Web Analytics and Speed Insights
 (`@vercel/analytics`, `@vercel/speed-insights`, copied into `public/vendor/vercel` by
 `npm run vendor:insights`). Turn both on once in the dashboard (**Analytics** and **Speed Insights**

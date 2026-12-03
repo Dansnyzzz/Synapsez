@@ -1,6 +1,42 @@
 {
   "entries": [
     {
+      "version": "1.36.1",
+      "date": "2026-12-03",
+      "new": {
+        "vi": [
+          "Quản trị viên giờ có thể gợi ý ba mô hình miễn phí thay vì hai. Khi mô hình bạn chọn không chạy được, câu trả lời có thể đến từ bất kỳ mô hình nào trong ba trước khi tới Auto.",
+          "Mô hình quản trị viên gợi ý giờ có thể là của CoArena, cho tài khoản và khách dùng thử như nhau, và khách dùng thử có thể tự chọn mô hình miễn phí của CoArena. CoArena giữ những gì được gửi tới, có thể đưa vào bộ dữ liệu họ cấp phép, và đã gửi thì không rút lại được. Với quyền riêng tư Nghiêm ngặt, Ephapse không bao giờ tự chọn mô hình CoArena cho bạn."
+        ],
+        "en": [
+          "Administrators can now suggest three free models instead of two. When the model you chose cannot run, the reply can come from any of the three before Auto.",
+          "The models the administrators suggest may now be CoArena's, for accounts and guests alike, and a guest may pick CoArena's free models itself. CoArena keeps what it is sent, may include it in datasets it licenses, and nothing sent can be withdrawn. With Strict provider privacy, Ephapse never chooses a CoArena model for you."
+        ]
+      },
+      "improved": {
+        "vi": [
+          "Key bị từ chối giờ nói rõ lý do, bằng ngôn ngữ của bạn: không được chấp nhận, đã hết hạn, nhà cung cấp cần thẻ hoặc cần chấp nhận điều khoản, cuộc trò chuyện quá dài cho các mô hình miễn phí, chạm giới hạn hay đã dùng hết hạn mức miễn phí. Nó không còn hứa một key tiếp theo có thể không có.",
+          "Chính sách quyền riêng tư nói rõ khi nào một mô hình CoArena có thể được chọn cho bạn; bạn được hỏi đồng ý một lần."
+        ],
+        "en": [
+          "A refused key now says why, in your language: not accepted, expired, a card or terms its provider asks for, a conversation too long for its free models, a limit reached or its free allowance used. It no longer promises a next key that may not be there.",
+          "The privacy policy says when a CoArena model may be chosen for you; you are asked once to agree."
+        ]
+      },
+      "fixed": {
+        "vi": [
+          "Các mô hình miễn phí của Runcrate trả lời lại được. Mỗi yêu cầu từng xin chỗ cho một câu trả lời dài bằng cả cửa sổ của mô hình, điều mà dung lượng miễn phí của Runcrate từ chối; giờ mỗi yêu cầu chỉ xin chỗ vừa đủ cho câu trả lời.",
+          "Giá hiện cạnh các mô hình của CoArena, và chi phí ước tính của một lượt trên chúng, đúng trở lại: CoArena đã đổi đơn vị giá. Giá tự sửa ở lần làm mới danh sách mô hình tiếp theo.",
+          "Mô hình đã bị nhà cung cấp gỡ giờ nhường chỗ cho mô hình khác, như khi bất kỳ mô hình nào không chạy được, thay vì kết thúc lượt."
+        ],
+        "en": [
+          "Runcrate's free models answer again. Each request asked for room for a reply as long as the model's whole window, which Runcrate's free capacity refuses; now a request asks only for the room a reply needs.",
+          "The prices shown beside CoArena's models, and what a turn on one is estimated to cost, are right again: CoArena changed the unit of its prices. They correct themselves once the model list next refreshes.",
+          "A model its provider has withdrawn now gives way to another, as when any model cannot run, instead of ending the turn."
+        ]
+      }
+    },
+    {
       "version": "1.36.0",
       "date": "2026-12-02",
       "new": {
