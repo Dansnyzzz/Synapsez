@@ -1475,7 +1475,12 @@ and shows them first.
 Since 1.36.1 the three free ones may be CoArena's (owner, 2026-12-03, "Cho CoArena vào gợi ý"), for guests too: CoArena
 keeps what it is sent, and the privacy notice says when it is used. An account with Strict provider privacy is never
 suggested, defaulted to or given way to a provider that keeps what it is sent, CoArena today, unless the person picked
-its model themselves (`mayChooseFor`, from `providerStatus`'s `chosenUnasked`; registry.js `keepsWhatItIsSent`). Vision
+its model themselves (`mayChooseFor`, from `providerStatus`'s `chosenUnasked`; registry.js `keepsWhatItIsSent`). Nor is
+an account that has not agreed to privacy-2026-12-03, the notice that says CoArena may be chosen for a person: its latest
+agreement is older, or none is on record (owner, 2026-12-03, "Chờ đồng ý trang mới"; `legal.js` `KEEPERS_CHOSEN_SINCE`).
+Until it agrees it is served as before 1.36.1, and one holding only a CoArena key is asked to pick. The answer is remembered for a minute beside the
+privacy choice and forgotten at once, on the instance that saved, when the person agrees; a guest agrees by sending its
+one message and is never held back. Vision
 never borrows a CoArena model, and the new-models news leaves CoArena out (`mayBeLent`, registry.js `neverLent`).
 
 **And a pick for each provider** (owner, 2026-11-30). In the same place, OpenRouter, OrcaRouter, Google Gemini,

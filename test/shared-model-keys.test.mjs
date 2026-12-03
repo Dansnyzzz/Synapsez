@@ -70,11 +70,15 @@ const { forgetBillable } = await import('../server/billing/billable.js');
 
 const PROVIDERS = ['anthropic', 'openai', 'google', 'openrouter', 'orcarouter', 'runcrate', 'coarena'];
 
+const { LEGAL } = await import('../server/legal.js');
 let made = 0;
+// Each account here agreed to the documents as they are now, as one made by signing up has (app.js /api/register): nothing
+// of CoArena's is chosen for an account that has not (settings.js providerStatus; test/provider-surfaces holds that rule).
 const account = async (role = 'user', keys = {}) => {
   made += 1;
   const id = `u-5b-${made}`;
   const user = await store.createUser({ id, email: `${id}@example.com`, name: `Account ${made}`, passwordHash: 'x', role });
+  await store.recordAudit(id, { kind: 'consent_given', detail: { notice: LEGAL.notice, terms: LEGAL.terms, usage: LEGAL.usage } });
   for (const [provider, key] of Object.entries(keys)) await settings.setApiKey(id, provider, key);
   return user;
 };

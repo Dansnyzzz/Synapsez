@@ -5689,6 +5689,19 @@ section('the privacy notice privacy-2026-12-03: CoArena may be suggested, a defa
     registry.mayBeChosenFor(CO) && registry.keepsWhatItIsSent(CO) && !registry.mayBeLent(CO) && rec.includes('export const mayChooseFor = (id, status) => mayBeChosenFor(id) && status?.[providerOf(id)]?.chosenUnasked !== false;') &&
       settings.includes('if (!status[router]?.configured || !mayChooseFor(router, status)) continue;') && rec.includes("export const PICK_PROVIDERS = ['openrouter', 'orcarouter', 'google', 'runcrate', 'coarena']"),
   );
+  // Not before the person agrees to this notice (the owner, 2026-12-03, "Chờ đồng ý trang mới"; the final review, I-1): the
+  // page says so, since nothing else in it waits for an agreement, and a guest agrees by sending its one message.
+  const { KEEPERS_CHOSEN_SINCE, agreedToKeepersChosen } = await import('../server/legal.js');
+  says(
+    '  and none of CoArena\'s is chosen for a person before they agree to this notice or a later one; their own pick is used either way',
+    {
+      vi: 'Không mô hình nào của CoArena được chọn cho bạn trước khi bạn đồng ý với chính sách này từ phiên bản privacy-2026-12-03 trở đi; mô hình của nó mà chính bạn chọn thì vẫn được dùng.',
+      en: "None of CoArena's models is chosen for you before you have agreed to this policy at version privacy-2026-12-03 or a later one; a model of its that you pick yourself is used either way.",
+    },
+    KEEPERS_CHOSEN_SINCE === 'privacy-2026-12-03' && LEGAL.notice >= KEEPERS_CHOSEN_SINCE && agreedToKeepersChosen({ notice: LEGAL.notice }) && !agreedToKeepersChosen({ notice: 'privacy-2026-12-02' }) &&
+      settings.includes('chosenUnasked: !(keepsWhatItIsSent(provider) && (strict || !agreed)),') && settings.includes("value = agreedToKeepersChosen(await getStore().latestConsent(id)) || (await getStore().getUserById(id))?.role === 'guest';") &&
+      /forgetAgreement\(req\.user\.id\);\s+res\.json\(\{ ok: true, consent:/.test(read('server/app.js')),
+  );
 
   // ── Strict, section 6 ──
   says(
@@ -5697,7 +5710,7 @@ section('the privacy notice privacy-2026-12-03: CoArena may be suggested, a defa
       vi: 'Khi bật mức này, nhà cung cấp giữ lại những gì được gửi tới, tức CoArena, không bao giờ được chọn cho bạn làm gợi ý, mô hình mặc định hay mô hình thay thế, và chỉ được dùng khi chính bạn chọn mô hình của nó.',
       en: 'with it on, a provider that keeps what it is sent, CoArena, is never chosen for you as a suggestion, a default or a fallback, and is used only when you pick its model yourself',
     },
-    settings.includes('chosenUnasked: !(strict && keepsWhatItIsSent(provider)),') && settings.includes("const strict = (await providerPrivacyFor(userId).catch(() => 'strict')) === 'strict';"),
+    settings.includes('chosenUnasked: !(keepsWhatItIsSent(provider) && (strict || !agreed)),') && settings.includes("const strict = (await providerPrivacyFor(userId).catch(() => 'strict')) === 'strict';"),
   );
 
   // ── what 1.36.0 said, gone ──
@@ -5742,7 +5755,7 @@ section('the docs say CoArena may be suggested, a fallback and a guest\'s, where
   const rec = read('server/recommend.js');
   const settings = read('server/settings.js');
   const CO = 'coarena/gpt-6-luna';
-  const strictRule = settings.includes('chosenUnasked: !(strict && keepsWhatItIsSent(provider)),') && rec.includes('export const mayChooseFor = (id, status) => mayBeChosenFor(id) && status?.[providerOf(id)]?.chosenUnasked !== false;');
+  const strictRule = settings.includes('chosenUnasked: !(keepsWhatItIsSent(provider) && (strict || !agreed)),') && rec.includes('export const mayChooseFor = (id, status) => mayBeChosenFor(id) && status?.[providerOf(id)]?.chosenUnasked !== false;');
   const pagesSay = (label, p, phrases, codeHolds) => {
     const half = page(p);
     const gone = ['vi', 'en'].filter((lang) => !half[lang].includes(flat(phrases[lang]))).map((lang) => `${p} ${lang}: "${flat(phrases[lang]).slice(0, 80)}"`);

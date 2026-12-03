@@ -17,7 +17,8 @@ export const LEGAL = Object.freeze({
   // 1.36.1 (the owner, 2026-12-03, "Cho CoArena vào gợi ý"): CoArena may be chosen for a person, not only picked by
   // them: the administrators' suggestion, an unchosen default or a fallback, for accounts and guests alike, and never
   // for an account with Strict provider privacy unless it picked CoArena itself. Asked once; the terms say nothing of
-  // when CoArena is used, so they keep their version.
+  // when CoArena is used, so they keep their version. Nothing of CoArena's is chosen for an account until it agrees to
+  // this notice (`KEEPERS_CHOSEN_SINCE` below).
   // 1.36.0 (privacy-2026-12-02), one bump for the whole release: Runcrate, and CoArena when picked; own model keys,
   // Ephapse's for guests, administrators and paid plans only; the fallback to the administrators' free suggestion, or
   // failing that Auto; trying it without an account (Cloudflare Turnstile, the 7-day guest cookie); eph_known and
@@ -54,4 +55,26 @@ export function agreement(body) {
 /** Whether a recorded agreement covers every document as it is now. */
 export function agreedToCurrent(detail) {
   return !!detail && detail.notice === LEGAL.notice && detail.terms === LEGAL.terms && detail.usage === LEGAL.usage;
+}
+
+/**
+ * The first privacy notice that says a provider keeping what it is sent (registry.js `keepsWhatItIsSent`, CoArena) may be
+ * chosen for a person, not only picked by them: the administrators' suggestion, an unchosen default, a fallback (1.36.1).
+ * The notice before it said "Ephapse never chooses it for you". So until an account's latest agreement is to this notice or
+ * a later one, nothing of such a provider's is chosen for it (settings.js providerStatus `chosenUnasked`; the owner,
+ * 2026-12-03, "Chờ đồng ý trang mới"); what it picks itself stays its own. A floor rather than "the current notice", so a
+ * later notice about something else does not hold such a provider back from everyone again: a notice that changes what such
+ * a provider is sent, or when it may be chosen for a person, raises this with it.
+ */
+export const KEEPERS_CHOSEN_SINCE = 'privacy-2026-12-03';
+
+/**
+ * Whether a recorded agreement covers `KEEPERS_CHOSEN_SINCE`: a notice of the shape `agreement` keeps, dated that day or
+ * later (the versions are dates, so they sort as text).
+ *
+ * @param {{ notice?: unknown } | null | undefined} detail  what `store.latestConsent` gives back
+ */
+export function agreedToKeepersChosen(detail) {
+  const notice = typeof detail?.notice === 'string' ? detail.notice : '';
+  return /^privacy-\d{4}-\d{2}-\d{2}(?:-\d{1,2})?$/.test(notice) && notice >= KEEPERS_CHOSEN_SINCE;
 }

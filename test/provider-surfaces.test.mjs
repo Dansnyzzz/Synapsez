@@ -60,12 +60,19 @@ const { setApiKey, providerStatus, getPrefs } = await import('../server/settings
 const { en } = await import('../public/js/locales/en.js');
 const { vi } = await import('../public/js/locales/vi.js');
 
+const { LEGAL } = await import('../server/legal.js');
+// An agreement on record, as sign-up and the banner keep one (app.js): to `notice`, with the terms and usage policy as now.
+const agree = (id, notice) => store.recordAudit(id, { kind: 'consent_given', detail: { notice, terms: LEGAL.terms, usage: LEGAL.usage } });
 let users = 0;
-const newUser = async (keys = {}) => {
+// Each account here agreed to the documents as they are now, as one made by signing up has. `agreed` names an older notice,
+// or null for none on record: until an account agrees to privacy-2026-12-03, nothing of CoArena's is chosen for it (the
+// owner, 2026-12-03, "Chờ đồng ý trang mới").
+const newUser = async (keys = {}, { agreed = LEGAL.notice } = {}) => {
   users += 1;
   const id = `u-surfaces-${users}`;
   const user = { id, email: `${id}@example.com`, name: 'Surfaces', passwordHash: 'x', role: 'user' };
   await store.createUser(user);
+  if (agreed) await agree(id, agreed);
   for (const [provider, key] of Object.entries(keys)) await setApiKey(id, provider, key);
   return { ...user, monthly_token_limit: null };
 };
@@ -1009,7 +1016,8 @@ section('who reads which rule (1.36.1): every reader of `onlyWhenPicked`, `mayBe
       'server/providers/registry.js:keptPick': 'as the note says',
     },
     // What is chosen for one account (review round 1, I-1): `mayBeChosenFor`, and never a provider that keeps what it is
-    // sent for a Strict account (settings.js providerStatus `chosenUnasked`).
+    // sent for a Strict account, nor for one not yet agreed to privacy-2026-12-03 (settings.js providerStatus `chosenUnasked`;
+    // the final review, I-1). "Not for a Strict account" below means both.
     mayChooseFor: {
       'server/recommend.js:pickRoute': 'opens: a suggestion is routed to it (not for a Strict account)',
       'server/recommend.js:followable': 'opens: a CoArena key kept is followed (not for a Strict account)',
@@ -1031,7 +1039,7 @@ section('who reads which rule (1.36.1): every reader of `onlyWhenPicked`, `mayBe
     },
     keepsWhatItIsSent: {
       'server/providers/registry.js:keptPick': 'as the note says',
-      'server/settings.js:providerStatus': 'shut for a Strict account: `chosenUnasked` is false',
+      'server/settings.js:providerStatus': 'shut for a Strict account, and for one not yet agreed to privacy-2026-12-03: `chosenUnasked` is false',
     },
   };
   for (const [name, expected] of Object.entries(READERS)) {
@@ -1218,6 +1226,50 @@ section('CoArena (1.36.1): suggested, fallen back to and run for a guest like an
     await prefer(chosen.id, { defaultModel: LUNA });
     const ran = await asks(chosen, null);
     check('a Strict account that picked a CoArena model itself keeps it, and its turn runs there', (await getPrefs(chosen.id)).defaultModel === LUNA && !ran.error && same(ran.sent, [LUNA]), JSON.stringify(ran));
+  }
+
+  // 5c. Agreement to the notice that says so (the owner, 2026-12-03, "Chờ đồng ý trang mới"; the final review, I-1). An
+  // account whose latest agreement is privacy-2026-12-02 agreed to "Ephapse never chooses it for you": until it agrees to
+  // privacy-2026-12-03, nothing of a provider that keeps what it is sent is chosen for it, the same places as Strict, and
+  // its schedules, automations and bots, which follow its default unwatched, never reach CoArena unasked. Its own pick stays
+  // its own. A guest agrees by sending its one message (the terms), so it is not held back (test/guests.test.mjs).
+  {
+    const settingsNow = await import('../server/settings.js');
+    await store.setSetting('recommended_models', { free: LUNA, freeSecond: FLASH, paid: null, version: 'consent', byProvider: { coarena: { free: LUNA, paid: null } } });
+    const OLDER = 'privacy-2026-12-02';
+    const olderBoth = await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate }, { agreed: OLDER });
+    const olderOnly = await newUser({ coarena: KEYS.coarena }, { agreed: OLDER });
+    const noneOnly = await newUser({ coarena: KEYS.coarena }, { agreed: null });
+    const [oBoth, oOnly, nOnly] = [await status(olderBoth), await status(olderOnly), await status(noneOnly)];
+    check('not agreed to privacy-2026-12-03 (its latest is privacy-2026-12-02), CoArena top 1 and its own pick, a Runcrate key beside: suggested the next that is not CoArena\'s', (await recommend.suggestionFor(oBoth))?.id === FLASH, JSON.stringify(await recommend.suggestionFor(oBoth)));
+    check('  a CoArena key alone: suggested nothing, whether its latest agreement is older or there is none on record', (await recommend.suggestionFor(oOnly)) === null && (await recommend.suggestionFor(nOnly)) === null, JSON.stringify([await recommend.suggestionFor(oOnly), await recommend.suggestionFor(nOnly)]));
+    const wayOf = async (keys) => (await recommend.fallbackFor(keys, { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).map((c) => c.id);
+    check('  its fallback skips CoArena', same(await wayOf(oBoth), [FLASH]) && same(await wayOf(oOnly), []) && same(await wayOf(nOnly), []), JSON.stringify([await wayOf(oBoth), await wayOf(oOnly), await wayOf(nOnly)]));
+    const marked = await recommend.recommendedWithLabels(oBoth);
+    check('  the picker and the guide do not mark CoArena\'s as suggested to it; its CoArena key is not followed', !marked.free && marked.freeSecond?.id === FLASH && recommend.followable('coarena', oBoth) === false, JSON.stringify(marked));
+    const all = { openrouter: KEYS.openrouter, orcarouter: KEYS.orcarouter, google: `AIza${'C'.repeat(35)}`, runcrate: KEYS.runcrate };
+    check('  the key card does not offer it CoArena\'s key', (await recommend.keyToOfferFor(await status(await newUser(all, { agreed: OLDER })), 'anthropic/claude-opus-5')) === null);
+    // Its default, with no suggestion for its keys: never CoArena's newest free model, so it is asked to pick, as before 1.36.1.
+    await store.setSetting('recommended_models', { free: 'auto', freeSecond: null, paid: null, version: 'consent-default' });
+    const olderPrefs = await getPrefs(olderOnly.id);
+    check('  its default is not CoArena\'s newest free model: it is asked to pick one', !String(olderPrefs.defaultModel).startsWith('coarena/') && olderPrefs.pickNeeded === true, JSON.stringify([olderPrefs.defaultModel, olderPrefs.pickNeeded]));
+    const unasked = await asks(olderOnly, null);
+    check('  and its first message, sent with none, reaches nobody: it is asked to pick', unasked.error?.code === 'no_model_picked' && unasked.sent.length === 0, JSON.stringify(unasked));
+    // Its own pick stays its own.
+    const chose = await newUser({ coarena: KEYS.coarena }, { agreed: OLDER });
+    await settingsNow.setPrefs(chose.id, { defaultModel: LUNA });
+    const ranOwn = await asks(chose, null);
+    check('  one that picked a CoArena model itself keeps it, and its turn runs there', (await getPrefs(chose.id)).defaultModel === LUNA && !ranOwn.error && same(ranOwn.sent, [LUNA]), JSON.stringify(ranOwn));
+    // It agrees (app.js POST /api/consent, which forgets the remembered answer on this instance: test/http.test.mjs).
+    await agree(olderOnly.id, LEGAL.notice);
+    settingsNow.forgetAgreement?.(olderOnly.id);
+    const agreedPrefs = await getPrefs(olderOnly.id);
+    check('once it agrees to privacy-2026-12-03: CoArena\'s newest free model is its default, at once', agreedPrefs.defaultModel === LUNA && agreedPrefs.pickNeeded === undefined, JSON.stringify([agreedPrefs.defaultModel, agreedPrefs.pickNeeded]));
+    await store.setSetting('recommended_models', { free: LUNA, freeSecond: FLASH, paid: null, version: 'consent-after', byProvider: { coarena: { free: LUNA, paid: null } } });
+    check('  and it is suggested CoArena\'s, given way to it, and its key followed', (await recommend.suggestionFor(await status(olderOnly)))?.id === LUNA && same(await wayOf(await status(olderOnly)), [LUNA]) && recommend.followable('coarena', await status(olderOnly)) === true);
+    // An agreement to a later notice covers it too (legal.js): a notice after this one does not hold CoArena back again.
+    const { agreedToKeepersChosen } = await load('../server/legal.js');
+    check('  an agreement to this notice or a later one covers it; an older one, a missing one or a malformed one does not', !!agreedToKeepersChosen && agreedToKeepersChosen({ notice: 'privacy-2026-12-03' }) && agreedToKeepersChosen({ notice: 'privacy-2026-12-03-2' }) && agreedToKeepersChosen({ notice: 'privacy-2027-01-15' }) && !agreedToKeepersChosen({ notice: OLDER }) && !agreedToKeepersChosen(null) && !agreedToKeepersChosen({ notice: 'privacy-9' }) && !agreedToKeepersChosen({ notice: 'terms-2026-12-03' }));
   }
 
   // 6. Eyes lent to a model that has none.

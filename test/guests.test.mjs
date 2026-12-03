@@ -494,6 +494,10 @@ await part('a guest follows the suggestions as an account does: a CoArena top 1 
     await store.upsertModels([{ id: 'coarena/lab/guest-free', provider: 'coarena', model: 'lab/guest-free', family: 'lab', label: 'Guest Free', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
     await recommend.setRecommended({ free: 'coarena/lab/guest-free', freeSecond: 'auto' });
     const guest = await newGuest();
+    // No agreement on record (`newGuest` sends no versions): a guest agrees to the documents as they are by sending its one
+    // message (the terms), so the wait for privacy-2026-12-03 that holds CoArena back from an account (the owner, 2026-12-03,
+    // "Chờ đồng ý trang mới"; settings.js providerStatus) never holds a guest back, whatever is on record.
+    check('(this guest has no agreement on record: a guest agrees by sending, and is not held back from CoArena by one)', (await store.latestConsent(guest.id)) === null);
     const { chatId } = await newChat(guest.j, 'Say hello.');
     const from = coarena.chats().length;
     const fromShared = asked.length;

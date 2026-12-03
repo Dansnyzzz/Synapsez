@@ -415,6 +415,10 @@ section('a CoArena key alone (1.36.1): the default is CoArena\'s pick, or its ne
   ]);
   const only = 'u-coarena-only';
   await store.createUser({ id: only, email: 'coarena-only@example.com', name: 'CoArena only', passwordHash: await hashPassword('a-sufficiently-long-password'), role: 'user' });
+  // Agreed to the documents as they are now, as at sign-up: nothing of CoArena's is chosen for an account until it agrees to
+  // privacy-2026-12-03 (settings.js providerStatus; test/provider-surfaces holds that rule).
+  const { LEGAL } = await import('../server/legal.js');
+  await store.recordAudit(only, { kind: 'consent_given', detail: { notice: LEGAL.notice, terms: LEGAL.terms, usage: LEGAL.usage } });
   await setApiKey(only, 'coarena', `coa_${'Au7oP1ck3r'.repeat(3)}Au`);
   const newest = (await getPrefs(only)).defaultModel;
   check('with no pick, its default is the newest free CoArena model, and nobody asks it to pick', newest === 'coarena/gemini-3-8-flash' && (await getPrefs(only)).pickNeeded === undefined, newest);

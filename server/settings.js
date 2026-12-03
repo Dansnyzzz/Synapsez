@@ -7,6 +7,7 @@ import { catalogueAt } from './providerLive.js';
 import { PLUGIN_IDS } from '../public/js/plugins.js';
 import { suggestionFor, fallbackFor, runnable, mayChooseFor } from './recommend.js';
 import { sharedModelKeysFor } from './sharedModelKeys.js';
+import { agreedToKeepersChosen } from './legal.js';
 
 const PREFS_KEY = 'prefs';
 const KEYS_KEY = 'providerKeys';
@@ -367,6 +368,37 @@ export async function providerPrivacyFor(userId) {
 export async function maskPersonalFor(userId) {
   if (!userId) return false;
   return (await privacyChoices(userId)).mask;
+}
+
+/**
+ * Whether this account has agreed to the notice that lets a provider keeping what it is sent be chosen for it (legal.js
+ * `KEEPERS_CHOSEN_SINCE`; the owner, 2026-12-03, "Chờ đồng ý trang mới"): its latest agreement covers it, or it is a guest,
+ * which agrees to the documents as they are by sending its one message (the terms; app.js POST /api/guest), whatever is on
+ * record. Asked by `providerStatus`, so remembered beside the privacy choice and for as long: forgotten at once on this
+ * instance when the account agrees (`forgetAgreement`, app.js), and another warm instance catches up within the minute. An
+ * answer that cannot be read is no, as an unread privacy choice is Strict, and is not remembered.
+ */
+const AGREED_CACHE = new Map();
+
+async function agreedToKeepers(userId) {
+  if (!userId) return false;
+  const id = String(userId);
+  const hit = AGREED_CACHE.get(id);
+  if (hit && Date.now() - hit.at < PRIVACY_TTL_MS) return hit.value;
+  let value;
+  try {
+    value = agreedToKeepersChosen(await getStore().latestConsent(id)) || (await getStore().getUserById(id))?.role === 'guest';
+  } catch {
+    return false;
+  }
+  AGREED_CACHE.set(id, { value, at: Date.now() });
+  if (AGREED_CACHE.size > 500) AGREED_CACHE.delete(AGREED_CACHE.keys().next().value);
+  return value;
+}
+
+/** Forget what was remembered of this account's agreement: it has just agreed (app.js, wherever an agreement is kept). */
+export function forgetAgreement(userId) {
+  AGREED_CACHE.delete(String(userId));
 }
 
 export async function setPrefs(userId, patch) {
@@ -969,6 +1001,9 @@ export async function providerStatus(userId) {
   // Strict provider privacy is "only providers that keep and train on nothing" (memory.providerPrivacy.strict): nothing is
   // chosen for such an account from a provider that keeps what it is sent (review round 1, I-1). Unknown reads as Strict.
   const strict = (await providerPrivacyFor(userId).catch(() => 'strict')) === 'strict';
+  // Nor for an account whose latest agreement is to a notice that said such a provider is never chosen for it (legal.js
+  // `KEEPERS_CHOSEN_SINCE`; the owner, 2026-12-03, "Chờ đồng ý trang mới"): not until it agrees. A guest agrees by sending.
+  const agreed = await agreedToKeepers(userId);
 
   for (const [provider, envName] of Object.entries(ENV_KEYS)) {
     const list = keyList(stored, provider);
@@ -997,8 +1032,9 @@ export async function providerStatus(userId) {
       spare: Math.max(0, list.length - 1) + (list.length && shared ? 1 : 0),
       // Whether its models may be chosen for this account without its asking: a suggestion, its default, a fallback, a key
       // followed, the key card, the picker's marks (recommend.js `mayChooseFor`, the one reader). Not a provider that keeps
-      // what it is sent (registry.js `keepsWhatItIsSent`) for a Strict account; a model it picks itself is still its own.
-      chosenUnasked: !(strict && keepsWhatItIsSent(provider)),
+      // what it is sent (registry.js `keepsWhatItIsSent`) for a Strict account, nor for one that has not agreed to the notice
+      // that says it may be; a model it picks itself is still its own.
+      chosenUnasked: !(keepsWhatItIsSent(provider) && (strict || !agreed)),
     };
   }
   return out;

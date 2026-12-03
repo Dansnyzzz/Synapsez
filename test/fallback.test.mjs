@@ -756,6 +756,19 @@ section('a turn that cannot run falls back to a CoArena suggestion, on the accou
     return { one: (type) => events.find((e) => e.type === type)?.payload, reached: coarena.chats().slice(from), said: events.filter((e) => e.type === 'text').map((e) => e.payload?.delta ?? e.payload?.text ?? '').join('') };
   };
   try {
+    // Not before it agrees to privacy-2026-12-03 (the owner, 2026-12-03, "Chờ đồng ý trang mới"; the final review, I-1): its
+    // latest agreement, to privacy-2026-12-02, said Ephapse never chooses CoArena for it. Nothing can be chosen for it, so the
+    // turn (on the built-in default, which it has no key for) asks it to pick a model, as before 1.36.1, or ends with the key card.
+    const { LEGAL } = await import('../server/legal.js');
+    const settings = await import('../server/settings.js');
+    const agree = (notice) => store.recordAudit(uid, { kind: 'consent_given', detail: { notice, terms: LEGAL.terms, usage: LEGAL.usage } });
+    await agree('privacy-2026-12-02');
+    const before = await turn();
+    check('not agreed to privacy-2026-12-03 yet: nothing gives way to the CoArena suggestion, and nothing reaches CoArena', !before.one('model_fallback') && before.reached.length === 0 && (before.one('error')?.code === 'no_model_picked' || before.one('need_key')?.reason === 'no_key'), JSON.stringify([before.one('model_fallback'), before.reached.length, before.one('error'), before.one('need_key')]));
+    check('  the one rule says the same', (await fallbackFor(await providerStatus(uid), { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).length === 0);
+    // It agrees (app.js POST /api/consent forgets the remembered answer on this instance: test/http.test.mjs).
+    await agree(LEGAL.notice);
+    settings.forgetAgreement?.(uid);
     const moved = await turn();
     check('a model that cannot run gives way to the CoArena suggestion, which answers', moved.one('model_fallback')?.to?.id === LUNA && moved.reached.length === 1 && !moved.one('thrown') && !moved.one('error'), JSON.stringify([moved.one('model_fallback'), moved.reached.length, moved.one('thrown'), moved.one('error')]));
     check('  on the account\'s own CoArena key, never the deployment\'s', moved.reached.every((request) => request.headers.get('authorization') === `Bearer ${OWN}`), moved.reached.map((request) => request.headers.get('authorization')?.slice(0, 16)).join());

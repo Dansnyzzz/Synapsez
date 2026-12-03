@@ -61,6 +61,10 @@ const check = (label, ok, detail = '') => {
 
 const password = 'a-long-enough-password';
 await store.createUser({ id: 'u-usage', email: 'usage@test.local', name: 'Usage', username: 'usage.person', passwordHash: await hashPassword(password), role: 'user' });
+// Agreed to the documents as they are now, as at sign-up: nothing of CoArena's is chosen for an account until it agrees to
+// privacy-2026-12-03 (the owner, 2026-12-03, "Chờ đồng ý trang mới"; settings.js providerStatus).
+const { LEGAL } = await import('../server/legal.js');
+await store.recordAudit('u-usage', { kind: 'consent_given', detail: { notice: LEGAL.notice, terms: LEGAL.terms, usage: LEGAL.usage } });
 // The notice that the shared model keys are for guests (Task 5b) is answered here, as the guide is: its own section below shows it.
 await setPrefs('u-usage', { language: 'en', onboarded: true, sharedKeyNoticeSeen: true });
 

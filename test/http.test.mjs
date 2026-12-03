@@ -27,6 +27,9 @@ removeTemp(process.env.DATA_DIR);
 const { createApp } = await import('../server/app.js');
 const { initStore } = await import('../server/store/index.js');
 const store = await initStore();
+// The documents as they are now, which the sign-up form sends with the tick (app.js /api/register).
+const { LEGAL } = await import('../server/legal.js');
+const AGREED = { consent: LEGAL.notice, terms: LEGAL.terms, usage: LEGAL.usage };
 
 const PORT = 5195;
 const server = createApp().listen(PORT);
@@ -1638,7 +1641,7 @@ section('"Use" applies the suggestion its card shows: the one that follows the k
   process.env.KEY_CHECKS = 'off';
   const dana = jar();
   // From an address of its own, as the sign-up sections below do: the per-address sign-up limit is not this section's to spend.
-  await dana.call('POST', '/api/register', { email: 'follows-keys@example.com', password: 'a-long-enough-password' }, { headers: { 'x-real-ip': '10.90.0.1' } });
+  await dana.call('POST', '/api/register', { email: 'follows-keys@example.com', password: 'a-long-enough-password', ...AGREED }, { headers: { 'x-real-ip': '10.90.0.1' } });
   await rec.setProviderPick('openrouter', { free: 'auto' });
   await rec.setProviderPick('google', { free: 'google/gemini-flash-latest' });
   await dana.call('PUT', '/api/providers/openrouter/key', { apiKey: `sk-or-v1-${'d'.repeat(64)}` });
@@ -1715,7 +1718,7 @@ section('the run route takes `follow` only as "Use" does: a provider of this acc
   process.env.KEY_CHECKS = 'off';
   try {
     const erin = jar();
-    await erin.call('POST', '/api/register', { email: 'follows-run@example.com', password: 'a-long-enough-password' }, { headers: { 'x-real-ip': '10.90.0.2' } });
+    await erin.call('POST', '/api/register', { email: 'follows-run@example.com', password: 'a-long-enough-password', ...AGREED }, { headers: { 'x-real-ip': '10.90.0.2' } });
     await erin.call('PUT', '/api/providers/google/key', { apiKey: `AIza${'E'.repeat(35)}` });
     await erin.call('PUT', '/api/providers/coarena/key', { apiKey: `coa_${'Er5T9u'.repeat(5)}Er` });
     await erin.call('PUT', '/api/prefs', { defaultModel: 'anthropic/claude-opus-5' });
@@ -1777,7 +1780,8 @@ section('a Strict account is not given a CoArena suggestion: the bootstrap the g
   await rec.setRecommended({ free: CO });
   try {
     const fay = jar();
-    await fay.call('POST', '/api/register', { email: 'strict-boot@example.com', password: 'a-long-enough-password' }, { headers: { 'x-real-ip': '10.90.0.3' } });
+    // Agreeing to the documents as they are now, as the sign-up form does: CoArena is chosen for nobody who has not (below).
+    await fay.call('POST', '/api/register', { email: 'strict-boot@example.com', password: 'a-long-enough-password', ...AGREED }, { headers: { 'x-real-ip': '10.90.0.3' } });
     await fay.call('PUT', '/api/providers/coarena/key', { apiKey: `coa_${'St4R1c7Bo0'.repeat(3)}St` });
     const standard = (await fay.call('GET', '/api/bootstrap')).json;
     const saved = await fay.call('PUT', '/api/prefs', { providerPrivacy: 'strict' });
@@ -1789,6 +1793,38 @@ section('a Strict account is not given a CoArena suggestion: the bootstrap the g
     if (hadChecks === undefined) delete process.env.KEY_CHECKS;
     else process.env.KEY_CHECKS = hadChecks;
   }
+}
+
+// The owner, 2026-12-03 ("Chờ đồng ý trang mới"; the final review of 1.36.1, I-1): nothing of a provider that keeps what it is
+// sent is chosen for an account until its latest agreement covers privacy-2026-12-03, whose CoArena sentences say it may be.
+// Agreeing (POST /api/consent) opens it at once on the instance that saved: the bootstrap just before remembered the answer.
+section('an account that has not agreed to privacy-2026-12-03 is not given a CoArena suggestion, and is at once when it agrees');
+{
+  const rec = await import('../server/recommend.js');
+  const hadChecks = process.env.KEY_CHECKS;
+  process.env.KEY_CHECKS = 'off';
+  const CO = 'coarena/lab/http-consent-free';
+  await store.upsertModels([{ id: CO, provider: 'coarena', model: 'lab/http-consent-free', family: 'lab', label: 'Consent Co', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
+  const before = await rec.getRecommended();
+  await rec.setRecommended({ free: CO });
+  try {
+    const gil = jar();
+    await gil.call('POST', '/api/register', { email: 'consent-boot@example.com', password: 'a-long-enough-password', consent: 'privacy-2026-12-02', terms: LEGAL.terms, usage: LEGAL.usage }, { headers: { 'x-real-ip': '10.90.0.4' } });
+    await gil.call('PUT', '/api/providers/coarena/key', { apiKey: `coa_${'Cn5S3nT8bO'.repeat(3)}Cn` });
+    const older = (await gil.call('GET', '/api/bootstrap')).json;
+    check('its latest agreement is privacy-2026-12-02: asked to agree, CoArena\'s top 1 neither suggested nor marked, and the default is not CoArena\'s',older?.consent?.agreed === false && older?.suggestion === null && older?.recommended?.free === null && !String(older?.prefs?.defaultModel || '').startsWith('coarena/'), JSON.stringify([older?.consent?.agreed, older?.suggestion, older?.recommended?.free, older?.prefs?.defaultModel]));
+    const agreed = await gil.call('POST', '/api/consent', AGREED);
+    const after = (await gil.call('GET', '/api/bootstrap')).json;
+    check('  it agrees: at once, the bootstrap suggests and marks the CoArena top 1, and it is the default', agreed.status === 200 && after?.consent?.agreed === true && after?.suggestion?.id === CO && after?.recommended?.free?.id === CO && after?.prefs?.defaultModel === CO, JSON.stringify([agreed.status, after?.consent?.agreed, after?.suggestion, after?.recommended?.free, after?.prefs?.defaultModel]));
+  } finally {
+    await rec.setRecommended({ free: before.free, freeSecond: before.freeSecond, freeThird: before.freeThird, paid: before.paid });
+    if (hadChecks === undefined) delete process.env.KEY_CHECKS;
+    else process.env.KEY_CHECKS = hadChecks;
+  }
+  // The class: every place that keeps an agreement (sign-up, a guest's first message, the banner) forgets the answer at once.
+  const source = fs.readFileSync(new URL('../server/app.js', import.meta.url), 'utf8');
+  const sites = [...source.matchAll(/'consent_given'/g)].map((found) => source.slice(found.index, found.index + 700));
+  check('  every place that keeps an agreement forgets the remembered answer at once on this instance', sites.length === 3 && sites.every((after) => /forgetAgreement\(/.test(after)), `${sites.length} kept, ${sites.filter((after) => /forgetAgreement\(/.test(after)).length} forget`);
 }
 
 section('a failed Google sign-in carries its reason out of the URL');

@@ -67,11 +67,15 @@ const { streamCompletion, classify } = await import('../server/providers/index.j
 const { translateMessage } = await import('../server/i18n/index.js');
 const { modelFailure } = await import('../server/tools/plainFailure.js');
 
+const { LEGAL } = await import('../server/legal.js');
 let users = 0;
+// Each account here agreed to the documents as they are now, as one made by signing up has (app.js /api/register): nothing
+// of CoArena's is chosen for an account that has not (settings.js providerStatus; test/provider-surfaces holds that rule).
 const newUser = async (keys = {}) => {
   users += 1;
   const id = `u-new-providers-${users}`;
   await store.createUser({ id, email: `${id}@example.com`, name: 'New providers', passwordHash: 'x', role: 'user' });
+  await store.recordAudit(id, { kind: 'consent_given', detail: { notice: LEGAL.notice, terms: LEGAL.terms, usage: LEGAL.usage } });
   // Said, not thrown: a provider Settings does not know fails the checks that follow, not the run.
   for (const [provider, key] of Object.entries(keys)) await setApiKey(id, provider, key).catch((err) => console.log(`  (no ${provider} key kept: ${err.message})`));
   return id;

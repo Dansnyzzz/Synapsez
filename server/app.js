@@ -35,7 +35,7 @@ import { CHAT_LIMIT, PIN_LIMIT, unlimited } from './chatLimit.js';
 import { publicUrlFor } from './util/net.js';
 import { emailBackend, senderAddress } from './email.js';
 import { summary as usageSummary, limitFor } from './usage.js';
-import { getPrefs, setPrefs, setApiKey, addApiKey, removeApiKey, providerStatus, deploymentHasSharedModelKey, DEFAULT_PREFS } from './settings.js';
+import { getPrefs, setPrefs, setApiKey, addApiKey, removeApiKey, providerStatus, deploymentHasSharedModelKey, DEFAULT_PREFS, forgetAgreement } from './settings.js';
 import { MODEL_GONE, isModelGoneError, settleAccountModel } from './modelRetirement.js';
 import { stdioPlace } from './mcp/cloud.js';
 import { forgetMcp } from './mcp/registry.js';
@@ -796,6 +796,8 @@ export function createApp() {
         // is asked by the banner once it signs in (`/api/consent`).
         const agreed = agreement(body(req));
         if (Object.keys(agreed).length) await audit(req, user.id, 'consent_given', agreed);
+        // What is chosen for an account waits for its agreement (settings.js providerStatus): read afresh from here.
+        forgetAgreement(user.id);
         // Waiting for its email to be confirmed: no session yet, and the page asks for the code. A guest behind it keeps
         // its session, and its conversations come over when the code is given (/api/register/confirm).
         if (confirm) return res.status(202).json({ confirm: true, email: user.email, emailBackend: emailBackend() });
@@ -891,6 +893,7 @@ export function createApp() {
       }
       const agreed = agreement(body(req));
       if (Object.keys(agreed).length) await audit(req, guest.id, 'consent_given', agreed);
+      forgetAgreement(guest.id);
       res.status(201).json({ user: { id: guest.id, role: 'guest' } });
     }),
   );
@@ -1325,6 +1328,9 @@ export function createApp() {
           agent: agentOf(req.headers['user-agent']),
         });
       }
+      // At once on this instance (the owner, 2026-12-03, "Chờ đồng ý trang mới"): what waited for this agreement — a
+      // CoArena model chosen for the account (settings.js providerStatus) — is read afresh from the next request.
+      forgetAgreement(req.user.id);
       res.json({ ok: true, consent: { current: LEGAL, agreed: true } });
     }),
   );
