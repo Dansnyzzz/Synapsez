@@ -350,7 +350,7 @@ section('a stop books what that request cost, and no more');
   const who = await login('silent@example.com');
   const chatId = await newChat('Are you there?', who);
   const run = startRun(chatId, { model: 'openai/silent-one' }, who);
-  const refused = await until(() => run.events.some((e) => e.name === 'status' && /refused/.test(e.data?.message || '')));
+  const refused = await until(() => run.events.some((e) => e.name === 'status' && /key 1 was not accepted/.test(e.data?.message || '')));
   check('the first key was refused, out loud', refused, JSON.stringify(run.events.slice(0, 4)));
   await until(() => requests.at(-1)?.auth.includes('second-key'));
   await call('POST', `/api/chats/${chatId}/stop`, {}, who);
