@@ -227,12 +227,13 @@ const alice = jar();
 
   // Provider *status* travels to the browser; the key never does. The payload
   // legitimately contains "sk-ant-…" as a placeholder, so the assertion is about
-  // the shape of what is sent, not about a substring.
+  // the shape of what is sent, not about a substring. `chosenUnasked` (1.36.1, review round 1) is a yes or no the account's
+  // own provider privacy decides: whether this provider's models may be chosen for it without its asking.
   const providers = boot.json?.providers || {};
   check(
     'providers report status, not secrets',
     Object.values(providers).every((p) =>
-      Object.keys(p).every((k) => ['configured', 'own', 'shared', 'envVar', 'keys', 'spare'].includes(k)),
+      Object.keys(p).every((k) => ['configured', 'own', 'shared', 'envVar', 'keys', 'spare', 'chosenUnasked'].includes(k)),
     ),
     JSON.stringify(providers.anthropic),
   );
@@ -1757,6 +1758,34 @@ section('the run route takes `follow` only as "Use" does: a provider of this acc
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
+    if (hadChecks === undefined) delete process.env.KEY_CHECKS;
+    else process.env.KEY_CHECKS = hadChecks;
+  }
+}
+
+// Review round 1 (I-1): Strict provider privacy is "only providers that keep and train on nothing". What the guide and the
+// picker read for an account — the bootstrap's suggestion and marks, and its default — never names a provider that keeps
+// what it is sent (CoArena) for a Strict account, as before 1.36.1; a Standard account's does.
+section('a Strict account is not given a CoArena suggestion: the bootstrap the guide and the picker read');
+{
+  const rec = await import('../server/recommend.js');
+  const hadChecks = process.env.KEY_CHECKS;
+  process.env.KEY_CHECKS = 'off';
+  const CO = 'coarena/lab/http-strict-free';
+  await store.upsertModels([{ id: CO, provider: 'coarena', model: 'lab/http-strict-free', family: 'lab', label: 'Strict Co', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
+  const before = await rec.getRecommended();
+  await rec.setRecommended({ free: CO });
+  try {
+    const fay = jar();
+    await fay.call('POST', '/api/register', { email: 'strict-boot@example.com', password: 'a-long-enough-password' }, { headers: { 'x-real-ip': '10.90.0.3' } });
+    await fay.call('PUT', '/api/providers/coarena/key', { apiKey: `coa_${'St4R1c7Bo0'.repeat(3)}St` });
+    const standard = (await fay.call('GET', '/api/bootstrap')).json;
+    const saved = await fay.call('PUT', '/api/prefs', { providerPrivacy: 'strict' });
+    const strict = (await fay.call('GET', '/api/bootstrap')).json;
+    check('Standard: the bootstrap suggests the CoArena top 1, marks it, and it is the default', standard?.suggestion?.id === CO && standard?.recommended?.free?.id === CO && standard?.prefs?.defaultModel === CO, JSON.stringify([standard?.suggestion, standard?.recommended?.free, standard?.prefs?.defaultModel]));
+    check('  Strict, saved: neither suggested nor marked, and the default is not CoArena\'s', saved.status === 200 && strict?.suggestion === null && strict?.recommended?.free === null && !String(strict?.prefs?.defaultModel || '').startsWith('coarena/'), JSON.stringify([saved.status, strict?.suggestion, strict?.recommended?.free, strict?.prefs?.defaultModel]));
+  } finally {
+    await rec.setRecommended({ free: before.free, freeSecond: before.freeSecond, freeThird: before.freeThird, paid: before.paid });
     if (hadChecks === undefined) delete process.env.KEY_CHECKS;
     else process.env.KEY_CHECKS = hadChecks;
   }

@@ -2,10 +2,10 @@ import { getStore } from './store/index.js';
 import { encryptSecret, decryptSecret, needsReseal } from './crypto.js';
 import { providerKeyContext } from './secretContexts.js';
 import { CATALOG } from './providers/catalog.js';
-import { openAiCompatibleIds, providerEntry, mayBeChosenFor } from './providers/registry.js';
+import { openAiCompatibleIds, providerEntry, keepsWhatItIsSent } from './providers/registry.js';
 import { catalogueAt } from './providerLive.js';
 import { PLUGIN_IDS } from '../public/js/plugins.js';
-import { suggestionFor, runnable } from './recommend.js';
+import { suggestionFor, fallbackFor, runnable, mayChooseFor } from './recommend.js';
 import { sharedModelKeysFor } from './sharedModelKeys.js';
 
 const PREFS_KEY = 'prefs';
@@ -240,10 +240,12 @@ export async function getPauses(userId) {
  *
  * Where nothing can be chosen for the account, though it holds a key — the list
  * of every provider it holds a key for has not been read yet, or (before 1.36.1)
- * its one provider was one people pick for themselves — `pickNeeded` says so: the
- * turn asks for a pick instead of failing on a key for the built-in default that
- * nobody gave. Asked of any provider since 1.36.1: CoArena may be chosen now, and
- * a Runcrate key with an empty library was left to that failure before.
+ * its one provider was one people pick for themselves — and nothing would take
+ * the default's place in a turn either (recommend.js `fallbackFor`: Auto, or the
+ * administrators' free suggestion), `pickNeeded` says so: the turn asks for a pick
+ * instead of failing on a key for the built-in default that nobody gave. Asked of
+ * any provider since 1.36.1: CoArena may be chosen now, and a Runcrate key with an
+ * empty library was left to that failure before.
  */
 export async function getPrefs(userId) {
   const stored = (await getStore().getUserSetting(userId, PREFS_KEY)) || {};
@@ -253,7 +255,13 @@ export async function getPrefs(userId) {
     /** @type {Record<string, any>} */
     const status = await providerStatus(userId).catch(() => ({}));
     prefs.defaultModel = await usableDefaultModel(prefs.defaultModel, status);
-    if (!runnable(prefs.defaultModel, status) && Object.values(status).some((one) => one?.configured)) prefs.pickNeeded = true;
+    // Asked only when nothing would take its place either (review round 1, I-2): a turn gives way to the administrators'
+    // free suggestion or Auto (recommend.js `fallbackFor`, Task 5c) before it would ask, and an account holding OpenRouter
+    // with no list read yet still gave way to Auto before 1.36.1.
+    if (!runnable(prefs.defaultModel, status) && Object.values(status).some((one) => one?.configured)) {
+      const instead = await fallbackFor(status, { failed: prefs.defaultModel, reason: 'no_key' }).catch(() => []);
+      if (!instead.length) prefs.pickNeeded = true;
+    }
   }
   return prefs;
 }
@@ -292,10 +300,11 @@ async function usableDefaultModel(fallback, status) {
   // table orders them. Asked by provider: the newest free model of the whole library
   // could be another router's, on an account with no key for it. A router
   // with an empty library — the daily refresh has not landed yet — falls through. Nor a
-  // provider people pick for themselves (`mayBeChosenFor`): a default is nobody's pick
-  // (none is since 1.36.1: a CoArena key alone lands on CoArena's newest free model).
+  // provider people pick for themselves, nor one this account's provider privacy keeps from being chosen for it
+  // (recommend.js `mayChooseFor`): a default is nobody's pick. Since 1.36.1 a CoArena key alone lands on CoArena's newest
+  // free model, unless the account is Strict.
   for (const router of openAiCompatibleIds()) {
-    if (!status[router]?.configured || !mayBeChosenFor(router)) continue;
+    if (!status[router]?.configured || !mayChooseFor(router, status)) continue;
     const [free] = await getStore()
       .listSharedModels({ tier: 'free', sort: 'new', limit: 1, provider: router })
       .catch(() => []);
@@ -422,6 +431,9 @@ export async function setPrefs(userId, patch) {
   // and wrote it back, so the later one undid the earlier.
   const changed = Object.fromEntries(Object.keys(patch).map((key) => [key, next[key] === undefined ? null : next[key]]));
   const stored = await getStore().mergeUserSetting(userId, PREFS_KEY, changed);
+  // And again once the write has landed: reading the preferences above asks the privacy choice too (getPrefs →
+  // providerStatus, for `chosenUnasked`), which would keep the value from before this write for PRIVACY_TTL_MS.
+  PRIVACY_CACHE.delete(userId);
   return { ...DEFAULT_PREFS, ...next, ...stored };
 }
 
@@ -954,6 +966,9 @@ export async function providerStatus(userId) {
   const out = {};
   // Whether this account may ride the deployment's model keys at all (sharedModelKeys.js): asked once, and only when there is one.
   const mayShare = deploymentHasSharedModelKey() && (await sharedModelKeysFor(userId));
+  // Strict provider privacy is "only providers that keep and train on nothing" (memory.providerPrivacy.strict): nothing is
+  // chosen for such an account from a provider that keeps what it is sent (review round 1, I-1). Unknown reads as Strict.
+  const strict = (await providerPrivacyFor(userId).catch(() => 'strict')) === 'strict';
 
   for (const [provider, envName] of Object.entries(ENV_KEYS)) {
     const list = keyList(stored, provider);
@@ -980,6 +995,10 @@ export async function providerStatus(userId) {
       })),
       // Whether there is anywhere to fall back to if the first one is refused.
       spare: Math.max(0, list.length - 1) + (list.length && shared ? 1 : 0),
+      // Whether its models may be chosen for this account without its asking: a suggestion, its default, a fallback, a key
+      // followed, the key card, the picker's marks (recommend.js `mayChooseFor`, the one reader). Not a provider that keeps
+      // what it is sent (registry.js `keepsWhatItIsSent`) for a Strict account; a model it picks itself is still its own.
+      chosenUnasked: !(strict && keepsWhatItIsSent(provider)),
     };
   }
   return out;

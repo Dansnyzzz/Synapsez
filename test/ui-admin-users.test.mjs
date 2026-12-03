@@ -480,6 +480,13 @@ section('CoArena among the picks (1.36.1): its slot saves, its help line said on
   await page.waitForFunction(() => /Saved/.test(document.getElementById('rec-free-status')?.textContent || ''));
   check('  and as top 1 it saves too', (await getRecommended()).free === LUNA, JSON.stringify(await getRecommended()));
   page.off('request', listen);
+  // Its paid model as the best paid one is refused, saying why, under the select, which goes back (the owner, 2026-12-03,
+  // "Từ chối, nói rõ lý do"): CoArena's keys never say whether they have credit, so it could never be given.
+  const paidBefore = await page.evaluate(() => /** @type {HTMLSelectElement} */ (document.getElementById('rec-paid')).value);
+  await page.selectOption('#rec-paid', 'coarena/kimi-k3');
+  await page.waitForFunction(() => /never suggested/.test(document.getElementById('rec-paid-error')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  const refusedPaid = await page.evaluate(() => ({ error: document.getElementById('rec-paid-error')?.textContent || '', value: /** @type {HTMLSelectElement} */ (document.getElementById('rec-paid')).value }));
+  check('  its paid model as the best paid one is refused under the select, saying why, and the select goes back', refusedPaid.error === 'CoArena does not say whether a key has credit, so its paid models are never suggested. Its free models can still be top 1, 2 or 3, or its own pick.' && refusedPaid.value === paidBefore && (await getRecommended()).paid !== 'coarena/kimi-k3', JSON.stringify(refusedPaid));
 
   await page.setViewportSize({ width: 390, height: 780 });
   await page.waitForTimeout(200);
@@ -501,6 +508,10 @@ section('CoArena among the picks (1.36.1): its slot saves, its help line said on
   check('in Vietnamese: the help line word for word, said once, describing its select', vi.help === HELP.vi && vi.once === 1 && vi.lines === 1 && vi.described && vi.inRow, vi.help);
   check('  and the hint over the picks says what the English does: Google and CoArena a free pick only, nothing of "never suggested"', !/không bao giờ được gợi ý/.test(vi.lede) && /Google/.test(vi.lede) && /CoArena/.test(vi.lede) && /chỉ/.test(vi.lede), vi.lede);
   check('  and the value it saved is still shown chosen', vi.own.length === 2 && (await page.evaluate(() => /** @type {HTMLSelectElement} */ (document.getElementById('rec-p-coarena-free')).value)) === LUNA);
+  await page.selectOption('#rec-paid', 'coarena/kimi-k3');
+  await page.waitForFunction(() => /không bao giờ được gợi ý/.test(document.getElementById('rec-paid-error')?.textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  const viRefused = await page.evaluate(() => document.getElementById('rec-paid-error')?.textContent || '');
+  check('  and the best paid refusal in Vietnamese', viRefused === 'CoArena không cho biết key có credit hay không, nên model trả phí của nó không bao giờ được gợi ý. Model miễn phí của nó vẫn đặt được ở top 1, 2, 3 hoặc ở ô riêng của nó.', viRefused);
   await setLanguage('en');
   const { setRecommended, setProviderPick } = await import('../server/recommend.js');
   await setRecommended({ free: 'auto' });

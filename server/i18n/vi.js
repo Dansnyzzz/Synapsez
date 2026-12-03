@@ -744,6 +744,9 @@ Hãy gọi read_feed với bản tin bạn muốn.`,
   "That is not one of {0}'s models: pick one it offers itself.": 'Đó không phải model của {0}: hãy chọn một model chính nhà cung cấp này có.',
   'That model is not one {0} lists.': 'Model đó không có trong danh sách của {0}.',
   "{0}'s free pick has to be a free model.": 'Model miễn phí chọn cho {0} phải là model miễn phí.',
+  // The best paid model from a provider whose keys never say whether they have credit (recommend.js paidNeverGiven).
+  "{0} does not say whether a key has credit, so its paid models are never suggested. Its free models can still be top 1, 2 or 3, or its own pick.":
+    '{0} không cho biết key có credit hay không, nên model trả phí của nó không bao giờ được gợi ý. Model miễn phí của nó vẫn đặt được ở top 1, 2, 3 hoặc ở ô riêng của nó.',
   "{0}'s keys never say whether they have credit, so it takes no paid pick.": 'Key của {0} không bao giờ cho biết có credit hay không, nên nhà cung cấp này không có model trả phí được chọn.',
   "{0}'s paid pick has to be a paid model — the free one is chosen beside it.": 'Model trả phí chọn cho {0} phải là model trả phí — model miễn phí được chọn bên cạnh.',
   "This model's free allowance for the week is used, and it comes back later. Do not try it again before then; tell the user, or use another model.":

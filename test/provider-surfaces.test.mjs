@@ -1001,16 +1001,24 @@ section('who reads which rule (1.36.1): every reader of `onlyWhenPicked`, `mayBe
       'server/recommend.js:suggestable': 'opens: the administrators are offered its models',
       'server/recommend.js:setRecommended': 'opens: top 1, 2, 3 and the paid one may be CoArena\'s',
       'server/recommend.js:setProviderPick': 'opens: the CoArena pick is set',
-      'server/recommend.js:pickRoute': 'opens: a suggestion is routed to it',
-      'server/recommend.js:followable': 'opens: a CoArena key kept is followed',
-      'server/recommend.js:providerPick': 'opens: its pick is read',
-      'server/recommend.js:fallbackFor': 'opens: a turn falls back to it (`allowed`)',
-      'server/recommend.js:keyToOfferFor': 'opens: the key card may offer its key (`mayOffer`)',
-      'server/recommend.js:recommendedWithLabels': 'opens: the picker marks it suggested',
-      'server/settings.js:usableDefaultModel': 'opens: an account\'s default',
+      'server/recommend.js:mayChooseFor': 'the account side asks it through mayChooseFor, which adds the account\'s provider privacy',
       'server/sharedKeys.js:spendWarning': 'opens: the boot warning counts its key among the guests\' free ones',
       'server/providers/registry.js:mayBeLent': 'shut: lending is narrower than choosing',
       'server/providers/registry.js:keptPick': 'as the note says',
+    },
+    // What is chosen for one account (review round 1, I-1): `mayBeChosenFor`, and never a provider that keeps what it is
+    // sent for a Strict account (settings.js providerStatus `chosenUnasked`).
+    mayChooseFor: {
+      'server/recommend.js:pickRoute': 'opens: a suggestion is routed to it (not for a Strict account)',
+      'server/recommend.js:followable': 'opens: a CoArena key kept is followed (not for a Strict account)',
+      'server/recommend.js:providerPick': 'opens: its pick is read (not for a Strict account)',
+      'server/recommend.js:fallbackFor': 'opens: a turn falls back to it (`allowed`; not for a Strict account)',
+      'server/recommend.js:keyToOfferFor': 'opens: the key card may offer its key (`mayOffer`; not for a Strict account)',
+      'server/recommend.js:recommendedWithLabels': 'opens: the picker and the guide mark it suggested (not for a Strict account)',
+      'server/settings.js:usableDefaultModel': 'opens: an account\'s default (not for a Strict account)',
+    },
+    chosenUnasked: {
+      'server/recommend.js:mayChooseFor': 'the one reader',
     },
     neverLent: {
       'server/providers/registry.js:mayBeLent': 'shut: the one reader',
@@ -1021,6 +1029,7 @@ section('who reads which rule (1.36.1): every reader of `onlyWhenPicked`, `mayBe
     },
     keepsWhatItIsSent: {
       'server/providers/registry.js:keptPick': 'as the note says',
+      'server/settings.js:providerStatus': 'shut for a Strict account: `chosenUnasked` is false',
     },
   };
   for (const [name, expected] of Object.entries(READERS)) {
@@ -1032,8 +1041,17 @@ section('who reads which rule (1.36.1): every reader of `onlyWhenPicked`, `mayBe
   // Nothing decides by CoArena's name instead of asking one of these: the guest picker (guest.js) and the guide's own list
   // (onboarding.js) each held such a copy until 1.36.1. The table's entry itself, and the live check's figures, are the
   // only code that names it.
-  const byName = sources.filter((file) => !['server/providers/registry.js', 'scripts/providers-check.mjs'].includes(file)).filter((file) => read(file).split('\n').some((line) => !/^\s*(?:\/\/|\/\*|\*)/.test(line) && /[!=]==?\s*['"]coarena['"]|['"]coarena['"]\s*[!=]==?/.test(line)));
-  check('no code decides by CoArena\'s name: each asks the rule', byName.length === 0, byName.join());
+  // Every way of asking by name (review round 1, Minor 6): a comparison, a `case`, `startsWith`/`includes` on the name, and a
+  // regular expression that tests for it. Naming it in a list or a table (PICK_PROVIDERS, NO_CREDIT_SIGNAL, freeTier.js's
+  // ceilings, provider-facts.js) is no decision, and not matched.
+  const BY_NAME = /[!=]==?\s*['"`]coarena\b|['"`]coarena['"`]\s*[!=]==?|\bcase\s+['"`]coarena['"`]|\.(?:startsWith|includes)\(\s*['"`]coarena|\/[^/\n]*coarena[^/\n]*\/[a-z]*\.test\(/;
+  const byName = sources.filter((file) => !['server/providers/registry.js', 'scripts/providers-check.mjs'].includes(file)).flatMap((file) => read(file).split('\n').filter((line) => !/^\s*(?:\/\/|\/\*|\*)/.test(line) && BY_NAME.test(line)).map(() => file));
+  check('no code decides by CoArena\'s name: each asks the rule', byName.length === 0, [...new Set(byName)].join());
+  check('  and the guard sees each way of asking', ["if (provider === 'coarena')", "case 'coarena':", "id.startsWith('coarena/')", "if (list.includes('coarena'))", '/coarena/i.test(id)', "'coarena' !== provider"].every((line) => BY_NAME.test(line)) && !["const PICK = ['runcrate', 'coarena'];", "coarena: { per: 'day' }", "new Set(['google', 'coarena'])"].some((line) => BY_NAME.test(line)));
+  // CoArena's POST /limits/requests asks it to raise the account's limits: the brief's stays-shut path (review round 1, Minor
+  // 7). Nothing the app runs calls it; the key-recording script stops it in its window (test/record-keys).
+  const asksForMore = sources.filter((file) => /^(?:server|worker|public\/js)\//.test(file)).filter((file) => read(file).split('\n').some((line) => !/^\s*(?:\/\/|\/\*|\*)/.test(line) && /limits\/requests/.test(line)));
+  check('nothing under server/, worker/ or public/js/ calls CoArena\'s /limits/requests', asksForMore.length === 0 && sources.some((file) => file.startsWith('server/')), asksForMore.join());
   // The flags, for CoArena and no other, and the picker's note on the providers that keep what they are sent and no other.
   check('CoArena keeps what it is sent and is never lent; no other provider is either', same(TABLE.filter((id) => registry.keepsWhatItIsSent?.(id)), ['coarena']) && same(TABLE.filter((id) => !registry.mayBeLent?.(`${id}/x`)), ['coarena']) && registry.keepsWhatItIsSent?.('coarena/gpt-6-luna') === true && registry.mayBeLent?.('auto') === true && registry.mayBeLent?.('anthropic/claude-opus-5') === true);
   check('  the model picker\'s note is on exactly the providers that keep what they are sent', TABLE.every((id) => !!FACT(id)?.pickNote === registry.keepsWhatItIsSent?.(id)), TABLE.map((id) => `${id}:${!!FACT(id)?.pickNote}`).join());
@@ -1067,7 +1085,10 @@ section('CoArena (1.36.1): suggested, fallen back to and run for a guest like an
   check('  and with OpenRouter\'s beside it, Auto is OpenRouter\'s', (await pickAutoModel(withRouter.id))?.provider === 'openrouter');
 
   // 2. The administrators' four suggestions (test/new-providers holds what may be set, and what is refused).
-  for (const choice of [{ free: LUNA }, { free: 'auto', freeSecond: LUNA }, { free: 'auto', freeThird: LUNA }, { free: 'auto', paid: KIMI }]) check(`an administrator may suggest it (${Object.keys(choice).pop()})`, (await refusedBy(recommend.setRecommended(choice))) === 'taken', await refusedBy(recommend.setRecommended(choice)));
+  for (const choice of [{ free: LUNA }, { free: 'auto', freeSecond: LUNA }, { free: 'auto', freeThird: LUNA }]) check(`an administrator may suggest it (${Object.keys(choice).pop()})`, (await refusedBy(recommend.setRecommended(choice))) === 'taken', await refusedBy(recommend.setRecommended(choice)));
+  // Not its paid one as the best paid model (the owner, 2026-12-03, "Từ chối, nói rõ lý do"): its keys never say whether they
+  // have credit, so it could never be given (recommend.js paidNeverGiven; test/new-providers holds the sentence).
+  check('  but never its paid one as the best paid model, which nobody could be given', /does not say whether a key has credit/.test(await refusedBy(recommend.setRecommended({ free: 'auto', paid: KIMI }))));
   const offered = [listed(LUNA, true), listed(FLASH, true)].map((row) => ({ ...row, is_free: true }));
   check('  and it is among what an administrator is offered to choose from', same(recommend.suggestable?.(offered)?.map((row) => row.id), [LUNA, FLASH]) && /suggestable\(free\)/.test(read('server/app.js')) && /suggestable\(paid\)/.test(read('server/app.js')));
   check('  with a pick of its own beside the other providers\'', same(recommend.PICK_PROVIDERS, ['openrouter', 'orcarouter', 'google', 'runcrate', 'coarena']), JSON.stringify(recommend.PICK_PROVIDERS));
@@ -1077,7 +1098,8 @@ section('CoArena (1.36.1): suggested, fallen back to and run for a guest like an
   check('a CoArena suggestion is made to an account whose key is CoArena\'s', (await recommend.suggestionFor(await status(only)))?.id === LUNA, JSON.stringify(await recommend.suggestionFor(await status(only))));
   check('  and to one that holds another provider\'s too, first as it is top 1', (await recommend.suggestionFor(await status(both)))?.id === LUNA);
   const marks = await recommend.recommendedWithLabels(await status(both));
-  check('  and the picker marks it as suggested, free and paid', marks.free?.id === LUNA && marks.paid?.id === KIMI && marks.freeSecond?.id === FLASH, JSON.stringify(marks));
+  // Its paid one, stored as the best paid model before that was refused, is read as none: nothing marks it.
+  check('  and the picker marks it as suggested; its paid one stored as the best paid model is not marked', marks.free?.id === LUNA && marks.paid === null && marks.freeSecond?.id === FLASH, JSON.stringify(marks));
 
   // 4. The free fallback when a model stops answering.
   // Task 5c: one function chooses what a model that cannot run gives way to.
@@ -1134,12 +1156,67 @@ section('CoArena (1.36.1): suggested, fallen back to and run for a guest like an
       }
       check('      in Vietnamese', /^Chưa chọn sẵn được model nào cho bạn\. Hãy tự chọn/.test(inVi(PICK_A_MODEL, 'vi')) && /thử lại sau một phút/.test(inVi(PICK_A_MODEL, 'vi')), inVi(PICK_A_MODEL, 'vi'));
     }
+    // Review round 1 (I-2): asked only when nothing would take the default's place either. An account holding OpenRouter,
+    // none of the top three Auto and its list not read yet: its turn gives way to Auto (Task 5c), as before 1.36.1.
+    await store.setSetting('recommended_models', { free: FLASH, freeSecond: null, paid: null, version: 'no-auto' });
+    const routerOnly = await newUser({ openrouter: KEYS.openrouter });
+    const routerPrefs = await getPrefs(routerOnly.id);
+    const routed = await asks(routerOnly, null);
+    check('    an empty library and an openrouter key, Auto none of the top three: not asked to pick, and the turn gives way to Auto', routerPrefs.pickNeeded === undefined && routed.error?.code !== 'no_model_picked' && routed.sent.length > 0, JSON.stringify([routerPrefs.pickNeeded, routerPrefs.defaultModel, routed]));
+    await store.setSetting('recommended_models', { free: 'auto', freeSecond: null, paid: null, version: 'after' });
     const chooser = await newUser({ coarena: KEYS.coarena });
     check('    and once one is picked, nobody is', (await choose(chooser.id, { language: 'en' })).pickNeeded === true && (await choose(chooser.id, { defaultModel: LUNA })).pickNeeded === undefined && (await getPrefs(chooser.id)).pickNeeded === undefined);
   } finally {
     store.listSharedModels = listShared;
   }
   check('    the page opens the picker for it, and the chip says to choose', /code === 'no_model_picked'[\s\S]{0,120}browser\.open\(/.test(read('public/js/app.js')) && /pickNeeded[\s\S]{0,80}t\('model\.choose'\)/.test(read('public/js/app.js')) && !!en['model.choose'] && !!vi['model.choose']);
+
+  // 5b. Strict provider privacy (review round 1, I-1). Strict is promised as "only providers that keep and train on
+  // nothing" (memory.providerPrivacy.strict). Before 1.36.1 a Strict account never reached CoArena unasked, and the owner was
+  // not asked about Strict, so that stays: nothing chosen for a Strict account — a suggestion, its default, a fallback, a key
+  // followed, the key card, the picker's marks — is a provider that keeps what it is sent (registry.js `keepsWhatItIsSent`).
+  // A model the person picked themselves stays theirs.
+  {
+    const { setPrefs: prefer } = await import('../server/settings.js');
+    const strictly = async (keys) => {
+      const person = await newUser(keys);
+      await prefer(person.id, { providerPrivacy: 'strict' });
+      return person;
+    };
+    await store.setSetting('recommended_models', { free: LUNA, freeSecond: FLASH, paid: null, version: 'strict', byProvider: { coarena: { free: LUNA, paid: null } } });
+    const strictOnly = await strictly({ coarena: KEYS.coarena });
+    const strictBoth = await strictly({ coarena: KEYS.coarena, runcrate: KEYS.runcrate });
+    const plainBoth = await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate });
+    // Saved, it is read at once: setPrefs reads the preferences before it writes (which asks the privacy choice for
+    // `chosenUnasked`), and must not keep the value from before its own write.
+    const { providerPrivacyFor } = await import('../server/settings.js');
+    check('Strict, once saved, is what is read at once', (await providerPrivacyFor(strictOnly.id)) === 'strict' && (await providerPrivacyFor(plainBoth.id)) === 'standard');
+    const [sOnly, sBoth, plain] = [await status(strictOnly), await status(strictBoth), await status(plainBoth)];
+    check('Strict, CoArena top 1 and its own pick, a CoArena key beside a Runcrate one: suggested the next that is not CoArena\'s', (await recommend.suggestionFor(sBoth))?.id === FLASH, JSON.stringify(await recommend.suggestionFor(sBoth)));
+    check('  a CoArena key alone: suggested nothing', (await recommend.suggestionFor(sOnly)) === null, JSON.stringify(await recommend.suggestionFor(sOnly)));
+    check('  Standard, the same keys: CoArena\'s, as before', (await recommend.suggestionFor(plain))?.id === LUNA, JSON.stringify(await recommend.suggestionFor(plain)));
+    const wayOf = async (keys) => (await recommend.fallbackFor(keys, { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).map((c) => c.id);
+    check('  its fallback skips CoArena; Standard\'s does not', same(await wayOf(sBoth), [FLASH]) && same(await wayOf(sOnly), []) && same(await wayOf(plain), [LUNA, FLASH]), JSON.stringify([await wayOf(sBoth), await wayOf(sOnly), await wayOf(plain)]));
+    const marked = await recommend.recommendedWithLabels(sBoth);
+    check('  the picker (and the guide, which reads the same marks) does not mark CoArena\'s as suggested to it', !marked.free && marked.freeSecond?.id === FLASH && (await recommend.recommendedWithLabels(plain)).free?.id === LUNA, JSON.stringify(marked));
+    check('  a CoArena key it keeps is not followed', recommend.followable('coarena', sBoth) === false && recommend.followable('coarena', plain) === true && (await recommend.suggestionFor(sBoth, null, { follow: 'coarena' }))?.id === FLASH);
+    // The key card: an account holding every other provider's key is offered CoArena's only on Standard.
+    const all = { openrouter: KEYS.openrouter, orcarouter: KEYS.orcarouter, google: `AIza${'S'.repeat(35)}`, runcrate: KEYS.runcrate };
+    const offerStrict = await recommend.keyToOfferFor(await status(await strictly(all)), 'anthropic/claude-opus-5');
+    const offerPlain = await recommend.keyToOfferFor(await status(await newUser(all)), 'anthropic/claude-opus-5');
+    check('  the key card does not offer CoArena\'s key to it; to a Standard account it does', offerStrict === null && offerPlain === 'coarena', `${offerStrict} | ${offerPlain}`);
+    // Its default, with no suggestion for its keys: never CoArena's newest free model.
+    await store.setSetting('recommended_models', { free: 'auto', freeSecond: null, paid: null, version: 'strict-default' });
+    const strictDefault = (await getPrefs(strictOnly.id)).defaultModel;
+    const plainOnly = await newUser({ coarena: KEYS.coarena });
+    check('  its default is not CoArena\'s newest free model, which a Standard account\'s is', !String(strictDefault).startsWith('coarena/') && (await getPrefs(plainOnly.id)).defaultModel === LUNA, `${strictDefault} | ${(await getPrefs(plainOnly.id)).defaultModel}`);
+    check('    with Runcrate\'s beside it, Runcrate\'s', String((await getPrefs(strictBoth.id)).defaultModel).startsWith('runcrate/'), (await getPrefs(strictBoth.id)).defaultModel);
+    // Its own pick stays its own, and a turn runs there.
+    const chosen = await strictly({ coarena: KEYS.coarena });
+    await prefer(chosen.id, { defaultModel: LUNA });
+    const ran = await asks(chosen, null);
+    check('a Strict account that picked a CoArena model itself keeps it, and its turn runs there', (await getPrefs(chosen.id)).defaultModel === LUNA && !ran.error && same(ran.sent, [LUNA]), JSON.stringify(ran));
+  }
 
   // 6. Eyes lent to a model that has none.
   const { visionEngines } = await import('../server/vision.js');

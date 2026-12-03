@@ -3003,7 +3003,8 @@ section('keys: recognised wherever pasted, checked with their provider, one Open
     const guides = await import('../public/js/key-guides.js').catch(() => ({}));
     const keysModule = await import('../public/js/onboarding-keys.js');
     const registry = await import('../server/providers/registry.js');
-    // What the server passes as `mayOffer` (recommend.js `keyToOfferFor`).
+    // What the server passes as `mayOffer` for a Standard account (recommend.js `keyToOfferFor`: `mayChooseFor`, which adds
+    // the account's provider privacy; test/provider-surfaces holds the Strict one).
     const offer = (about) => (typeof guides.keyToOffer === 'function' ? guides.keyToOffer({ mayOffer: registry.mayBeChosenFor, ...about }) : '(no keyToOffer)');
     const sources = ['onboarding-keys.js', 'onboarding.js', 'app.js', 'key-guides.js'].map((f) => [f, fs.existsSync(new URL(`../public/js/${f}`, import.meta.url)) ? fs.readFileSync(new URL(`../public/js/${f}`, import.meta.url), 'utf8') : '']);
     const defining = sources.filter(([, s]) => /function providerOrder\(|const providerOrder =/.test(s)).map(([f]) => f);
@@ -4869,7 +4870,7 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
         '  always free',
         'faq',
         { vi: 'Đó luôn là model miễn phí', en: 'It is always a free model' },
-        /const allowed = \(id, keys = status\) => mayBeChosenFor\(id\) && runnable\(id, keys\)/.test(rec5c) && /if \(about\.known && about\.free\) add\(id, about\.label\);/.test(rec5c),
+        /const allowed = \(id, keys = status\) => mayChooseFor\(id, status\) && runnable\(id, keys\)/.test(rec5c) && /if \(about\.known && about\.free\) add\(id, about\.label\);/.test(rec5c),
       );
       says(
         '  never in incognito',

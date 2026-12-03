@@ -1045,8 +1045,28 @@ section('Settings offers them, and an administrator\'s suggestion may land on th
   check('an administrator may set a CoArena free model as top 1', top1 === 'set' && (await getRecommended()).free === LUNA, top1);
   const top3 = await said(setRecommended({ free: FIRST, freeSecond: SECOND, freeThird: FLASH }));
   check('  and as top 3', top3 === 'set' && (await getRecommended()).freeThird === FLASH, top3);
+  // The best paid model (the owner, 2026-12-03, "Từ chối, nói rõ lý do"): a paid suggestion is given only through a key that
+  // says it has credit (recommend.js pickRoute), and CoArena's and Google's never say (NO_CREDIT_SIGNAL). One of theirs could
+  // never be given to anybody, so it is refused, saying why; their free models still may be suggested.
+  const { recommendedWithLabels } = await import('../server/recommend.js');
+  const { translateMessage: inLanguage } = await import('../server/i18n/index.js');
+  const NEVER = (label) => `${label} does not say whether a key has credit, so its paid models are never suggested. Its free models can still be top 1, 2 or 3, or its own pick.`;
+  const NEVER_VI = (label) => `${label} không cho biết key có credit hay không, nên model trả phí của nó không bao giờ được gợi ý. Model miễn phí của nó vẫn đặt được ở top 1, 2, 3 hoặc ở ô riêng của nó.`;
+  const before = await getRecommended();
   const best = await said(setRecommended({ free: FIRST, freeSecond: SECOND, freeThird: FLASH, paid: KIMI }));
-  check('  and one it prices as the best paid model', best === 'set' && (await getRecommended()).paid === KIMI, best);
+  check('  one it prices is refused as the best paid model, saying why, in both languages', best === NEVER('CoArena') && inLanguage(best, 'vi') === NEVER_VI('CoArena') && (await getRecommended()).paid === before.paid, best);
+  const gemini = await said(setRecommended({ free: FIRST, paid: 'google/gemini-pro-latest' }));
+  check('  and so is a Gemini one: Google\'s keys never say whether billing is on either', gemini === NEVER('Google Gemini') && inLanguage(gemini, 'vi') === NEVER_VI('Google Gemini'), gemini);
+  // One stored before this rule is read as none, so nothing marks it suggested.
+  await store.setSetting('recommended_models', { ...(await store.getSetting('recommended_models')), paid: KIMI, version: 'stored-before' });
+  check('  one stored before is read as none, and the picker does not mark it', (await getRecommended()).paid === null && (await recommendedWithLabels(null)).paid === null && (await recommendedWithLabels({ coarena: { configured: true, own: true, keys: [{ paid: null }] } })).paid === null, JSON.stringify((await getRecommended()).paid));
+  // An OpenRouter paid model is still taken, and given to a key that says it has credit, as before.
+  const ORPAID = 'openrouter/lab/np-best-paid';
+  await store.upsertModels([{ id: ORPAID, provider: 'openrouter', model: 'lab/np-best-paid', family: 'lab', label: 'NP Best Paid', context: 128_000, maxOutput: 8_000, priceIn: 1, priceOut: 4, isFree: false, vision: false }]);
+  const orBest = await said(setRecommended({ free: FIRST, paid: ORPAID }));
+  const funded = await suggestionFor({ openrouter: { configured: true, own: true, keys: [{ paid: true }] } });
+  check('  an OpenRouter paid model is still taken, and given to a key that says it has credit', orBest === 'set' && (await getRecommended()).paid === ORPAID && funded?.id === ORPAID && funded.kind === 'paid', `${orBest} ${JSON.stringify(funded)}`);
+  await setRecommended({ free: FIRST, freeSecond: SECOND, freeThird: FLASH });
   const paidAsFree = [await said(setRecommended({ free: KIMI })), await said(setRecommended({ free: FIRST, freeSecond: KIMI })), await said(setRecommended({ free: FIRST, freeThird: KIMI }))];
   check('  a paid one is refused as a free suggestion, as top 1, 2 or 3', paidAsFree.every((one) => one === 'The free suggestion has to be a free model.'), paidAsFree.join(' | '));
   const own = await said(setProviderPick('coarena', { free: LUNA }));

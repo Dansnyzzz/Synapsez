@@ -60,8 +60,37 @@ export const PICK_PROVIDERS = ['openrouter', 'orcarouter', 'google', 'runcrate',
 // only (fix round 2, item 4; CoArena 1.36.1).
 export const NO_CREDIT_SIGNAL = new Set(['google', 'coarena']);
 
+// A provider's name as the administrators' page says it.
+const providerLabel = (id) => (id === 'google' ? 'Google Gemini' : providerEntry(id)?.label || id);
+
+/**
+ * Whether a paid model could never be given as a suggestion, to anybody. `pickRoute` gives a paid one only through a
+ * provider whose own key says it has credit (`paidProviders`), and a model a router lists through any router that lists
+ * it; the keys of a provider in NO_CREDIT_SIGNAL never say so (Google's, CoArena's), whatever is held. The owner,
+ * 2026-12-03 ("Từ chối, nói rõ lý do"): such a best paid model is refused, saying why (`setRecommended`), and one stored
+ * before is read as none (`getRecommended`), so nothing marks it suggested.
+ *
+ * @param {string} id
+ */
+export function paidNeverGiven(id) {
+  const routes = Object.keys(routesOf(id));
+  return (routes.length ? routes : [String(id || '').split('/')[0]]).every((provider) => NO_CREDIT_SIGNAL.has(provider));
+}
+
 // Which provider a model is: Auto is OpenRouter's router.
 const providerOf = (id) => (id === AUTO_ID ? 'openrouter' : String(id || '').split('/')[0]);
+
+/**
+ * Whether a model, or a provider, may be chosen for this account without its asking: a suggestion, its default, a
+ * fallback, a key followed, the key card, the picker's marks. The one rule (registry.js `mayBeChosenFor`), and what the
+ * account's provider privacy allows (settings.js providerStatus `chosenUnasked`): for a Strict account never a provider
+ * that keeps what it is sent (CoArena; review round 1, I-1). A status that says nothing of it (none from providerStatus)
+ * allows it. What the administrators may set is `mayBeChosenFor` alone: it is the same list for everyone.
+ *
+ * @param {string | null | undefined} id  a model id, or a provider's
+ * @param {Record<string, any> | null | undefined} status  providerStatus(userId)
+ */
+export const mayChooseFor = (id, status) => mayBeChosenFor(id) && status?.[providerOf(id)]?.chosenUnasked !== false;
 
 /** The administrator's choices, or the defaults. */
 export async function getRecommended() {
@@ -76,11 +105,13 @@ export async function getRecommended() {
     const paid = NO_CREDIT_SIGNAL.has(provider) ? null : named(pick?.paid, null);
     if (free || paid) byProvider[provider] = { free, paid };
   }
+  // A best paid model that could never be given, stored before it was refused (`paidNeverGiven`), is read as none.
+  const paid = named(stored?.paid, DEFAULT_RECOMMENDED.paid);
   return {
     free: named(stored?.free, DEFAULT_RECOMMENDED.free),
     freeSecond: named(stored?.freeSecond, DEFAULT_RECOMMENDED.freeSecond),
     freeThird: named(stored?.freeThird, DEFAULT_RECOMMENDED.freeThird),
-    paid: named(stored?.paid, DEFAULT_RECOMMENDED.paid),
+    paid: paid && paidNeverGiven(paid) ? null : paid,
     byProvider,
     // When the choice last changed: what everyone is told about once (suggestionNotice.js).
     version: named(stored?.version, null),
@@ -140,6 +171,10 @@ export async function setRecommended({ free, freeSecond, freeThird, paid }) {
     const p = await freeness(paidId);
     if (!p.known) throw Object.assign(new Error('That paid model is not in the library.'), { status: 400 });
     if (p.free) throw Object.assign(new Error('The paid suggestion has to be a paid model — the free one is chosen beside it.'), { status: 400 });
+    // One nobody could ever be given (its provider's keys never say whether they have credit) is refused, saying why.
+    if (paidNeverGiven(paidId)) {
+      throw Object.assign(new Error(`${providerLabel(String(paidId).split('/')[0])} does not say whether a key has credit, so its paid models are never suggested. Its free models can still be top 1, 2 or 3, or its own pick.`), { status: 400 });
+    }
   }
   // The same model twice is one suggestion: a second choice that adds nothing is none.
   const second = secondId === freeId ? null : secondId;
@@ -167,7 +202,7 @@ export async function setProviderPick(provider, { free = null, paid = null } = {
     if (providerEntry(id) && !mayBeChosenFor(id)) throw Object.assign(new Error(`${providerEntry(id).label}'s models are used only when a person picks one, so they cannot be suggested to everyone.`), { status: 400 });
     throw Object.assign(new Error('A model is picked only for the providers Settings → People lists.'), { status: 400 });
   }
-  const label = id === 'google' ? 'Google Gemini' : providerEntry(id)?.label || id;
+  const label = providerLabel(id);
   const freeId = String(free || '').trim() || null;
   const paidId = String(paid || '').trim() || null;
   if (paidId && NO_CREDIT_SIGNAL.has(id)) throw Object.assign(new Error(`${label}'s keys never say whether they have credit, so it takes no paid pick.`), { status: 400 });
@@ -252,8 +287,8 @@ function routeWorks(router, kind, status) {
  * @returns {Promise<string | null>} the id to suggest, or null when this account cannot run it
  */
 export async function pickRoute(id, kind, status, paying, { showing = false } = {}) {
-  // Nobody's to be given: a person picks it, or it is not used.
-  if (!mayBeChosenFor(id)) return null;
+  // Nobody's to be given (a person picks it), not this account's (its provider privacy), or not used.
+  if (!mayChooseFor(id, status)) return null;
   const routes = routesOf(id);
   const allowed = (router) => (showing ? !!status[router]?.configured : (kind === 'paid' ? paying.has(router) : !!status[router]?.configured) && routeWorks(router, kind, status));
   // A first-party model, or Auto: there is one way to it.
@@ -283,14 +318,14 @@ export async function pickRoute(id, kind, status, paying, { showing = false } = 
  * @param {Record<string, any>} status  providerStatus(userId)
  */
 export function followable(provider, status) {
-  return typeof provider === 'string' && Object.hasOwn(status || {}, provider) && status[provider]?.own === true && mayBeChosenFor(provider);
+  return typeof provider === 'string' && Object.hasOwn(status || {}, provider) && status[provider]?.own === true && mayChooseFor(provider, status);
 }
 
 // One provider's pick for this account, of one kind, or null: set, its own, runnable on the account's
 // own key (a paid one only where that key says it has credit), and still the kind it was picked as.
 async function providerPick(provider, kind, status, paying, rec) {
   const id = rec.byProvider?.[provider]?.[kind];
-  if (!id || !mayBeChosenFor(id) || providerOf(id) !== provider || !status[provider]?.own) return null;
+  if (!id || !mayChooseFor(id, status) || providerOf(id) !== provider || !status[provider]?.own) return null;
   if (kind === 'paid' ? !paying.has(provider) : !routeWorks(provider, kind, status)) return null;
   const about = await pickFreeness(provider, id);
   return about.known && about.free === (kind === 'free') ? { id, kind, label: about.label } : null;
@@ -385,7 +420,7 @@ export async function fallbackFor(status, { failed = null, reason = null, follow
   if (failed && reason !== 'no_credit' && reason !== 'gone') away.add(providerOf(failed));
   const reach = Object.fromEntries(Object.entries(status || {}).filter(([id]) => !away.has(id)));
   const skip = new Set([failed, ...tried].filter(Boolean));
-  const allowed = (id, keys = status) => mayBeChosenFor(id) && runnable(id, keys) && (!googleData || mayReceiveGoogleData(providerOf(id)));
+  const allowed = (id, keys = status) => mayChooseFor(id, status) && runnable(id, keys) && (!googleData || mayReceiveGoogleData(providerOf(id)));
   /** @type {{ id: string, label: string }[]} */
   const out = [];
   const add = (id, label) => {
@@ -422,7 +457,7 @@ export async function fallbackFor(status, { failed = null, reason = null, follow
 export async function keyToOfferFor(status, failed) {
   const recommended = await recommendedWithLabels(status).catch(() => null);
   const held = Object.keys(status || {}).filter((id) => status[id]?.own);
-  return keyToOffer({ recommended, held, failed: failed ? providerOf(failed) : null, mayOffer: mayBeChosenFor });
+  return keyToOffer({ recommended, held, failed: failed ? providerOf(failed) : null, mayOffer: (id) => mayChooseFor(id, status) });
 }
 
 /**
@@ -435,7 +470,7 @@ export async function keyToOfferFor(status, failed) {
 export async function recommendedWithLabels(status = null) {
   const rec = await getRecommended();
   const named = async (id, kind) => {
-    if (!id || !mayBeChosenFor(id)) return null;
+    if (!id || !mayChooseFor(id, status)) return null;
     const routed = status ? (await pickRoute(id, kind, status, new Set(), { showing: true })) || id : id;
     const about = await freeness(routed);
     return about.known ? { id: routed, label: about.label } : null;
