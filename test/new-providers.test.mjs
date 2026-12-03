@@ -273,6 +273,42 @@ section('the model list: free by each provider\'s own word, each list read in it
   }
 }
 
+// CoArena changed its unit between 2026-11-23 (per million: "0.18") and 2026-12-03 (per token: "0.00000018"), and a provider may do it
+// again: one reader takes either, and always answers per million.
+section('CoArena\'s prices are read per million, whichever unit its row uses');
+{
+  const { __testing: library } = await import('../server/models.js');
+  const { estimateCost } = await import('../server/providers/catalog.js');
+  const row = (id, pricing) => ({ id, name: id, context_length: 200_000, pricing, capabilities: { tools: true, vision: false, efforts: ['low', 'high'] } });
+  const near = (a, b) => a != null && Math.abs(a - b) < 1e-9;
+  // Rows as the list gave them live on 2026-12-03 (per token) and on 2026-11-23 (per million).
+  const luna = row('gpt-6-luna', { prompt: '0.00000006', completion: '0.0000003', overrides: [{ min_prompt_tokens: 272000, prompt: '0.00000012', completion: '0.00000045' }] });
+  const flash = row('deepseek-v4-1-flash-1017', { prompt: '0.00000018', completion: '0.00000072' });
+  const astra = row('gpt-6-astra', { prompt: '0.000006', completion: '0.00003', overrides: [{ min_prompt_tokens: 272000, prompt: '0.000012', completion: '0.000045' }] });
+  const old = row('deepseek-v4-1-flash-1017', { prompt: '0.18', completion: '0.72' });
+  const oldOver = row('kimi-k3', { prompt: '0.60', completion: '2.50', overrides: [{ min_prompt_tokens: 128_000, prompt: '0.36', completion: '1.44' }] });
+  const perToken = library.rowFacts(flash, 'coarena');
+  check('a per-token row ("0.00000018" / "0.00000072") reads 0.18 and 0.72 per million', near(perToken.priceIn, 0.18) && near(perToken.priceOut, 0.72), JSON.stringify([perToken.priceIn, perToken.priceOut]));
+  const perMil = library.rowFacts(old, 'coarena');
+  check('  a per-million row ("0.18" / "0.72") reads the same', near(perMil.priceIn, 0.18) && near(perMil.priceOut, 0.72), JSON.stringify([perMil.priceIn, perMil.priceOut]));
+  const dear = library.rowFacts(astra, 'coarena');
+  check('  the dearest one seen (0.000006 / 0.00003) reads 6 and 30', near(dear.priceIn, 6) && near(dear.priceOut, 30), JSON.stringify([dear.priceIn, dear.priceOut]));
+  const over = library.rowFacts(luna, 'coarena').priceOver;
+  check('  a per-token row\'s override reads per million too', over?.length === 1 && over[0].from === 272_000 && near(over[0].in, 0.12) && near(over[0].out, 0.45), JSON.stringify(over));
+  const steps = library.rowFacts(row('x', { prompt: '0.0000003', completion: '0.0000012', overrides: [{ min_prompt_tokens: 272000, prompt: '0.0000024', completion: '0.000009' }] }), 'coarena').priceOver;
+  check('  { 272000, "0.0000024", "0.000009" } is { from 272000, in 2.4, out 9 }', steps?.[0]?.from === 272_000 && near(steps[0].in, 2.4) && near(steps[0].out, 9), JSON.stringify(steps));
+  const oldSteps = library.rowFacts(oldOver, 'coarena').priceOver;
+  check('  a per-million row\'s override is unchanged', oldSteps?.[0]?.from === 128_000 && near(oldSteps[0].in, 0.36) && near(oldSteps[0].out, 1.44), JSON.stringify(oldSteps));
+  const zero = library.rowFacts(row('z', { prompt: '0', completion: '0' }), 'coarena');
+  check('  a row priced "0" / "0" is 0 either way', zero.priceIn === 0 && zero.priceOut === 0, JSON.stringify([zero.priceIn, zero.priceOut]));
+  const missing = library.rowFacts(row('m', { prompt: '0.00000018' }), 'coarena');
+  check('  a row missing one price is read as before, per million (not guessed per token)', near(missing.priceIn, 0.00000018) && missing.priceOut === null, JSON.stringify([missing.priceIn, missing.priceOut]));
+  const cost = estimateCost({ price: { in: perToken.priceIn, out: perToken.priceOut } }, { input: 1_000_000, output: 0 });
+  check('a million input tokens on a per-token row cost 0.18, not 0.00000018', near(cost, 0.18), String(cost));
+  const free = library.normalise(flash, 'coarena');
+  check('a free CoArena model stays free whatever its price', free.isFree === true && near(free.priceIn, 0.18), JSON.stringify([free.isFree, free.priceIn]));
+}
+
 // The review's ruling (Task 2c, round 2): OrcaRouter's routers run with no cost shown before they do and follow a conversation of their
 // own (its session-affinity page), so the library lists none of them but `orcarouter/free`. One already in it goes as a withdrawn
 // model does: pruned, and an account on it moved, with a notice (modelRetirement.js `goneModel`).

@@ -54,12 +54,12 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {RegExp | null} keyShape    from public/js/provider-facts.js, which the browser reads too; null when not stated
  * @property {boolean} strictKeyShape    a secret without the shape, pasted here, is refused
  * @property {string} console            where a person makes a key
- * @property {{ path: string, needsKey: boolean, details: string | null, freePackage: string | null, shape: 'openrouter' | 'openai' | 'features' | 'capabilities', tools: boolean, pricePer?: 'token' | 'million' }} models
+ * @property {{ path: string, needsKey: boolean, details: string | null, freePackage: string | null, shape: 'openrouter' | 'openai' | 'features' | 'capabilities', tools: boolean }} models
  *   `shape`: how its list reads (models.js `rowFacts`) — OpenRouter's fields (pricing, architecture,
  *   supported_parameters); OpenAI's sparse `{ id, object, owned_by }`, which say nothing of what a
  *   model does; Runcrate's (input_modalities, output_modalities, supported_features, free_tier);
  *   or CoArena's (`capabilities`). `tools`: whether its Chat Completions take tools; without them
- *   it has nothing to offer here. `pricePer`: what its prices are per, a token unless it says.
+ *   it has nothing to offer here.
  * @property {(model: { id: string, priceIn: number | null, priceOut: number | null, freeTier?: boolean }) => boolean} isFree
  *   `freeTier`: the list's own word that a model is free, where its rows carry one.
  * @property {{ kind: 'weekly' | 'daily' | 'perMinute' | null, resetsAt?: 'monday' | '00:00Z', perMinute?: number, concurrent?: number, usdPerDay?: number }} limits
@@ -708,9 +708,10 @@ const COARENA = {
   // refused, without it, until a second key agrees.
   strictKeyShape: false,
   // checked 2026-11-23: `GET /models` is open, and answers a wrong key too. Its rows say what a
-  // model does in `capabilities` (tools, vision, efforts) and price it per million, as strings
-  // (0.18 and 0.72 for DeepSeek V4.1 Flash 1017). A streamed tool call on gpt-6-luna came back whole.
-  models: { path: '/models', needsKey: false, details: null, freePackage: null, shape: 'capabilities', tools: true, pricePer: 'million' },
+  // model does in `capabilities` (tools, vision, efforts) and price it as strings: per million on
+  // 2026-11-23 (0.18 and 0.72 for DeepSeek V4.1 Flash 1017), per token on 2026-12-03 (0.00000018 and
+  // 0.00000072), so models.js reads either (`unitOf`). A streamed tool call on gpt-6-luna came back whole.
+  models: { path: '/models', needsKey: false, details: null, freePackage: null, shape: 'capabilities', tools: true },
   isFree: (model) => COARENA_FREE.has(String(model?.id || '')),
   // checked 2026-11-23: 10 requests a minute per key, per account and per model on this account
   // (its docs say 30), 2 at once, and $1 of use a day at list prices — held and billed by each

@@ -838,7 +838,9 @@ section('choosing a model: the live minute\'s ceiling, and models the provider h
   const routes = { '/key': keyAnswer(['glm-5-3-flash', 'kimi-k3']) };
   // A longer prompt costs more from a length its row states (`pricing.overrides`), as CoArena's list has it.
   const dearer = { pricing: { prompt: '0.18', completion: '0.72', overrides: [{ min_prompt_tokens: 256_000, prompt: '0.54', completion: '2.16' }, { min_prompt_tokens: 128_000, prompt: '0.36', completion: '1.44' }] } };
-  const coarena = fakeOpenAI({ base: ENTRY('coarena').baseURL, models: ['gpt-6-luna', 'gemini-3-8-flash', 'kimi-k3', 'glm-5-3-flash'].map((id) => coarenaRow(id, id === 'gemini-3-8-flash' || id === 'kimi-k3' ? dearer : {})), routes });
+  // The same prices in the unit CoArena's list used from 2026-12-03 (per token): Gemini's row, where Kimi's keeps the per-million one.
+  const dearerPerToken = { pricing: { prompt: '0.00000018', completion: '0.00000072', overrides: [{ min_prompt_tokens: 256_000, prompt: '0.00000054', completion: '0.00000216' }, { min_prompt_tokens: 128_000, prompt: '0.00000036', completion: '0.00000144' }] } };
+  const coarena = fakeOpenAI({ base: ENTRY('coarena').baseURL, models: ['gpt-6-luna', 'gemini-3-8-flash', 'kimi-k3', 'glm-5-3-flash'].map((id) => coarenaRow(id, id === 'gemini-3-8-flash' ? dearerPerToken : id === 'kimi-k3' ? dearer : {})), routes });
   const runcrate = fakeOpenAI({ base: ENTRY('runcrate').baseURL, models: [] });
   const lists = [coarena, runcrate, fakeOpenAI({ base: 'https://openrouter.ai/api/v1', models: [] }), fakeOpenAI({ base: 'https://api.orcarouter.ai/v1', models: [] }), fakeOpenAI({ base: 'https://api.orcarouter.ai/api' })];
   const minute = async () => (await tiers.freeTierReport()).services.find((row) => row.service === 'coarena_minute')?.limit;

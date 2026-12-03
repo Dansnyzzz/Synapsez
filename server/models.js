@@ -165,15 +165,28 @@ const NOT_CHAT = /(?:^|[/_.:-])(?:embed(?:ding)?s?|tts|whisper|transcri(?:be|pti
 const positive = (value) => (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null);
 const asNumber = (value) => (value == null || value === '' || !Number.isFinite(Number(value)) ? null : Number(value));
 
-// What a long prompt costs, from each length a row names (`pricing.overrides`, per million as its
-// prices are), shortest first; null for a row with one price.
-function priceOverOf(pricing) {
+// What a long prompt costs, from each length a row names (`pricing.overrides`, in the row's own unit,
+// read by `unitOf`), shortest first, per million; null for a row with one price.
+function priceOverOf(pricing, unit = 1) {
+  const scaled = (value) => {
+    const n = asNumber(value);
+    return n == null ? null : Number((n * unit).toPrecision(12));
+  };
   const steps = (Array.isArray(pricing?.overrides) ? pricing.overrides : [])
-    .map((step) => ({ from: positive(step?.min_prompt_tokens), in: asNumber(step?.prompt), out: asNumber(step?.completion) }))
+    .map((step) => ({ from: positive(step?.min_prompt_tokens), in: scaled(step?.prompt), out: scaled(step?.completion) }))
     .filter((step) => step.from && step.in != null && step.out != null)
     .sort((a, b) => a.from - b.from)
     .slice(0, 5);
   return steps.length ? steps : null;
+}
+
+// What a CoArena row's prices are multiplied by to be per million: 1,000,000 when both are below 0.001
+// (per token), else 1 (per million). CoArena changed its unit between 2026-11-23 ("0.18") and 2026-12-03
+// ("0.00000018"); the dearest per token is 0.00006 and the cheapest per million was 0.036, far from the line.
+function unitOf(pricing) {
+  const prompt = asNumber(pricing?.prompt);
+  const completion = asNumber(pricing?.completion);
+  return prompt != null && completion != null && prompt < 0.001 && completion < 0.001 ? 1e6 : 1;
 }
 
 // What one row of a provider's list says a model does, in that list's own words (its entry's
@@ -185,7 +198,9 @@ function priceOverOf(pricing) {
 //   - 'features' (Runcrate, live 2026-11-23): input_modalities, output_modalities,
 //     supported_features, max_output_length, pricing.input/output per million, free_tier.
 //   - 'capabilities' (CoArena, live 2026-11-23): capabilities { tools, vision, efforts },
-//     prices per million as strings.
+//     prices as strings, per million then and per token since 2026-12-03 (`unitOf` reads either).
+//     Its rows also carry `list_pricing`, about 1.67 times `pricing`; it is not read, because which of
+//     the two CoArena bills (and which its $1 a day counts) is not confirmed.
 function rowFacts(entry, provider) {
   const list = providerEntry(provider)?.models;
   const id = String(entry?.id || '');
@@ -215,7 +230,11 @@ function rowFacts(entry, provider) {
     const caps = entry.capabilities && typeof entry.capabilities === 'object' ? entry.capabilities : null;
     // The levels it takes, "none" left out: never asked of a model, which answered worse for it (2026-11-12).
     const efforts = Array.isArray(caps?.efforts) ? caps.efforts.map(String).filter((level) => /^[a-z]+$/.test(level) && level !== 'none') : null;
-    const perMillionHere = list.pricePer === 'million';
+    const unit = unitOf(pricing);
+    const scaled = (value) => {
+      const n = asNumber(value);
+      return n == null ? null : Number((n * unit).toPrecision(12));
+    };
     return {
       chat: !NOT_CHAT.test(id),
       tools: typeof caps?.tools === 'boolean' ? caps.tools : true,
@@ -225,7 +244,9 @@ function rowFacts(entry, provider) {
       reasoning: efforts ? efforts.length > 0 : caps?.reasoning_text === true ? true : null,
       efforts: efforts ? efforts.join(',') : null,
       maxOutput: positive(entry.max_output_tokens ?? caps?.max_output_tokens),
-      ...(perMillionHere ? { priceIn: asNumber(pricing.prompt), priceOut: asNumber(pricing.completion), priceOver: priceOverOf(pricing) } : perToken),
+      priceIn: scaled(pricing.prompt),
+      priceOut: scaled(pricing.completion),
+      priceOver: priceOverOf(pricing, unit),
     };
   }
   const sparse = list?.shape === 'openai';
