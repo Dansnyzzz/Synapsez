@@ -1434,11 +1434,13 @@ spent does not stop it. The administrators see the deployment's OpenRouter balan
   steps, its recording where one is made, the box that checks a key as it is pasted, and "Other providers →" to `/docs/keys/index.html`.
   Getting the key is the button to press until one checks out; then Continue is. Step 2 follows the key just
   kept in step 1 (`recommend.js` `suggestionFor`, the rule below under "The models suggested to everyone": that
-  provider's pick, else the deployment's choices; never CoArena) and opens on that pick only for an account that
+  provider's pick, else the deployment's choices; CoArena's too since 1.36.1, except for an account with Strict
+  provider privacy) and opens on that pick only for an account that
   has not chosen a model; one that has opens on its own model, with the pick marked "Suggested" one press away.
   Then the facts of the provider the chosen model runs on, and the one-model line; the pick is taken only on
-  Continue. With nothing picked it says so: "Add a key first", or, with only a CoArena key kept, CoArena's free
-  models to choose from yourself, with what CoArena keeps. The tabs past step 2 stay shut until step 2 has been
+  Continue. With nothing picked it says so: "Add a key first", or, with a key kept that nothing picked runs on (a
+  CoArena key with no CoArena pick, say), that provider's free models to choose from yourself, each with what its
+  provider keeps. The tabs past step 2 stay shut until step 2 has been
   passed with Continue once (remembered on the account, `prefs.guidePassed`). Steps 3 to 7 (what Ephapse does,
   the cloud computer, the levels, Automations and Bot, a first task) are a sentence each, a clip and "Read
   more →" to their docs page. No Skip and no Escape on steps 1 and 2; Continue needs no key, and step 1 says
@@ -1462,17 +1464,27 @@ and a date, which is enough to tell one key from another and not enough to use o
 An administrator picks four in Settings → People → *Recommended models* (`server/recommend.js`), each saved the moment it is picked (there is no Save button; a pick made while another is saving waits for it, and a refused one returns to its old value with the reason under it): the best
 free one (Auto, OpenRouter's free router, by default, and counted as free), a second free one for an account
 that cannot run the first, a third free one for an account that can run neither, and the best paid one; the server refuses a paid model as a free suggestion and the
-other way round. Beside these four, each provider has picks of its own (below). An account whose key pays
+other way round, and, as the best paid one, a paid model from a provider whose keys never say whether they have credit
+(CoArena and Google), saying why: no key of theirs could ever be given it (`paidNeverGiven`, owner 2026-12-03). Beside
+these four, each provider has picks of its own (below). An account whose key pays
 through the paid model's provider is suggested the paid one; everyone else the free one, and only what
 the account's keys can run. An account that never chose a model uses the suggestion at once (`getPrefs`);
 one that did sees it above the provider cards with **Use this model**. The model picker marks the four
 and shows them first.
 
-**And a pick for each provider** (owner, 2026-11-30). In the same place, OpenRouter, OrcaRouter, Google Gemini and
-Runcrate each get a free pick and, except Google, whose keys never say whether they have credit, an optional paid
-pick, each chosen from that provider's own models (`PUT /api/admin/recommended/providers/:provider`, for
-administrators with the "models" permission; kept in the same `recommended_models` setting). The server refuses
-another provider's model, a paid model as the free pick and the other way round, and CoArena: CoArena is never one.
+Since 1.36.1 the three free ones may be CoArena's (owner, 2026-12-03, "Cho CoArena vào gợi ý"), for guests too: CoArena
+keeps what it is sent, and the privacy notice says when it is used. An account with Strict provider privacy is never
+suggested, defaulted to or given way to a provider that keeps what it is sent, CoArena today, unless the person picked
+its model themselves (`mayChooseFor`, from `providerStatus`'s `chosenUnasked`; registry.js `keepsWhatItIsSent`). Vision
+never borrows a CoArena model, and the new-models news leaves CoArena out (`mayBeLent`, registry.js `neverLent`).
+
+**And a pick for each provider** (owner, 2026-11-30). In the same place, OpenRouter, OrcaRouter, Google Gemini,
+Runcrate and CoArena (1.36.1) each get a free pick and, except Google and CoArena, whose keys never say whether they
+have credit, an optional paid pick, each chosen from that provider's own models
+(`PUT /api/admin/recommended/providers/:provider`, for administrators with the "models" permission; kept in the same
+`recommended_models` setting). The server refuses another provider's model, and a paid model as the free pick and the
+other way round. Under CoArena's slot one line says, in the reader's language, that CoArena keeps every prompt and
+reply and may license them, and that people who use this suggestion agree to that in the privacy notice.
 Someone whose key is that provider's (the key just kept; else, in route order, the first of their own keys that says it
 has credit; else the first of their own keys) gets its paid pick where the key says it has credit, else its free pick; a provider with no pick is served by the
 deployment's choices above, through the account's own keys first. That one rule gives the guide's step 2, the
@@ -1491,15 +1503,16 @@ cap or a budget reached) or its provider failing on every key (`down`). Before a
 first of these the account can run: each provider's free pick (own keys first, in route order; the failed provider's own pick
 left out unless the reason is credit, or the model has gone (its provider's other models still answer)), then the deployment's
 free choices as `pickRoute` routes them, then Auto. It is always a
-free model, never CoArena, never the model that failed, and only a provider a conversation holding Google data may go to; it
+free model (CoArena's too since 1.36.1, but not for an account with Strict provider privacy), never the model that failed,
+and only a provider a conversation holding Google data may go to; it
 is held to every check a chosen model is (the shared key's quota, the trifecta gate, the effort). It moves at most twice a
 turn, from a free model or a paid one, for that turn only: the account's model is not written. One line above the reply says
 why and names the model that answers, never the one that failed (`model_fallback`, kept with the reply), with **Use X from now
 on**, which makes it the account's model. An incognito conversation never gives way.
 
 With nothing to move to, the turn ends with the key card (`need_key`, a stop reason of its own, kept with the turn): the reason
-as its title, then another provider's key (the first in the guide's order the account does not hold, never the one that failed,
-never CoArena), with a button to its key page, its steps in the docs, a box to paste it into (the guide's own) and Continue,
+as its title, then another provider's key (the first in the guide's order the account does not hold, never the one that failed;
+CoArena's too since 1.36.1, but not for an account with Strict provider privacy), with a button to its key page, its steps in the docs, a box to paste it into (the guide's own) and Continue,
 which runs the turn again following that key's provider. A run nobody is watching (a schedule, an automation, a group round,
 Telegram) fails with the same reason line and a link to the provider's page in the docs. "No API key for {provider}" reaches
 nobody.
@@ -1991,7 +2004,9 @@ not a guarantee: it misses what is said obliquely. The tool descriptions carry t
   their files. Pinned conversations are always kept.
 - **Provider privacy** — Strict asks OpenRouter to route only to zero-data-retention endpoints that
   neither store nor train on prompts (`provider: { data_collection: "deny", zdr: true }`). Many free
-  models are not served that way and stop working while it is on; the error says so.
+  models are not served that way and stop working while it is on; the error says so. Since 1.36.1 it also keeps a
+  provider that keeps what it is sent (CoArena) from being suggested, made the default or given way to; a CoArena
+  model the person picks still runs.
 - Every note, grouped by where it applies, with its kind, where it was saved and its earlier versions;
   Edit (words, kind, an event's end date), Restore, delete the history, Delete, a Delete-all, and a box
   to paste in what Claude or ChatGPT says it remembers about you. A note the assistant removed is shown
@@ -2260,7 +2275,7 @@ step, with the optional certificate and how to bring data over from another data
 | `EMAIL_REPLY_TO` | optional | Where replies to the assistant's emails go, e.g. `support@yourcompany.com`. Unset, they come back to the sending mailbox. |
 | `ALLOW_SIGNUP` | optional | Open by default. `false` closes registration; the first account is always allowed. |
 | `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` | optional | Cloudflare Turnstile's two keys (its free plan), for trying Ephapse without an account (1.36.0): a guest session is made only for a token its server-side check passes, within 5 seconds, solved for "guest" on this deployment's own host: `PUBLIC_URL`'s when it is set (so a preview address then makes no guests), otherwise the one the request came to (`server/turnstile.js`). The site key is public and goes to the page; the secret never leaves the server and is never logged. Without both, guest mode is off whatever else says. The owner's steps: [docs/guests.md](docs/guests.md). |
-| `GUEST_MODE` | optional | `off` turns guests off. Unset, they are on wherever both Turnstile keys are set. An administrator's switch, Settings → People → Guests (in the Administration group, for `users` or `free_tier`; `PUT /api/admin/guests` with `on: true`, `false`, or `null` to follow this setting again; kept in the database) overrides it either way, at once, on every instance, and is in the administrator's security record. Guests chat with free models only, never CoArena, without web search, page reading, files, the cloud computer, pictures, connectors, MCP, bots, automations, projects, sharing, settings or keys; one message each, then they are asked to sign up free (a second message, a retry or an answer to a question card is refused with 403 `guest_signup`, while the one turn carried on by itself, resumed or reconnected with its own run's id and nothing new is that turn, not a second; a try that got no answer, such as a turn that failed before a word, is given back); no more than 40 a day from one address, and all of them a fifth of the free capacity a day (see `FREE_MODEL_DAILY`); their conversations are deleted 7 days after the last message, or move into the account they sign up for or sign in to (`server/guests.js`). |
+| `GUEST_MODE` | optional | `off` turns guests off. Unset, they are on wherever both Turnstile keys are set. An administrator's switch, Settings → People → Guests (in the Administration group, for `users` or `free_tier`; `PUT /api/admin/guests` with `on: true`, `false`, or `null` to follow this setting again; kept in the database) overrides it either way, at once, on every instance, and is in the administrator's security record. Guests chat with free models only (CoArena's too since 1.36.1, on `COARENA_API_KEY`), without web search, page reading, files, the cloud computer, pictures, connectors, MCP, bots, automations, projects, sharing, settings or keys; one message each, then they are asked to sign up free (a second message, a retry or an answer to a question card is refused with 403 `guest_signup`, while the one turn carried on by itself, resumed or reconnected with its own run's id and nothing new is that turn, not a second; a try that got no answer, such as a turn that failed before a word, is given back); no more than 40 a day from one address, and all of them a fifth of the free capacity a day (see `FREE_MODEL_DAILY`); their conversations are deleted 7 days after the last message, or move into the account they sign up for or sign in to (`server/guests.js`). |
 | `FREE_MODEL_DAILY` | optional | The deployment's free capacity for model requests in a day, on its shared model keys, which all guests together may use a fifth of, counted in guests' messages. Unset, it follows the shared `OPENROUTER_API_KEY`'s own account: 50 a day while it has never bought credit, so 10 guest messages; 1,000 once it has, so 200. That status is read once a day by itself, by the same reader as the administrators' Free allowances page and "Check again now", which read it too: by the daily cron (`/api/cron/refresh-models`) on a deployment, by a local server's own scheduler, and by a refresh of the model list asked for by hand. It is never read while a person waits for a page, and never for a guest's message; it is kept in the database against the key. Until it has been read, it is 50, and a key that is changed is read the next time; a read that fails leaves the last status known. Set this to state the figure yourself, every provider's free allowance added up. Too high lets guests take more than their share; too low only turns them away sooner. |
 | `DESKTOP_ACCESS` | optional, worker | `true` lets the assistant drive real applications on that machine. Off by default; see the platform table under "Desktop control". |
 | `DEFAULT_MONTHLY_TOKEN_LIMIT` | optional | Monthly cap for accounts using a shared key. Ignored for accounts with their own. |

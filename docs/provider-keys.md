@@ -44,10 +44,17 @@ rules in the README ("Free tiers").
   2 at once, and $1 of use a day at list prices, reset at 00:00 UTC.
 - **No credit on the account.** A paid model is then refused with a 402, never billed.
 - **What setting it means.** CoArena keeps every prompt and reply, may license them in datasets, and nothing sent can be
-  withdrawn. Nothing chooses CoArena for anybody: not Auto, a suggestion, a fallback or a default, and never a guest. On
-  this key, then, CoArena receives only what an administrator or an account on a paid plan sends after picking a CoArena
-  model themselves, with the work that follows their default model while it is CoArena's. Left unset, only people's own
-  CoArena keys reach it. Which of the two is the owner's choice.
+  withdrawn. Since 1.36.1 (owner, 2026-12-03) the administrators may suggest CoArena's free models, as top 1, 2 or 3
+  and as CoArena's own pick; a turn may fall back to one; and guests follow the same suggestions and may pick CoArena's
+  free models. On this key, then, CoArena receives a guest's message whenever the guest's model is CoArena's, and what
+  an administrator or an account on a paid plan sends on a CoArena model, picked, suggested or fallen back to, with the
+  work that follows their default model while it is CoArena's: never a paid model, and never for an account with Strict
+  provider privacy unless it picked the model itself. All of them spend its one free plan together. Left unset, only
+  people's own CoArena keys reach it, and the others give way to the next suggestion. Which of the two is the owner's
+  choice.
+- **Its prices.** CoArena's list gave prices per million tokens on 2026-11-23 and per token on 2026-12-03; since 1.36.1
+  the app reads either (`server/models.js` `unitOf`). Each row also carries a `list_pricing`, about 1.67 times
+  `pricing`, which the app does not read: which of the two CoArena bills is not confirmed.
 
 ## 3. Where they go
 
@@ -80,10 +87,16 @@ Seen live, with the owner's keys:
   free models, tool calls, its 529 when busy, and `free_tier_card_required`.
 - **CoArena** (2026-11-23 and 2026-11-24): the model list, the key's address and its figures, the three free models
   answering, a streamed tool call, and its limits.
+- **Runcrate** (2026-12-03, an owner-approved probe on `deepseek-ai/DeepSeek-V4.1-Flash-1017`): `free_prompt_too_large`
+  (413) for a 30,038-token prompt asking 1,017,520 output tokens, and 529 `overloaded` ("Free capacity is full right
+  now") for a 37-token one asking the same; both answered when asking 131,072 or less. Since 1.36.1 no request asks
+  for more (the CHANGELOG has the table).
+- **CoArena** (2026-12-03): its prices moved from per million tokens to per token, and `scripts/providers-check.mjs`
+  confirmed the app reads them right.
 
 Not yet seen live:
 
-- **Runcrate's other free-tier refusals,** read by their codes from its docs: `free_allowance_used`, `free_tier_paused`,
-  `free_prompt_too_large` and `github_link_required`.
+- **Runcrate's other free-tier refusals,** read by their codes from its docs: `free_allowance_used`, `free_tier_paused`
+  and `github_link_required`.
 - **The key-making steps in words,** which `public/js/provider-facts.js` still marks "from docs, unconfirmed"; the
   recorded clips show the pages as they were on 2026-11-30.

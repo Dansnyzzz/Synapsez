@@ -3201,8 +3201,9 @@ section('the administrators\' pick for each provider: what the guide picks and w
     const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
     const said = {
       route: readme.includes('`PUT /api/admin/recommended/providers/:provider`'),
-      providers: /OpenRouter, OrcaRouter, Google Gemini and Runcrate each get a free pick/.test(readme) && /Google, whose keys never say whether they have credit/.test(readme),
-      never: /CoArena is never one/.test(readme),
+      // 1.36.1 (the owner, 2026-12-03, "Có, thêm ô CoArena"): CoArena takes a free pick too, and, as Google, no paid one.
+      providers: /OpenRouter, OrcaRouter, Google Gemini, Runcrate and CoArena \(1\.36\.1\) each get a free pick/.test(readme) && /except Google and CoArena, whose keys never say whether they have credit/.test(readme),
+      coarena: /Under CoArena's slot one line says, in the reader's language, that CoArena keeps every prompt and reply and may license them/.test(readme) && !/CoArena is never one/.test(readme),
       // Fix round 3, items 2 and 4: which key is followed with credit, and how many the deployment's own choices are.
       followed: /the key just kept; else, in route order, the first of their own keys that says it has credit; else the first of their own keys/.test(readme) && !/the key just kept, else the first of their own keys in route order/.test(readme),
       three: /An administrator picks four in Settings → People → \*Recommended models\*/.test(readme) && /the best free one[^.]*, a second free one[^.]*, a third free one[^.]*, and the best paid one/.test(readme) && !/An administrator picks two/.test(readme),
@@ -3214,7 +3215,7 @@ section('the administrators\' pick for each provider: what the guide picks and w
       guideOpens: /opens on that pick only for an account that has not chosen a model/.test(readme),
       tabs: /The tabs past step 2 stay shut until step 2 has been passed with Continue once/.test(readme) && /`prefs\.guidePassed`/.test(readme),
     };
-    check('the README says it: the per-provider picks, their route, CoArena never one, which key is followed, no notice; the guide\'s step 2 and its tabs', Object.values(said).every(Boolean), JSON.stringify(said));
+    check('the README says it: the per-provider picks (CoArena\'s since 1.36.1, with its line), their route, which key is followed, no notice; the guide\'s step 2 and its tabs', Object.values(said).every(Boolean), JSON.stringify(said));
   }
   if (hadKey === undefined) delete process.env.ENCRYPTION_KEY;
 }
@@ -4896,7 +4897,8 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
         order: readme5c.includes("each provider's free pick (own keys first, in route order; the failed provider's own pick left out unless the reason is credit, or the model has gone (its provider's other models still answer)), then the deployment's free choices as `pickRoute` routes them, then Auto") &&
           rec5c.replace(/\s*\*\s*/g, ' ').includes('unless the reason is credit, or the model has gone (its provider\'s other models still answer): a key without credit still runs its provider\'s free models.') &&
           rec5c.includes("if (failed && reason !== 'no_credit' && reason !== 'gone') away.add(providerOf(failed));"),
-        free: readme5c.includes('It is always a free model, never CoArena, never the model that failed'),
+        // 1.36.1 (the owner, 2026-12-03): a CoArena suggestion may be given way to, except for a Strict account.
+        free: readme5c.includes("It is always a free model (CoArena's too since 1.36.1, but not for an account with Strict provider privacy), never the model that failed"),
         kept: readme5c.includes("for that turn only: the account's model is not written"),
         incognito: readme5c.includes('An incognito conversation never gives way.'),
         card: readme5c.includes('the turn ends with the key card (`need_key`, a stop reason of its own, kept with the turn)'),
@@ -4908,7 +4910,7 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
           return at > readme5c.indexOf('### A key pasted anywhere, kept where it belongs') && at < readme5c.indexOf('### The models suggested to everyone');
         })(),
       };
-      check('the README says the same rule: the reasons, the order, free only, never CoArena, never in incognito, the model kept, the key card, unattended runs, and Auto', Object.values(said5c).every(Boolean), JSON.stringify(said5c));
+      check('the README says the same rule: the reasons, the order, free only (CoArena\'s too, not for Strict), never in incognito, the model kept, the key card, unattended runs, and Auto', Object.values(said5c).every(Boolean), JSON.stringify(said5c));
       // Task 5b (fix round 1, review Minor 5): the README's rule and its notice, each sentence beside the code that makes it true.
       const rule5b = read('server/sharedModelKeys.js');
       const settings5b = read('server/settings.js');
@@ -5328,9 +5330,9 @@ section("the owner's guides: guests (docs/guests.md) and the deployment's provid
       g.includes('10 a day while the shared `OPENROUTER_API_KEY` has never bought credit') && g.includes('200 once it has') && g.includes('`FREE_MODEL_DAILY` is optional'),
   );
   check(
-    '  what a guest gets, each held to the code: one message, 40 a day from one address, never CoArena, no Gemini Pro, 7 days, only what fits',
+    '  what a guest gets, each held to the code: one message, 40 a day from one address, CoArena\'s free models too (1.36.1), no Gemini Pro, 7 days, only what fits',
     GUEST_LIMITS.perGuest === 1 && GUEST_LIMITS.perIpDay === 40 && g.includes('One message, answered by a free model') && g.includes('At most 40 guest messages a day from one address') &&
-      g.includes('never CoArena') && g.includes('no Gemini Pro') && g.includes('Kept 7 days from the last message') && g.includes("only what fits under that account's limits"),
+      g.includes("CoArena's too since 1.36.1") && !g.includes('never CoArena') && g.includes('no Gemini Pro') && g.includes('Kept 7 days from the last message') && g.includes("only what fits under that account's limits"),
   );
   const UNTRIED_GUESTS = [
     /The real widget/,
@@ -5715,6 +5717,95 @@ section('the privacy notice privacy-2026-12-03: CoArena may be suggested, a defa
     'the terms never said CoArena is used only when picked, so they keep terms-2026-12-02 and nobody is asked to agree to them again',
     !/CoArena[^.;]*(?:only when|chỉ khi)|(?:never|không bao giờ)[^.;]*CoArena/.test(terms) && LEGAL.terms === 'terms-2026-12-02' && terms.includes('Version terms-2026-12-02, effective 2 December 2026.'),
   );
+}
+
+// The docs 1.36.1 changes: every sentence that said CoArena is never suggested, never a fallback or never a guest's
+// (the FAQ, /docs/privacy, /docs/keys/coarena, docs/guests.md, docs/provider-keys.md, the README) now says what holds,
+// in both languages where the page has two, each beside the code that makes it true.
+section('the docs say CoArena may be suggested, a fallback and a guest\'s, wherever 1.36.0 said never (1.36.1)');
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const flat = (s) => String(s).replace(/\s+/g, ' ').trim();
+  const words = (html) => flat(html.replace(/<\/?(?:a|strong|em|code|span)\b[^>]*>/g, '').replace(/<[^>]+>/g, ' ').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
+  const halves = (html) => {
+    const at = { vi: html.indexOf('<div id="vi" lang="vi">'), en: html.indexOf('<div id="en" lang="en">') };
+    return { vi: words(html.slice(at.vi, at.en)), en: words(html.slice(at.en)) };
+  };
+  const page = (p) => halves(read(`public/docs/${p}.html`));
+  const { vi } = await import('../public/js/locales/vi.js');
+  const { en } = await import('../public/js/locales/en.js');
+  const registry = await import('../server/providers/registry.js');
+  const rec = read('server/recommend.js');
+  const settings = read('server/settings.js');
+  const CO = 'coarena/gpt-6-luna';
+  const strictRule = settings.includes('chosenUnasked: !(strict && keepsWhatItIsSent(provider)),') && rec.includes('export const mayChooseFor = (id, status) => mayBeChosenFor(id) && status?.[providerOf(id)]?.chosenUnasked !== false;');
+  const pagesSay = (label, p, phrases, codeHolds) => {
+    const half = page(p);
+    const gone = ['vi', 'en'].filter((lang) => !half[lang].includes(flat(phrases[lang]))).map((lang) => `${p} ${lang}: "${flat(phrases[lang]).slice(0, 80)}"`);
+    check(label, codeHolds && gone.length === 0, gone.join(' | '));
+  };
+  // The Strict setting by the names Settings gives it, in each language.
+  const STRICT = { vi: `${vi['memory.providerPrivacy']} ở mức Nghiêm ngặt`, en: `${en['memory.providerPrivacy']} set to Strict` };
+  check('  (Settings names them so: Provider privacy, and its Strict choice)', en['memory.providerPrivacy'] === 'Provider privacy' && vi['memory.providerPrivacy'] === 'Quyền riêng tư với nhà cung cấp' && /^Strict\b/.test(en['memory.providerPrivacy.strict']) && /^Nghiêm ngặt\b/.test(vi['memory.providerPrivacy.strict']));
+  const CHOSEN = {
+    vi: `Model của CoArena cũng có thể được chọn cho bạn khi quản trị viên gợi ý: làm gợi ý, model mặc định hoặc model dự phòng. Khi ${STRICT.vi}, chỉ model bạn tự chọn mới được gửi tới CoArena.`,
+    en: `CoArena's models may also be chosen for you when the administrators suggest one: as a suggestion, your default or a fallback. With ${STRICT.en}, only a model you pick yourself is sent to CoArena.`,
+  };
+  // Guests are spoken of on the quick start and the FAQ only (1.36.0, "the user docs"); the binding notice says a
+  // guest's model may be CoArena's (privacy-2026-12-03's section above).
+  const chosenHolds = registry.mayBeChosenFor(CO) && registry.keepsWhatItIsSent(CO) && strictRule;
+  pagesSay('/docs/privacy: CoArena\'s models may be chosen for you (a suggestion, a default, a fallback); under Strict only a pick', 'privacy', CHOSEN, chosenHolds);
+  pagesSay('/docs/keys/coarena: the same, beside what CoArena keeps', 'keys/coarena', CHOSEN, chosenHolds);
+  pagesSay(
+    '/docs/faq: the fallback is always free, may be CoArena\'s, which keeps what it is sent, and never under Strict',
+    'faq',
+    {
+      vi: `Đó luôn là model miễn phí, và có thể là model của CoArena, nơi giữ lại những gì được gửi tới. Khi ${STRICT.vi}, nó không bao giờ là model của CoArena.`,
+      en: `It is always a free model, and it may be one of CoArena's, which keeps what it is sent. With ${STRICT.en}, it is never one of CoArena's.`,
+    },
+    /const allowed = \(id, keys = status\) => mayChooseFor\(id, status\) && runnable\(id, keys\)/.test(rec) && strictRule,
+  );
+  const OLD = ['Ephapse never chooses CoArena for you', 'Ephapse không bao giờ tự chọn CoArena cho bạn', "It is always a free model, never one of CoArena's.", 'Đó luôn là model miễn phí, không bao giờ là của CoArena.'];
+  const left = ['privacy', 'keys/coarena', 'faq'].flatMap((p) => OLD.filter((s) => read(`public/docs/${p}.html`).includes(s)).map((s) => `${p}: ${s}`));
+  check('  and the pages\' "never chooses CoArena for you" and "always a free model, never one of CoArena\'s" are gone', left.length === 0, left.join(' | '));
+
+  // ── the owner's guides ──
+  const guests = flat(read('docs/guests.md'));
+  check(
+    'docs/guests.md: a guest runs free models on the shared keys, CoArena\'s too, follows the administrators\' suggestions as an account does or picks one, and COARENA_API_KEY within CoArena\'s free plan',
+    guests.includes("Free models only, on the deployment's shared model keys: CoArena's too since 1.36.1, and from Google only the models on its free tier, so no Gemini Pro.") &&
+      guests.includes("A guest follows the administrators' suggestions in the same order as an account, CoArena's included, or picks a free model itself.") &&
+      guests.includes('$1 a day at list prices, 10 requests a minute on this account, 2 at once') && !guests.includes('never CoArena') &&
+      /export const guestMayRun = \(entry\) => !!entry && mayBeChosenFor\(entry\.id\)/.test(read('server/guests.js')) && registry.mayBeChosenFor(CO) &&
+      registry.providerEntry('coarena')?.limits?.perMinute === 10 && registry.providerEntry('coarena')?.limits?.concurrent === 2 && registry.providerEntry('coarena')?.limits?.usdPerDay === 1,
+  );
+  const keys = flat(read('docs/provider-keys.md'));
+  check(
+    'docs/provider-keys.md: setting COARENA_API_KEY now means guests\' and the shared-key accounts\' CoArena suggestions and fallbacks run on it, free models only, never unasked under Strict',
+    keys.includes('Since 1.36.1 (owner, 2026-12-03) the administrators may suggest CoArena\'s free models') && keys.includes('never a paid model, and never for an account with Strict provider privacy unless it picked the model itself') &&
+      !keys.includes('Nothing chooses CoArena for anybody') && /export const NO_CREDIT_SIGNAL = new Set\(\['google', 'coarena'\]\);/.test(rec) && strictRule,
+  );
+  check(
+    '  and what 2026-12-03 saw live: Runcrate\'s 413 free_prompt_too_large and 529 overloaded for the whole window, CoArena\'s prices per token',
+    keys.includes('`free_prompt_too_large` (413) for a 30,038-token prompt asking 1,017,520 output tokens') && keys.includes('529 `overloaded`') && keys.includes('its prices moved from per million tokens to per token') &&
+      /const OUTPUT_CEILING = 131_072;/.test(read('server/providers/index.js')),
+  );
+
+  // ── the README ──
+  const readme = flat(read('README.md'));
+  const said = {
+    guide: readme.includes("that provider's pick, else the deployment's choices; CoArena's too since 1.36.1, except for an account with Strict provider privacy)") && !readme.includes("else the deployment's choices; never CoArena)"),
+    guideOwn: readme.includes('or, with a key kept that nothing picked runs on (a CoArena key with no CoArena pick, say), that provider\'s free models to choose from yourself, each with what its provider keeps.'),
+    paidBest: readme.includes('and, as the best paid one, a paid model from a provider whose keys never say whether they have credit (CoArena and Google), saying why') && /export function paidNeverGiven\(id\)/.test(rec),
+    strict: readme.includes('An account with Strict provider privacy is never suggested, defaulted to or given way to a provider that keeps what it is sent, CoArena today, unless the person picked its model themselves'),
+    fallback: readme.includes("It is always a free model (CoArena's too since 1.36.1, but not for an account with Strict provider privacy), never the model that failed"),
+    keyCard: readme.includes("never the one that failed; CoArena's too since 1.36.1, but not for an account with Strict provider privacy)"),
+    guests: readme.includes("Guests chat with free models only (CoArena's too since 1.36.1, on `COARENA_API_KEY`), without web search"),
+    strictRow: readme.includes('Since 1.36.1 it also keeps a provider that keeps what it is sent (CoArena) from being suggested, made the default or given way to; a CoArena model the person picks still runs.'),
+    gone: !/CoArena is never one|never CoArena/.test(readme),
+  };
+  check('README: the guide, the best paid refusal, Strict, the fallback, the key card, guests and the Strict row say what 1.36.1 does, and no "never CoArena" is left', Object.values(said).every(Boolean), JSON.stringify(said));
 }
 
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);

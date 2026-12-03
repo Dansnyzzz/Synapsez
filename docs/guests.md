@@ -16,8 +16,9 @@ way, at once, on every instance.
 - One message, answered by a free model, then "Sign up free". A second message is refused (403
   `guest_signup`). The one turn carrying on by itself, resumed or reconnected is that turn, not a
   second message.
-- Free models only, on the deployment's shared model keys: never CoArena, and from Google only the
-  models on its free tier, so no Gemini Pro.
+- Free models only, on the deployment's shared model keys: CoArena's too since 1.36.1, and from Google only the
+  models on its free tier, so no Gemini Pro. A guest follows the administrators' suggestions in the same order as
+  an account, CoArena's included, or picks a free model itself.
 - The helpers that run inside the server: calculating, converting units and currencies, dates,
   text, data, charts, cards and reading the built-in skills. No web search, page reading, files or
   uploads, cloud computer, pictures, connectors, MCP, bots, automations, projects, sharing, settings
@@ -35,7 +36,9 @@ way, at once, on every instance.
 per widget (Cloudflare's plans page, read 2026-12-02). Guests' turns run on the deployment's shared
 model keys, free models only. If the Google project behind `GOOGLE_API_KEY` is on Google's Paid Tier
 (a billing account linked to it), a guest's turn on a Gemini model is billed like any other turn on
-that key: guests are held to Google's free-tier models, not to a free quota.
+that key: guests are held to Google's free-tier models, not to a free quota. Since 1.36.1 `COARENA_API_KEY`, if set,
+answers guests too, within CoArena's free plan ($1 a day at list prices, 10 requests a minute on this account, 2 at
+once), which they share with administrators and paid plans; leave it unset and CoArena never sees a guest's message.
 
 ## Owner checklist
 
