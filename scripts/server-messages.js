@@ -14,6 +14,7 @@
  *     `{ reason: … }`, `{ help: … }`,
  *     `{ placeholder: … }`, `{ hint: … }`,
  *     `{ blurb: … }`                         (a suggested MCP server's line)
+ *   - `{ type: 'notice', text: … }`          a status line a turn shows (its `text`)
  *   - `return …` in a function named `…Reason`  (why an action needs approval)
  *
  * A literal becomes itself; a template becomes its shape with `{0}`, `{1}`… in
@@ -105,6 +106,11 @@ export function serverMessages() {
       }
       if ((node.type === 'NewExpression' || node.type === 'CallExpression') && node.callee.type === 'Identifier' && /Error$/.test(node.callee.name)) {
         take(node.arguments[0]);
+      }
+      if (node.type === 'ObjectExpression') {
+        const named = (name) => node.properties.find((p) => p.type === 'Property' && !p.computed && (p.key.name ?? p.key.value) === name);
+        const kind = named('type')?.value;
+        if (kind?.type === 'Literal' && kind.value === 'notice') take(named('text')?.value);
       }
       if (node.type === 'Property' && !node.computed) {
         const name = node.key.type === 'Identifier' ? node.key.name : node.key.value;
