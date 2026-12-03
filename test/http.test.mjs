@@ -1827,6 +1827,34 @@ section('an account that has not agreed to privacy-2026-12-03 is not given a CoA
   check('  every place that keeps an agreement forgets the remembered answer at once on this instance', sites.length === 3 && sites.every((after) => /forgetAgreement\(/.test(after)), `${sites.length} kept, ${sites.filter((after) => /forgetAgreement\(/.test(after)).length} forget`);
 }
 
+// The owner, 2026-12-03 ("Tự chọn model free mới nhất"; the final review of 1.36.1, I-3): an account that never chose a model,
+// with no suggestion for its keys, runs a provider's newest free model. The key intake and the bootstrap name that provider,
+// so the guide says what runs until one is picked (onboarding.js), for any own provider.
+section('no suggestion for its keys: the key intake and the bootstrap name whose newest free model an account that never chose runs');
+{
+  const rec = await import('../server/recommend.js');
+  const hadChecks = process.env.KEY_CHECKS;
+  process.env.KEY_CHECKS = 'off';
+  const CO = 'coarena/lab/http-newest-free';
+  await store.upsertModels([{ id: CO, provider: 'coarena', model: 'lab/http-newest-free', family: 'lab', label: 'Newest Co', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false, releasedAt: new Date().toISOString() }]);
+  const before = await rec.getRecommended();
+  await rec.setRecommended({ free: 'auto' });
+  try {
+    const hal = jar();
+    await hal.call('POST', '/api/register', { email: 'newest-free@example.com', password: 'a-long-enough-password', ...AGREED }, { headers: { 'x-real-ip': '10.90.0.10' } });
+    const kept = await hal.call('POST', '/api/providers/intake', { provider: 'coarena', apiKey: `coa_${'Nw3E5tF7rE'.repeat(3)}Nw` });
+    const boot = (await hal.call('GET', '/api/bootstrap')).json;
+    check('a CoArena key alone and no suggestion for it: the intake and the bootstrap name CoArena, whose newest free model is the default', kept.status === 201 && kept.json?.suggestion === null && kept.json?.newestFreeOf === 'coarena' && boot?.prefs?.newestFreeOf === 'coarena' && String(boot?.prefs?.defaultModel || '').startsWith('coarena/'), JSON.stringify([kept.status, kept.json?.suggestion, kept.json?.newestFreeOf, boot?.prefs?.newestFreeOf, boot?.prefs?.defaultModel]));
+    await hal.call('PUT', '/api/prefs', { defaultModel: CO });
+    const chose = (await hal.call('GET', '/api/bootstrap')).json;
+    check('  once it picks a model, none is named', chose?.prefs?.defaultModel === CO && chose?.prefs?.newestFreeOf === undefined, JSON.stringify([chose?.prefs?.defaultModel, chose?.prefs?.newestFreeOf]));
+  } finally {
+    await rec.setRecommended({ free: before.free, freeSecond: before.freeSecond, freeThird: before.freeThird, paid: before.paid });
+    if (hadChecks === undefined) delete process.env.KEY_CHECKS;
+    else process.env.KEY_CHECKS = hadChecks;
+  }
+}
+
 section('a failed Google sign-in carries its reason out of the URL');
 {
   const res = await fetch(`${base}/api/connectors/google/callback?state=forged&code=x`, {

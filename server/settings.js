@@ -255,7 +255,11 @@ export async function getPrefs(userId) {
   if (!stored.defaultModel) {
     /** @type {Record<string, any>} */
     const status = await providerStatus(userId).catch(() => ({}));
-    prefs.defaultModel = await usableDefaultModel(prefs.defaultModel, status);
+    const chosenFor = await usableDefaultModel(prefs.defaultModel, status);
+    prefs.defaultModel = chosenFor.id;
+    // Whose newest free model it is, where no suggestion runs on these keys (the owner, 2026-12-03, "Tự chọn model free mới
+    // nhất"): the guide's step 2 says it is used until one is picked (onboarding.js). Said only while nothing is chosen.
+    if (chosenFor.newestOf) prefs.newestFreeOf = chosenFor.newestOf;
     // Asked only when nothing would take its place either (review round 1, I-2): a turn gives way to the administrators'
     // free suggestion or Auto (recommend.js `fallbackFor`, Task 5c) before it would ask, and an account holding OpenRouter
     // with no list read yet still gave way to Auto before 1.36.1.
@@ -288,6 +292,8 @@ export async function getPrefs(userId) {
  *
  * The invariant that matters more than any of this: **an explicit choice is never
  * second-guessed.** Only `getPrefs` calls this, and only when nothing is stored.
+ *
+ * @returns {Promise<{ id: string, newestOf?: string }>} the model, and the provider whose newest free model it is when it is one
  */
 async function usableDefaultModel(fallback, status) {
   // The administrators' suggestion first (recommend.js, owner 2026-11-02): the
@@ -295,7 +301,7 @@ async function usableDefaultModel(fallback, status) {
   // Auto, unless they chose another — for everyone else. Only what the
   // account's keys can run.
   const suggested = await suggestionFor(status).catch(() => null);
-  if (suggested) return suggested.id;
+  if (suggested) return { id: suggested.id };
 
   // A router's key: the newest free model on that router, OpenRouter first, as the
   // table orders them. Asked by provider: the newest free model of the whole library
@@ -309,18 +315,18 @@ async function usableDefaultModel(fallback, status) {
     const [free] = await getStore()
       .listSharedModels({ tier: 'free', sort: 'new', limit: 1, provider: router })
       .catch(() => []);
-    if (free) return free.id;
+    if (free) return { id: free.id, newestOf: router };
   }
 
   const stated = CATALOG.find((m) => m.id === fallback);
-  if (status[stated?.provider]?.configured) return fallback;
+  if (status[stated?.provider]?.configured) return { id: fallback };
 
   const runnable = CATALOG.find((m) => status[m.provider]?.configured);
-  if (runnable) return runnable.id;
+  if (runnable) return { id: runnable.id };
 
   // No keys at all. The stated default is as good as anything, and the error it
   // produces names the provider to add a key for.
-  return fallback;
+  return { id: fallback };
 }
 
 /**
@@ -404,8 +410,11 @@ export function forgetAgreement(userId) {
 export async function setPrefs(userId, patch) {
   PRIVACY_CACHE.delete(userId);
   const next = { ...(await getPrefs(userId)), ...patch };
-  // A model picked is the pick that was needed.
-  if (patch.defaultModel) delete next.pickNeeded;
+  // A model picked is the pick that was needed, and no provider's newest free model is used in its place.
+  if (patch.defaultModel) {
+    delete next.pickNeeded;
+    delete next.newestFreeOf;
+  }
 
   // Validated here rather than at the route, because this is the only way into
   // the stored object and an unknown language would leave the interface asking

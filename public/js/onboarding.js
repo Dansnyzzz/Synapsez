@@ -78,6 +78,7 @@ const sentence = (key) => {
  *   defaultPolicy?: string,
  *   recommended: () => any,
  *   suggestion: () => any,
+ *   newestFree?: () => string | null,
  *   currentModel: () => string,
  *   models: (params: Record<string, any>) => Promise<{ models?: any[], builtin?: any[] }>,
  *   addKey: (provider: string, key: string) => Promise<any>,
@@ -90,8 +91,10 @@ const sentence = (key) => {
  *   onSignUp?: () => void,
  * }} deps
  *   `guest`: the account is a guest (1.36.0), whose key step is the way to an account (`onSignUp`) instead of boxes.
+ *   `newestFree`: the provider whose newest free model the account runs until it picks one, where nothing suggested runs
+ *   on its keys (settings.js getPrefs `newestFreeOf`), or null.
  */
-export function createOnboarding({ providers, addKey, useModel, recommended, suggestion, currentModel, models, onTryPrompt, onFinish, policies = () => [], defaultPolicy = 'auto', passed = () => false, onPassed = () => {}, guest = () => false, onSignUp = () => {} }) {
+export function createOnboarding({ providers, addKey, useModel, recommended, suggestion, newestFree = () => null, currentModel, models, onTryPrompt, onFinish, policies = () => [], defaultPolicy = 'auto', passed = () => false, onPassed = () => {}, guest = () => false, onSignUp = () => {} }) {
   const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('onboarding'));
   const stepLabel = document.getElementById('onb-step');
   const steps = document.getElementById('onb-steps');
@@ -351,12 +354,16 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
     const on = selected();
     // Nothing this account can run is picked (review B4; fix round 2, item 2), so nothing is said to be.
     // A key kept that nothing here runs on (one the administrators have no pick for) has its own models
-    // listed: the person chooses one, told that nothing is chosen for them with these keys and that another
-    // provider's key can be added. With no list either, a key comes first.
+    // listed: the person chooses one, told what runs until then and that another provider's key can be
+    // added. What runs is what does (the owner, 2026-12-03, "Tự chọn model free mới nhất"): an account that
+    // never chose runs the newest free model of a provider its keys reach, named by the server; otherwise
+    // nothing is chosen for it (nothing can be, or it chose its own). With no list either, a key comes first.
     if (!pick) {
       const toKeys = `<button class="btn btn--small" type="button" data-to-keys>${escapeHtml(t('onb.3.toKeys'))}</button>`;
       const own = ownModels(list, on);
-      if (own) return `${p('onb.3.chooseOwn', '', { next: t('action.next') })}<div class="onb__tip"><p>${escapeHtml(t('onb.3.noPickOwn'))}</p>${toKeys}</div>${own}`;
+      const newest = newestFree();
+      const why = newest ? t('onb.3.noPickOwn', { provider: NAMES[newest] || newest }) : t('onb.3.noPickNone');
+      if (own) return `${p('onb.3.chooseOwn', '', { next: t('action.next') })}<div class="onb__tip"><p>${escapeHtml(why)}</p>${toKeys}</div>${own}`;
       return `<div class="onb__tip"><p>${escapeHtml(t('onb.3.needKey'))}</p>${toKeys}</div>`;
     }
     const current = currentModel();

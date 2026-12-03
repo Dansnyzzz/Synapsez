@@ -1524,6 +1524,9 @@ export function createApp() {
         // Never a provider used only when picked (none since 1.36.1): its card's "Use" could not follow it (fix round 3).
         const followed = saved.kind === 'provider' && followable(saved.id, providers) ? saved.id : null;
         const [suggestion, plain] = await Promise.all([suggestionFor(providers, null, { follow: followed }).catch(() => null), suggestionFor(providers).catch(() => null)]);
+        // Whose newest free model an account that never chose runs now, where no suggestion does (settings.js getPrefs
+        // `newestFreeOf`; the owner, 2026-12-03, "Tự chọn model free mới nhất"): the guide's step 2 says so.
+        const newestFreeOf = stored.defaultModel ? null : (await getPrefs(req.user.id).catch(() => null))?.newestFreeOf || null;
         res.status(201).json({
           providers,
           // A key of a provider not offered before (Anthropic, say) brings its row.
@@ -1531,6 +1534,7 @@ export function createApp() {
           saved,
           // `follow`: the provider it was worked out for, which "Use" sends back so it applies this one (fix round 2).
           suggestion: suggestion ? { ...suggestion, inUse: !stored.defaultModel || stored.defaultModel === suggestion.id, differs: !!followed && suggestion.id !== plain?.id, follow: followed } : null,
+          newestFreeOf,
           // Each is named through the router these keys now reach it by.
           recommended: await recommendedWithLabels(providers).catch(() => null),
         });

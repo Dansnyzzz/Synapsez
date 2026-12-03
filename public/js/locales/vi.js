@@ -1598,7 +1598,8 @@ export const vi = {
   'onb.3.title': 'Model gợi ý cho bạn',
   'onb.3.body': 'Một model đã được chọn cho key của bạn: bấm {next} để dùng, hoặc bấm model khác trước.',
   'onb.3.chooseOwn': 'Bạn tự chọn một model: {next} sẽ giữ model bạn bấm.',
-  'onb.3.noPickOwn': 'Với các key bạn đang có, chưa có model nào được chọn sẵn cho bạn. Bạn cũng có thể quay lại thêm key của một nhà cung cấp khác.',
+  'onb.3.noPickOwn': 'Không model gợi ý nào chạy trên các key bạn đang có. Cho tới khi bạn chọn một model, model miễn phí mới nhất của {provider} sẽ được dùng. Bạn cũng có thể quay lại thêm key của một nhà cung cấp khác.',
+  'onb.3.noPickNone': 'Với các key bạn đang có, chưa có model nào được chọn sẵn cho bạn. Bạn cũng có thể quay lại thêm key của một nhà cung cấp khác.',
   'onb.3.limits':
     'Giới hạn của OpenRouter cho model miễn phí: 20 yêu cầu mỗi phút và 50 yêu cầu mỗi ngày — thành 1.000 mỗi ngày nếu tài khoản OpenRouter đã từng mua từ 10 USD credit. Một tin nhắn có thể tốn nhiều yêu cầu, vì mỗi bước trợ lý làm là một lần gọi model.',
   'onb.3.fallback':

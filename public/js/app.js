@@ -249,6 +249,9 @@ const onboarding = createOnboarding({
   // The model suggested for this account's keys (recommend.js suggestionFor), sent by the
   // bootstrap and again by every key kept (`takeKey`).
   suggestion: () => state.boot?.suggestion || null,
+  // Whose newest free model this account runs until it picks one, where nothing suggested runs on its keys (settings.js
+  // getPrefs `newestFreeOf`): step 2 says so, and says nothing is chosen where nothing is.
+  newestFree: () => state.boot?.prefs?.newestFreeOf || null,
   currentModel: () => state.model,
   models: (params) => api.models(params),
   addKey: (provider, key) => takeKey(provider, key),
@@ -7996,6 +7999,9 @@ async function takeKey(provider, value) {
   if (result.providerMeta) state.boot.providerMeta = result.providerMeta;
   state.boot.suggestion = result.suggestion;
   if (result.recommended) state.boot.recommended = result.recommended;
+  // Whose newest free model an account that never chose runs, where nothing suggested does: a key can change it, and the
+  // guide's step 2 says it (settings.js getPrefs `newestFreeOf`).
+  if (state.boot.prefs && 'newestFreeOf' in result) state.boot.prefs.newestFreeOf = result.newestFreeOf || null;
   // An account that never chose a model is on the suggestion from now on: unless it is the pick for
   // the key just kept and not the one the server runs without it (`differs`), which is the account's
   // only once it is taken (the guide's Continue).

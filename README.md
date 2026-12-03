@@ -1440,7 +1440,10 @@ spent does not stop it. The administrators see the deployment's OpenRouter balan
   Then the facts of the provider the chosen model runs on, and the one-model line; the pick is taken only on
   Continue. With nothing picked it says so: "Add a key first", or, with a key kept that nothing picked runs on (a
   CoArena key with no CoArena pick, say), that provider's free models to choose from yourself, each with what its
-  provider keeps. The tabs past step 2 stay shut until step 2 has been
+  provider keeps, and what runs until one is picked. For an account that never chose a model, that is the newest free
+  model of the first provider its keys reach, any provider, named in the sentence (`getPrefs` `newestFreeOf`, owner
+  2026-12-03, "Tự chọn model free mới nhất"); otherwise nothing is chosen for it (nothing can be, as before it agrees to
+  privacy-2026-12-03 or under Strict, or it chose its own), and it says that. The tabs past step 2 stay shut until step 2 has been
   passed with Continue once (remembered on the account, `prefs.guidePassed`). Steps 3 to 7 (what Ephapse does,
   the cloud computer, the levels, Automations and Bot, a first task) are a sentence each, a clip and "Read
   more →" to their docs page. No Skip and no Escape on steps 1 and 2; Continue needs no key, and step 1 says

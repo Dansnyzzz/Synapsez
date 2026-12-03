@@ -734,13 +734,16 @@ section('the guide, step 2: the model picked for the keys, taken only on Continu
   }));
   check('a CoArena key kept, with no CoArena pick: step 2 lists its free models, each with what CoArena keeps, under the line any provider with no pick gets, and nothing says CoArena is never picked', listed.cards.length >= 2 && listed.cards.every((c) => /keeps what it is sent/.test(c.note)) && listed.lede === fill(WORDS.en['onb.3.other'], { provider: 'CoArena' }) && !/never picks/.test(listed.lede), JSON.stringify(listed));
   check('  none of them is picked by itself', listed.cards.every((c) => c.pressed === 'false') && saves.length === 0, JSON.stringify([listed.cards, saves]));
-  // Fix round 2, item 2: nothing is said to be picked; the person chooses, told that nothing is chosen for them
-  // with this key, and how to add another; "add a key first" is not said, nor CoArena's note twice. Both languages.
+  // Fix round 2, item 2: nothing is said to be picked; the person chooses, told what runs until then, and how to add
+  // another; "add a key first" is not said, nor CoArena's note twice. Both languages. What runs is what does (the owner,
+  // 2026-12-03, "Tự chọn model free mới nhất"; the final review, I-3): this account never chose a model and has agreed
+  // to privacy-2026-12-03, so CoArena's newest free model is its default until it picks one, and the step says so by
+  // the key the intake named, never "nothing is chosen for you".
   for (const lang of ['en', 'vi']) {
     const dict = WORDS[lang];
     const seen = await step2In(lang, '.onb__own [data-model]');
-    const ok = seen.text.includes(fill(dict['onb.3.chooseOwn'], { next: dict['action.next'] })) && seen.text.includes(dict['onb.3.noPickOwn']) && !seen.text.includes(fill(dict['onb.3.body'], { next: dict['action.next'] })) && !seen.text.includes(dict['onb.3.needKey']) && seen.text.split(fill(dict['onb.3.other'], { provider: 'CoArena' })).length === 2 && !('onb.3.coarena' in dict);
-    check(`  ${lang}: "choose one yourself", that nothing is chosen with this key and another can be added; never "one is picked" or "add a key first"`, ok, seen.text.slice(0, 240));
+    const ok = seen.text.includes(fill(dict['onb.3.chooseOwn'], { next: dict['action.next'] })) && seen.text.includes(fill(dict['onb.3.noPickOwn'], { provider: 'CoArena' })) && !seen.text.includes(dict['onb.3.noPickNone']) && !seen.text.includes(fill(dict['onb.3.body'], { next: dict['action.next'] })) && !seen.text.includes(dict['onb.3.needKey']) && seen.text.split(fill(dict['onb.3.other'], { provider: 'CoArena' })).length === 2 && !('onb.3.coarena' in dict);
+    check(`  ${lang}: "choose one yourself", that CoArena's newest free model is used until one is picked and another key can be added; never "nothing is chosen", "one is picked" or "add a key first"`, ok, seen.text.slice(0, 280));
   }
   if (listed.cards.length) {
     await page.click(`.onb__own [data-model="${listed.cards[1].id}"]`);

@@ -2268,23 +2268,35 @@ section('the guide says only what is true: the key first, then the model picked 
     // Review B4: no runnable pick, so "add a key first", and no model claimed as picked or in use; a kept key's own models still listed.
     // Fix round 2, item 2: "One is picked for your keys" only where one is. With none and a kept key's own list
     // (a provider the administrators have no pick for, CoArena's among them since 1.36.1), the person chooses one
-    // themselves, told that nothing is chosen for them with these keys; with none and no list, "add a key first".
+    // themselves; with none and no list, "add a key first". What it is told runs until then is what does (the owner,
+    // 2026-12-03, "Tự chọn model free mới nhất"; the final review, I-3): an account that never chose runs the newest free
+    // model of a provider its keys reach, named by the server (settings.js getPrefs `newestFreeOf`), for any own provider;
+    // otherwise nothing is chosen for it (nothing can be, as before it agrees to privacy-2026-12-03 or under Strict, or it
+    // chose its own).
     {
       const noPick = /if \(!pick\) \{([\s\S]*?)\n {4}\}/.exec(guideSource)?.[1] || '';
       check(
-        '  with nothing this account can run picked: no model claimed as picked or in use; "choose one yourself" over a kept key\'s own list, else "add a key first"',
+        '  with nothing this account can run picked: no model claimed as picked or in use; "choose one yourself" over a kept key\'s own list, saying what runs until then, else "add a key first"',
         /if \(!pick\) return \{ pick: null, list: \[\] \};/.test(guideSource) &&
           /const own = ownModels\(list, on\);/.test(noPick) &&
-          /if \(own\) return `\$\{p\('onb\.3\.chooseOwn', '', \{ next: t\('action\.next'\) \}\)\}<div class="onb__tip"><p>\$\{escapeHtml\(t\('onb\.3\.noPickOwn'\)\)\}<\/p>\$\{toKeys\}<\/div>\$\{own\}`;/.test(noPick) &&
+          /const newest = newestFree\(\);/.test(noPick) &&
+          /const why = newest \? t\('onb\.3\.noPickOwn', \{ provider: NAMES\[newest\] \|\| newest \}\) : t\('onb\.3\.noPickNone'\);/.test(noPick) &&
+          /if \(own\) return `\$\{p\('onb\.3\.chooseOwn', '', \{ next: t\('action\.next'\) \}\)\}<div class="onb__tip"><p>\$\{escapeHtml\(why\)\}<\/p>\$\{toKeys\}<\/div>\$\{own\}`;/.test(noPick) &&
+          /newestFree: \(\) => state\.boot\?\.prefs\?\.newestFreeOf \|\| null,/.test(appSource) &&
+          /if \(chosenFor\.newestOf\) prefs\.newestFreeOf = chosenFor\.newestOf;/.test(read('../server/settings.js')) &&
           /return `<div class="onb__tip"><p>\$\{escapeHtml\(t\('onb\.3\.needKey'\)\)\}<\/p>\$\{toKeys\}<\/div>`;/.test(noPick) &&
           !/onb\.3\.body/.test(noPick) &&
           /return `\$\{p\('onb\.3\.body', '', \{ next: t\('action\.next'\) \}\)\}<ul class="onb__models"/.test(guideSource) &&
           (guideSource.match(/'onb\.3\.body'/g) || []).length === 1,
       );
       check(
-        '  its words, in both languages: Continue named as the button is; nothing of CoArena; nothing that says no key was added',
-        [en, vi].every((dict) => /\{next\}/.test(dict['onb.3.chooseOwn'] || '') && !!dict['onb.3.noPickOwn'] && !/CoArena/.test(dict['onb.3.noPickOwn']) && !/add a key first|thêm một key trước/i.test(dict['onb.3.noPickOwn'])),
-        `${en['onb.3.chooseOwn']} | ${en['onb.3.noPickOwn']}`,
+        '  its words, in both languages: Continue named as the button is; {provider}\'s newest free model used until one is picked, or nothing chosen; nothing that says no key was added',
+        [en, vi].every((dict) => /\{next\}/.test(dict['onb.3.chooseOwn'] || '') && /\{provider\}/.test(dict['onb.3.noPickOwn'] || '') && !!dict['onb.3.noPickNone'] && !/\{provider\}/.test(dict['onb.3.noPickNone']) && [dict['onb.3.noPickOwn'], dict['onb.3.noPickNone']].every((line) => !/CoArena/.test(line) && !/add a key first|thêm một key trước/i.test(line))) &&
+          en['onb.3.noPickOwn'] === "None of the suggested models runs on the keys you have. Until you pick one, {provider}'s newest free model is used. You can also go back and add another provider's key." &&
+          vi['onb.3.noPickOwn'] === 'Không model gợi ý nào chạy trên các key bạn đang có. Cho tới khi bạn chọn một model, model miễn phí mới nhất của {provider} sẽ được dùng. Bạn cũng có thể quay lại thêm key của một nhà cung cấp khác.' &&
+          en['onb.3.noPickNone'] === "Nothing is chosen for you with the keys you have. You can also go back and add another provider's key." &&
+          vi['onb.3.noPickNone'] === 'Với các key bạn đang có, chưa có model nào được chọn sẵn cho bạn. Bạn cũng có thể quay lại thêm key của một nhà cung cấp khác.',
+        `${en['onb.3.chooseOwn']} | ${en['onb.3.noPickOwn']} | ${en['onb.3.noPickNone']}`,
       );
     }
     // 1.36.1 (the owner, 2026-12-03): CoArena may be suggested, so its list is any provider's with no pick, under the same
@@ -5812,7 +5824,7 @@ section('the docs say CoArena may be suggested, a fallback and a guest\'s, where
   const readme = flat(read('README.md'));
   const said = {
     guide: readme.includes("that provider's pick, else the deployment's choices; CoArena's too since 1.36.1, except for an account with Strict provider privacy)") && !readme.includes("else the deployment's choices; never CoArena)"),
-    guideOwn: readme.includes('or, with a key kept that nothing picked runs on (a CoArena key with no CoArena pick, say), that provider\'s free models to choose from yourself, each with what its provider keeps.'),
+    guideOwn: readme.includes('or, with a key kept that nothing picked runs on (a CoArena key with no CoArena pick, say), that provider\'s free models to choose from yourself, each with what its provider keeps, and what runs until one is picked. For an account that never chose a model, that is the newest free model of the first provider its keys reach, any provider, named in the sentence (`getPrefs` `newestFreeOf`') && readme.includes('otherwise nothing is chosen for it (nothing can be, as before it agrees to privacy-2026-12-03 or under Strict, or it chose its own), and it says that.'),
     paidBest: readme.includes('and, as the best paid one, a paid model from a provider whose keys never say whether they have credit (CoArena and Google), saying why') && /export function paidNeverGiven\(id\)/.test(rec),
     strict: readme.includes('An account with Strict provider privacy is never suggested, defaulted to or given way to a provider that keeps what it is sent, CoArena today, unless the person picked its model themselves'),
     fallback: readme.includes("It is always a free model (CoArena's too since 1.36.1, but not for an account with Strict provider privacy), never the model that failed"),

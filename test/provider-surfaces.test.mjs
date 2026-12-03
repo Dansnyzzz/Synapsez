@@ -1124,6 +1124,18 @@ section('CoArena (1.36.1): suggested, fallen back to and run for a guest like an
   const firstBoth = (await getPrefs(both.id)).defaultModel;
   check('the default of an account that chose none, whose only key is CoArena\'s: CoArena\'s newest free model', firstOnly === LUNA && (await getPrefs(only.id)).pickNeeded === undefined, firstOnly);
   check('  and with Runcrate\'s beside it, Runcrate\'s, which the table lists first', String(firstBoth).startsWith('runcrate/'), firstBoth);
+  // The owner, 2026-12-03 ("Tự chọn model free mới nhất"; the final review, I-3): kept, and said. The preferences name the
+  // provider whose newest free model it is, so the guide can say what is used until one is picked (onboarding.js), for any
+  // own provider; nothing when a suggestion is the default, when the account chose, or when nothing can be chosen.
+  check('    the preferences say whose newest free model it is: CoArena\'s, Runcrate\'s', (await getPrefs(only.id)).newestFreeOf === 'coarena' && (await getPrefs(both.id)).newestFreeOf === 'runcrate', JSON.stringify([(await getPrefs(only.id)).newestFreeOf, (await getPrefs(both.id)).newestFreeOf]));
+  {
+    const { setPrefs: pick } = await import('../server/settings.js');
+    const picker = await newUser({ coarena: KEYS.coarena });
+    const before = (await getPrefs(picker.id)).newestFreeOf;
+    const saved = await pick(picker.id, { defaultModel: LUNA });
+    const onAuto = await newUser({ openrouter: KEYS.openrouter });
+    check('    and nothing once the account picks a model, nor where the suggestion is its default', before === 'coarena' && saved.newestFreeOf === undefined && (await getPrefs(picker.id)).newestFreeOf === undefined && (await getPrefs(onAuto.id)).defaultModel === 'auto' && (await getPrefs(onAuto.id)).newestFreeOf === undefined, JSON.stringify([before, saved.newestFreeOf, (await getPrefs(onAuto.id)).defaultModel]));
+  }
 
   // Where nothing can be chosen though the account holds a key (no list read yet), that is said — not that a key for
   // another provider is missing.
@@ -1252,7 +1264,7 @@ section('CoArena (1.36.1): suggested, fallen back to and run for a guest like an
     // Its default, with no suggestion for its keys: never CoArena's newest free model, so it is asked to pick, as before 1.36.1.
     await store.setSetting('recommended_models', { free: 'auto', freeSecond: null, paid: null, version: 'consent-default' });
     const olderPrefs = await getPrefs(olderOnly.id);
-    check('  its default is not CoArena\'s newest free model: it is asked to pick one', !String(olderPrefs.defaultModel).startsWith('coarena/') && olderPrefs.pickNeeded === true, JSON.stringify([olderPrefs.defaultModel, olderPrefs.pickNeeded]));
+    check('  its default is not CoArena\'s newest free model: it is asked to pick one, and no newest free model is named', !String(olderPrefs.defaultModel).startsWith('coarena/') && olderPrefs.pickNeeded === true && olderPrefs.newestFreeOf === undefined, JSON.stringify([olderPrefs.defaultModel, olderPrefs.pickNeeded, olderPrefs.newestFreeOf]));
     const unasked = await asks(olderOnly, null);
     check('  and its first message, sent with none, reaches nobody: it is asked to pick', unasked.error?.code === 'no_model_picked' && unasked.sent.length === 0, JSON.stringify(unasked));
     // Its own pick stays its own.
@@ -1264,7 +1276,7 @@ section('CoArena (1.36.1): suggested, fallen back to and run for a guest like an
     await agree(olderOnly.id, LEGAL.notice);
     settingsNow.forgetAgreement?.(olderOnly.id);
     const agreedPrefs = await getPrefs(olderOnly.id);
-    check('once it agrees to privacy-2026-12-03: CoArena\'s newest free model is its default, at once', agreedPrefs.defaultModel === LUNA && agreedPrefs.pickNeeded === undefined, JSON.stringify([agreedPrefs.defaultModel, agreedPrefs.pickNeeded]));
+    check('once it agrees to privacy-2026-12-03: CoArena\'s newest free model is its default, at once, and named so', agreedPrefs.defaultModel === LUNA && agreedPrefs.pickNeeded === undefined && agreedPrefs.newestFreeOf === 'coarena', JSON.stringify([agreedPrefs.defaultModel, agreedPrefs.pickNeeded, agreedPrefs.newestFreeOf]));
     await store.setSetting('recommended_models', { free: LUNA, freeSecond: FLASH, paid: null, version: 'consent-after', byProvider: { coarena: { free: LUNA, paid: null } } });
     check('  and it is suggested CoArena\'s, given way to it, and its key followed', (await recommend.suggestionFor(await status(olderOnly)))?.id === LUNA && same(await wayOf(await status(olderOnly)), [LUNA]) && recommend.followable('coarena', await status(olderOnly)) === true);
     // An agreement to a later notice covers it too (legal.js): a notice after this one does not hold CoArena back again.
