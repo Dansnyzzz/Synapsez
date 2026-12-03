@@ -1,6 +1,6 @@
 import { streamCompletion } from './providers/index.js';
 import { resolveModel } from './providers/catalog.js';
-import { providerEntry, mayBeChosenFor } from './providers/registry.js';
+import { providerEntry, mayBeLent } from './providers/registry.js';
 import { declinedKind } from './providers/stop.js';
 import { getApiKeys, maskPersonalFor, providerPrivacyFor } from './settings.js';
 import { getStore } from './store/index.js';
@@ -25,9 +25,9 @@ import { googleDataInScope } from './googleData.js';
  *
  *  1. The free vision models in the library, of every provider in the table the
  *     account can reach, ranked by family (below), each tried until one answers,
- *     through a key it already has. Not a provider people pick for themselves
- *     (registry.js `mayBeChosenFor`): the person chose neither the model nor to
- *     send the picture there. The library is refreshed daily, so this follows
+ *     through a key it already has. Never a provider that is not lent (registry.js
+ *     `mayBeLent`: CoArena, which keeps what it is sent): the person chose neither
+ *     the model nor to send the picture there, and it is no suggestion. The library is refreshed daily, so this follows
  *     whatever is free this week rather than a list in the code.
  *  2. Gemini, only when the account happens to hold a Google key already. It
  *     reads a PDF as a PDF.
@@ -118,7 +118,7 @@ export async function visionEngines(userId) {
     .sort((a, b) => rank(a.model) - rank(b.model) || (Number(b.context) || 0) - (Number(a.context) || 0));
   for (const row of rows) {
     if (engines.length >= MAX_TRIES) break;
-    if (!mayBeChosenFor(row.id) || !lendableUnder(privacy, row.provider)) continue;
+    if (!mayBeLent(row.id) || !lendableUnder(privacy, row.provider)) continue;
     if (!(await canReach(row.provider))) continue;
     try {
       engines.push(resolveModel(row.id, row));

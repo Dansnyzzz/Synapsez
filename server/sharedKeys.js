@@ -1,4 +1,4 @@
-import { openAiCompatibleIds, providerEntry } from './providers/registry.js';
+import { openAiCompatibleIds, providerEntry, mayBeChosenFor } from './providers/registry.js';
 import { guestModeFromEnv } from './turnstile.js';
 import { GUEST_LIMITS } from './freeTierPeriod.js';
 
@@ -33,8 +33,8 @@ export function spendWarning(env = process.env) {
   const held = sharedKeyNames().filter((name) => env[name]);
   if (!held.length || !guestModeFromEnv(env)) return [];
   const table = TABLE().filter((entry) => held.includes(entry.envKey));
-  const free = table.filter((entry) => !entry.onlyWhenPicked).map((entry) => entry.envKey);
-  const never = table.filter((entry) => entry.onlyWhenPicked).map((entry) => entry.envKey);
+  const free = table.filter((entry) => mayBeChosenFor(entry.id)).map((entry) => entry.envKey);
+  const never = table.filter((entry) => !mayBeChosenFor(entry.id)).map((entry) => entry.envKey);
   return [
     '  ┌─ Guests can use your shared model keys without an account.',
     `  │  In the environment: ${held.join(', ')}.`,

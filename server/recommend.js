@@ -48,9 +48,9 @@ export const DEFAULT_RECOMMENDED = Object.freeze({ free: AUTO_ID, freeSecond: nu
 /** @param {'free' | 'paid'} kind */
 export const routerOrder = (kind) => [...ROUTERS].sort((a, b) => providerEntry(a).routeRank[kind] - providerEntry(b).routeRank[kind]);
 
-// The providers an administrator picks a model for: every one Settings offers a key for, but
-// one a person has to pick for themselves (CoArena), in the order Settings → People shows them.
-export const PICK_PROVIDERS = ['openrouter', 'orcarouter', 'google', 'runcrate'].filter((id) => offeredKeyProviders().includes(id) && !providerEntry(id)?.onlyWhenPicked);
+// The providers an administrator picks a model for: every one Settings offers a key for that may be chosen for
+// somebody (registry.js `mayBeChosenFor`), in the order Settings → People shows them.
+export const PICK_PROVIDERS = ['openrouter', 'orcarouter', 'google', 'runcrate'].filter((id) => offeredKeyProviders().includes(id) && mayBeChosenFor(id));
 
 // The providers whose keys never say whether they have credit, so a paid pick for them could never be
 // used: a Gemini key is checked, but "whether billing is on is not something a key can be asked"
@@ -161,7 +161,7 @@ export async function setRecommended({ free, freeSecond, freeThird, paid }) {
 export async function setProviderPick(provider, { free = null, paid = null } = {}) {
   const id = String(provider || '');
   if (!PICK_PROVIDERS.includes(id)) {
-    if (providerEntry(id)?.onlyWhenPicked) throw Object.assign(new Error(`${providerEntry(id).label}'s models are used only when a person picks one, so they cannot be suggested to everyone.`), { status: 400 });
+    if (providerEntry(id) && !mayBeChosenFor(id)) throw Object.assign(new Error(`${providerEntry(id).label}'s models are used only when a person picks one, so they cannot be suggested to everyone.`), { status: 400 });
     throw Object.assign(new Error('A model is picked only for the providers Settings → People lists.'), { status: 400 });
   }
   const label = id === 'google' ? 'Google Gemini' : providerEntry(id)?.label || id;
@@ -279,7 +279,7 @@ export async function pickRoute(id, kind, status, paying, { showing = false } = 
  * @param {Record<string, any>} status  providerStatus(userId)
  */
 export function followable(provider, status) {
-  return typeof provider === 'string' && Object.hasOwn(status || {}, provider) && status[provider]?.own === true && !providerEntry(provider)?.onlyWhenPicked;
+  return typeof provider === 'string' && Object.hasOwn(status || {}, provider) && status[provider]?.own === true && mayBeChosenFor(provider);
 }
 
 // One provider's pick for this account, of one kind, or null: set, its own, runnable on the account's
@@ -417,7 +417,7 @@ export async function fallbackFor(status, { failed = null, reason = null, follow
 export async function keyToOfferFor(status, failed) {
   const recommended = await recommendedWithLabels(status).catch(() => null);
   const held = Object.keys(status || {}).filter((id) => status[id]?.own);
-  return keyToOffer({ recommended, held, failed: failed ? providerOf(failed) : null, mayOffer: (id) => !providerEntry(id)?.onlyWhenPicked });
+  return keyToOffer({ recommended, held, failed: failed ? providerOf(failed) : null, mayOffer: mayBeChosenFor });
 }
 
 /**

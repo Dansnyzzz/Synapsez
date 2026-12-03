@@ -956,6 +956,85 @@ section('choosing a model: the live minute\'s ceiling, and models the provider h
   }
 }
 
+section('who reads which rule (1.36.1): every reader of `onlyWhenPicked`, `mayBeChosenFor` and the two flags split from it, each opened or kept shut');
+{
+  // The owner, 2026-12-03 ("Cho CoArena vào gợi ý", "Khách cũng dùng CoArena"): CoArena may be suggested, fallen back to,
+  // and run for a guest. Not asked about, so shut as before: the eyes lent to a model that cannot see, and the new-models
+  // news. CoArena's entry says each with a flag of its own (registry.js): `keepsWhatItIsSent` (the picker's note, the
+  // privacy page, a kept pick) and `neverLent` (`mayBeLent`). Each reader is named by the file and the top-level
+  // declaration it is in; a reader added anywhere, or one moved, fails here until it is put in one list or the other.
+  const sources = ['server', 'public/js', 'worker', 'scripts'].flatMap((dir) =>
+    fs.existsSync(new URL(`../${dir}/`, import.meta.url))
+      ? fs.readdirSync(new URL(`../${dir}/`, import.meta.url), { recursive: true }).map((file) => `${dir}/${String(file).replace(/\\/g, '/')}`).filter((file) => /\.(?:m?js)$/.test(file))
+      : [],
+  );
+  const readersOf = (name) => {
+    const found = new Set();
+    const word = new RegExp(`\\b${name}\\b`);
+    for (const file of sources) {
+      const text = read(file);
+      if (!word.test(text)) continue;
+      let owner = '(top)';
+      for (const line of text.split('\n')) {
+        const declared = /^(?:export\s+)?(?:async\s+)?(?:function\*?\s+|const\s+|let\s+)([A-Za-z_$][\w$]*)/.exec(line);
+        if (declared) owner = declared[1];
+        // Comments, doc blocks and imports say a name; they do not read it. Nor does the definition itself, nor an
+        // entry that sets the flag.
+        if (/^\s*(?:\/\/|\/\*|\*)/.test(line) || /^import\s/.test(line) || new RegExp(`^\\s*${name}\\s*:`).test(line)) continue;
+        const code = line.replace(/\s\/\/\s.*$/, '');
+        if (!word.test(code) || owner === name) continue;
+        found.add(`${file}:${owner}`);
+      }
+    }
+    return [...found].sort();
+  };
+  // Each reader and what it does now. "opens": it may choose CoArena (1.36.1). "shut": it never does.
+  // "as the note says": the picker's note, which stays as it is (the owner, 2026-11-25: a kept pick only while it is the default).
+  const READERS = {
+    onlyWhenPicked: {
+      'server/providers/registry.js:mayBeChosenFor': 'the one rule every chooser asks; no entry sets the flag since 1.36.1',
+    },
+    mayBeChosenFor: {
+      'server/guests.js:guestMayRun': 'opens: a guest runs a free CoArena model',
+      'server/guests.js:guestModelAllowed': 'opens: a guest may ask for one',
+      'server/recommend.js:PICK_PROVIDERS': 'opens: CoArena has a per-provider pick',
+      'server/recommend.js:suggestable': 'opens: the administrators are offered its models',
+      'server/recommend.js:setRecommended': 'opens: top 1, 2, 3 and the paid one may be CoArena\'s',
+      'server/recommend.js:setProviderPick': 'opens: the CoArena pick is set',
+      'server/recommend.js:pickRoute': 'opens: a suggestion is routed to it',
+      'server/recommend.js:followable': 'opens: a CoArena key kept is followed',
+      'server/recommend.js:providerPick': 'opens: its pick is read',
+      'server/recommend.js:fallbackFor': 'opens: a turn falls back to it (`allowed`)',
+      'server/recommend.js:keyToOfferFor': 'opens: the key card may offer its key (`mayOffer`)',
+      'server/recommend.js:recommendedWithLabels': 'opens: the picker marks it suggested',
+      'server/settings.js:usableDefaultModel': 'opens: an account\'s default',
+      'server/settings.js:getPrefs': 'pickNeeded: an account holding a key of a provider nothing may be chosen for is asked to pick',
+      'server/sharedKeys.js:spendWarning': 'opens: the boot warning counts its key among the guests\' free ones',
+      'server/providers/registry.js:mayBeLent': 'shut: lending is narrower than choosing',
+      'server/providers/registry.js:keptPick': 'as the note says',
+    },
+    neverLent: {
+      'server/providers/registry.js:mayBeLent': 'shut: the one reader',
+    },
+    mayBeLent: {
+      'server/vision.js:visionEngines': 'shut: never the eyes lent to a model that cannot see',
+      'server/modelNews.js:pendingAnnouncement': 'shut: never the new-models news',
+    },
+    keepsWhatItIsSent: {
+      'server/providers/registry.js:keptPick': 'as the note says',
+    },
+  };
+  for (const [name, expected] of Object.entries(READERS)) {
+    const found = readersOf(name);
+    const unaccounted = found.filter((reader) => !Object.hasOwn(expected, reader));
+    const gone = Object.keys(expected).filter((reader) => !found.includes(reader));
+    check(`${name}: every reader is accounted for, opened or shut`, !unaccounted.length && !gone.length, `not in a list: ${unaccounted.join(', ') || '—'}; listed but not found: ${gone.join(', ') || '—'}`);
+  }
+  // The flags, for CoArena and no other, and the picker's note on the providers that keep what they are sent and no other.
+  check('CoArena keeps what it is sent and is never lent; no other provider is either', same(TABLE.filter((id) => registry.keepsWhatItIsSent?.(id)), ['coarena']) && same(TABLE.filter((id) => !registry.mayBeLent?.(`${id}/x`)), ['coarena']) && registry.keepsWhatItIsSent?.('coarena/gpt-6-luna') === true && registry.mayBeLent?.('auto') === true && registry.mayBeLent?.('anthropic/claude-opus-5') === true);
+  check('  the model picker\'s note is on exactly the providers that keep what they are sent', TABLE.every((id) => !!FACT(id)?.pickNote === registry.keepsWhatItIsSent?.(id)), TABLE.map((id) => `${id}:${!!FACT(id)?.pickNote}`).join());
+}
+
 section('CoArena is used only when a person picks it: one check for every chooser');
 {
   // The owner, 2026-11-23: "Only if they pick it". Auto, the administrators' suggestions, fallbacks,

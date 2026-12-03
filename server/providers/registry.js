@@ -94,7 +94,11 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {boolean} oneAccountOneKey  two keys of one account share its limits, so the second is refused
  * @property {boolean} [reportsNothing]  no address says anything of a key: the Usage page counts here and links to its console
  * @property {boolean} [billsPastFree]   past its free allowance, a free model bills an account that holds credit or a card
- * @property {boolean} [onlyWhenPicked]  nothing may choose it for anybody: Auto, a suggestion, a fallback, a default (`mayBeChosenFor`)
+ * @property {boolean} [onlyWhenPicked]  nothing may choose it for anybody: Auto, a suggestion, a fallback, a default, a guest (`mayBeChosenFor`)
+ * @property {boolean} [keepsWhatItIsSent]  it keeps what it is sent and may license it on: the model picker's note says so
+ *   before the press, the privacy page says so, and a pick of it kept for later runs only while it is the default (`keptPick`)
+ * @property {boolean} [neverLent]  never lent where nobody chose it nor was it suggested: the eyes lent to a model that cannot
+ *   see, the new-models news (`mayBeLent`)
  * @property {number} [usualMaxTokens]   the most a turn asks for unless it needs a long output: a provider that bills the whole limit
  * @property {(key: string, get: KeyGet) => Promise<KeyCheck>} checkKey
  */
@@ -711,12 +715,14 @@ const COARENA = {
   // (its docs say 30), 2 at once, and $1 of use a day at list prices — held and billed by each
   // call's max_tokens — reset at 00:00 UTC. No count of requests a day.
   limits: { kind: 'daily', resetsAt: '00:00Z', perMinute: 10, concurrent: 2, usdPerDay: 1 },
-  // The owner, 2026-11-23: "Only if they pick it". Its terms keep every prompt and reply and may
-  // license them on, and nothing sent can be withdrawn — so Auto, suggestions, defaults, fallbacks,
-  // borrowed eyes and guests never route here, on anybody's key. Only a person's own pick does — and
-  // with it the work that follows their default model: schedules, automations, bots, summaries,
-  // research, sub-agents (the owner, 2026-11-25: "Everything, with a notice"). The picker says both
-  // before the press (provider-facts.js `pickNote`).
+  // Its terms keep every prompt and reply and may license them on, and nothing sent can be withdrawn.
+  // A person's own pick sends it the work that follows their default model too: schedules, automations,
+  // bots, summaries, research, sub-agents (the owner, 2026-11-25: "Everything, with a notice"), and the
+  // picker says so before the press (provider-facts.js `pickNote`).
+  keepsWhatItIsSent: true,
+  // The owner, 2026-11-23, "Only if they pick it", kept for what 2026-12-03 did not open: the eyes lent
+  // to a model that cannot see, and the new-models news.
+  neverLent: true,
   onlyWhenPicked: true,
   // Its docs: a call "that ends early: Billed for the input sent and for the whole output limit the
   // call was given", and each call in flight holds dollars of the day's $1 by its max_tokens. With
@@ -805,9 +811,20 @@ export const openAiCompatibleIds = () => Object.keys(OPENAI_COMPATIBLE);
 // The providers Settings offers a key for: Google, then the table's own.
 export const offeredKeyProviders = () => ['google', ...openAiCompatibleIds().filter((id) => OPENAI_COMPATIBLE[id].offeredInSettings)];
 
-// Whether a model may be chosen for somebody who did not pick it themselves. Every chooser asks this:
-// recommend.js, settings.js (the default), vision.js, modelNews.js — and Auto is OpenRouter's router.
+// Whether a model may be chosen for somebody who did not pick it themselves: a suggestion, a fallback, an
+// account's default, a guest's model. Every chooser asks this: recommend.js, settings.js (the default),
+// guests.js — and Auto is OpenRouter's router. Which reader opens and which stays shut is pinned in
+// test/provider-surfaces ("who reads which rule").
 export const mayBeChosenFor = (id) => providerEntry(String(id || '').split('/')[0])?.onlyWhenPicked !== true;
+
+// Whether a model may be lent where nobody chose it and nobody was suggested it: the eyes lent to a model that cannot
+// see (vision.js), and the new-models news (modelNews.js). Narrower than `mayBeChosenFor`: the owner opened suggestions
+// and fallbacks to CoArena (2026-12-03, "Cho CoArena vào gợi ý"), not these.
+export const mayBeLent = (id) => mayBeChosenFor(id) && providerEntry(String(id || '').split('/')[0])?.neverLent !== true;
+
+// Whether a provider, or the provider of a model, keeps what it is sent and may license it on: the picker's note and
+// the privacy page say so (provider-facts.js `pickNote`), and a pick of it kept for later runs only while it is the default.
+export const keepsWhatItIsSent = (id) => providerEntry(String(id || '').split('/')[0])?.keepsWhatItIsSent === true;
 
 // What an address asked about a key said when it did not answer (Task 2b, review I-7). A 401 is the
 // key refused, and nothing else is: a 403 is read through its provider's own words — an account that
@@ -828,9 +845,9 @@ async function checkedAs(provider, res) {
 }
 
 // A model kept from an earlier pick, for work that runs with nobody watching: a group's scheduled round, a cheap
-// model once set. One people pick for themselves is used while it is still their default, and not after — which is
-// what the picker said before the press (the owner, 2026-11-25). Null follows the default.
-export const keptPick = (kept, current) => (kept && (mayBeChosenFor(kept) || kept === current) ? kept : null);
+// model once set. One of a provider that keeps what it is sent is used while it is still their default, and not
+// after — which is what the picker said before the press (the owner, 2026-11-25). Null follows the default.
+export const keptPick = (kept, current) => (kept && ((mayBeChosenFor(kept) && !keepsWhatItIsSent(kept)) || kept === current) ? kept : null);
 
 // What a provider's refusal says, as its entry reads it: the one reader of these words. A
 // provider with an adapter of its own (Anthropic, OpenAI, Google) is read by none of them:
