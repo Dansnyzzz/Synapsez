@@ -99,7 +99,7 @@ export async function resolveForUser(userId, wantId) {
 // The account's model for work beside a turn (a tool's own call, its helpers, research, a question aside, Compact now and
 // the context gauge): as `resolveForUser`, and where that is Auto and Auto cannot run for this account (Task 5b: an ordinary
 // account never rides the shared OpenRouter key), the administrators' free suggestion it can run, as the turn itself gives
-// way (Task 5c, recommend.js `fallbackFor`): free (a CoArena suggestion too since 1.36.1), never Auto again. So does a
+// way (Task 5c, recommend.js `fallbackFor`): free, never Auto again; a CoArena suggestion may be one since 1.36.1. So does a
 // model that has gone with no Auto to run the library's net on (`model_gone`), its provider's other picks left in. With
 // none, what Auto needs is said, or that the model is no longer offered. In an incognito conversation nothing gives way
 // (PRV-022), beside a turn as in it.

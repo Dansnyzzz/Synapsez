@@ -2033,8 +2033,9 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   // it, a paid model refused for credit, out of requests, or its provider failing on every key — said by a code
   // (`cantRunReason`), before a word of the reply. The turn does not stop: it answers on the administrators' free
   // suggestion this account can run (recommend.js `fallbackFor`, the one rule), from a free model or a paid one, never to
-  // one that is not free (a CoArena suggestion too since 1.36.1). One line says why, adapted to the reason, naming the
-  // model that answers and never the one that failed. For this turn only: the account's model is not written. At most two moves a turn, and the
+  // one that is not free; a CoArena suggestion may be one since 1.36.1 (not for a Strict account). One line says why,
+  // adapted to the reason, naming the model that answers and never the one that failed. For this turn only: the
+  // account's model is not written. At most two moves a turn, and the
   // model moved to is held to every check a chosen one is: the shared key's quota here, the Google-data rule in the rule
   // itself (and again at the provider's door), the trifecta gate and the effort in the loop that runs it. An incognito
   // conversation never gives way (PRV-022). With nothing to move to, the turn ends with the key card (`need_key`).
