@@ -35,7 +35,7 @@ setShared();
 
 // Every request the code makes, with whatever key it carried; OpenRouter's stand-in answers, everything else is refused.
 const openrouter = fakeOpenAI({ base: 'https://openrouter.ai/api/v1', turns: [{ text: 'Hello from the stand-in.' }] });
-/** @type {{ url: string, keys: string[] }[]} */
+/** @type {{ url: string, keys: string[], standIn?: boolean }[]} */
 const asked = [];
 globalThis.fetch = async (input, init = {}) => {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -566,6 +566,63 @@ section('an ordinary account on Auto with only another provider\'s key: work bes
   }
 }
 
+section('CoArena\'s deployment key (1.36.1): a CoArena suggestion runs on it for those the rule lets spend it, free models only; an ordinary account never spends it');
+{
+  // The owner, 2026-12-03 ("Cho CoArena vào gợi ý"): COARENA_API_KEY may serve a CoArena suggestion, held to the one rule
+  // every shared model key is (guests, administrators and paid plans), within CoArena's own limits (freeTier.js), and only
+  // for a free model. CoArena is a stand-in at `fetch`, which records the key each request carried.
+  const recommend = await import('../server/recommend.js');
+  const { forgetSharedModelRule } = rule;
+  const LUNA = 'coarena/gpt-6-luna';
+  const KIMI = 'coarena/kimi-k3';
+  const FLASH = 'runcrate/lab/rc-free';
+  const recBefore = await recommend.getRecommended();
+  const coarena = fakeOpenAI({ base: 'https://coarena.ai/api/v1', turns: [{ text: 'Hello from CoArena\'s stand-in.' }] });
+  const suiteFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (!url.startsWith(`${coarena.base}/`)) return suiteFetch(input, init);
+    // Answered by a stand-in, as OpenRouter's are: only this section routes CoArena there, so one outside it is still a leak.
+    asked.push({ url, keys: [new Headers(init.headers || undefined).get('authorization')].filter(Boolean).map(String), standIn: true });
+    return coarena.handle(url, init);
+  };
+  setShared(['COARENA_API_KEY']);
+  process.env.COARENA_FREE_MINUTE = '1000';
+  try {
+    const row = (id, isFree) => ({ id, provider: id.split('/')[0], model: id.slice(id.indexOf('/') + 1), family: 'other', label: id.split('/').pop(), description: null, context: 128_000, maxOutput: 8_000, priceIn: isFree ? 0 : 0.6, priceOut: isFree ? 0 : 2.5, isFree, vision: false, releasedAt: '2026-11-01T00:00:00.000Z' });
+    await store.upsertModels([row(LUNA, true), row(KIMI, false), row(FLASH, true)]);
+    await recommend.setRecommended({ free: LUNA, freeSecond: FLASH });
+
+    // An ordinary account: the deployment's CoArena key is not its to spend, so the next suggestion, or the key card.
+    const withRuncrate = await account('user', { runcrate: `rc_live_${'Or4d1n4ry5'.repeat(6)}Or4d` });
+    const status = await settings.providerStatus(withRuncrate.id);
+    const suggested = await recommend.suggestionFor(status);
+    const givesWay = (await recommend.fallbackFor(status, { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).map((c) => c.id);
+    check('an ordinary account with its own key of another provider: CoArena is not configured for it, and it is suggested the next one', status.coarena?.configured !== true && suggested?.id === FLASH && (await settings.getPrefs(withRuncrate.id)).defaultModel === FLASH, JSON.stringify([status.coarena, suggested]));
+    check('  nor does a turn give way to CoArena for it', JSON.stringify(givesWay) === JSON.stringify([FLASH]), givesWay.join());
+    const bare = await account('user');
+    const from = asked.length;
+    const carded = await turn(bare);
+    check('an ordinary account with no key: the key card, CoArena\'s offered first as top 1 is its, and not one request on the deployment\'s CoArena key', carded.last('need_key')?.reason === 'no_key' && carded.last('need_key')?.provider === 'coarena' && onShared(from).length === 0 && coarena.chats().length === 0, JSON.stringify([carded.last('need_key'), onShared(from).length, coarena.chats().length]));
+
+    // An administrator may spend it: the suggestion runs there.
+    const admin = await account('admin');
+    forgetSharedModelRule(admin.id);
+    const ran = await turn(admin);
+    const reached = coarena.chats();
+    check('an administrator with no key of its own: its CoArena suggestion runs on the deployment\'s CoArena key', /Hello from CoArena/.test(ran.text) && reached.length === 1 && reached[0].headers.get('authorization') === `Bearer ${SHARED.COARENA_API_KEY}` && reached[0].body?.model === 'gpt-6-luna', JSON.stringify([ran.text, ran.last('error'), reached.length]));
+    // A paid CoArena model is never run on it: refused before a request, and the turn gives way to the free suggestion.
+    const paid = await turn(admin, { model: KIMI });
+    const asking = coarena.chats().slice(1).map((request) => request.body?.model);
+    check('the deployment\'s CoArena key never runs a paid CoArena model: none is asked for, and the turn gives way to the free one', !asking.includes('kimi-k3') && paid.last('model_fallback')?.to?.id === LUNA && asking.every((model) => model === 'gpt-6-luna'), JSON.stringify([asking, paid.last('model_fallback'), paid.last('error')]));
+  } finally {
+    globalThis.fetch = suiteFetch;
+    delete process.env.COARENA_FREE_MINUTE;
+    setShared();
+    await recommend.setRecommended(recBefore);
+  }
+}
+
 // ── the cache ──────────────────────────────────────────────────────
 
 section('the answer is kept, and a role or plan change is heard on the next turn');
@@ -678,7 +735,7 @@ section('every caller of getApiKeys/getApiKey, and every read of a model key\'s 
 }
 
 console.log(`\n${passed} passed, ${failures} failed.`);
-const leaked = asked.filter(sharedKeyIn).filter((r) => !r.url.startsWith(openrouter.base));
+const leaked = asked.filter(sharedKeyIn).filter((r) => !r.standIn && !r.url.startsWith(openrouter.base));
 if (leaked.length) {
   console.log(`\x1b[31m${leaked.length} request(s) carried a shared key somewhere other than the stand-in: ${leaked.map((r) => r.url).slice(0, 3).join(' | ')}\x1b[0m`);
   failures += 1;

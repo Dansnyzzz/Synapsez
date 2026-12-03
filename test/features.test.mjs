@@ -2252,10 +2252,15 @@ section('the guide says only what is true: the key first, then the model picked 
       '  paid only where the provider itself said the key has credit: a key it said nothing about, or no, gets the free one',
       rec.paidProviders({ openrouter: { own: true, keys: [{ paid: true }] } }).has('openrouter') && rec.paidProviders({ openrouter: { own: true, keys: [{ paid: null }] } }).size === 0 && rec.paidProviders({ openrouter: { own: true, keys: [{ paid: false }] } }).size === 0 && rec.paidProviders({ openrouter: { own: false, shared: true, keys: [] } }).size === 0,
     );
-    check(
-      '  CoArena is never picked or offered: no route reaches it, and a CoArena key alone is suggested nothing',
-      mayBeChosenFor('coarena/lab/x') === false && (await rec.pickRoute('coarena/lab/x', 'free', { coarena: { configured: true, own: true, keys: [{ paid: true }] } }, new Set(['coarena']))) === null && (await rec.suggestionFor({ coarena: { configured: true, own: true, keys: [{ paid: true }] } }, { free: 'coarena/lab/x', freeSecond: null, paid: 'coarena/lab/y' })) === null && providerEntry('coarena').onlyWhenPicked === true,
-    );
+    // 1.36.1 (the owner, 2026-12-03, "Cho CoArena vào gợi ý"): CoArena may be suggested like any provider; its key never says
+    // whether it has credit, so only ever its free model.
+    {
+      const coarenaKey = { coarena: { configured: true, own: true, keys: [{ paid: null }] } };
+      check(
+        '  CoArena may be picked (1.36.1): a route reaches its free model, and never a paid one, as its key never says it has credit',
+        mayBeChosenFor('coarena/lab/x') === true && providerEntry('coarena').onlyWhenPicked !== true && (await rec.pickRoute('coarena/lab/x', 'free', coarenaKey, new Set())) === 'coarena/lab/x' && (await rec.pickRoute('coarena/lab/y', 'paid', coarenaKey, rec.paidProviders(coarenaKey))) === null && rec.NO_CREDIT_SIGNAL.has('coarena'),
+      );
+    }
     // Review B2 (fix round 1): "funded" is "some provider pays"; a paid row is offered only where its own provider's key said it has credit.
     check('  a paid row only where that model\'s own provider\'s key said it has credit, never because some other key did', /const hasCredit = \(id\) => \{\s*const held = status\(\)\[providerOfModel\(id\) \|\| ''\];\s*return !!held\?\.own && \(held\.keys \|\| \[\]\)\.some\(\(k\) => k\.paid === true\);\s*\};/.test(guideSource) && /if \(pick\.kind === 'free' && rec\.paid\?\.id && hasCredit\(rec\.paid\.id\)\) add\(rec\.paid, 'paid'\);/.test(guideSource) && !/funded/.test(guideSource));
     // Review B3: the pick is the main model whatever the administrators numbered it; the others only where their provider is configured; "fallback" only relative to the pick.
@@ -2973,7 +2978,8 @@ section('keys: recognised wherever pasted, checked with their provider, one Open
     check('free only: a pick or a choice that is not free is passed over, and nothing returned is priced', !freeOnly.includes('openrouter/anthropic/claude-best') && prices.every((m) => m?.is_free === true), JSON.stringify(freeOnly));
     const withCoarena = held({ coarena: [{ paid: null }], openrouter: [{ paid: false }] });
     const coarena = await ids(withCoarena, { failed: 'anthropic/claude-opus-5', reason: 'no_key' }, { ...deployment, free: 'coarena/lab/co-free', byProvider: { ...picks, coarena: { free: 'coarena/lab/co-free', paid: null } } });
-    check('CoArena never, whatever is stored or held', !coarena.some((id) => id.startsWith('coarena/')) && (await ids(held({ coarena: [{ paid: null }] }), { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).length === 0, JSON.stringify(coarena));
+    // 1.36.1 (the owner, 2026-12-03): CoArena's free pick and a CoArena choice are given way to as any provider's are.
+    check('CoArena\'s pick and choice too (1.36.1), after the routers\' picks; with neither, nothing of CoArena\'s', JSON.stringify(coarena) === JSON.stringify(['openrouter/nvidia/nemotron:free', 'coarena/lab/co-free', 'auto']) && (await ids(held({ coarena: [{ paid: null }] }), { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).length === 0, JSON.stringify(coarena));
     check('incognito never', (await ids(both, { failed: 'anthropic/claude-opus-5', reason: 'no_key', incognito: true })).length === 0);
     const google = held({ orcarouter: [{ paid: null, freeTier: null }], openrouter: [{ paid: false }], google: [{ paid: null }], runcrate: [{ paid: null }] });
     const all = await ids(google, { failed: 'anthropic/claude-opus-5', reason: 'no_key' });
@@ -2995,14 +3001,15 @@ section('keys: recognised wherever pasted, checked with their provider, one Open
     const guides = await import('../public/js/key-guides.js').catch(() => ({}));
     const keysModule = await import('../public/js/onboarding-keys.js');
     const registry = await import('../server/providers/registry.js');
-    const onlyWhenPicked = (id) => !!registry.providerEntry(id)?.onlyWhenPicked;
-    const offer = (about) => (typeof guides.keyToOffer === 'function' ? guides.keyToOffer({ mayOffer: (id) => !onlyWhenPicked(id), ...about }) : '(no keyToOffer)');
+    // What the server passes as `mayOffer` (recommend.js `keyToOfferFor`).
+    const offer = (about) => (typeof guides.keyToOffer === 'function' ? guides.keyToOffer({ mayOffer: registry.mayBeChosenFor, ...about }) : '(no keyToOffer)');
     const sources = ['onboarding-keys.js', 'onboarding.js', 'app.js', 'key-guides.js'].map((f) => [f, fs.existsSync(new URL(`../public/js/${f}`, import.meta.url)) ? fs.readFileSync(new URL(`../public/js/${f}`, import.meta.url), 'utf8') : '']);
     const defining = sources.filter(([, s]) => /function providerOrder\(|const providerOrder =/.test(s)).map(([f]) => f);
     check('the guide\'s order is one rule, in key-guides.js, which the guide and the server both import', JSON.stringify(defining) === '["key-guides.js"]' && keysModule.providerOrder === guides.providerOrder && keysModule.GUIDES === guides.GUIDES && /from '\.\.\/public\/js\/key-guides\.js'/.test(fs.readFileSync(new URL('../server/recommend.js', import.meta.url), 'utf8')), defining.join());
     check('the first in the guide\'s order whose key the account does not hold', offer({ recommended: { free: { id: 'auto' } }, held: [], failed: 'anthropic' }) === 'openrouter' && offer({ recommended: { free: { id: 'auto' } }, held: ['openrouter'], failed: 'anthropic' }) === 'orcarouter' && offer({ recommended: { free: { id: 'google/gemini-x' } }, held: [], failed: 'anthropic' }) === 'google');
     check('  never the failed one', offer({ recommended: { free: { id: 'auto' } }, held: [], failed: 'openrouter' }) === 'orcarouter');
-    check('  never CoArena, and only a provider with a key guide: none left is none', offer({ recommended: { free: { id: 'auto' } }, held: ['openrouter', 'orcarouter', 'google', 'runcrate'], failed: 'anthropic' }) === null && offer({ recommended: { free: { id: 'anthropic/x' } }, held: [], failed: 'openai' }) === 'openrouter');
+    // 1.36.1 (the owner, 2026-12-03): CoArena's key is offered as any other provider's is.
+    check('  CoArena\'s too (1.36.1), and only a provider with a key guide: none left is none', offer({ recommended: { free: { id: 'auto' } }, held: ['openrouter', 'orcarouter', 'google', 'runcrate'], failed: 'anthropic' }) === 'coarena' && offer({ recommended: { free: { id: 'auto' } }, held: ['openrouter', 'orcarouter', 'google', 'runcrate', 'coarena'], failed: 'anthropic' }) === null && offer({ recommended: { free: { id: 'anthropic/x' } }, held: [], failed: 'openai' }) === 'openrouter');
     const said = typeof rec.keyToOfferFor === 'function' ? await rec.keyToOfferFor(held({ openrouter: [{ paid: false }] }), 'anthropic/claude-opus-5') : '(no keyToOfferFor)';
     check('  the server asks the same rule, with the suggestion as the guide gets it', said === 'orcarouter', String(said));
   }
@@ -3078,8 +3085,15 @@ section('the administrators\' pick for each provider: what the guide picks and w
       return `${err.status} ${err.message}`;
     }
   };
-  check('the providers an administrator picks for: OpenRouter, OrcaRouter, Google Gemini and Runcrate, and never CoArena', JSON.stringify(rec.PICK_PROVIDERS) === '["openrouter","orcarouter","google","runcrate"]', JSON.stringify(rec.PICK_PROVIDERS));
-  check('  CoArena is refused, as setRecommended refuses its models', /^400 CoArena's models are used only when a person picks one/.test(await refusal(() => rec.setProviderPick('coarena', { free: 'coarena/lab/co-free' }))));
+  check('the providers an administrator picks for: OpenRouter, OrcaRouter, Google Gemini, Runcrate and CoArena (1.36.1)', JSON.stringify(rec.PICK_PROVIDERS) === '["openrouter","orcarouter","google","runcrate","coarena"]', JSON.stringify(rec.PICK_PROVIDERS));
+  // 1.36.1 (the owner, 2026-12-03): CoArena takes a free pick; its keys never say whether they have credit, so no paid one.
+  {
+    const tookFree = await refusal(() => rec.setProviderPick('coarena', { free: 'coarena/lab/co-free' }));
+    const keptFree = (await rec.getRecommended()).byProvider.coarena?.free;
+    const refusedPaid = await refusal(() => rec.setProviderPick('coarena', { free: 'coarena/lab/co-free', paid: 'runcrate/lab/rc-paid' }));
+    await rec.setProviderPick('coarena', {});
+    check('  CoArena takes a free pick, and no paid one: its keys never say whether they have credit, as Google\'s', tookFree === '' && keptFree === 'coarena/lab/co-free' && /^400 CoArena's keys never say whether they have credit/.test(refusedPaid) && (await rec.getRecommended()).byProvider.coarena === undefined, `${tookFree} / ${keptFree} / ${refusedPaid}`);
+  }
   check('  so is a provider there is no such thing as', /^400 /.test(await refusal(() => rec.setProviderPick('nobody', { free: 'auto' }))));
   check('  a pick of another provider\'s model is refused', /^400 That is not one of OpenRouter's models/.test(await refusal(() => rec.setProviderPick('openrouter', { free: PICK.orcarouter.free }))), await refusal(() => rec.setProviderPick('openrouter', { free: PICK.orcarouter.free })));
   check('  a free pick has to be free, and a paid pick paid', /^400 /.test(await refusal(() => rec.setProviderPick('openrouter', { free: PICK.openrouter.paid }))) && /^400 /.test(await refusal(() => rec.setProviderPick('openrouter', { paid: PICK.openrouter.free }))));
@@ -3127,11 +3141,15 @@ section('the administrators\' pick for each provider: what the guide picks and w
   // With keys of the account's own only (fix round 2: accounts will stop riding the deployment's shared keys).
   check('a provider with no pick: the deployment\'s choices, through the account\'s own keys; never another own provider\'s pick', (await rec.suggestionFor(held({ runcrate: [{ paid: false }], openrouter: [{ paid: false }] }), null, { follow: 'runcrate' }))?.id === 'auto' && (await rec.suggestionFor(held({ runcrate: [{ paid: false }] }), null, { follow: 'runcrate' })) === null);
   // That the deployment's choices go through an own key before a shared one is pinned above ("its own key comes before a deployment-wide one").
-  // A CoArena key is never followed (fix round 3, item 1): the suggestion is as if no key had just been kept.
+  // A CoArena key was never followed (fix round 3, item 1). Since 1.36.1 (the owner, 2026-12-03) it is, as any provider's:
+  // its free pick, and never a paid one, which its keys could never say they have credit for.
   {
-    const withOpenRouter = held({ coarena: [{ paid: true }], openrouter: [{ paid: false }] });
+    await rec.setProviderPick('coarena', { free: 'coarena/lab/co-free' });
+    const withOpenRouter = held({ coarena: [{ paid: null }], openrouter: [{ paid: false }] });
     const followedCoArena = await rec.suggestionFor(withOpenRouter, null, { follow: 'coarena' });
-    check('CoArena is never picked nor followed: a CoArena key kept gives what the other keys give, or nothing', followedCoArena?.id === (await rec.suggestionFor(withOpenRouter))?.id && !String(followedCoArena?.id).startsWith('coarena/') && (await rec.suggestionFor(held({ coarena: [{ paid: true }] }), null, { follow: 'coarena' })) === null, JSON.stringify(followedCoArena));
+    const alone = await rec.suggestionFor(held({ coarena: [{ paid: null }] }));
+    await rec.setProviderPick('coarena', {});
+    check('a CoArena key kept is followed (1.36.1): its free pick, and a CoArena key alone is suggested it too', followedCoArena?.id === 'coarena/lab/co-free' && followedCoArena?.kind === 'free' && alone?.id === 'coarena/lab/co-free', JSON.stringify([followedCoArena, alone]));
   }
   // Fix round 3, item 1: what may be followed is said once (recommend.js `followable`): a provider of one of the
   // account's own keys, never one used only when picked. The intake, the "Use" route and suggestionFor all ask it.
@@ -3140,8 +3158,8 @@ section('the administrators\' pick for each provider: what the guide picks and w
     const recSource = fs.readFileSync(new URL('../server/recommend.js', import.meta.url), 'utf8');
     const own = { openrouter: { configured: true, own: true, keys: [{ paid: false }] }, coarena: { configured: true, own: true, keys: [{ paid: true }] }, orcarouter: { configured: true, own: false, shared: true, keys: [] } };
     check(
-      'what may be followed is one rule: an own key\'s provider, never CoArena, never a shared key\'s, never a name that is no provider',
-      rec.followable('openrouter', own) && !rec.followable('coarena', own) && !rec.followable('orcarouter', own) && !rec.followable('constructor', own) && !rec.followable({ id: 'openrouter' }, own) && !rec.followable(null, own),
+      'what may be followed is one rule: an own key\'s provider, CoArena\'s too (1.36.1), never a shared key\'s, never a name that is no provider',
+      rec.followable('openrouter', own) && rec.followable('coarena', own) && !rec.followable('orcarouter', own) && !rec.followable('constructor', own) && !rec.followable({ id: 'openrouter' }, own) && !rec.followable(null, own),
     );
     check(
       '  asked by every caller that sets it: the intake, the "Use" route, and suggestionFor itself, which ignores any other',
@@ -4362,7 +4380,7 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const { GUIDES, NAMES, providerOrder } = await import('../public/js/onboarding-keys.js');
   const { FACT_OF } = await import('../public/js/provider-facts.js');
-  const { offeredKeyProviders, providerEntry, mayBeChosenFor } = await import('../server/providers/registry.js');
+  const { offeredKeyProviders, providerEntry, keepsWhatItIsSent, mayBeLent } = await import('../server/providers/registry.js');
   const { keyProviderMeta } = await import('../server/providers/catalog.js');
   const KEY_IDS = offeredKeyProviders();
   const FEATURES = ['chat', 'files', 'search', 'computer', 'documents', 'diagrams', 'projects', 'bots'];
@@ -4584,11 +4602,13 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
       openrouter.limits.perMinute === 20 && openrouter.limits.kind === 'daily' && openrouter.limits.resetsAt === '00:00Z',
     );
     const coarena = providerEntry('coarena');
+    // 1.36.1: CoArena may be suggested and fallen back to (the owner, 2026-12-03), so the page's "never chooses CoArena for
+    // you" is no longer pinned; the release's docs pass says what it is chosen for now.
     says(
-      'coarena: what it keeps, in the model picker\'s words, and that Ephapse never chooses it for anybody',
+      'coarena: what it keeps, in the model picker\'s words',
       'keys/coarena',
-      { vi: `${say('vi', 'models.pickNote.coarena')} Ephapse không bao giờ tự chọn CoArena cho bạn: không cho Auto, không cho gợi ý, không cho model dự phòng.`, en: `${say('en', 'models.pickNote.coarena')} Ephapse never chooses CoArena for you: not for Auto, a suggestion or a fallback.` },
-      FACT_OF.get('coarena').pickNote === 'models.pickNote.coarena' && coarena.onlyWhenPicked === true && mayBeChosenFor('coarena/some-model') === false && coarena.policy.tier === 'may_train',
+      { vi: say('vi', 'models.pickNote.coarena'), en: say('en', 'models.pickNote.coarena') },
+      FACT_OF.get('coarena').pickNote === 'models.pickNote.coarena' && keepsWhatItIsSent('coarena') && !mayBeLent('coarena/some-model') && coarena.policy.tier === 'may_train',
     );
     says('runcrate: past the week\'s free allowance it bills a card or credit, as Settings warns', 'keys/runcrate', { vi: `${cap(say('vi', 'keys.runcrateBills'))}.`, en: `${cap(say('en', 'keys.runcrateBills'))}.` }, providerEntry('runcrate').billsPastFree === true && providerEntry('runcrate').limits.kind === 'weekly');
   }
@@ -4799,7 +4819,8 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
     says('privacy: a summary, pointing to the policy for the binding text', 'privacy', { vi: 'Trang này chỉ tóm tắt. Văn bản ràng buộc là Chính sách quyền riêng tư.', en: 'This page is only a summary. The binding text is the Privacy Policy.' }, HALF.privacy.vi.includes('<a href="/privacy.html">') && HALF.privacy.en.includes('<a href="/privacy.html#en">'));
     says('  keys, in the guide\'s words', 'privacy', { vi: say('vi', 'onb.2.safety'), en: say('en', 'onb.2.safety') }, true);
     says('  messages and their files go to the provider of the model that answers, as the policy says', 'privacy', { vi: 'Tin nhắn của bạn, và nội dung các tệp liên quan, được gửi tới nhà cung cấp của model trả lời', en: 'Your messages, and the content of the files involved, go to the provider of the model that answers' }, /receives your messages and the content of the files involved/.test(privacyText));
-    says('  CoArena, in the model picker\'s words, and only when picked', 'privacy', { vi: `${say('vi', 'models.pickNote.coarena')} Ephapse không bao giờ tự chọn CoArena cho bạn: chỉ model bạn tự chọn mới được gửi tới đó.`, en: `${say('en', 'models.pickNote.coarena')} Ephapse never chooses CoArena for you: only a model you pick yourself is sent there.` }, providerEntry('coarena').onlyWhenPicked === true);
+    // 1.36.1: "only when picked" is no longer pinned, as CoArena may be suggested now; the release's docs pass rewrites it.
+    says('  CoArena, in the model picker\'s words', 'privacy', { vi: say('vi', 'models.pickNote.coarena'), en: say('en', 'models.pickNote.coarena') }, keepsWhatItIsSent('coarena'));
     says('  Google user data only to providers that do not train on it, linking the About page\'s section', 'privacy', { vi: 'một cuộc trò chuyện có dữ liệu từ Google chỉ được gửi tới nhà cung cấp không dùng nó để huấn luyện', en: 'a conversation that holds Google user data goes only to providers that do not train on it' }, ['orcarouter', 'runcrate', 'coarena'].every((id) => providerEntry(id).mayReceiveGoogleData === false) && /A conversation that holds Google user data is sent only to providers that do not train on it/.test(words(about)) && HALF.privacy.vi.includes('href="/about.html#vi-google"') && HALF.privacy.en.includes('href="/about.html#google-user-data"'));
     says('  incognito gone a day after its last use', 'privacy', { vi: 'Một cuộc trò chuyện ẩn danh tự mất một ngày sau lần dùng cuối.', en: 'An incognito conversation is gone a day after its last use.' }, /export const INCOGNITO_TTL_MS = 24 \* 3600_000;/.test(read('server/scheduler.js')) && /store\.sweepIncognito\(INCOGNITO_TTL_MS\)/.test(read('server/scheduler.js')));
     const panel = /<section class="panel" data-panel="privacy"[\s\S]*?<\/section>/.exec(indexHtml)?.[0] || '';
@@ -4840,11 +4861,13 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
         { vi: 'Model của bạn vẫn giữ nguyên; dòng đó có nút để dùng model vừa trả lời từ giờ.', en: 'Your model stays as it is; the line has a button to use the model that answered from now on.' },
         !/setPrefs|moveAccountToAuto/.test(/const sayFallback = [\s\S]*?\n {2}\};/.exec(agent5c)?.[0] || 'setPrefs') && /use\.textContent = t\('fallback\.use', \{ model: name \}\);/.test(app5c),
       );
+      // 1.36.1: a CoArena suggestion may be given way to now (the owner, 2026-12-03), so "never CoArena" is no longer
+      // pinned; the release's docs pass rewrites the sentence.
       says(
-        '  always free, never CoArena',
+        '  always free',
         'faq',
-        { vi: 'Đó luôn là model miễn phí, không bao giờ là của CoArena.', en: "It is always a free model, never one of CoArena's." },
-        /const allowed = \(id, keys = status\) => mayBeChosenFor\(id\) && runnable\(id, keys\)/.test(rec5c) && /if \(about\.known && about\.free\) add\(id, about\.label\);/.test(rec5c) && mayBeChosenFor('coarena/x') === false,
+        { vi: 'Đó luôn là model miễn phí', en: 'It is always a free model' },
+        /const allowed = \(id, keys = status\) => mayBeChosenFor\(id\) && runnable\(id, keys\)/.test(rec5c) && /if \(about\.known && about\.free\) add\(id, about\.label\);/.test(rec5c),
       );
       says(
         '  never in incognito',
@@ -4955,13 +4978,12 @@ section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both lan
     },
     registry.providerEntry('runcrate')?.headers()['X-Runcrate-Log'] === 'off' && registry.providerEntry('runcrate')?.dataPolicy === false && registry.offeredKeyProviders().includes('runcrate'),
   );
-  says(
-    '  CoArena only when picked, never chosen for anybody, nor for a guest',
-    {
-      vi: 'CoArena, chỉ khi chính bạn chọn một mô hình của CoArena: Ephapse không bao giờ tự chọn nó cho bạn — không qua Auto, gợi ý, mô hình thay thế hay mặc định, và không bao giờ cho khách dùng thử.',
-      en: 'CoArena receives what you send only when you pick one of its models yourself: Ephapse never chooses it for you — not as Auto, a suggestion, a fallback or a default, and never for a guest.',
-    },
-    registry.providerEntry('coarena')?.onlyWhenPicked === true && !registry.mayBeChosenFor('coarena/gpt-6-luna') && /mayBeChosenFor\(entry\.id\)/.test(read('server/guests.js')),
+  // 1.36.1 (the owner, 2026-12-03): CoArena may be suggested, fallen back to, a default and a guest's free model, so the
+  // policy's "only when you pick one of its models yourself … never for a guest" is no longer pinned here; the release's
+  // privacy pass rewrites it. What still holds in the code: one rule decides, which guests.js asks, and CoArena is never lent.
+  check(
+    '  what CoArena may be chosen for is one rule, which a guest\'s model is held to too, and it is never lent (1.36.1)',
+    registry.mayBeChosenFor('coarena/gpt-6-luna') === true && registry.mayBeLent('coarena/gpt-6-luna') === false && /mayBeChosenFor\(entry\.id\)/.test(read('server/guests.js')),
   );
   says(
     '  what CoArena keeps, and that a pick covers the work that follows the default model, as the picker says',
@@ -5337,7 +5359,7 @@ section("the owner's guides: guests (docs/guests.md) and the deployment's provid
     "  CoArena's three free models, its limits as the registry holds them, and what setting the key means",
     ['gpt-6-luna', 'gemini-3-8-flash', 'deepseek-v4-1-flash-1017'].every((id) => coarena?.isFree({ id }) && k.includes(`\`${id}\``)) && !coarena?.isFree({ id: 'something-else' }) &&
       coarena?.limits?.perMinute === 10 && coarena?.limits?.concurrent === 2 && coarena?.limits?.usdPerDay === 1 && coarena?.limits?.resetsAt === '00:00Z' &&
-      k.includes('10 requests a minute, 2 at once, and $1 of use a day at list prices, reset at 00:00 UTC') && k.includes('**What setting it means.**') && coarena?.onlyWhenPicked === true,
+      k.includes('10 requests a minute, 2 at once, and $1 of use a day at list prices, reset at 00:00 UTC') && k.includes('**What setting it means.**') && coarena?.keepsWhatItIsSent === true,
   );
   check(
     '  who spends a deployment key, held to the one rule',

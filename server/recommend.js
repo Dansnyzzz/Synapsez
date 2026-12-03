@@ -30,8 +30,9 @@ const AUTO_ID = 'auto';
  * Holding both, a free model goes through OrcaRouter and a paid one through
  * OpenRouter (owner, 2026-11-04). See `pickRoute`.
  *
- * A provider used only when a person picks it (registry.js `onlyWhenPicked`: CoArena, owner
- * 2026-11-23) is never suggested, whatever is stored here from before that rule.
+ * A provider used only when a person picks it (registry.js `onlyWhenPicked`) is never suggested,
+ * whatever is stored here from before that rule. None is since 1.36.1: the owner opened CoArena
+ * to the suggestions, its own pick and the fallbacks (2026-12-03, "Cho CoArena vào gợi ý").
  *
  * And one pick for each provider (owner, 2026-11-30, "Admin chọn theo nhà cung cấp"): a free
  * model, and a paid one if they like, chosen from that provider's own models. Somebody whose
@@ -50,12 +51,14 @@ export const routerOrder = (kind) => [...ROUTERS].sort((a, b) => providerEntry(a
 
 // The providers an administrator picks a model for: every one Settings offers a key for that may be chosen for
 // somebody (registry.js `mayBeChosenFor`), in the order Settings → People shows them.
-export const PICK_PROVIDERS = ['openrouter', 'orcarouter', 'google', 'runcrate'].filter((id) => offeredKeyProviders().includes(id) && mayBeChosenFor(id));
+export const PICK_PROVIDERS = ['openrouter', 'orcarouter', 'google', 'runcrate', 'coarena'].filter((id) => offeredKeyProviders().includes(id) && mayBeChosenFor(id));
 
 // The providers whose keys never say whether they have credit, so a paid pick for them could never be
 // used: a Gemini key is checked, but "whether billing is on is not something a key can be asked"
-// (keyIntake.js). They take a free pick only (fix round 2, item 4).
-export const NO_CREDIT_SIGNAL = new Set(['google']);
+// (keyIntake.js), and CoArena's `GET /key` states its limits and today's use, never a balance
+// (registry.js `coarenaAccount`, so its key check's `paid` is always null). They take a free pick
+// only (fix round 2, item 4; CoArena 1.36.1).
+export const NO_CREDIT_SIGNAL = new Set(['google', 'coarena']);
 
 // Which provider a model is: Auto is OpenRouter's router.
 const providerOf = (id) => (id === AUTO_ID ? 'openrouter' : String(id || '').split('/')[0]);
@@ -84,7 +87,7 @@ export async function getRecommended() {
   };
 }
 
-/** The models of a list an administrator may suggest to everyone: none a person has to pick themselves. */
+/** The models of a list an administrator may suggest to everyone: none a person has to pick themselves (none is since 1.36.1). */
 export const suggestable = (rows) => rows.filter((row) => mayBeChosenFor(row.id));
 
 // Whether a model of a provider's is on its free tier, for that provider's pick. Google's models are
@@ -151,7 +154,7 @@ export async function setRecommended({ free, freeSecond, freeThird, paid }) {
 }
 
 /**
- * Set one provider's pick, checked: the provider is one that takes a pick (not CoArena), each model
+ * Set one provider's pick, checked: the provider is one that takes a pick (`PICK_PROVIDERS`), each model
  * is that provider's own and one it lists, the free pick is free and the paid pick is not. An empty
  * one clears it; with neither, the provider has no pick and the deployment's four serve it.
  *
@@ -272,8 +275,9 @@ export async function pickRoute(id, kind, status, paying, { showing = false } = 
 
 /**
  * Whether a suggestion may follow this provider: one of the account's own keys is its, and it is not a
- * provider used only when a person picks it (registry.js `onlyWhenPicked`: CoArena). The one rule every
- * caller that sets `follow` asks (fix round 3): the key intake, the "Use" route, and suggestionFor.
+ * provider used only when a person picks it (registry.js `onlyWhenPicked`: none since 1.36.1, CoArena
+ * before). The one rule every caller that sets `follow` asks (fix round 3): the key intake, the "Use"
+ * route, and suggestionFor.
  *
  * @param {unknown} provider
  * @param {Record<string, any>} status  providerStatus(userId)
@@ -307,7 +311,8 @@ const ownOrder = (status, kind) => [...new Set([...routerOrder(kind), ...PICK_PR
  * 2. With no pick for that provider, the deployment's four, through the account's own keys before a
  *    shared one (`pickRoute`). No other own provider's pick is tried before them.
  *
- * Never CoArena (`mayBeChosenFor`), whichever key is followed.
+ * CoArena's models too since 1.36.1 (the owner, 2026-12-03): only a provider used only when a person
+ * picks it never is (`mayBeChosenFor`), whichever key is followed.
  *
  * @param {Record<string, any>} status  providerStatus(userId)
  * @param {any} [recommended]  the administrators' choices, when the caller has them already
@@ -363,8 +368,8 @@ export async function suggestionFor(status, recommended = null, options = {}) {
  * Only the picks of step 1 leave the failed provider out (the task's rule is written for them): the deployment's second and third free models
  * are what take over when the first is out (owner, 2026-11-06; on OrcaRouter, hy4-preview has a free allowance of its own,
  * seen LIVE), and Auto is what a free model on OpenRouter whose host failed moves to. Each is free (`freeness`; a Gemini
- * pick by `pickFreeness`), may be chosen for somebody (`mayBeChosenFor`: never CoArena) and runs on the keys this account
- * may use (`providerStatus`). Never the model that failed, nor one already tried this turn. A conversation holding Google
+ * pick by `pickFreeness`), may be chosen for somebody (`mayBeChosenFor`: CoArena's too since 1.36.1) and runs on the keys
+ * this account may use (`providerStatus`). Never the model that failed, nor one already tried this turn. A conversation holding Google
  * data gives way only to a provider that may receive it (googleData.js). An incognito one never gives way (PRV-022).
  *
  * @param {Record<string, any>} status  providerStatus(userId)

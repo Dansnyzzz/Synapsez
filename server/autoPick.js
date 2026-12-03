@@ -47,8 +47,8 @@ export const NO_AUTO_MESSAGE =
   'Add one in Settings → Providers, or pick a specific model.';
 
 // Said to an account nothing could be chosen for (settings.js `pickNeeded`), where the built-in default would only fail on
-// a key it has not: its one key is a provider's people pick for themselves, or its other's list has not been read yet. So it
-// says nothing of its keys, and what to do when there is nothing to pick from yet.
+// a key it has not: the list of every provider it holds a key for has not been read yet. So it says nothing of its keys,
+// and what to do when there is nothing to pick from yet.
 export const PICK_A_MODEL = 'No model could be chosen for you. Pick one yourself, then press Continue. If the list is still empty, try again in a minute.';
 
 // Said where the account's model has gone and nothing can take its place for this account (Task 5b fix round 2): never the
@@ -99,9 +99,10 @@ export async function resolveForUser(userId, wantId) {
 // The account's model for work beside a turn (a tool's own call, its helpers, research, a question aside, Compact now and
 // the context gauge): as `resolveForUser`, and where that is Auto and Auto cannot run for this account (Task 5b: an ordinary
 // account never rides the shared OpenRouter key), the administrators' free suggestion it can run, as the turn itself gives
-// way (Task 5c, recommend.js `fallbackFor`): free, never CoArena, never Auto again. So does a model that has gone with no Auto
-// to run the library's net on (`model_gone`), its provider's other picks left in. With none, what Auto needs is said, or that
-// the model is no longer offered. In an incognito conversation nothing gives way (PRV-022), beside a turn as in it.
+// way (Task 5c, recommend.js `fallbackFor`): free (a CoArena suggestion too since 1.36.1), never Auto again. So does a
+// model that has gone with no Auto to run the library's net on (`model_gone`), its provider's other picks left in. With
+// none, what Auto needs is said, or that the model is no longer offered. In an incognito conversation nothing gives way
+// (PRV-022), beside a turn as in it.
 /**
  * @param {string} userId @param {string} wantId
  * @param {{ incognito?: boolean }} [conversation]  the conversation the work is for

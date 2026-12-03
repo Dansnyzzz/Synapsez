@@ -1863,15 +1863,15 @@ export async function runAgent(options) {
  *   test with no network — see `compact()` and `runParallel` for the same seam.
  *   Defaults to the real `streamCompletion`.
  * @param follow  the provider of a key just kept on the chat's key card, sent with its Continue (Task 5c): followed only
- *   where the account holds a key of its own for it, never CoArena.
+ *   where the account holds a key of its own for it (`followable`; CoArena's too since 1.36.1).
  * @param unread  nobody's page is told the words as they come, so nobody is there to press Continue (Task 2c): a schedule,
  *   a workflow, a group round with no page, Telegram. `unattended` alone says only that nobody can answer a question.
  */
 async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, answers, handoff = false, emit, signal, deviceHint, origin = null, whereabouts = null, policy: policyOverride = null, unattended = false, unread = false, runNote = null, stream = streamCompletion, deadlineAt = Infinity, turnId = null, turnOrigin: originGiven = null, turnInfo = null, runControl = false, sideSpend = { tokens: 0 }, canContinue = false, follow = null }) {
   const store = getStore();
-  // A guest (1.36.0, Task 7): free models only, never CoArena, and only the tools it keeps (guests.js). Its role is read
-  // from the store where the caller passed the account without one, and carried on `user` from here, so every tool call
-  // of the turn is held to it too (tools/execute.js).
+  // A guest (1.36.0, Task 7): free models only (CoArena's too since 1.36.1), and only the tools it keeps (guests.js). Its
+  // role is read from the store where the caller passed the account without one, and carried on `user` from here, so every
+  // tool call of the turn is held to it too (tools/execute.js).
   const guest = isGuest(user?.role ? user : await store.getUserById(userId).catch(() => null));
   if (guest && !isGuest(user)) user = { ...(user || {}), id: userId, role: 'guest' };
   // This turn's deadline on this function, handed to every model call (HAR-015).
@@ -1983,7 +1983,7 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
    */
   let wantModel = followsAccount ? prefs.defaultModel : modelId;
   // The provider of a key kept on the chat's key card, sent with its Continue (Task 5c): followed only where the account
-  // holds a key of its own for it, and never CoArena (`followable`). An account that never chose a model runs the
+  // holds a key of its own for it (`followable`; CoArena's too since 1.36.1). An account that never chose a model runs the
   // suggestion for its keys, so after that key, the one for it (`suggestionFor`, as the key intake works it out).
   const followed = follow && followable(follow, await providerStatus(userId).catch(() => ({}))) ? follow : null;
   // Whether this account has never chosen a model: then it runs the suggestion for its keys, and a new key changes it.
@@ -2021,8 +2021,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
     });
   }
 
-  // A guest runs free models only, and never CoArena (guests.js `guestMayRun`), whatever was asked: refused before any
-  // model is, with the sentence the route says it in. A model that cannot run is given way from below, to free ones only.
+  // A guest runs free models only (guests.js `guestMayRun`; CoArena's too since 1.36.1), whatever was asked: refused before
+  // any model is, with the sentence the route says it in. A model that cannot run is given way from below, to free ones only.
   if (guest && !cantRunYet && !guestMayRun(entry)) {
     emit('error', { message: GUEST_SAID.freeOnly.error, code: GUEST_SAID.freeOnly.code });
     emit('done', { stopReason: 'guest_free_only' });
@@ -2033,8 +2033,8 @@ async function runTurn({ userId, user, chatId, modelId, decision, decisionFor, a
   // it, a paid model refused for credit, out of requests, or its provider failing on every key — said by a code
   // (`cantRunReason`), before a word of the reply. The turn does not stop: it answers on the administrators' free
   // suggestion this account can run (recommend.js `fallbackFor`, the one rule), from a free model or a paid one, never to
-  // one that is not free and never to CoArena. One line says why, adapted to the reason, naming the model that answers and
-  // never the one that failed. For this turn only: the account's model is not written. At most two moves a turn, and the
+  // one that is not free (a CoArena suggestion too since 1.36.1). One line says why, adapted to the reason, naming the
+  // model that answers and never the one that failed. For this turn only: the account's model is not written. At most two moves a turn, and the
   // model moved to is held to every check a chosen one is: the shared key's quota here, the Google-data rule in the rule
   // itself (and again at the provider's door), the trifecta gate and the effort in the loop that runs it. An incognito
   // conversation never gives way (PRV-022). With nothing to move to, the turn ends with the key card (`need_key`).

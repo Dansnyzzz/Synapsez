@@ -623,18 +623,20 @@ section('the owner decides who administers, and what each may do');
 
   // What they were given, and nothing else.
   check('they can read feedback', (await bob.call('GET', '/api/admin/feedback')).status === 200);
-  // A provider's pick (owner, 2026-11-30): the owner may set one; an account that is no administrator is refused, and CoArena is refused to anybody.
+  // A provider's pick (owner, 2026-11-30): the owner may set one; an account that is no administrator is refused. CoArena takes
+  // one too since 1.36.1 (the owner, 2026-12-03), a free one only: its keys never say whether they have credit.
   {
     const set = await alice.call('PUT', '/api/admin/recommended/providers/openrouter', { free: 'auto' });
     const plain = await carol.call('PUT', '/api/admin/recommended/providers/openrouter', { free: 'auto' });
     const coarena = await alice.call('PUT', '/api/admin/recommended/providers/coarena', { free: 'coarena/lab/x' });
+    const coarenaPaid = await alice.call('PUT', '/api/admin/recommended/providers/coarena', { paid: 'coarena/lab/y' });
     const listed = await alice.call('GET', '/api/admin/recommended');
     check("a provider's pick: the owner sets it, and it is read back", set.status === 200 && set.json?.current?.byProvider?.openrouter?.free === 'auto' && listed.json?.current?.byProvider?.openrouter?.free === 'auto' && Array.isArray(listed.json?.options?.byProvider?.openrouter?.free), `${set.status} ${JSON.stringify(set.json)}`);
     // Fix round 2, item 4: Google's keys never say whether they have credit, so it is offered no paid pick, and one is refused.
     const googlePaid = await alice.call('PUT', '/api/admin/recommended/providers/google', { paid: 'google/gemini-pro-latest' });
     check('  Google is offered a free pick only, and a paid one is refused with 400, saying why', listed.json?.options?.byProvider?.google?.paid === null && Array.isArray(listed.json?.options?.byProvider?.google?.free) && googlePaid.status === 400 && /never say whether they have credit/.test(googlePaid.json?.error || ''), `${JSON.stringify(listed.json?.options?.byProvider?.google?.paid)} ${googlePaid.status} ${googlePaid.json?.error}`);
     check('  an ordinary account is refused with 403', plain.status === 403, `${plain.status}`);
-    check('  and CoArena with 400, saying why', coarena.status === 400 && /only when a person picks one/.test(coarena.json?.error || ''), `${coarena.status} ${coarena.json?.error}`);
+    check('  CoArena is offered a free pick only: a model it does not list, or a paid one, is refused with 400, saying why', Array.isArray(listed.json?.options?.byProvider?.coarena?.free) && listed.json?.options?.byProvider?.coarena?.paid === null && coarena.status === 400 && /not one CoArena lists/.test(coarena.json?.error || '') && coarenaPaid.status === 400 && /never say whether they have credit/.test(coarenaPaid.json?.error || ''), `${coarena.status} ${coarena.json?.error} ${coarenaPaid.status} ${coarenaPaid.json?.error}`);
     const cleared = await alice.call('PUT', '/api/admin/recommended/providers/openrouter', { free: null, paid: null });
     check('  and cleared, the provider has no pick again', cleared.status === 200 && !cleared.json?.current?.byProvider?.openrouter, JSON.stringify(cleared.json?.current?.byProvider));
   }
@@ -1652,16 +1654,19 @@ section('"Use" applies the suggestion its card shows: the one that follows the k
   };
   check('  a provider this account holds no key of its own for is refused, with a sentence', (await refusedWith('orcarouter')) === '', await refusedWith('orcarouter'));
   await dana.call('PUT', '/api/providers/coarena/key', { apiKey: `coa_${'Dq4R8s'.repeat(5)}Dq` });
-  check('  CoArena is refused even when the account holds its key', (await refusedWith('coarena')) === '', await refusedWith('coarena'));
   check('  and so is anything that is not a provider\'s name: an object, a number, a name on the prototype', (await refusedWith({ id: 'google' })) === '' && (await refusedWith(7)) === '' && (await refusedWith('constructor')) === '' && (await refusedWith('__proto__')) === '');
   check('  where nothing was changed by a refusal', (await dana.call('GET', '/api/bootstrap')).json?.prefs?.defaultModel === 'auto');
-  // Fix round 3, item 1: a key of a provider used only when picked (CoArena) is never followed, so the card that
-  // shows the suggestion after it sends no provider, and its "Use" applies the model it named.
+  // Fix round 3, item 1 kept a CoArena key from being followed. Since 1.36.1 (the owner, 2026-12-03, "Cho CoArena vào gợi ý")
+  // it is followed as any provider's is: the card after it shows CoArena's free pick and names CoArena, and "Use" applies it.
+  const CO_FREE = 'coarena/lab/http-co-free';
+  await store.upsertModels([{ id: CO_FREE, provider: 'coarena', model: 'lab/http-co-free', family: 'lab', label: 'Co Free', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
+  await rec.setProviderPick('coarena', { free: CO_FREE });
   await dana.call('POST', '/api/providers/suggestion/use', { follow: 'google' });
   const coKept = await dana.call('POST', '/api/providers/intake', { provider: 'coarena', apiKey: `coa_${'Ec5T9u'.repeat(5)}Ec` });
   const coShown = coKept.json?.suggestion;
-  const coUsed = await dana.call('POST', '/api/providers/suggestion/use', { follow: coShown?.follow ?? null });
-  check('a CoArena key kept is not followed: the suggestion names no provider, and "Use" applies the model it named', coKept.status === 201 && coShown?.follow === null && coShown?.id === 'auto' && coUsed.status === 200 && coUsed.json?.prefs?.defaultModel === coShown.id, `${coKept.status} ${JSON.stringify(coShown)} ${coUsed.status} ${JSON.stringify(coUsed.json?.error || coUsed.json?.prefs?.defaultModel)}`);
+  const coUsed = await dana.call('POST', '/api/providers/suggestion/use', { follow: coShown?.follow ?? null, id: coShown?.id });
+  await rec.setProviderPick('coarena', {});
+  check('a CoArena key kept is followed (1.36.1): the suggestion is CoArena\'s free pick, names CoArena, and "Use" applies it', coKept.status === 201 && coShown?.follow === 'coarena' && coShown?.id === CO_FREE && coUsed.status === 200 && coUsed.json?.prefs?.defaultModel === CO_FREE, `${coKept.status} ${JSON.stringify(coShown)} ${coUsed.status} ${JSON.stringify(coUsed.json?.error || coUsed.json?.prefs?.defaultModel)}`);
   // Fix round 3, item 3: the press names the model it showed (`id`), and only that model is applied. An explicit
   // choice first, one that no suggestion here is, so "nothing switched" can be told from "switched to the new one".
   const storedNow = async () => (await dana.call('GET', '/api/bootstrap')).json?.prefs?.defaultModel;
@@ -1700,7 +1705,7 @@ section('"Use" applies the suggestion its card shows: the one that follows the k
 // Task 5c, fix round 1 (B): the key card's Continue sends the provider of the key just kept as `follow`, and the run route
 // checks it the way "Use" does, before any run starts. The account holds only a Gemini key and has chosen a model with no
 // key, and nothing it holds can answer, so the turn that is let through ends with the key card and reaches no provider.
-section('the run route takes `follow` only as "Use" does: a provider of this account\'s own key, never CoArena');
+section('the run route takes `follow` only as "Use" does: a provider of this account\'s own key, CoArena\'s too (1.36.1)');
 {
   const ENV = ['OPENROUTER_API_KEY', 'ORCAROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'RUNCRATE_API_KEY', 'COARENA_API_KEY'];
   const envBefore = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
@@ -1732,11 +1737,15 @@ section('the run route takes `follow` only as "Use" does: a provider of this acc
       return { status: res.status, json, text };
     };
     const refused = [];
-    for (const follow of ['orcarouter', 'coarena', 'nope', 'constructor', 7, { id: 'google' }]) {
+    for (const follow of ['orcarouter', 'nope', 'constructor', 7, { id: 'google' }]) {
       const answer = await run(follow);
       if (!(answer.status === 400 && typeof answer.json?.error === 'string' && answer.json.error.length > 0)) refused.push(`${JSON.stringify(follow)}: ${answer.status} ${answer.text.slice(0, 80)}`);
     }
-    check('a provider not held, CoArena held, a name not a provider\'s, one on the prototype, a number, an object: 400 with a sentence, before any run', refused.length === 0, refused.join(' | '));
+    check('a provider not held, a name not a provider\'s, one on the prototype, a number, an object: 400 with a sentence, before any run', refused.length === 0, refused.join(' | '));
+    // 1.36.1 (the owner, 2026-12-03): CoArena held is followed as any own key's provider is. No CoArena pick is set, so the
+    // turn has nothing more to give way to and ends with the key card, reaching no provider.
+    const coarenaTaken = await run('coarena');
+    check('  CoArena held is taken (1.36.1): the turn runs (and here ends with the key card)', coarenaTaken.status === 200 && /event: need_key/.test(coarenaTaken.text) && !/No API key for/.test(coarenaTaken.text), `${coarenaTaken.status} ${coarenaTaken.text.slice(0, 160)}`);
     const vi = await run('orcarouter', 'vi');
     check('  its sentence in the reader\'s language', vi.status === 400 && typeof vi.json?.error === 'string' && vi.json.error !== (await run('orcarouter')).json?.error, vi.json?.error);
     const taken = await run('google');

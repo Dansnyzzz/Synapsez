@@ -238,10 +238,12 @@ export async function getPauses(userId) {
  * choice is never second-guessed: picking a model and finding it swapped would
  * be far worse than an error message.
  *
- * Where nothing can be chosen for the account, though it holds a key — its one
- * provider is one people pick for themselves (registry.js `mayBeChosenFor`), or
- * its other's list has not been read yet — `pickNeeded` says so: the turn asks
- * for a pick instead of failing on a key for the built-in default that nobody gave.
+ * Where nothing can be chosen for the account, though it holds a key — the list
+ * of every provider it holds a key for has not been read yet, or (before 1.36.1)
+ * its one provider was one people pick for themselves — `pickNeeded` says so: the
+ * turn asks for a pick instead of failing on a key for the built-in default that
+ * nobody gave. Asked of any provider since 1.36.1: CoArena may be chosen now, and
+ * a Runcrate key with an empty library was left to that failure before.
  */
 export async function getPrefs(userId) {
   const stored = (await getStore().getUserSetting(userId, PREFS_KEY)) || {};
@@ -251,7 +253,7 @@ export async function getPrefs(userId) {
     /** @type {Record<string, any>} */
     const status = await providerStatus(userId).catch(() => ({}));
     prefs.defaultModel = await usableDefaultModel(prefs.defaultModel, status);
-    if (!runnable(prefs.defaultModel, status) && Object.keys(status).some((id) => status[id]?.configured && !mayBeChosenFor(id))) prefs.pickNeeded = true;
+    if (!runnable(prefs.defaultModel, status) && Object.values(status).some((one) => one?.configured)) prefs.pickNeeded = true;
   }
   return prefs;
 }
@@ -290,7 +292,8 @@ async function usableDefaultModel(fallback, status) {
   // table orders them. Asked by provider: the newest free model of the whole library
   // could be another router's, on an account with no key for it. A router
   // with an empty library — the daily refresh has not landed yet — falls through. Nor a
-  // provider people pick for themselves (`mayBeChosenFor`): a default is nobody's pick.
+  // provider people pick for themselves (`mayBeChosenFor`): a default is nobody's pick
+  // (none is since 1.36.1: a CoArena key alone lands on CoArena's newest free model).
   for (const router of openAiCompatibleIds()) {
     if (!status[router]?.configured || !mayBeChosenFor(router)) continue;
     const [free] = await getStore()

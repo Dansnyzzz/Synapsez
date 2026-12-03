@@ -11,7 +11,7 @@ import { getPrefs } from './settings.js';
 // held in the same signed session cookie as any account. So every per-account rule applies to it unchanged: tenancy,
 // the twenty conversations, the shared-key quota, the confidentiality rules. On top of them:
 //
-//   - free models only, never CoArena (`guestMayRun`), on the deployment's shared model keys (sharedModelKeys.js);
+//   - free models only (`guestMayRun`; CoArena's too since 1.36.1), on the deployment's shared model keys (sharedModelKeys.js);
 //   - a few tools (tools/definitions.js GUEST_TOOLS), every other one withheld and refused (agent.js, tools/execute.js);
 //   - a few routes (`GUEST_ROUTES`), every other one refused with 403 and a sentence offering to sign up (`guestGate`);
 //   - one message, then sign up, within the address's and every guest's daily limits (freeTier.js GUEST_LIMITS);
@@ -154,8 +154,9 @@ export async function guestBoot(user = null, { address = null, returning = false
 /**
  * Whether a guest may run this model: one priced at nothing, or one on Google's free tier, every Gemini model but the
  * Pro ones (`googleFreeTier`, the rule the administrators' Google pick and the page share; owner, 2026-12-01: "Chặn Pro
- * với khách"), and never CoArena (`mayBeChosenFor`; owner, 2026-11-23: CoArena keeps and may license what it is sent),
- * whatever FREE_TIER_ONLY says. Narrower than the deployment key's own door, which lets administrators and paid plans run Pro.
+ * với khách"), and never one of a provider people pick for themselves (`mayBeChosenFor`: none since 1.36.1, when the
+ * owner opened CoArena's free models to guests, 2026-12-03), whatever FREE_TIER_ONLY says. Narrower than the deployment
+ * key's own door, which lets administrators and paid plans run Pro.
  *
  * @param {any} entry  a resolved model
  */

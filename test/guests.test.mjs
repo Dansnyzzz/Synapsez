@@ -36,6 +36,8 @@ removeTemp(process.env.DATA_DIR);
 
 const realFetch = globalThis.fetch;
 const openrouter = fakeOpenAI({ base: 'https://openrouter.ai/api/v1', turns: [{ text: 'Hello from the guest stand-in.' }] });
+// CoArena, for a guest whose suggestion is one of its free models (1.36.1).
+const coarena = fakeOpenAI({ base: 'https://coarena.ai/api/v1', turns: [{ text: 'Hello from the CoArena stand-in.' }] });
 /** Every request the server made outside this process, with the keys it carried. */
 const asked = [];
 /** Anything sent to Cloudflare: must stay empty. */
@@ -50,6 +52,7 @@ globalThis.fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers || undefined);
   asked.push({ url, keys: ['authorization', 'x-api-key'].map((h) => headers.get(h)).filter(Boolean).map(String) });
   if (url.startsWith(`${openrouter.base}/`)) return openrouter.handle(url, init);
+  if (url.startsWith(`${coarena.base}/`)) return coarena.handle(url, init);
   return new Response(JSON.stringify({ error: { message: 'Nothing here in this suite.' } }), { status: 404, headers: { 'content-type': 'application/json' } });
 };
 const onShared = (from) => asked.slice(from).filter((r) => r.keys.some((k) => k.includes(SHARED_OPENROUTER)));
@@ -446,10 +449,17 @@ await part('chat: a guest talks to a free model on the shared key; a paid model 
   const guestRuns = builtIns.filter((m) => guests.guestMayRun?.(m)).map((m) => m.id).sort();
   check('  the list offered is the one the pick and a guest accept, with Pro left out', listed.status === 200 && offered.length > 0 && JSON.stringify(offered) === JSON.stringify(pickable) && JSON.stringify(offered) === JSON.stringify(guestRuns) && builtIns.some((m) => !offered.includes(m.id)), `${listed.status} ${offered.join(' ')} | ${guestRuns.join(' ')}`);
 
-  // CoArena keeps and may license what it is sent: a guest never reaches it, even a free model named in a crafted request.
-  await store.upsertModels([{ id: 'coarena/lab/guest-free', provider: 'coarena', model: 'lab/guest-free', family: 'lab', label: 'Guest Free', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
-  const coarena = await chatter.j.call('POST', `/api/chats/${chatId}/run`, { model: 'coarena/lab/guest-free' });
-  check('a CoArena model, free or not, is refused for a guest', coarena.status === 403 && coarena.json?.code === 'guest_free_only', `${coarena.status} ${JSON.stringify(coarena.json)}`);
+  // CoArena (the owner, 2026-12-03: "Khách cũng dùng CoArena"): a guest may run its free models as any free model, and a
+  // model it prices is refused as any paid one. What a guest's turn runs on it is in its own part, below.
+  await store.upsertModels([
+    { id: 'coarena/lab/guest-free', provider: 'coarena', model: 'lab/guest-free', family: 'lab', label: 'Guest Free', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false },
+    { id: 'coarena/lab/guest-paid', provider: 'coarena', model: 'lab/guest-paid', family: 'lab', label: 'Guest Paid', context: 64_000, maxOutput: 4_000, priceIn: 0.5, priceOut: 2, isFree: false, vision: false },
+  ]);
+  const coarenaPaid = await chatter.j.call('POST', `/api/chats/${chatId}/run`, { model: 'coarena/lab/guest-paid' });
+  check('a CoArena model it prices is refused for a guest, as any paid one', coarenaPaid.status === 403 && coarenaPaid.json?.code === 'guest_free_only', `${coarenaPaid.status} ${JSON.stringify(coarenaPaid.json)}`);
+  const coarenaFree = await chatter.j.call('PUT', '/api/prefs', { defaultModel: 'coarena/lab/guest-free' });
+  check('  and a free one is a guest\'s to choose', coarenaFree.status === 200 && coarenaFree.json?.defaultModel === 'coarena/lab/guest-free' && (await guests.guestModelAllowed?.('coarena/lab/guest-free')) === true, `${coarenaFree.status} ${JSON.stringify(coarenaFree.json)?.slice(0, 120)}`);
+  await chatter.j.call('PUT', '/api/prefs', { defaultModel: 'auto' });
 
   // The turn itself holds the same line, for a path that does not pass the route (a resumed turn).
   const guestRow = await store.getUserById(chatter.id);
@@ -470,6 +480,32 @@ await part('chat: a guest talks to a free model on the shared key; a paid model 
   const said = events.find((e) => e.type === 'error')?.payload;
   check('the turn refuses a paid model for a guest before any model is asked', said?.code === 'guest_free_only' && streamed === 0 && events.find((e) => e.type === 'done')?.payload?.stopReason === 'guest_free_only', JSON.stringify(events.map((e) => e.type)));
 
+});
+
+await part('a guest follows the suggestions as an account does: a CoArena top 1 runs on the deployment\'s CoArena key (1.36.1)', async () => {
+  // The owner, 2026-12-03: "Khách cũng dùng CoArena". The guest's model is the administrators' suggestion its keys can run,
+  // which for a guest are the deployment's; CoArena's within its own limits (freeTier.js), and free models only.
+  const recommend = await import('../server/recommend.js');
+  const SHARED_COARENA = `coa_${'Gs5hT8kW2q'.repeat(3)}Gs`;
+  const before = await recommend.getRecommended();
+  process.env.COARENA_API_KEY = SHARED_COARENA;
+  process.env.COARENA_FREE_MINUTE = '1000';
+  try {
+    await store.upsertModels([{ id: 'coarena/lab/guest-free', provider: 'coarena', model: 'lab/guest-free', family: 'lab', label: 'Guest Free', context: 64_000, maxOutput: 4_000, priceIn: 0, priceOut: 0, isFree: true, vision: false }]);
+    await recommend.setRecommended({ free: 'coarena/lab/guest-free', freeSecond: 'auto' });
+    const guest = await newGuest();
+    const { chatId } = await newChat(guest.j, 'Say hello.');
+    const from = coarena.chats().length;
+    const fromShared = asked.length;
+    const ran = await run(guest.j, chatId);
+    const reached = coarena.chats().slice(from);
+    check('a guest whose top 1 is a free CoArena model: its turn runs there', ran.status === 200 && /Hello from the CoArena stand-in/.test(ran.said) && reached.length === 1 && reached[0].body?.model === 'lab/guest-free', `${ran.status} ${ran.said} ${JSON.stringify(ran.last('error'))} ${reached.length}`);
+    check('  on the deployment\'s CoArena key, and nothing went to the shared OpenRouter key', reached.every((request) => request.headers.get('authorization') === `Bearer ${SHARED_COARENA}`) && onShared(fromShared).length === 0, reached.map((request) => request.headers.get('authorization')?.slice(0, 14)).join());
+  } finally {
+    delete process.env.COARENA_API_KEY;
+    delete process.env.COARENA_FREE_MINUTE;
+    await recommend.setRecommended(before);
+  }
 });
 
 // ── blocked tools ─────────────────────────────────────────────────

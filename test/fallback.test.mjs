@@ -685,6 +685,69 @@ section('what was read from Google goes only where nothing trains on it (Limited
   check('  but not for a conversation holding Google data', kept.provider === 'anthropic', kept.id);
 }
 
+section('a turn that cannot run falls back to a CoArena suggestion, on the account\'s own CoArena key; incognito and Google data never do (1.36.1)');
+{
+  // The owner, 2026-12-03 ("Cho CoArena vào gợi ý"): a turn whose model cannot run may land on a CoArena suggestion.
+  // Not asked about, so as before: an incognito conversation never falls back, and one holding Google data never
+  // reaches CoArena. No request leaves the process: CoArena is a stand-in at `fetch`.
+  const { initStore } = await import('../server/store/index.js');
+  const store = await initStore();
+  const { runAgent } = await import('../server/agent.js');
+  const { setApiKey, providerStatus } = await import('../server/settings.js');
+  const { setRecommended, fallbackFor } = await import('../server/recommend.js');
+  const { fakeOpenAI, serve } = await import('./helpers/fakeOpenAI.mjs');
+  const LUNA = 'coarena/gpt-6-luna';
+  // Shaped as CoArena's keys are (coa_ and 32 letters and digits); none of them is a key.
+  const OWN = `coa_${'Fb7kL2mN4p'.repeat(3)}Fb`;
+  const SHARED = `coa_${'Sh9dQ3rT6v'.repeat(3)}Sh`;
+  const saved = Object.fromEntries(['ANTHROPIC_API_KEY', 'COARENA_API_KEY', 'COARENA_FREE_MINUTE'].map((name) => [name, process.env[name]]));
+  delete process.env.ANTHROPIC_API_KEY;
+  // The deployment's CoArena key is there too: an ordinary account never spends it (sharedModelKeys.js).
+  process.env.COARENA_API_KEY = SHARED;
+  process.env.COARENA_FREE_MINUTE = '1000';
+  await store.upsertModels([{ id: LUNA, provider: 'coarena', model: 'gpt-6-luna', family: 'other', label: 'GPT-6 Luna', description: null, context: 200_000, maxOutput: 32_000, priceIn: 0.06, priceOut: 0.3, isFree: true, vision: false, releasedAt: '2026-11-01T00:00:00.000Z' }]);
+  await setRecommended({ free: LUNA });
+  const uid = 'u-fallback-coarena';
+  await store.createUser({ id: uid, email: 'fallback-coarena@example.com', name: 'Fallback', passwordHash: 'x', role: 'user' });
+  await setApiKey(uid, 'coarena', OWN);
+  const coarena = fakeOpenAI({ base: 'https://coarena.ai/api/v1', turns: [{ text: 'Hello from the stand-in.' }] });
+  const restore = serve([coarena]);
+  // One turn on a model this account has no key for, so it cannot run: what was said, and what reached CoArena.
+  const turn = async ({ incognito = false, messages = null } = {}) => {
+    const chatId = `c-fb-co-${Math.random().toString(36).slice(2, 8)}`;
+    await store.createChat(uid, { id: chatId, title: 'Fallback', ...(incognito ? { incognito: true } : {}) });
+    for (const message of messages || [{ id: `${chatId}-q`, role: 'user', text: 'Hello.' }]) await store.appendMessage(uid, chatId, message);
+    const from = coarena.chats().length;
+    const events = [];
+    await runAgent({ userId: uid, user: await store.getUserById(uid), chatId, modelId: 'anthropic/claude-opus-5', emit: (type, payload) => (events.push({ type, payload }), true) }).catch((error) => events.push({ type: 'thrown', payload: String(error?.message || error) }));
+    return { one: (type) => events.find((e) => e.type === type)?.payload, reached: coarena.chats().slice(from), said: events.filter((e) => e.type === 'text').map((e) => e.payload?.delta ?? e.payload?.text ?? '').join('') };
+  };
+  try {
+    const moved = await turn();
+    check('a model that cannot run gives way to the CoArena suggestion, which answers', moved.one('model_fallback')?.to?.id === LUNA && moved.reached.length === 1 && !moved.one('thrown') && !moved.one('error'), JSON.stringify([moved.one('model_fallback'), moved.reached.length, moved.one('thrown'), moved.one('error')]));
+    check('  on the account\'s own CoArena key, never the deployment\'s', moved.reached.every((request) => request.headers.get('authorization') === `Bearer ${OWN}`), moved.reached.map((request) => request.headers.get('authorization')?.slice(0, 16)).join());
+    check('  and the line it says names the model by its label, as for any other suggestion', moved.one('model_fallback')?.to?.label === 'GPT-6 Luna', JSON.stringify(moved.one('model_fallback')));
+    const hidden = await turn({ incognito: true });
+    check('incognito: nothing gives way, and nothing reaches CoArena', !hidden.one('model_fallback') && hidden.reached.length === 0 && hidden.one('need_key')?.reason === 'no_key', JSON.stringify([hidden.one('model_fallback'), hidden.reached.length, hidden.one('need_key')]));
+    const mail = [
+      { id: 'fb-co-mail-q', role: 'user', text: 'Find the invoice.' },
+      { id: 'fb-co-mail-a', role: 'assistant', text: '', toolCalls: [{ id: 'fb-co-g1', name: 'gmail', input: { action: 'search', query: 'invoice' } }] },
+      { id: 'fb-co-mail-r', role: 'tool', results: [{ toolCallId: 'fb-co-g1', name: 'gmail', content: 'Invoice 42.' }] },
+    ];
+    const google = await turn({ messages: mail.map((message) => ({ ...message, id: `${message.id}-${Math.random().toString(36).slice(2, 6)}` })) });
+    check('a conversation holding Google data: it never reaches CoArena, and ends with the key card', !google.one('model_fallback') && google.reached.length === 0 && !!google.one('need_key'), JSON.stringify([google.one('model_fallback'), google.reached.length, google.one('need_key')]));
+    const offered = (await fallbackFor(await providerStatus(uid), { failed: 'anthropic/claude-opus-5', reason: 'no_key', googleData: true })).map((c) => c.id);
+    check('  the one rule says the same: no CoArena suggestion for it', offered.length === 0, offered.join());
+  } finally {
+    restore();
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await setRecommended({ free: 'auto' });
+  }
+}
+
 removeTemp(process.env.DATA_DIR);
 
 // ── not every call in a turn deserves the turn's model ──────────────

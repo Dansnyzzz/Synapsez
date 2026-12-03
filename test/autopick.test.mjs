@@ -401,6 +401,32 @@ section('an OpenRouter key alone lands on an OpenRouter free model');
   await setRecommended({ free: 'auto' });
 }
 
+// The owner, 2026-12-03 ("Cho CoArena vào gợi ý"): an account's default may be CoArena's, as a suggestion is. Auto is
+// OpenRouter's router and unchanged, and the new-models news still leaves CoArena out: neither was asked about.
+section('a CoArena key alone (1.36.1): the default is CoArena\'s pick, or its newest free model; Auto and the news are as they were');
+{
+  const { getPrefs } = await import('../server/settings.js');
+  const { setProviderPick } = await import('../server/recommend.js');
+  const { pendingAnnouncement } = await import('../server/modelNews.js');
+  const recent = new Date(Date.now() - 86400_000).toISOString();
+  await store.upsertModels([
+    { ...model({ id: 'coarena/gpt-6-luna', family: 'other', provider: 'coarena' }), releasedAt: '2026-10-01T00:00:00.000Z' },
+    { ...model({ id: 'coarena/gemini-3-8-flash', family: 'other', provider: 'coarena' }), releasedAt: recent },
+  ]);
+  const only = 'u-coarena-only';
+  await store.createUser({ id: only, email: 'coarena-only@example.com', name: 'CoArena only', passwordHash: await hashPassword('a-sufficiently-long-password'), role: 'user' });
+  await setApiKey(only, 'coarena', `coa_${'Au7oP1ck3r'.repeat(3)}Au`);
+  const newest = (await getPrefs(only)).defaultModel;
+  check('with no pick, its default is the newest free CoArena model, and nobody asks it to pick', newest === 'coarena/gemini-3-8-flash' && (await getPrefs(only)).pickNeeded === undefined, newest);
+  await setProviderPick('coarena', { free: 'coarena/gpt-6-luna' });
+  const picked = (await getPrefs(only)).defaultModel;
+  check('  with the administrators\' CoArena pick, that pick', picked === 'coarena/gpt-6-luna', picked);
+  await setProviderPick('coarena', {});
+  check('Auto is OpenRouter\'s router still: a CoArena key alone does not run it', (await pickAutoModel(only)) === null && AUTO_ROUTER.provider === 'openrouter');
+  const news = await pendingAnnouncement(only, { tier: 'free' });
+  check('the new-models news never announces a CoArena model, however new', !String(news?.id || '').startsWith('coarena/'), news?.id);
+}
+
 await store.close?.();
 removeTemp(process.env.DATA_DIR);
 

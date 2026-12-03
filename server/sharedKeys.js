@@ -21,7 +21,7 @@ export const sharedKeyNames = () => [...FIRST_PARTY, ...TABLE().map((entry) => e
  * so the warning follows guest mode as the server's settings have it (turnstile.js `guestModeFromEnv`: Turnstile's two
  * keys set, and GUEST_MODE not `off`). An administrator's switch can still turn guests off later; the boot cannot read it.
  *
- * Guests run free models only whatever FREE_TIER_ONLY says (guests.js `guestMayRun`), and never CoArena, within their
+ * Guests run free models only whatever FREE_TIER_ONLY says (guests.js `guestMayRun`), CoArena's too since 1.36.1, within their
  * limits (freeTierPeriod.js GUEST_LIMITS): they use up free allowances rather than money, with two exceptions, both
  * said. Google's free tier bills a project that has billing on; and a provider whose entry says so (`billsPastFree`,
  * registry.js) bills an account with credit or a card once its free allowance is used (1.36.0, Task 2b).

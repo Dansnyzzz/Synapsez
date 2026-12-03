@@ -94,7 +94,8 @@ import { periodOf } from '../freeTierPeriod.js';
  * @property {boolean} oneAccountOneKey  two keys of one account share its limits, so the second is refused
  * @property {boolean} [reportsNothing]  no address says anything of a key: the Usage page counts here and links to its console
  * @property {boolean} [billsPastFree]   past its free allowance, a free model bills an account that holds credit or a card
- * @property {boolean} [onlyWhenPicked]  nothing may choose it for anybody: Auto, a suggestion, a fallback, a default, a guest (`mayBeChosenFor`)
+ * @property {boolean} [onlyWhenPicked]  nothing may choose it for anybody: Auto, a suggestion, a fallback, a default, a guest (`mayBeChosenFor`).
+ *   No entry sets it since 1.36.1, when the owner opened CoArena to all of these (2026-12-03); kept as the one switch they all ask
  * @property {boolean} [keepsWhatItIsSent]  it keeps what it is sent and may license it on: the model picker's note says so
  *   before the press, the privacy page says so, and a pick of it kept for later runs only while it is the default (`keptPick`)
  * @property {boolean} [neverLent]  never lent where nobody chose it nor was it suggested: the eyes lent to a model that cannot
@@ -721,9 +722,9 @@ const COARENA = {
   // picker says so before the press (provider-facts.js `pickNote`).
   keepsWhatItIsSent: true,
   // The owner, 2026-11-23, "Only if they pick it", kept for what 2026-12-03 did not open: the eyes lent
-  // to a model that cannot see, and the new-models news.
+  // to a model that cannot see, and the new-models news. Suggestions, fallbacks, a default and a guest's
+  // free model it may be (2026-12-03, "Cho CoArena vào gợi ý"), so it is no longer `onlyWhenPicked`.
   neverLent: true,
-  onlyWhenPicked: true,
   // Its docs: a call "that ends early: Billed for the input sent and for the whole output limit the
   // call was given", and each call in flight holds dollars of the day's $1 by its max_tokens. With
   // none, its default is 8,192. So that is what a turn asks for, not the 32,000 its rows come to;

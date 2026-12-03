@@ -1025,30 +1025,54 @@ section('Google data is never sent to any of them');
   check('of the table, only OpenRouter may receive it', same(receivers, ['openrouter']), JSON.stringify(receivers));
 }
 
-section('Settings offers them, and an administrator\'s suggestion may land on Runcrate\'s free models — never on CoArena\'s');
+section('Settings offers them, and an administrator\'s suggestion may land on the free models of either (1.36.1: CoArena\'s too)');
 {
   const { PROVIDERS, OFFERED_KEY_PROVIDERS, keyProviderMeta } = await import('../server/providers/catalog.js');
   check('each is a provider with its name, hint and keys page', NEW.every((id) => same(PROVIDERS[id], { label: LABEL[id], keyHint: entry(id)?.keyHint, console: entry(id)?.console })), JSON.stringify(NEW.map((id) => PROVIDERS[id])));
   check('  offered in Settings to an account that holds no key', NEW.every((id) => OFFERED_KEY_PROVIDERS.includes(id)) && same(Object.keys(keyProviderMeta({})), ['google', 'openrouter', 'orcarouter', ...NEW]), Object.keys(keyProviderMeta({})).join());
-  const { setRecommended, suggestionFor, fallbackFor } = await import('../server/recommend.js');
-  // The owner, 2026-11-23: CoArena only when a person picks it (test/provider-surfaces holds every chooser to it).
-  const COARENA_ONE = 'coarena/gpt-6-luna';
+  const { setRecommended, setProviderPick, getRecommended, suggestionFor, fallbackFor, NO_CREDIT_SIGNAL } = await import('../server/recommend.js');
+  // The owner, 2026-12-03 ("Cho CoArena vào gợi ý", "Có, thêm ô CoArena"): CoArena's free models may be top 1, 2 or 3, one
+  // it prices the best paid model, and CoArena has a pick of its own. This reverses the ruling of 2026-11-23 for suggestions
+  // and fallbacks only: test/provider-surfaces holds what stays shut.
+  const LUNA = 'coarena/gpt-6-luna';
+  const FLASH = 'coarena/gemini-3-8-flash';
+  // Priced on its list, and not one of its three free ones.
+  const KIMI = 'coarena/kimi-k3';
   const FIRST = 'runcrate/GLM-5.3-Flash';
   const SECOND = 'runcrate/DeepSeek-V4.1-Flash';
-  const refusedCoarena = await setRecommended({ free: COARENA_ONE, freeSecond: SECOND }).then(() => 'set', (err) => err.message);
-  check('an administrator may not choose CoArena\'s free models as the suggestion', refusedCoarena === 'CoArena\'s models are used only when a person picks one, so they cannot be suggested to everyone.', refusedCoarena);
-  const chosen = await setRecommended({ free: FIRST, freeSecond: SECOND }).then(() => 'set', (err) => err.message);
-  check('and may choose Runcrate\'s', chosen === 'set', chosen);
-  check('  an account with a CoArena key alone is suggested nothing', (await suggestionFor(await providerStatus(await newUser({ coarena: KEYS.coarena })))) === null);
+  const said = (promise) => promise.then(() => 'set', (err) => err.message);
+  const top1 = await said(setRecommended({ free: LUNA, freeSecond: SECOND }));
+  check('an administrator may set a CoArena free model as top 1', top1 === 'set' && (await getRecommended()).free === LUNA, top1);
+  const top3 = await said(setRecommended({ free: FIRST, freeSecond: SECOND, freeThird: FLASH }));
+  check('  and as top 3', top3 === 'set' && (await getRecommended()).freeThird === FLASH, top3);
+  const best = await said(setRecommended({ free: FIRST, freeSecond: SECOND, freeThird: FLASH, paid: KIMI }));
+  check('  and one it prices as the best paid model', best === 'set' && (await getRecommended()).paid === KIMI, best);
+  const paidAsFree = [await said(setRecommended({ free: KIMI })), await said(setRecommended({ free: FIRST, freeSecond: KIMI })), await said(setRecommended({ free: FIRST, freeThird: KIMI }))];
+  check('  a paid one is refused as a free suggestion, as top 1, 2 or 3', paidAsFree.every((one) => one === 'The free suggestion has to be a free model.'), paidAsFree.join(' | '));
+  const own = await said(setProviderPick('coarena', { free: LUNA }));
+  check('CoArena has a pick of its own: a free model of its own is set', own === 'set' && (await getRecommended()).byProvider.coarena?.free === LUNA, own);
+  // Its key check (GET /key, registry.js coarenaAccount) says its limits and today's use, never a balance: no key of it can
+  // say it has credit, so a paid pick could never be used. It takes none, as Google does.
+  const checked = await entry('coarena')?.checkKey(KEYS.coarena, async () => new Response(JSON.stringify({ data: { limits: { requests_per_minute_key: 10, usd_per_day: 1 }, usage_today: { used_usd: 0 } } }), { status: 200, headers: { 'content-type': 'application/json' } }));
+  check('  its key check answers with nothing about credit', checked?.ok === true && checked?.paid === null, JSON.stringify(checked));
+  const paidPick = await said(setProviderPick('coarena', { free: LUNA, paid: KIMI }));
+  check('  so it takes no paid pick, as Google does, said in both languages', !!NO_CREDIT_SIGNAL?.has('coarena') && paidPick === 'CoArena\'s keys never say whether they have credit, so it takes no paid pick.' && translateMessage(paidPick, 'vi') !== paidPick, paidPick);
+  const wrong = [await said(setProviderPick('coarena', { free: KIMI })), await said(setProviderPick('coarena', { free: FIRST }))];
+  check('  nor a paid model as its free pick, nor another provider\'s', wrong[0] === 'CoArena\'s free pick has to be a free model.' && wrong[1] === 'That is not one of CoArena\'s models: pick one it offers itself.', wrong.join(' | '));
+  const alone = await suggestionFor(await providerStatus(await newUser({ coarena: KEYS.coarena })));
+  check('an account with a CoArena key alone is suggested CoArena\'s pick', alone?.id === LUNA && alone?.kind === 'free', JSON.stringify(alone));
   const withRuncrate = await suggestionFor(await providerStatus(await newUser({ runcrate: KEYS.runcrate })));
-  check('  one with a Runcrate key, Runcrate\'s first choice', withRuncrate?.id === FIRST && withRuncrate?.kind === 'free', JSON.stringify(withRuncrate));
-  // Task 5c: a model that cannot run gives way to Runcrate's free choices where the account holds its key, never to CoArena's.
+  check('  one with a Runcrate key, the first choice it can run', withRuncrate?.id === FIRST && withRuncrate?.kind === 'free', JSON.stringify(withRuncrate));
+  // Task 5c's chain: each provider's own free pick, then top 1, 2 and 3, then Auto (which needs OpenRouter).
   const both = await providerStatus(await newUser({ coarena: KEYS.coarena, runcrate: KEYS.runcrate }));
   const givesWay = (await fallbackFor(both, { failed: 'anthropic/claude-opus-5', reason: 'no_key' })).map((c) => c.id);
-  check('  and both are what a model that cannot run gives way to, CoArena never', same(givesWay, [FIRST, SECOND]), JSON.stringify(givesWay));
-  const second = (await fallbackFor(both, { failed: FIRST, reason: 'out' })).map((c) => c.id);
-  check('  the first out of requests: the second free choice takes over, as it did, and CoArena never', same(second, [SECOND]), JSON.stringify(second));
-  const refusedPaid = await setRecommended({ free: 'runcrate/DeepSeek-V4.1' }).then(() => 'set', (err) => err.message);
+  check('  a model that cannot run gives way to CoArena\'s pick, then to top 1, 2 and 3', same(givesWay, [LUNA, FIRST, SECOND, FLASH]), JSON.stringify(givesWay));
+  const second = (await fallbackFor(both, { failed: LUNA, reason: 'out' })).map((c) => c.id);
+  check('  CoArena\'s pick out of requests: the top three take over, top 3 on CoArena still', same(second, [FIRST, SECOND, FLASH]), JSON.stringify(second));
+  await setProviderPick('coarena', {});
+  const unpicked = await suggestionFor(await providerStatus(await newUser({ coarena: KEYS.coarena })));
+  check('  with no CoArena pick, its key alone is suggested the first of the top three it runs, never the paid one', unpicked?.id === FLASH && unpicked?.kind === 'free', JSON.stringify(unpicked));
+  const refusedPaid = await said(setRecommended({ free: 'runcrate/DeepSeek-V4.1' }));
   check('  while a model its list prices is never a free suggestion', refusedPaid === 'The free suggestion has to be a free model.', refusedPaid);
   await setRecommended({ free: 'auto' });
 }
