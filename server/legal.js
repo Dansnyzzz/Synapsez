@@ -14,11 +14,15 @@
  * the page.
  */
 export const LEGAL = Object.freeze({
-  // 1.36.0, one bump for the whole release: Runcrate, and CoArena when picked; own model keys, Ephapse's for guests,
-  // administrators and paid plans only; the fallback to the administrators' free suggestion, or failing that Auto; trying it without an
-  // account (Cloudflare Turnstile, the 7-day guest cookie); eph_known and remembered sign-ins; display names on the
-  // boards and Discover; the Skip clause in the Google section (Task 7b). Asked once.
-  notice: 'privacy-2026-12-02',
+  // 1.36.1 (the owner, 2026-12-03, "Cho CoArena vào gợi ý"): CoArena may be chosen for a person, not only picked by
+  // them: the administrators' suggestion, an unchosen default or a fallback, for accounts and guests alike, and never
+  // for an account with Strict provider privacy unless it picked CoArena itself. Asked once; the terms say nothing of
+  // when CoArena is used, so they keep their version.
+  // 1.36.0 (privacy-2026-12-02), one bump for the whole release: Runcrate, and CoArena when picked; own model keys,
+  // Ephapse's for guests, administrators and paid plans only; the fallback to the administrators' free suggestion, or
+  // failing that Auto; trying it without an account (Cloudflare Turnstile, the 7-day guest cookie); eph_known and
+  // remembered sign-ins; display names on the boards and Discover; the Skip clause in the Google section (Task 7b).
+  notice: 'privacy-2026-12-03',
   // 1.36.0, one bump: the terms cover guests (sending the one message is agreeing), an account runs models on its own
   // keys with Ephapse's shared ones for guests, administrators and paid plans, Runcrate and CoArena are named, and
   // Auto-run is the default level (Task 7b). Asked once, with the notice.

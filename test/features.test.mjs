@@ -4941,9 +4941,9 @@ section('the user docs at /docs/ say only what is true, in both languages (1.36.
 
 // The privacy notice 1.36.0 asks everyone to agree to once (Task 9). Every sentence it adds or changes is pinned here in
 // both languages, beside the code that makes it true, so a change to either says which: a figure (7 days, a year, 30
-// days, one message) is read from the constant that holds it, and a promise ("never for an incognito conversation",
-// "never sent to CoArena") from the line that keeps it. The Google sections are Google's review text: 1.36.0 changes only
-// the clause Task 7b rewrote, pinned in its own section above.
+// days, one message) is read from the constant that holds it, and a promise ("never for an incognito conversation")
+// from the line that keeps it. The Google sections are Google's review text: 1.36.0 changes only the clause Task 7b
+// rewrote, pinned in its own section above. 1.36.1 rewrote the CoArena sentences: they are pinned in its own section.
 section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both languages, each beside the code that keeps it (1.36.0)');
 {
   const root = new URL('../', import.meta.url);
@@ -4964,10 +4964,11 @@ section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both lan
   const agent = read('server/agent.js');
   const registry = await import('../server/providers/registry.js');
 
-  check('the notice is privacy-2026-12-02, newer than privacy-2026-11-22, so everyone is asked once', LEGAL.notice === 'privacy-2026-12-02' && LEGAL.notice > 'privacy-2026-11-22', LEGAL.notice);
-  says('  and the page shows that version and date in both languages', { vi: 'Phiên bản privacy-2026-12-02, có hiệu lực từ ngày 02/12/2026.', en: 'Version privacy-2026-12-02, effective 2 December 2026.' });
+  // Read by what the page keeps, as later notices move on (1.36.1 is privacy-2026-12-03, pinned in its own section).
+  check('the notice moved to privacy-2026-12-02 here, newer than privacy-2026-11-22, so everyone was asked once', LEGAL.notice >= 'privacy-2026-12-02' && LEGAL.notice > 'privacy-2026-11-22', LEGAL.notice);
+  says('  and the page shows the current version in both languages, whichever it is', { vi: `Phiên bản ${LEGAL.notice}, có hiệu lực từ ngày`, en: `Version ${LEGAL.notice}, effective` });
   check(
-    '  its section 9 says what changed since privacy-2026-11-22, first, in both languages',
+    '  its section 9 says what changed since privacy-2026-11-22, before what changed since privacy-2026-11-18, in both languages',
     HALF.vi.indexOf('So với bản privacy-2026-11-22:') > 0 && HALF.vi.indexOf('So với bản privacy-2026-11-22:') < HALF.vi.indexOf('So với bản privacy-2026-11-18:') &&
       HALF.en.indexOf('Since privacy-2026-11-22:') > 0 && HALF.en.indexOf('Since privacy-2026-11-22:') < HALF.en.indexOf('Since privacy-2026-11-18:'),
   );
@@ -5012,11 +5013,13 @@ section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both lan
     },
     /const apiKey = await getApiKey\(userId, embedder\.provider\);/.test(read('server/rag.js')) && /const \[googleKey\] = await getApiKeys\(userId, 'google'\);/.test(read('server/tools/cloud.js')),
   );
+  // 1.36.1 (the owner, 2026-12-03): a fallback may now be CoArena's, so "never to CoArena" left the sentence; what 1.36.0
+  // added and still holds is pinned here, and the sentence as 1.36.1 has it in privacy-2026-12-03's section.
   says(
-    "a turn whose model cannot run may be answered by the administrators' free suggestion, or failing that by Auto, which may keep or train; never in incognito, never to CoArena",
+    "a turn whose model cannot run may be answered by the administrators' free suggestion, or failing that by Auto, which may keep or train; never in incognito",
     {
-      vi: 'Khi mô hình bạn chọn không chạy được — chưa có khoá, hết tín dụng, hết lượt, nhà cung cấp gặp lỗi, hoặc mô hình đã bị nhà cung cấp gỡ — lượt đó có thể được trả lời bằng mô hình miễn phí do quản trị viên gợi ý mà khoá của bạn chạy được, hoặc nếu không có thì bằng Auto, bộ định tuyến miễn phí của OpenRouter, kèm một dòng phía trên câu trả lời nói rõ; đó có thể là một máy chủ miễn phí có thể lưu hoặc huấn luyện trên những gì được gửi tới (xem mục 3). Việc này không bao giờ xảy ra trong cuộc trò chuyện ẩn danh, không bao giờ gửi gì tới CoArena, và cuộc trò chuyện có dữ liệu Google chỉ chuyển tới nơi mục 5 cho phép.',
-      en: "When the model you chose cannot run — no key for it, no credit, out of requests, its provider failing, or withdrawn by its provider — that turn may be answered instead by the free model the administrators suggest that your keys can run, or failing that by Auto, OpenRouter's free router, with a line above the reply saying so; that can be a free endpoint that may keep or train on what it is sent (see 3). This never happens in an incognito conversation, never sends anything to CoArena, and moves a conversation holding Google user data only where 5 allows.",
+      vi: 'Khi mô hình bạn chọn không chạy được — chưa có khoá, hết tín dụng, hết lượt, nhà cung cấp gặp lỗi, hoặc mô hình đã bị nhà cung cấp gỡ — lượt đó có thể được trả lời bằng mô hình miễn phí do quản trị viên gợi ý mà khoá của bạn chạy được, hoặc nếu không có thì bằng Auto, bộ định tuyến miễn phí của OpenRouter, kèm một dòng phía trên câu trả lời nói rõ; đó có thể là một máy chủ miễn phí có thể lưu hoặc huấn luyện trên những gì được gửi tới (xem mục 3)',
+      en: "When the model you chose cannot run — no key for it, no credit, out of requests, its provider failing, or withdrawn by its provider — that turn may be answered instead by the free model the administrators suggest that your keys can run, or failing that by Auto, OpenRouter's free router, with a line above the reply saying so; that can be a free endpoint that may keep or train on what it is sent (see 3)",
     },
     agent.includes('if (chat.incognito || movedThisTurn >= 2) return null;') && agent.includes("/** @param {'no_key' | 'no_credit' | 'out' | 'down' | 'gone'} reason */") && agent.includes('googleData: carriesGoogleData(messages)') &&
       // The last step of the fallback is Auto (final review I-1 a), so the notice names it.
@@ -5107,11 +5110,13 @@ section('the privacy notice privacy-2026-12-02: what 1.36.0 changed, in both lan
       auth.includes("res.setHeader('Set-Cookie', known && remember ? [session, deviceCookie(req, user.id)] : session);") && auth.includes('if (!payload?.sid || payload.rem !== 1 || !req.sessionId || isGuest(user)) return;') &&
       read('server/ratelimit.js').includes('.update(`${now.toISOString().slice(0, 10)}|${clientKey(req)}`)') && pg.includes("DELETE FROM rate_limits WHERE (bucket LIKE 'guestmsg:%' OR bucket LIKE 'guest:ip:%') AND expires_at <= NOW()") && read('server/scheduler.js').includes('store.pruneGuestCounts(),'),
   );
+  // 1.36.1 (the owner, 2026-12-03, "Khách cũng dùng CoArena"): where a guest's message goes is pinned in
+  // privacy-2026-12-03's section; what a guest's assistant may do is unchanged and pinned here.
   says(
-    '  its message goes to the free model on Ephapse\'s keys, never CoArena; the two lookups a guest keeps send codes only',
+    '  what a guest\'s assistant cannot do; the two lookups a guest keeps send codes only',
     {
-      vi: 'Tin nhắn của khách được gửi tới nhà cung cấp của mô hình miễn phí trả lời, bằng khoá của chính Ephapse (xem mục 4); khách không bao giờ được gửi tới CoArena. Trợ lý của khách không tìm trên web, không đọc trang, không mở tệp và không dùng kết nối; khi đổi tiền tệ hay liệt kê ngày lễ của một nước, nó vẫn có thể hỏi các nguồn công khai nêu ở mục 4 về tỷ giá trong ngày hay các ngày lễ, và chỉ gửi mã tiền tệ, hoặc mã nước và năm.',
-      en: "The guest's message goes to the provider of the free model that answers, on Ephapse's own keys (see 4); a guest is never sent to CoArena. Its assistant cannot search the web, read pages, open files or use connectors; converting a currency, or listing a country's public holidays, may still ask the public sources named in 4 for the day's rate or the holidays, sending only the currency codes, or the country code and the year.",
+      vi: 'Trợ lý của khách không tìm trên web, không đọc trang, không mở tệp và không dùng kết nối; khi đổi tiền tệ hay liệt kê ngày lễ của một nước, nó vẫn có thể hỏi các nguồn công khai nêu ở mục 4 về tỷ giá trong ngày hay các ngày lễ, và chỉ gửi mã tiền tệ, hoặc mã nước và năm.',
+      en: "Its assistant cannot search the web, read pages, open files or use connectors; converting a currency, or listing a country's public holidays, may still ask the public sources named in 4 for the day's rate or the holidays, sending only the currency codes, or the country code and the year.",
     },
     ['convert_units', 'date_calc'].every((t) => GUEST_TOOLS.has(t)) && ['web_search', 'web_fetch', 'read_file', 'create_file', 'cloud_browser'].every((t) => !GUEST_TOOLS.has(t)) &&
       read('server/tools/library.js').includes('const list = (await getJson(`https://date.nager.at/api/v3/PublicHolidays/${year}/${code}`))'),
@@ -5601,6 +5606,115 @@ section('who may be a guest is said as the code decides it, wherever 1.36.0 says
       (await import('../public/js/locales/en.js')).en['gate.remember'] === 'Remember me',
   );
   check('  and the guide claims nothing of how often the widget shows itself, which Cloudflare decides', !guide.includes('most visitors see nothing') && guide.includes('so a visitor sees it only when it needs them to do something'));
+}
+
+// The privacy notice 1.36.1 asks everyone to agree to once (the owner, 2026-12-03: "Cho CoArena vào gợi ý", "Khách cũng
+// dùng CoArena", "Không, chỉ ghi trong trang quyền riêng tư"). CoArena may now be chosen for a person, not only picked by
+// them: the administrators' suggestion, an account's default, a fallback, for accounts and guests alike; under Strict
+// provider privacy never unasked (Task 2, review round 1, I-1). Each sentence 1.36.1 changes is pinned in both languages
+// beside the code that makes it true. The Google sections and about.html are not touched by this release.
+section('the privacy notice privacy-2026-12-03: CoArena may be suggested, a default and a fallback, for accounts and guests, never unasked under Strict (1.36.1)');
+{
+  const root = new URL('../', import.meta.url);
+  const read = (p) => fs.readFileSync(new URL(p, root), 'utf8');
+  const flat = (s) => String(s).replace(/\s+/g, ' ').trim();
+  const words = (html) => flat(html.replace(/<[^>]+>/g, ''));
+  const { LEGAL, agreedToCurrent } = await import('../server/legal.js');
+  const notice = read('public/privacy.html');
+  const split = notice.indexOf('<h1 id="en"');
+  const HALF = { vi: words(notice.slice(0, split)), en: words(notice.slice(split)) };
+  const says = (label, phrases, codeHolds = true, codeDetail = '') => {
+    const gone = ['vi', 'en'].filter((lang) => !HALF[lang].includes(flat(phrases[lang]))).map((lang) => `${lang}: "${flat(phrases[lang]).slice(0, 90)}"`);
+    check(label, codeHolds && gone.length === 0, gone.join(' | ') || codeDetail);
+  };
+  const registry = await import('../server/providers/registry.js');
+  const rec = read('server/recommend.js');
+  const settings = read('server/settings.js');
+  const CO = 'coarena/gpt-6-luna';
+
+  check('the notice is privacy-2026-12-03, newer than privacy-2026-12-02, so everyone is asked once', LEGAL.notice === 'privacy-2026-12-03' && LEGAL.notice > 'privacy-2026-12-02', LEGAL.notice);
+  check(
+    '  an account that agreed to privacy-2026-12-02 is asked again; the terms and the usage policy keep their versions, so nothing else is asked',
+    !agreedToCurrent({ ...LEGAL, notice: 'privacy-2026-12-02' }) && agreedToCurrent({ ...LEGAL }) && LEGAL.terms === 'terms-2026-12-02' && LEGAL.usage === 'usage-2026-10-26',
+    JSON.stringify(LEGAL),
+  );
+  says('  and the page shows that version and date in both languages', { vi: 'Phiên bản privacy-2026-12-03, có hiệu lực từ ngày 03/12/2026.', en: 'Version privacy-2026-12-03, effective 3 December 2026.' });
+  check(
+    '  its section 9 says what changed since privacy-2026-12-02, first, in both languages',
+    HALF.vi.indexOf('So với bản privacy-2026-12-02:') > HALF.vi.indexOf('9. Thay đổi') && HALF.vi.indexOf('So với bản privacy-2026-12-02:') < HALF.vi.indexOf('So với bản privacy-2026-11-22:') &&
+      HALF.en.indexOf('Since privacy-2026-12-02:') > HALF.en.indexOf('9. Changes') && HALF.en.indexOf('Since privacy-2026-12-02:') < HALF.en.indexOf('Since privacy-2026-11-22:'),
+  );
+  says(
+    '  and what that is: CoArena no longer only when picked, its models suggested, a default or a fallback (never in incognito), for accounts and guests; a guest may pick them; under Strict only when picked',
+    {
+      vi: 'So với bản privacy-2026-12-02: CoArena không còn chỉ được dùng khi chính bạn chọn: quản trị viên có thể gợi ý mô hình của CoArena, nên một mô hình của nó có thể là mô hình mặc định của bạn, hoặc mô hình thay thế cho một lượt (không bao giờ trong ẩn danh), cho tài khoản và khách dùng thử như nhau; khách dùng thử cũng có thể tự chọn mô hình miễn phí của CoArena; với mức Nghiêm ngặt, CoArena chỉ được dùng khi chính bạn chọn mô hình của nó.',
+      en: 'Since privacy-2026-12-02: CoArena is no longer used only when you pick it: the administrators may suggest its models, so one may be your default, or the fallback for a turn (never in incognito), for accounts and guests alike; a guest may also pick CoArena\'s free models itself; under Strict provider privacy, CoArena is used only when you pick its model yourself.',
+    },
+  );
+
+  // ── the guest paragraph ──
+  says(
+    'a guest\'s message goes on Ephapse\'s keys to the free model it picks or, by default, the one the administrators suggest, which may be CoArena\'s',
+    {
+      vi: 'Tin nhắn của khách được gửi, bằng khoá của chính Ephapse (xem mục 4), tới nhà cung cấp của mô hình miễn phí khách chọn, hoặc nếu khách không chọn thì của mô hình quản trị viên gợi ý, có thể là một mô hình của CoArena (xem mục 4 về những gì CoArena giữ).',
+      en: "The guest's message goes, on Ephapse's own keys (see 4), to the provider of the free model the guest picks or, if it picks none, of the model the administrators suggest, which may be one of CoArena's (see 4 for what CoArena keeps).",
+    },
+    registry.mayBeChosenFor(CO) && /export const guestMayRun = \(entry\) => !!entry && mayBeChosenFor\(entry\.id\) && \(isFreeEntry\(entry\) \|\| googleFreeTier\(entry\)\);/.test(read('server/guests.js')) &&
+      /if \(user\.role === 'guest' \|\| user\.role === 'admin'\) return true;/.test(read('server/sharedModelKeys.js')) && !/=== 'coarena'/.test(read('public/js/guest.js')),
+  );
+
+  // ── the fallback ──
+  says(
+    'a turn whose model cannot run may be answered by the administrators\' free suggestion, which may be CoArena\'s, or failing that Auto; never in incognito; Google data only where 5 allows',
+    {
+      vi: 'Khi mô hình bạn chọn không chạy được — chưa có khoá, hết tín dụng, hết lượt, nhà cung cấp gặp lỗi, hoặc mô hình đã bị nhà cung cấp gỡ — lượt đó có thể được trả lời bằng mô hình miễn phí do quản trị viên gợi ý mà khoá của bạn chạy được, hoặc nếu không có thì bằng Auto, bộ định tuyến miễn phí của OpenRouter, kèm một dòng phía trên câu trả lời nói rõ; đó có thể là một máy chủ miễn phí có thể lưu hoặc huấn luyện trên những gì được gửi tới (xem mục 3), hoặc một mô hình của CoArena, và CoArena giữ lại những gì được gửi tới (xem bên dưới). Việc này không bao giờ xảy ra trong cuộc trò chuyện ẩn danh, và cuộc trò chuyện có dữ liệu Google chỉ chuyển tới nơi mục 5 cho phép.',
+      en: "When the model you chose cannot run — no key for it, no credit, out of requests, its provider failing, or withdrawn by its provider — that turn may be answered instead by the free model the administrators suggest that your keys can run, or failing that by Auto, OpenRouter's free router, with a line above the reply saying so; that can be a free endpoint that may keep or train on what it is sent (see 3), or one of CoArena's models, and CoArena keeps what it is sent (see below). This never happens in an incognito conversation, and moves a conversation holding Google user data only where 5 allows.",
+    },
+    rec.includes('const allowed = (id, keys = status) => mayChooseFor(id, status) && runnable(id, keys) && (!googleData || mayReceiveGoogleData(providerOf(id)));') &&
+      rec.includes('if (incognito) return [];') && rec.includes("if (allowed(AUTO_ID)) add(AUTO_ID, 'Auto');") && registry.providerEntry('coarena')?.mayReceiveGoogleData === false,
+  );
+
+  // ── CoArena ──
+  says(
+    'CoArena: when a person picks it, and when one of its models is chosen for them (the suggestion, an unchosen default, the fallback), for accounts and guests; under Strict only when picked',
+    {
+      vi: 'CoArena, khi chính bạn chọn một mô hình của CoArena, và cả khi một mô hình của nó được chọn cho bạn: mô hình quản trị viên gợi ý, mô hình mặc định của tài khoản chưa từng chọn mô hình nào, hoặc mô hình thay thế nêu ở trên, cho tài khoản và khách dùng thử như nhau; với mức Nghiêm ngặt (mục 6), chỉ khi chính bạn đã chọn nó.',
+      en: 'CoArena receives what you send when you pick one of its models yourself, and also when one of its models is chosen for you: the model the administrators suggest, the default of an account that never chose one, or the fallback above, for accounts and guests alike; under Strict provider privacy (see 6), only when you picked it yourself.',
+    },
+    registry.mayBeChosenFor(CO) && registry.keepsWhatItIsSent(CO) && !registry.mayBeLent(CO) && rec.includes('export const mayChooseFor = (id, status) => mayBeChosenFor(id) && status?.[providerOf(id)]?.chosenUnasked !== false;') &&
+      settings.includes('if (!status[router]?.configured || !mayChooseFor(router, status)) continue;') && rec.includes("export const PICK_PROVIDERS = ['openrouter', 'orcarouter', 'google', 'runcrate', 'coarena']"),
+  );
+
+  // ── Strict, section 6 ──
+  says(
+    'section 6: with Strict, a provider that keeps what it is sent (CoArena) is never chosen as a suggestion, a default or a fallback, only used when picked',
+    {
+      vi: 'Khi bật mức này, nhà cung cấp giữ lại những gì được gửi tới, tức CoArena, không bao giờ được chọn cho bạn làm gợi ý, mô hình mặc định hay mô hình thay thế, và chỉ được dùng khi chính bạn chọn mô hình của nó.',
+      en: 'with it on, a provider that keeps what it is sent, CoArena, is never chosen for you as a suggestion, a default or a fallback, and is used only when you pick its model yourself',
+    },
+    settings.includes('chosenUnasked: !(strict && keepsWhatItIsSent(provider)),') && settings.includes("const strict = (await providerPrivacyFor(userId).catch(() => 'strict')) === 'strict';"),
+  );
+
+  // ── what 1.36.0 said, gone ──
+  const OLD = {
+    vi: ['khách không bao giờ được gửi tới CoArena', 'không bao giờ gửi gì tới CoArena', 'CoArena, chỉ khi chính bạn chọn một mô hình của CoArena: Ephapse không bao giờ tự chọn nó cho bạn'],
+    en: ['a guest is never sent to CoArena', 'never sends anything to CoArena', 'CoArena receives what you send only when you pick one of its models yourself: Ephapse never chooses it for you'],
+  };
+  const still = ['vi', 'en'].flatMap((lang) => OLD[lang].filter((s) => HALF[lang].includes(s)).map((s) => `${lang}: ${s}`));
+  check('the 1.36.0 sentences that said CoArena is used only when picked, never for a fallback and never for a guest are gone, in both languages', still.length === 0, still.join(' | '));
+  // The class: before section 9's dated history, no sentence says CoArena is only for a person's own pick, or never sent
+  // to, for everybody. Section 6's Strict sentence says so of a Strict account only, which is what the code does.
+  const body = { vi: HALF.vi.slice(0, HALF.vi.indexOf('9. Thay đổi')), en: HALF.en.slice(0, HALF.en.indexOf('9. Changes')) };
+  const NEVER = /never (?:sent to|sends anything to) CoArena|CoArena receives what you send only when|never chooses (?:it|CoArena) for you|không bao giờ (?:được gửi|gửi gì) tới CoArena|CoArena, chỉ khi|không bao giờ tự chọn (?:nó|CoArena)/;
+  const said = ['vi', 'en'].filter((lang) => NEVER.test(body[lang])).map((lang) => `${lang}: ${NEVER.exec(body[lang])[0]}`);
+  check('  and no sentence before section 9 says CoArena is only for a person\'s own pick, or never sent to, in either language', body.vi.length > 1000 && body.en.length > 1000 && said.length === 0, said.join(' | '));
+
+  // ── the terms ──
+  const terms = words(read('public/terms.html'));
+  check(
+    'the terms never said CoArena is used only when picked, so they keep terms-2026-12-02 and nobody is asked to agree to them again',
+    !/CoArena[^.;]*(?:only when|chỉ khi)|(?:never|không bao giờ)[^.;]*CoArena/.test(terms) && LEGAL.terms === 'terms-2026-12-02' && terms.includes('Version terms-2026-12-02, effective 2 December 2026.'),
+  );
 }
 
 console.log(failures === 0 ? '\n\x1b[32mAll feature checks passed.\x1b[0m\n' : `\n\x1b[31m${failures} check(s) failed.\x1b[0m\n`);

@@ -277,6 +277,34 @@ section('a model that cannot run: the notice and the key card, in both languages
   check('  and the page draws every one of them, `gone` included, not as another', REASONS.every((r) => drawn.includes(r)), drawn.join());
 }
 
+// 1.36.1 (the owner, 2026-12-03, "Cho CoArena vào gợi ý"): two strings point a reader at what a CoArena suggestion means.
+// The admin page's line under CoArena's slot says people who use the suggestion agree to what CoArena keeps in the privacy
+// notice, which is true only while the notice says CoArena may be suggested and what it keeps; Settings' Strict hint says
+// what Strict keeps from being chosen, as the notice's section 6 does. Each language's string is held to its own half.
+section('what a person is told about a CoArena suggestion, and about Strict, the privacy notice says too (1.36.1)');
+{
+  const DICT = { vi, en };
+  const notice = fs.readFileSync(new URL('../public/privacy.html', import.meta.url), 'utf8');
+  const split = notice.indexOf('<h1 id="en"');
+  const words = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+  const HALF = { vi: words(notice.slice(0, split)), en: words(notice.slice(split)) };
+  const NOTICE = {
+    suggested: { vi: 'và cả khi một mô hình của nó được chọn cho bạn: mô hình quản trị viên gợi ý', en: 'and also when one of its models is chosen for you: the model the administrators suggest' },
+    keeps: { vi: 'CoArena giữ mọi câu lệnh và câu trả lời nó nhận, có thể dùng chúng, kể cả trong bộ dữ liệu họ cấp phép cho người khác', en: 'CoArena keeps every prompt and reply it receives, may use them, including in datasets it licenses to others' },
+    strict: { vi: 'Khi bật mức này, nhà cung cấp giữ lại những gì được gửi tới, tức CoArena, không bao giờ được chọn cho bạn', en: 'with it on, a provider that keeps what it is sent, CoArena, is never chosen for you' },
+  };
+  const POLICY = { vi: /thông báo quyền riêng tư/, en: /privacy notice/ };
+  const HINT = {
+    vi: 'Nghiêm ngặt cũng không để Ephapse tự chọn mô hình CoArena cho bạn, dù là gợi ý, mô hình mặc định hay mô hình thay thế, vì CoArena giữ lại những gì được gửi tới; mô hình CoArena bạn tự chọn vẫn chạy.',
+    en: 'Strict also keeps Ephapse from choosing a CoArena model for you, as a suggestion, a default or a fallback, because CoArena keeps what it is sent; a CoArena model you pick yourself still runs.',
+  };
+  for (const lang of ['vi', 'en']) {
+    const missing = ['suggested', 'keeps'].filter((k) => !HALF[lang].includes(NOTICE[k][lang]));
+    check(`${lang}: the admin's CoArena line says people agree in the privacy notice, and that half of the notice says CoArena may be suggested and what it keeps`, POLICY[lang].test(DICT[lang]['recommend.keepsNote'] || '') && /\{provider\}/.test(DICT[lang]['recommend.keepsNote'] || '') && missing.length === 0, missing.join(', '));
+    check(`  ${lang}: Settings' Strict hint says CoArena is not chosen for you under Strict, as that half of the notice's section 6 does`, String(DICT[lang]['memory.providerPrivacyHint'] || '').includes(HINT[lang]) && HALF[lang].includes(NOTICE.strict[lang]));
+  }
+}
+
 console.log(
   failures === 0
     ? '\n\x1b[32mAll i18n checks passed.\x1b[0m\n'
