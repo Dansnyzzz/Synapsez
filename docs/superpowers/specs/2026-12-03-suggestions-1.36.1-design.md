@@ -1,4 +1,4 @@
-# 1.36.1: a third free suggestion, and CoArena may be suggested (design)
+# 1.36.1: a third free suggestion, CoArena may be suggested, its prices read right, and every refused key says why (design)
 
 **Status:** the owner's decisions of 2026-12-03, written down. The plan is `docs/superpowers/plans/2026-12-03-suggestions-1.36.1.md`.
 - **Branch.** `suggestions-1.36.1`, in the worktree `D:/tmp/eph-patch`, from `main` at `42792ea` (1.36.0).
@@ -71,6 +71,57 @@ The one rule is `mayBeChosenFor` (`server/providers/registry.js:810`), which eve
 - **Off limits.** Don't touch the Google sections or `about.html`.
 - **The class grep.** Every sentence that says CoArena is never suggested, never a fallback, or never for guests changes too: the FAQ, `/docs/`, `public/changelog.json`, `CHANGELOG.md`, `README.md`, `docs/guests.md`, the locales and the server's sentences. Each is pinned.
 - **Confidentiality (1.33.4).** Nothing a model reads names the service behind a tool. A model's own label in the picker and in the fallback line may say CoArena, as model labels do today.
+
+### D. CoArena's prices, read in the unit it now uses (found live, 2026-12-03)
+
+**What the live check found.** The owner added the Runcrate and CoArena keys and asked for a test (2026-12-03). `scripts/providers-check.mjs` ran once against both.
+- **2026-11-23:** CoArena's `GET /models` priced DeepSeek V4.1 Flash 1017 at `"0.18"` / `"0.72"`, per million tokens.
+- **2026-12-03:** the same row says `"0.00000018"` / `"0.00000072"`, per token. Its `overrides` (a dearer price from `min_prompt_tokens`) are per token too.
+- **New fields:** each row also carries a `list_pricing`, about 1.67 times `pricing`.
+
+**The cost of it.** The entry still says `pricePer: 'million'` (`registry.js` ~708). So `models.js` `rowFacts` reads every CoArena price a million times too small:
+- the estimated cost of a CoArena turn is about nothing (`catalog.js` `estimateCost`);
+- the price shown beside a CoArena model in the picker and on the admin's Recommended page is wrong.
+
+**The fix.**
+- **Read either unit.** A row whose prompt and completion prices are both below 0.001 is per token; otherwise it is per million. Real prices sit far from that line on both sides: CoArena's dearest per token is 0.00006, and its cheapest per million was 0.036.
+- **Overrides** are read in their row's unit.
+- **`pricing` stays what is read,** and `list_pricing` is not used. Which of the two CoArena bills, and which its $1 a day counts, is not confirmed. That is said in the release notes.
+- **The library's stored prices** right themselves at the next library refresh. The release notes say so.
+- **`providers-check.mjs`** reports the unit it saw and confirms the app reads it.
+- **When a key is refused everywhere,** `providers-check.mjs` says so: "this key is refused at every address: it is mistyped or revoked; replace it". It no longer suggests changing `checkKey`.
+- **The class.** A provider may change a unit again. 1.37.0's weekly shape check (item 8) covers price magnitude for every provider. That is recorded in 1.37.0's ledger.
+
+### E. Every refused key says why, in the person's language (found from the owner's screenshot, 2026-12-03)
+
+**What the owner saw.** The owner's own Runcrate key showed "Runcrate: key 1 was refused, trying the next one.", in English.
+- **Why the key was refused.** The live check of the Runcrate key in `.env` got `401 invalid_api_key`, "Invalid or revoked API key". On 2026-11-24 the same `Bearer` header was answered 200, so the app's request is right and the key is not.
+
+**Three faults in the app:**
+1. **One sentence for every cause.** `providers/index.js` (~1057, 1069, 1083, 1162) says "{label}: {which} was refused, trying the next one." for a dead key, an account that needs a card or GitHub, terms not accepted, a limit, a missing credit and a rate limit alike. A person cannot tell what to do.
+2. **A false promise.** It says "trying the next one" even when no key is left.
+3. **No Vietnamese.** That sentence and "{0}: every key is rate limited. Waiting {1}s." (~793) have no line in `server/i18n/vi.js`.
+   - **The cause.** `scripts/server-messages.js` reads `error`, `message`, `reason`, `help`, `placeholder`, `hint` and `blurb`, never a notice's `text`. So `server-i18n.test.mjs` never saw any notice.
+
+**The fix.**
+- **The extractor.** It also reads the `text` of an object whose `type` is the literal `'notice'`. The two missing lines then fail `server-i18n` red first.
+- **One sentence per cause.** Each says what to do where the person can act. None promises a next key: what is tried next shows its own line.
+
+  | Cause (classify's kind) | Own key | Deployment key |
+  |---|---|---|
+  | KEY_DEAD, not expired | `{0}: {1} was not accepted. It may be mistyped or revoked: check it in Settings → Providers.` | `{0}: the deployment key was not accepted.` |
+  | KEY_DEAD, expired | `{0}: {1} has expired. Make a new one on {0} and add it in Settings → Providers.` | `{0}: the deployment key has expired.` |
+  | REFUSED `card` | `{0} refuses {1} for free models: its account needs a card on file, or a GitHub account at least 30 days old.` | `{0} refuses the deployment key for free models.` |
+  | REFUSED `github` | `{0} refuses {1} for free models: its account must have a GitHub account linked.` | (as above) |
+  | REFUSED `terms` | `{0} refuses {1}: its account must accept the API terms on {0}'s site.` | `{0} refuses the deployment key until its account accepts the API terms.` |
+  | REFUSED `too_long` | `{0}: this conversation is too long for the free models on {1}.` | `{0}: this conversation is too long for the free models on the deployment key.` |
+  | REFUSED any other cause (`credits`, `model`, `billing`, `permission`, `not_allowed`, …), and UNPAID | `{0}: {1} cannot run this model.` (the end-of-turn error, `refusalError`, already says the cause in full) | `{0}: the deployment key cannot run this model.` |
+  | CAPPED | `{0}: {1} has reached a limit set on it.` | `{0}: the deployment key has reached its limit for now.` |
+  | RATE_LIMITED, a free allowance spent | `{0}: {1} has used its free allowance for now.` | `{0}: the deployment key has used its free allowance for now.` |
+  | RATE_LIMITED, other | `{0}: {1} is rate limited for now.` | `{0}: the deployment key is rate limited for now.` |
+
+- **Vietnamese.** Each line gets its vi, and `the deployment key` its own entry (`key của bản triển khai`, as vi.js says it today), so a value inside a sentence is translated too.
+- **Unchanged.** The end-of-turn errors (`deadError`, `expiredError`, `refusalError`, `capError`, `sharedError`) and what each kind does to the key (rest, dead, remembered) are unchanged.
 
 ## Tests
 

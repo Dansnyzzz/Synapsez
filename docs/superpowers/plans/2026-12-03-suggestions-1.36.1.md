@@ -2,7 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** administrators set three free suggestions instead of two, and may suggest CoArena's models, for accounts and guests alike. The privacy page and the terms say so.
+**Goal:** administrators set three free suggestions instead of two, and may suggest CoArena's models, for accounts and guests alike. The privacy page and the terms say so. Two faults the owner's live test found (2026-12-03) are fixed with it:
+- CoArena's prices are read in the unit it now uses (Task 3);
+- every refused key says why, in the person's language (Task 4).
 
 **Architecture:**
 - **Top 3.** `server/recommend.js` gains `freeThird` beside `freeSecond`. Every reader of the stored choice reads it, in order.
@@ -191,9 +193,111 @@ This is release 1.36.1, branch `suggestions-1.36.1`. It comes after Task 1 (top 
 
 ---
 
-### Task 3: The privacy page, the terms, the docs, and release 1.36.1
+### Task 3: CoArena's prices in the unit it now uses, and what providers-check says
 
-This is release 1.36.1, branch `suggestions-1.36.1`. It is the last task. Read Tasks 1 and 2's reports, in the SDD workspace, for their "for the release" notes.
+This is release 1.36.1, branch `suggestions-1.36.1`, worktree `D:/tmp/eph-patch`. It stands alone. Read the spec's section "D" first: it holds what the live check saw on 2026-12-03.
+
+**Files:**
+- Modify: `server/models.js`:
+  - `rowFacts`, its `'capabilities'` branch (~215–230);
+  - the comments at ~179–188 that say CoArena prices per million.
+- Modify: `server/providers/registry.js`:
+  - CoArena's `models` (~708): `pricePer: 'million'` goes;
+  - its comment at ~705–707 says what was seen on each date;
+  - the `pricePer` doc line (~57, ~62), if no entry uses it any more. Then remove the field from the type too.
+- Modify: `scripts/providers-check.mjs`:
+  - the CoArena unit check (~229–232);
+  - the key-check verdict (step 2) for a key refused everywhere.
+- Test:
+  - `test/new-providers.test.mjs`: its `coarenaRow` (~195) keeps today's per-million fixture and gains a per-token one;
+  - `test/provider-surfaces.test.mjs` (~836–840), the overrides.
+
+**Interfaces:**
+- Produces: `rowFacts(entry, 'coarena')` returns `priceIn`, `priceOut` and `priceOver[].in/.out` **per million**, whichever unit the row uses.
+
+**Requirements:**
+1. **One reader for both units.**
+   - In the `'capabilities'` branch, a row whose `pricing.prompt` and `pricing.completion` both parse and are both below `0.001` is per token: multiply by 1,000,000, as `perMillion` does.
+   - Any other row is per million, read as today.
+   - A row priced `"0"` / `"0"` is 0 either way.
+   - Put the rule in one small named function beside `priceOverOf`, with a one-line comment giving the reason: CoArena changed its unit between 2026-11-23 and 2026-12-03.
+2. **Overrides.** `priceOverOf` reads each step in its row's unit. A per-token row's override `{ min_prompt_tokens: 272000, prompt: "0.0000024", completion: "0.000009" }` reads as `{ from: 272000, in: 2.4, out: 9 }`.
+3. **`list_pricing` is not read.** Say why in a comment: which of the two CoArena bills is not confirmed.
+4. **`providers-check.mjs`:**
+   - **The unit check.** It prints the unit it saw ("per token" or "per million") and CONFIRMED when the app's reader gives the same per-million figure for the first priced row. It no longer prints "drop pricePer".
+   - **A key refused everywhere.** When step 2's key check answers 401 **and** step 3's chat answers `invalid_api_key` or `missing_api_key`, step 2 prints: `the key is refused at every address: it is mistyped or revoked — replace it (nothing to change in registry.js)`. It does not print `CHANGE … checkKey`.
+   - **Still never print a key.** Every line still passes through `clean`.
+5. **The stored library.** Nothing migrates. The next library refresh writes the right prices. Put one line in the report's "for the release" notes saying so, and that `list_pricing` is unread.
+
+**Tests, red first:**
+- **A per-token CoArena row.** `"0.00000018"` / `"0.00000072"` gives `priceIn` 0.18 and `priceOut` 0.72.
+- **A per-million row** (today's fixture, `"0.18"` / `"0.72"`) gives the same.
+- **Overrides.**
+  - A per-token row's override reads per million.
+  - A per-million row's override is unchanged.
+- **`estimateCost`.** For a per-token CoArena row, 1,000,000 input tokens cost 0.18, not 0.00000018.
+- **Free rows.** A free CoArena row (`COARENA_FREE`) stays free whatever its price.
+- **The script.** It is not run against a real service in tests. If `test/new-providers.test.mjs` already loads its helpers, pin the two new verdicts there with stand-in answers. Otherwise say in the report that it was checked by reading it.
+
+**Before reporting, run:** `new-providers`, `provider-surfaces`, `provider-registry`, `models` (or the suite that covers `rowFacts`), `usage-report` (if it exists), `features`, then the full `npm test`, lint and typecheck.
+
+---
+
+### Task 4: Every refused key says why, in the person's language
+
+This is release 1.36.1, branch `suggestions-1.36.1`, worktree `D:/tmp/eph-patch`. It stands alone. Read the spec's section "E" first: its table holds every sentence, verbatim.
+
+**Files:**
+- Modify: `scripts/server-messages.js`. It also reads the `text` of an object literal whose `type` property is the string literal `'notice'`, through the same `take`, so a conditional's two branches are both read. Update its header comment's list.
+- Modify: `server/providers/index.js`:
+  - the notices at ~1057 (REFUSED), ~1069 (CAPPED), ~1083 (UNPAID), ~1162 (RATE_LIMITED and KEY_DEAD);
+  - keep what each kind does to the key exactly as it is.
+- Modify: `server/i18n/vi.js`:
+  - one line per new sentence;
+  - `'the deployment key': 'key của bản triển khai'`;
+  - `'{0}: every key is rate limited. Waiting {1}s.'`;
+  - remove the line of any sentence no longer written.
+- Test:
+  - `test/server-i18n.test.mjs`. It goes red first, on the extractor change alone, naming the two missing lines;
+  - `test/honest-turns.test.mjs` or `test/new-providers.test.mjs`, whichever already drives a refused key through `streamCompletion` with stand-in answers.
+
+**Interfaces:**
+- Consumes: classify's kinds and `why`, as they are (`providers/index.js` ~340–380).
+- Produces: notice texts only. No event shape, code or key state changes.
+
+**Requirements:**
+1. **The extractor first, alone, in its own commit.** `node test/server-i18n.test.mjs` then fails and names `{0}: {1} was refused, trying the next one.` and `{0}: every key is rate limited. Waiting {1}s.`. Put the red run's output in the report.
+2. **The sentences.** Use the spec's table verbatim, en and vi:
+   - "Own key" when the key is the person's own (`shared` false), with `{1}` = `which` (`key N`);
+   - "Deployment key" when it is the deployment's (`shared` true), with the words `the deployment key` written in the sentence.
+3. **How each cause is picked:**
+   - **KEY_DEAD:** `expired` gives the expired row; otherwise the not-accepted row.
+   - **REFUSED:** by `why`. `card`, `github`, `terms` and `too_long` have rows; every other `why` takes "cannot run this model".
+   - **UNPAID:** "cannot run this model".
+   - **CAPPED:** its row.
+   - **RATE_LIMITED:** `resetsAt` set gives the free-allowance row; otherwise the rate-limited row.
+4. **No promise of a next key.** No new sentence says "trying the next one". The model-off notice (~1035), which already checks for a next key, stays as it is.
+5. **The Vietnamese.**
+   - Each vi line says the same thing as its en.
+   - It keeps every `{n}`. `server-i18n` checks this.
+   - It uses the words vi.js already uses: "key", "Cài đặt → Nhà cung cấp", "key của bản triển khai".
+6. **Confidentiality.** These are the provider's own label (`{0}`), as today. No sentence names a service behind a tool.
+
+**Tests, red first:**
+- **`server-i18n`.** Red on the extractor alone, then green when the vi lines land.
+- **One case per row of the table,** own key and deployment key, through `streamCompletion` with stand-in answers. For each:
+  - the notice text is the row's;
+  - in vi, `translateEvent({ message })` gives the vi line, with "key của bản triển khai" for the deployment key.
+- **No next key.** A person with one own key that is refused sees no notice that says "next".
+- **Nothing else moves.** The same cases still end with the end-of-turn error and code they end with today. Pin one per kind.
+
+**Before reporting, run:** `server-i18n`, `i18n`, `honest-turns`, `new-providers`, `provider-registry`, `fallback`, `key-pool`, `confidential`, then the full `npm test`, lint and typecheck.
+
+---
+
+### Task 5: The privacy page, the terms, the docs, and release 1.36.1
+
+This is release 1.36.1, branch `suggestions-1.36.1`. It is the last task. Read the reports of Tasks 1 to 4, in the SDD workspace, for their "for the release" notes.
 
 **Files:**
 - Modify:
@@ -218,9 +322,11 @@ This is release 1.36.1, branch `suggestions-1.36.1`. It is the last task. Read T
 3. **The class grep.** `grep -rni "coarena" public docs README.md CHANGELOG.md server/i18n public/js/locales`. Every sentence that says CoArena is never suggested, never a fallback, or never for guests changes. Each is pinned red first in `test/features.test.mjs`.
 4. **The release notes.**
    - **`public/changelog.json`:** 1.36.1, with vi and en the same length, as the pins require.
-   - **`CHANGELOG.md`:** both changes, and that CoArena may now be suggested, with what it keeps. Its owner section carries forward 1.36.0's open steps, and adds:
+   - **`CHANGELOG.md`:** all four changes: top 3; CoArena may now be suggested, with what it keeps; CoArena's prices read in its new unit; refused keys that say why, in vi too. Its owner section carries forward 1.36.0's open steps, and adds:
      - the deployment's `COARENA_API_KEY` is now spent by guests and fallbacks within CoArena's free plan ($1 a day, 10 requests a minute on this account, 2 at once);
-     - read the changed legal sentences.
+     - read the changed legal sentences;
+     - **the Runcrate key in `.env` is refused by Runcrate** (`401 invalid_api_key`, live check 2026-12-03): make a new key on runcrate.ai/dashboard, put it in `.env` and in Vercel's `RUNCRATE_API_KEY`, and paste the new one in Settings → Providers. The app checks a pasted key at once and says if Runcrate refuses it;
+     - CoArena's prices in the library right themselves at the next library refresh. Which of `pricing` and `list_pricing` CoArena bills is not confirmed.
    - **Rollback.** Rolling back to 1.36.0 reads `freeThird` as nothing and skips a stored CoArena suggestion (`pickRoute` refuses it). Say which choice then serves. Also keep the 1.36.0 rule: never roll back below 1.36.0 without switching guests off and deleting them first.
    - **`README.md`:** the admin's suggestions (three free and one paid, and the CoArena pick).
    - **`package.json`:** version `1.36.1`.
