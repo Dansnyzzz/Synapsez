@@ -2861,7 +2861,7 @@ section('keys: recognised wherever pasted, checked with their provider, one Open
   check('  a suggestion the keys cannot run is not made', (await rec.suggestionFor({ google: { configured: true, own: true, keys: [{ paid: null }] } })) === null);
 
   /*
-   * Two free ones, and one model through either router (owner, 2026-11-04). The
+   * Three free ones, and one model through either router (owner, 2026-11-04). The
    * best free model is DeepSeek V4.1 Flash on OrcaRouter, which refuses a
    * workspace that has not paid enough; the second is for everyone that leaves out.
    */
@@ -3096,7 +3096,7 @@ section('the administrators\' pick for each provider: what the guide picks and w
   const stored = (await rec.getRecommended()).byProvider || {};
   const same = (a, b) => Object.keys(b).every((p) => a?.[p]?.free === b[p].free && a?.[p]?.paid === b[p].paid);
   check('they are kept in the same setting as the deployment\'s three, which a change to those keeps', same(stored, PICK) && (await rec.setRecommended({ free: 'auto', freeSecond: null, paid: null })) && same((await rec.getRecommended()).byProvider, PICK), JSON.stringify(stored));
-  // Fix round 2, item 5: a provider's pick is no news for everyone. The notice shows the deployment's three, which a
+  // Fix round 2, item 5: a provider's pick is no news for everyone. The notice shows the deployment's four, which a
   // provider's pick does not change; saving those three still makes a new version.
   {
     const before = (await rec.getRecommended()).version;

@@ -294,7 +294,7 @@ export function createOnboarding({ providers, addKey, useModel, recommended, sug
   // - the one picked for this account's keys (recommend.js suggestionFor), as the main model, or the
   //   paid one, whatever the administrators numbered it;
   // - the fallback the server moves a turn to when the main model runs out (recommend.js
-  //   freeFallbackFor): the first of the deployment's two free choices this account can run that is
+  //   freeFallbackFor): the first of the deployment's three free choices this account can run that is
   //   not the pick;
   // - the deployment's paid choice, only where its own provider's key said it has credit;
   // - and the model in use, when it is none of these.

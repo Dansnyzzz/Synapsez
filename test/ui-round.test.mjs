@@ -889,7 +889,7 @@ section('the owner adds an administrator, who sees what they were given');
   await closeDialogs();
 }
 
-section('model suggestions: two free, one paid, each saying which router');
+section('model suggestions: three free, one paid, each saying which router');
 {
   await store.upsertModels([
     { id: 'orcarouter/deepseek/deepseek-v4.1-flash-free', provider: 'orcarouter', model: 'deepseek/deepseek-v4.1-flash-free', family: 'deepseek', label: 'DeepSeek V4.1 Flash (Free)', context: 1048576, maxOutput: 384000, priceIn: 0, priceOut: 0, isFree: true, releasedAt: at, vision: true },

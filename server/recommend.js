@@ -153,7 +153,7 @@ export async function setRecommended({ free, freeSecond, freeThird, paid }) {
 /**
  * Set one provider's pick, checked: the provider is one that takes a pick (not CoArena), each model
  * is that provider's own and one it lists, the free pick is free and the paid pick is not. An empty
- * one clears it; with neither, the provider has no pick and the deployment's three serve it.
+ * one clears it; with neither, the provider has no pick and the deployment's four serve it.
  *
  * @param {string} provider
  * @param {{ free?: string | null, paid?: string | null }} picks
@@ -185,7 +185,7 @@ export async function setProviderPick(provider, { free = null, paid = null } = {
   if (freeId || paidId) picks[id] = { free: freeId, paid: paidId };
   else delete picks[id];
   // The version stays as it was (fix round 2, item 5): it is what tells everyone once that the
-  // deployment's three changed (suggestionNotice.js), and a provider's pick changes none of them.
+  // deployment's four changed (suggestionNotice.js), and a provider's pick changes none of them.
   await getStore().setSetting(SETTING, { ...before, byProvider: picks });
   return getRecommended();
 }
@@ -304,7 +304,7 @@ const ownOrder = (status, kind) => [...new Set([...routerOrder(kind), ...PICK_PR
  *    controller's rulings, fix rounds 2 and 3): the provider of the key just kept (`follow`); else the
  *    first own provider, in the paid route order, whose key says it has credit; else the first own one
  *    in the free route order. Its paid pick where its key says it has credit, else its free pick.
- * 2. With no pick for that provider, the deployment's three, through the account's own keys before a
+ * 2. With no pick for that provider, the deployment's four, through the account's own keys before a
  *    shared one (`pickRoute`). No other own provider's pick is tried before them.
  *
  * Never CoArena (`mayBeChosenFor`), whichever key is followed.

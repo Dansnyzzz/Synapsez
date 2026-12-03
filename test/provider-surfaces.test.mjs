@@ -981,7 +981,7 @@ section('CoArena is used only when a person picks it: one check for every choose
   const withRouter = await newUser({ coarena: KEYS.coarena, openrouter: KEYS.openrouter });
   check('  and with OpenRouter\'s beside it, Auto is OpenRouter\'s', (await pickAutoModel(withRouter.id))?.provider === 'openrouter');
 
-  // 2. The administrators' three suggestions.
+  // 2. The administrators' four suggestions.
   const said = 'CoArena\'s models are used only when a person picks one, so they cannot be suggested to everyone.';
   for (const choice of [{ free: LUNA }, { free: 'auto', freeSecond: LUNA }, { free: 'auto', paid: KIMI }]) check(`an administrator cannot suggest it (${Object.keys(choice).pop()})`, (await refusedBy(recommend.setRecommended(choice))) === said, await refusedBy(recommend.setRecommended(choice)));
   const { translateMessage } = await import('../server/i18n/index.js');
